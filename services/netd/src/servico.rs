@@ -43,6 +43,21 @@ impl Audit for Printer {
             ip[0], ip[1], ip[2], ip[3]
         ));
     }
+
+    fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str) {
+        let v = if ok { "permitido" } else { "negado" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: firewall: cliente {client} listen tcp/{port} {v} ({why})"
+        ));
+    }
+
+    fn accept(&mut self, client: u32, peer: ([u8; 4], u16), port: u16, ok: bool, why: &str) {
+        let v = if ok { "aceita" } else { "recusada" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: firewall: cliente {client} entrada {}.{}.{}.{}:{} em tcp/{port} {v} ({why})",
+            peer.0[0], peer.0[1], peer.0[2], peer.0[3], peer.1
+        ));
+    }
 }
 
 /// Probes da imagem de teste e a tabela de sockets, juntas como quem recebe
@@ -359,6 +374,33 @@ impl Socket for Net<'_> {
         // O SYN sai já, sem esperar a próxima volta.
         self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
         Ok(())
+    }
+
+    fn listen(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        sock: u32,
+        port: u16,
+    ) -> Result<(), SocketError> {
+        self.table
+            .listen(&mut self.stack, &mut Printer, ctx.badge, sock, port)
+            .map_err(wire)
+    }
+
+    fn accept(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        listener: u32,
+        sock: u32,
+    ) -> Result<(), SocketError> {
+        let now = ostd::time::now_ns();
+        let r = self
+            .table
+            .accept(&mut self.stack, &mut Printer, ctx.badge, listener, sock, now)
+            .map_err(wire);
+        // Uma conexão recusada vira RST agora.
+        self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+        r
     }
 
     fn close(

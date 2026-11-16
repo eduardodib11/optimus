@@ -112,6 +112,10 @@ pub trait Socket {
     -> Result<(), SocketError>;
     /// Método `close` (ordinal 4).
     fn close(&mut self, ctx: &Contexto, sock: u32) -> Result<(), SocketError>;
+    /// Método `listen` (ordinal 5).
+    fn listen(&mut self, ctx: &Contexto, sock: u32, port: u16) -> Result<(), SocketError>;
+    /// Método `accept` (ordinal 6).
+    fn accept(&mut self, ctx: &Contexto, listener: u32, sock: u32) -> Result<(), SocketError>;
 }
 
 fn pedido_socket_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u8, u64, u64), Error> {
@@ -232,6 +236,46 @@ fn resp_err_socket_4(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> 
     Ok(escritor.finish())
 }
 
+fn pedido_socket_5<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, u16), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.u16()?))
+}
+
+fn resp_ok_socket_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_5(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_6<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, u32), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.u32()?))
+}
+
+fn resp_ok_socket_6(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_6(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Socket`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_socket<S: Socket>(
@@ -247,6 +291,9 @@ pub fn despacha_socket<S: Socket>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -282,6 +329,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -323,6 +373,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -364,6 +417,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         3 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 16 {
                 return protocolo(5);
             }
@@ -399,6 +455,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         4 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -424,6 +483,82 @@ pub fn despacha_socket<S: Socket>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_socket_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_sock, p_port) = match pedido_socket_5(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.listen(&ctx, p_sock, p_port) {
+                Ok(()) => match resp_ok_socket_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        6 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_listener, p_sock) = match pedido_socket_6(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.accept(&ctx, p_listener, p_sock) {
+                Ok(()) => match resp_ok_socket_6(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_6(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

@@ -19,7 +19,7 @@ use crate::arp::Ip4;
 use crate::policy::{Policy, Proto};
 use crate::ports::Ephemeral;
 use crate::stack::{Link, SendError, Stack, Upper};
-use crate::tcp::{ConnId, Error as TcpError, Read, State};
+use crate::tcp::{ConnId, Error as TcpError, ListenId, Read, State};
 
 /// Sockets abertos ao mesmo tempo, de todos os clientes.
 pub const MAX_SOCKETS: usize = 16;
@@ -30,6 +30,9 @@ pub const MAX_RECORD: usize = 4088;
 pub const MAX_RX_RECORD: usize = 1460;
 /// Maior datagrama UDP (MTU menos IPv4 e UDP).
 pub const MAX_DATAGRAM: usize = 1472;
+
+/// Conexões que esperam `accept` por escuta.
+pub const LISTEN_BACKLOG: usize = 4;
 
 /// Registro de dados.
 pub const KIND_DATA: u16 = 1;
@@ -49,6 +52,8 @@ pub const EV_ERR_RESET: u8 = 2;
 pub const EV_ERR_TIMEOUT: u8 = 3;
 /// Argumento de [`EV_ERROR`]: o anel de transmissão está corrompido.
 pub const EV_ERR_RING: u8 = 4;
+/// Evento no socket que escuta: há uma conexão esperando `accept`.
+pub const EV_INCOMING: u8 = 4;
 
 /// Por que uma operação de socket não vale (o `SocketError` do contrato).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +96,11 @@ pub trait Rings {
 pub trait Audit {
     /// Uma decisão sobre `connect` a `ip:port`.
     fn decision(&mut self, client: u32, proto: Proto, ip: Ip4, port: u16, ok: bool, why: &str);
+    /// Uma decisão sobre `listen` na porta local `port`.
+    fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str);
+    /// Uma conexão de entrada de `peer`, na porta local `port`, aceita ou
+    /// recusada (taxa, limite de sockets).
+    fn accept(&mut self, client: u32, peer: (Ip4, u16), port: u16, ok: bool, why: &str);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +111,8 @@ enum St {
     Connecting,
     /// TCP aberto ou UDP com destino.
     Connected,
+    /// TCP escutando.
+    Listening,
     /// Acabou (erro ou fechado pelo outro lado e avisado): só `close`.
     Dead,
 }
@@ -117,6 +129,9 @@ struct Sock<R> {
     eof_sent: bool,
     /// Datagrama que não saiu por falta de MAC ou de vaga: tenta de novo.
     held: Option<Vec<u8>>,
+    /// Escuta (`St::Listening`) e a conexão que espera `accept`.
+    listener: Option<ListenId>,
+    pending: Option<ConnId>,
 }
 
 struct Client {
@@ -124,6 +139,28 @@ struct Client {
     generation: u32,
     policy: Policy,
     open: u16,
+    /// Balde de fichas da taxa de conexões novas, em milésimos de ficha.
+    milli: u32,
+    stamp: u64,
+}
+
+impl Client {
+    /// Gasta uma ficha da taxa (`rate=` conexões por segundo, com rajada de
+    /// uma volta inteira); `false` se acabaram.
+    fn take_token(&mut self, now: u64) -> bool {
+        let rate = u64::from(self.policy.max_rate());
+        let cap = rate * 1000;
+        let gain = now.saturating_sub(self.stamp).saturating_mul(rate) / 1_000_000;
+        self.stamp = now;
+        let milli = (u64::from(self.milli) + gain).min(cap);
+        if milli >= 1000 {
+            self.milli = u32::try_from(milli - 1000).unwrap_or(0);
+            true
+        } else {
+            self.milli = u32::try_from(milli).unwrap_or(0);
+            false
+        }
+    }
 }
 
 /// A tabela de sockets.
@@ -176,6 +213,8 @@ impl<R: Rings> Table<R> {
             generation,
             policy,
             open: 0,
+            milli: u32::from(policy.max_rate()) * 1000,
+            stamp: now,
         });
     }
 
@@ -239,6 +278,8 @@ impl<R: Rings> Table<R> {
             peer: ([0; 4], 0),
             eof_sent: false,
             held: None,
+            listener: None,
+            pending: None,
         });
         u32::try_from(slot).map_err(|_| Error::Limit)
     }
@@ -297,6 +338,10 @@ impl<R: Rings> Table<R> {
             audit.decision(id, proto, ip, port, false, "fora da política");
             return Err(Error::Denied);
         }
+        if !self.client_mut(badge).is_some_and(|c| c.take_token(now)) {
+            audit.decision(id, proto, ip, port, false, "taxa de conexões");
+            return Err(Error::Limit);
+        }
         audit.decision(id, proto, ip, port, true, "política");
         match proto {
             Proto::Tcp => {
@@ -317,6 +362,96 @@ impl<R: Rings> Table<R> {
         }
         let s = self.sock_mut(badge, sock)?;
         s.peer = (ip, port);
+        Ok(())
+    }
+
+    /// Põe o socket TCP a escutar em `port`. Só vale com `listen=tcp:` na
+    /// política do cliente (SDD 10.2): a entrada é bloqueada por padrão.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Denied`], [`Error::BadRequest`] (porta 0, socket UDP),
+    /// [`Error::Busy`] (socket já em uso, ou porta ocupada).
+    pub fn listen<A: Audit>(
+        &mut self,
+        stack: &mut Stack,
+        audit: &mut A,
+        badge: u64,
+        sock: u32,
+        port: u16,
+    ) -> Result<(), Error> {
+        let (id, _) = split(badge);
+        let policy = self
+            .client_mut(badge)
+            .map(|c| c.policy)
+            .ok_or(Error::Denied)?;
+        let s = self.sock_mut(badge, sock)?;
+        if s.proto != Proto::Tcp || port == 0 {
+            return Err(Error::BadRequest);
+        }
+        if s.st != St::Idle {
+            return Err(Error::Busy);
+        }
+        if !policy.allows_listen(port) {
+            audit.listen(id, port, false, "fora da política");
+            return Err(Error::Denied);
+        }
+        let l = stack
+            .tcp
+            .listen(port, LISTEN_BACKLOG)
+            .map_err(|_| Error::Busy)?;
+        audit.listen(id, port, true, "política");
+        let s = self.sock_mut(badge, sock)?;
+        s.listener = Some(l);
+        s.lport = port;
+        s.st = St::Listening;
+        Ok(())
+    }
+
+    /// Liga a conexão que espera no socket `listener` ao socket `sock` (um
+    /// TCP recém-aberto do mesmo cliente). A taxa de conexões novas vale
+    /// aqui também: acima dela a conexão é reiniciada.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadRequest`], [`Error::Busy`] (nada esperando, ou `sock` em
+    /// uso) e [`Error::Limit`] (taxa).
+    pub fn accept<A: Audit>(
+        &mut self,
+        stack: &mut Stack,
+        audit: &mut A,
+        badge: u64,
+        listener: u32,
+        sock: u32,
+        now: u64,
+    ) -> Result<(), Error> {
+        let (id, _) = split(badge);
+        let l = self.sock_mut(badge, listener)?;
+        if l.st != St::Listening {
+            return Err(Error::BadRequest);
+        }
+        let port = l.lport;
+        let s = self.sock_mut(badge, sock)?;
+        if s.proto != Proto::Tcp || listener == sock {
+            return Err(Error::BadRequest);
+        }
+        if s.st != St::Idle {
+            return Err(Error::Busy);
+        }
+        let l = self.sock_mut(badge, listener)?;
+        let conn = l.pending.take().ok_or(Error::Busy)?;
+        let peer = stack.tcp.remote(conn).unwrap_or(([0; 4], 0));
+        if !self.client_mut(badge).is_some_and(|c| c.take_token(now)) {
+            stack.tcp.abort(conn);
+            audit.accept(id, peer, port, false, "taxa de conexões");
+            return Err(Error::Limit);
+        }
+        audit.accept(id, peer, port, true, "escuta aprovada");
+        let s = self.sock_mut(badge, sock)?;
+        s.conn = Some(conn);
+        s.peer = peer;
+        s.lport = port;
+        s.st = St::Connected;
         Ok(())
     }
 
@@ -342,6 +477,10 @@ impl<R: Rings> Table<R> {
     fn release(&mut self, stack: &mut Stack, s: Sock<R>, now: u64) -> R {
         if let Some(c) = self.clients.iter_mut().find(|c| c.id == s.owner) {
             c.open = c.open.saturating_sub(1);
+        }
+        if let Some(l) = s.listener {
+            // Reinicia o que ninguém aceitou.
+            stack.tcp.unlisten(l);
         }
         match (s.proto, s.conn) {
             (Proto::Tcp, Some(conn)) => match stack.tcp.state(conn) {
@@ -397,7 +536,21 @@ const fn tcp_error(e: Option<TcpError>) -> u8 {
     }
 }
 
+fn pump_listen<R: Rings>(s: &mut Sock<R>, stack: &mut Stack) {
+    if s.pending.is_none()
+        && let Some(l) = s.listener
+        && let Some(conn) = stack.tcp.accept(l)
+    {
+        s.pending = Some(conn);
+        event(s, EV_INCOMING, 0);
+    }
+}
+
 fn pump_tcp<R: Rings>(s: &mut Sock<R>, stack: &mut Stack, now: u64) {
+    if s.st == St::Listening {
+        pump_listen(s, stack);
+        return;
+    }
     let Some(conn) = s.conn else { return };
     match s.st {
         St::Connecting => match stack.tcp.state(conn) {
@@ -468,7 +621,7 @@ fn pump_tcp<R: Rings>(s: &mut Sock<R>, stack: &mut Stack, now: u64) {
                 }
             }
         }
-        St::Idle | St::Dead => {}
+        St::Idle | St::Dead | St::Listening => {}
     }
 }
 

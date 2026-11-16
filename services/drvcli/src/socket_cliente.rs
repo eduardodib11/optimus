@@ -84,7 +84,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0xEA972EB300000000,
+            0xEA972EB300010000,
             &pedido[..n],
             &[rx, wake],
             &mut saida,
@@ -109,7 +109,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000001,
+            0xEA972EB300010001,
             &pedido[..n],
             &mut saida,
             0,
@@ -137,7 +137,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000002,
+            0xEA972EB300010002,
             &pedido[..n],
             &mut saida,
             0,
@@ -167,7 +167,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000003,
+            0xEA972EB300010003,
             &pedido[..n],
             &mut saida,
             0,
@@ -191,7 +191,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000004,
+            0xEA972EB300010004,
             &pedido[..n],
             &mut saida,
             0,
@@ -200,6 +200,56 @@ impl SocketCliente {
             Ok(Ok(decodifica_ok_socket_4(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(decodifica_err_socket_4(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `listen` (ordinal 5).
+    pub fn listen(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        sock: u32,
+        port: u16,
+    ) -> Result<Result<(), SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_socket_5(&mut pedido, &sock, &port).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB300010005,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_5(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_socket_5(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `accept` (ordinal 6).
+    pub fn accept(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        listener: u32,
+        sock: u32,
+    ) -> Result<Result<(), SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_socket_6(&mut pedido, &listener, &sock).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB300010006,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_6(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_socket_6(&saida[..m]).map_err(erro_oidl)?))
         }
     }
 }
@@ -307,6 +357,52 @@ fn decodifica_ok_socket_4(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_socket_4(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_5(saida: &mut [u8], sock: &u32, port: &u16) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.u32((*sock))?;
+    w.seek(4);
+    w.u16((*port))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_5(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_socket_5(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_6(saida: &mut [u8], listener: &u32, sock: &u32) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.u32((*listener))?;
+    w.seek(4);
+    w.u32((*sock))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_6(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_socket_6(corpo: &[u8]) -> Result<SocketError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

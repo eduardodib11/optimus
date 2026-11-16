@@ -241,6 +241,12 @@ impl Tcp {
         self.conns.get(id)?.as_ref().map(Conn::state)
     }
 
+    /// O outro lado da conexão: endereço e porta.
+    #[must_use]
+    pub fn remote(&self, id: ConnId) -> Option<(Ip4, u16)> {
+        self.conns.get(id)?.as_ref().map(|c| (c.rip, c.rport))
+    }
+
     /// Por que a conexão acabou, se acabou por erro.
     #[must_use]
     pub fn error(&self, id: ConnId) -> Option<Error> {

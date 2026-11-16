@@ -9,6 +9,7 @@ use super::*;
 use crate::eth::Mac;
 use crate::ip4::Config;
 use crate::stack::NoUpper;
+use crate::tcp::{Error as TcpError, State};
 
 const CLI: Ip4 = [10, 0, 2, 15];
 const SRV: Ip4 = [10, 0, 2, 2];
@@ -105,11 +106,25 @@ impl Link for Wire {
 
 /// Registra as decisões.
 #[derive(Default)]
-struct Log(Vec<(u32, Proto, Ip4, u16, bool)>);
+struct Log {
+    dec: Vec<(u32, Proto, Ip4, u16, bool)>,
+    /// `listen` e `accept`: (cliente, porta local, aceito, motivo).
+    entrada: Vec<(u32, u16, bool, String)>,
+}
 
 impl Audit for Log {
     fn decision(&mut self, client: u32, proto: Proto, ip: Ip4, port: u16, ok: bool, _: &str) {
-        self.0.push((client, proto, ip, port, ok));
+        self.dec.push((client, proto, ip, port, ok));
+    }
+
+    fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str) {
+        self.entrada
+            .push((client, port, ok, format!("listen: {why}")));
+    }
+
+    fn accept(&mut self, client: u32, _: (Ip4, u16), port: u16, ok: bool, why: &str) {
+        self.entrada
+            .push((client, port, ok, format!("accept: {why}")));
     }
 }
 
@@ -260,9 +275,9 @@ fn destino_fora_da_politica_e_negado_e_auditado() {
     assert!(n.a.tcp.pop_out().is_none());
     assert_eq!(go(&mut n, SRV, 7), Ok(()));
     assert_eq!(go(&mut n, SRV, 7), Err(Error::Busy));
-    let ok: Vec<bool> = log.0.iter().map(|d| d.4).collect();
+    let ok: Vec<bool> = log.dec.iter().map(|d| d.4).collect();
     assert_eq!(ok, [false, false, false, false, true]);
-    assert_eq!(log.0[0], (7, Proto::Tcp, SRV, 8, false));
+    assert_eq!(log.dec[0], (7, Proto::Tcp, SRV, 8, false));
 }
 
 #[test]
@@ -404,4 +419,125 @@ fn anel_de_transmissao_corrompido_derruba_so_aquele_socket() {
     assert!(r.events().contains(&(EV_ERROR, EV_ERR_RING)));
     assert!(bom.events().is_empty());
     let _ = NoUpper;
+}
+
+/// Quem está do outro lado (`b`) conecta a `CLI:port`; o convidado (`a`)
+/// só vê o que a política deixar escutar.
+fn dial(n: &mut Net, port: u16) -> usize {
+    n.b.tcp.connect(CLI, port, n.now, 0x5555).unwrap()
+}
+
+#[test]
+fn entrada_sem_listen_e_reiniciada() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*:*;listen=tcp:8080");
+    let c = dial(&mut n, 22);
+    n.run(100);
+    // Ninguém escuta na 22: a pilha responde RST e nada chega a socket algum.
+    assert!(matches!(
+        n.b.tcp.state(c),
+        None | Some(State::Closed | State::TimeWait)
+    ));
+    assert_eq!(n.b.tcp.error(c), Some(TcpError::Refused));
+}
+
+#[test]
+fn listen_so_nas_portas_da_politica() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*:*;listen=tcp:8080");
+    let (a, _) = open(&mut n, Proto::Tcp);
+    let (u, _) = open(&mut n, Proto::Udp);
+    let mut log = Log::default();
+    assert_eq!(
+        n.t.listen(&mut n.a, &mut log, BADGE, a, 22),
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        n.t.listen(&mut n.a, &mut log, BADGE, u, 8080),
+        Err(Error::BadRequest)
+    );
+    assert_eq!(n.t.listen(&mut n.a, &mut log, BADGE, a, 8080), Ok(()));
+    assert_eq!(
+        n.t.listen(&mut n.a, &mut log, BADGE, a, 8080),
+        Err(Error::Busy)
+    );
+    let ok: Vec<bool> = log.entrada.iter().map(|e| e.2).collect();
+    assert_eq!(ok, [false, true]);
+}
+
+#[test]
+fn sem_listen_na_politica_nada_escuta() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*:*");
+    let (a, _) = open(&mut n, Proto::Tcp);
+    let mut log = Log::default();
+    assert_eq!(
+        n.t.listen(&mut n.a, &mut log, BADGE, a, 8080),
+        Err(Error::Denied)
+    );
+    assert_eq!(log.entrada.len(), 1);
+}
+
+#[test]
+fn listen_aceita_e_ecoa() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*:*;listen=tcp:8080;conns=3");
+    let (l, lr) = open(&mut n, Proto::Tcp);
+    let mut log = Log::default();
+    n.t.listen(&mut n.a, &mut log, BADGE, l, 8080).unwrap();
+    let c = dial(&mut n, 8080);
+    n.run(100);
+    assert_eq!(lr.events(), [(EV_INCOMING, 0)]);
+    let (s, sr) = open(&mut n, Proto::Tcp);
+    n.t.accept(&mut n.a, &mut log, BADGE, l, s, n.now).unwrap();
+    assert_eq!(
+        n.t.accept(&mut n.a, &mut log, BADGE, l, s, n.now),
+        Err(Error::Busy)
+    );
+    n.b.tcp.write(c, b"oi", n.now).unwrap();
+    n.run(100);
+    assert_eq!(sr.drain(), b"oi");
+    sr.send(b"de volta");
+    n.run(100);
+    let mut buf = [0u8; 32];
+    let Ok(Read::Data(k)) = n.b.tcp.read(c, &mut buf) else {
+        panic!("sem dado");
+    };
+    assert_eq!(&buf[..k], b"de volta");
+    assert_eq!(log.entrada.last().unwrap().3, "accept: escuta aprovada");
+    // Fechar a escuta libera a porta.
+    n.t.close(&mut n.a, BADGE, l, n.now).unwrap();
+    let (l2, _) = open(&mut n, Proto::Tcp);
+    assert_eq!(n.t.listen(&mut n.a, &mut log, BADGE, l2, 8080), Ok(()));
+}
+
+#[test]
+fn taxa_de_conexoes_contem_so_quem_passa() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*:*;rate=2;conns=8");
+    // Outro serviço, com a mesma política, não gasta as fichas do primeiro.
+    let outro = (1 << 32) | 9;
+    n.t.set_policy(
+        &mut n.a,
+        outro,
+        Policy::parse("connect=tcp:*:*;rate=2").unwrap(),
+        n.now,
+    );
+    let mut log = Log::default();
+    let mut tenta = |n: &mut Net, badge| {
+        let r = Fake::new(64);
+        let id = n.t.open(badge, Proto::Tcp, |_| Ok(r.clone())).unwrap();
+        n.t.connect(&mut n.a, &mut log, badge, id, SRV, 7, n.now, 1)
+    };
+    // Rajada de duas; a terceira, no mesmo instante, passou do limite.
+    assert_eq!(tenta(&mut n, BADGE), Ok(()));
+    assert_eq!(tenta(&mut n, BADGE), Ok(()));
+    assert_eq!(tenta(&mut n, BADGE), Err(Error::Limit));
+    // O outro segue livre.
+    assert_eq!(tenta(&mut n, outro), Ok(()));
+    // Meio segundo depois volta uma ficha.
+    n.now += 500_000_000;
+    assert_eq!(tenta(&mut n, BADGE), Ok(()));
+    assert_eq!(tenta(&mut n, BADGE), Err(Error::Limit));
+    assert!(log.dec.iter().any(|d| !d.4));
 }
