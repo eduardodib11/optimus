@@ -167,3 +167,21 @@ fn propriedades_offsets_alinhados_sem_sobreposicao_e_deterministas() {
         );
     }
 }
+
+#[test]
+fn cauda_que_estoura_u64_vira_erro_e_nao_panico() {
+    // Achado do fuzz noturno (sementes 0x33494530acc7 e 0xd6b3aba4c071):
+    // arredonda(8, 8) + cauda de 2^64 - 8 estourava a soma do pior caso.
+    let src = "package optimus.fs @1.0;\nstruct T { a: string<18446744073709551608> }";
+    let file = parse(src).expect("sintaxe");
+    let st = file
+        .decls
+        .iter()
+        .find_map(|d| match d {
+            Decl::Struct(s) if s.name.name == "T" => Some(s),
+            _ => None,
+        })
+        .expect("T");
+    let l = Layouts::new(&file);
+    assert!(l.cabeca_de(&st.fields).is_err());
+}
