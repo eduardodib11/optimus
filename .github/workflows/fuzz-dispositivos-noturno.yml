@@ -57,6 +57,12 @@ jobs:
             target: frag
           - dir: fuzz/onet
             target: policy
+          - dir: fuzz/ox509
+            target: ocsp
+          - dir: fuzz/otls
+            target: handshake
+          - dir: fuzz/otls
+            target: registro
     steps:
       - uses: actions/checkout@v5
       - name: Nightly e cargo-fuzz (só ferramenta de fuzzing)

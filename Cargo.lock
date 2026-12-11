@@ -403,11 +403,15 @@ name = "otls"
 version = "0.1.0"
 dependencies = [
  "optcrypt",
+ "ox509",
 ]
 
 [[package]]
 name = "ox509"
 version = "0.1.0"
+dependencies = [
+ "optcrypt",
+]
 
 [[package]]
 name = "pcid"
