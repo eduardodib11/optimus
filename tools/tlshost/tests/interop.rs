@@ -364,3 +364,20 @@ fn servidor_que_pede_certificado_ao_cliente() {
         r.err()
     );
 }
+
+/// O `pin` que a imagem de teste usa é o SPKI do certificado deste servidor
+/// (se as chaves de teste forem regeradas, este teste diz o novo valor).
+#[test]
+fn pin_da_imagem_de_teste() {
+    let spki = Certificate::parse(P256).unwrap().spki;
+    let hex: String = optcrypt::sha256::hash(spki)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(hex, tlshost::P256_PIN_HEX, "regere o pin do netcli");
+    let netcli = include_str!("../../../services/netcli/src/main.rs");
+    assert!(
+        netcli.contains(tlshost::P256_PIN_HEX),
+        "o netcli precisa do mesmo pin"
+    );
+}

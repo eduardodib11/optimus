@@ -50,16 +50,21 @@ pub const QUOTA_INDEX: u16 = 0xFFFF;
 pub const DEVICE_BUS: &str = "optimus.dev.DeviceBus";
 /// A interface de sockets do `netd` (ADR 0068).
 pub const SOCKET: &str = "optimus.net.Socket";
+/// A interface de TLS do `tlsd` (ADR 0070).
+pub const TLS: &str = "optimus.net.Tls";
 
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
-/// Clientes do `netd` também levam `GRANT`: abrir um socket entrega os anéis
-/// de dados e a `Notification` (ADR 0068, item 3).
+/// Clientes do `netd` e do `tlsd` também levam `GRANT`: abrir um socket ou uma
+/// conexão entrega os anéis de dados, a `Notification` e, no `tlsd`, o
+/// endpoint do `netd` (ADR 0068, item 3; ADR 0070, item 1).
 pub const NET_CLIENT_RIGHTS: Rights = Rights::SEND.union(Rights::GRANT);
 
 /// Os direitos de um cliente de `p`.
 fn client_rights(p: &Entry) -> Rights {
-    if p.provide_ids.contains(&interface_id(SOCKET, 1)) {
+    if p.provide_ids.contains(&interface_id(SOCKET, 1))
+        || p.provide_ids.contains(&interface_id(TLS, 1))
+    {
         NET_CLIENT_RIGHTS
     } else {
         CLIENT_RIGHTS

@@ -61,8 +61,9 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// `ostd` toma segmentos de 2 MiB; o heap do kernel passa a 60 MiB, porque o
 /// `root` já gasta uns 21 MiB da cota com o bootfs de 13,5 MiB e os dele) e
 /// 30 MiB com o `netd` em 6 MiB (T-636: os buffers crescem até 256 KiB, dentro
-/// de um orçamento de 2,5 MiB; o heap passa a 64 MiB).
-const SVCMGR_QUOTA: u64 = 30 << 20;
+/// de um orçamento de 2,5 MiB; o heap passa a 64 MiB) e
+/// 35 MiB com o `tlsd` (T-654, 5 MiB).
+const SVCMGR_QUOTA: u64 = 35 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.
@@ -72,8 +73,9 @@ const LABEL_OLA: u64 = 1;
 /// Respostas do `root` ao `svcmgr`.
 const LABEL_OK: u64 = 0;
 const LABEL_ACCESS_DENIED: u64 = 1;
-/// Quanto o `root` espera o `svcmgr` terminar, no máximo, em ns.
-const SVCMGR_LIFE_NS: u64 = 30_000_000_000;
+/// Quanto o `root` espera o `svcmgr` terminar, no máximo, em ns (as janelas
+/// do `xtask` com TLS sob TCG passam de 30 s).
+const SVCMGR_LIFE_NS: u64 = 600_000_000_000;
 /// De quanto em quanto o `root` olha a morte do `svcmgr`, em ns.
 const SVCMGR_TICK_NS: u64 = 20_000_000;
 /// Quanto o `root` espera o primeiro contato do `svcmgr`, em ns.

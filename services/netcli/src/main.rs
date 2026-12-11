@@ -5,6 +5,15 @@
 //! 2. TCP ao eco do host (10.0.2.2:47108): conecta, manda uma carga maior que
 //!    um MSS e confere o que volta;
 //! 3. UDP ao eco do host (10.0.2.2:47107).
+//!
+//! E, pelo `tlsd` (`tls.oidl`; T-654):
+//!
+//! 4. GET HTTPS ao servidor TLS do host (10.0.2.2:47109), no modo `pin`;
+//! 5. a recusa de um servidor só TLS 1.2 (47110) e de um sem o grupo híbrido
+//!    (47111);
+//! 6. a recusa de um destino fora da política (o `tlsd` aplica o `NetAccess`
+//!    do cliente, não o dele);
+//! 7. a falha fechada da cadeia sem hora sincronizada (`ClockUnsynced`).
 
 #![no_std]
 #![no_main]
@@ -16,8 +25,10 @@ use ostd::rt::Start;
 use ostd::svc::Session;
 
 mod socket_cliente;
+mod tls_cliente;
 
 use socket_cliente::SocketCliente;
+use tls_cliente::TlsCliente;
 
 ostd::entry!(main);
 
@@ -33,6 +44,21 @@ const IO_NS: u64 = 5_000_000_000;
 const HOST: u32 = u32::from_be_bytes([10, 0, 2, 2]);
 const UDP_ECHO_PORT: u16 = 47107;
 const TCP_ECHO_PORT: u16 = 47108;
+
+/// O servidor TLS do host (`tools/tlshost`): bom, só TLS 1.2 e sem o grupo
+/// híbrido, em portas seguidas.
+const TLS_PORT: u16 = 47109;
+const TLS_NAME: &str = "tls.optimus.test";
+/// SHA-256 do SPKI do certificado do servidor bom (`tools/tlshost`).
+const TLS_PIN: &str = "d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029";
+/// Eventos do `tlsd` no `rx` (o contrato `tls.oidl`).
+const TLS_EV_CONNECTED: u8 = 1;
+const TLS_EV_CLOSED: u8 = 2;
+const TLS_EV_ERROR: u8 = 3;
+const TLS_ERR_TLS12_ONLY: u8 = 5;
+const TLS_ERR_NO_COMMON: u8 = 6;
+/// O handshake no QEMU sem aceleração leva alguns segundos.
+const TLS_NS: u64 = 60_000_000_000;
 
 /// Anéis de dados (o contrato) e onde ficam mapeados.
 const RING_BYTES: u32 = 8192;
@@ -67,9 +93,10 @@ fn pause(ns: u64) {
     }
 }
 
-/// Espera o `netd` partir: `connect` devolve `NotRunning` até ele chamar `ready`.
-fn connect(s: &mut Session) -> Option<Handle> {
-    let iid = interface_id(b"optimus.net.Socket");
+/// Espera o provedor de `name` partir: `connect` devolve `NotRunning` até ele
+/// chamar `ready`.
+fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
+    let iid = interface_id(name);
     let until = ostd::time::now_ns().saturating_add(WAIT_NS);
     while ostd::time::now_ns() < until {
         let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
@@ -170,7 +197,7 @@ fn read_echo(sock: &mut Sock, want: usize) -> bool {
 fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let mut sock = open(cli, s, quota, 1, 0)?;
     // Fora da política: negado na hora, e o socket continua utilizável.
-    match cli.connect(&mut s.buffer, sock.id, HOST, TCP_ECHO_PORT + 1) {
+    match cli.connect(&mut s.buffer, sock.id, HOST, TCP_ECHO_PORT + 100) {
         Ok(Err(e)) if e == socket_cliente::SocketError::Denied => {
             ostd::debug::print("netcli: política: destino fora da lista negado");
         }
@@ -246,6 +273,220 @@ fn read_echo_for(sock: &mut Sock, want: usize, ns: u64) -> bool {
     got == want
 }
 
+/// Uma conexão do `tlsd`: os anéis em texto claro.
+struct TlsConn {
+    id: u32,
+    tx: Producer,
+    rx: Consumer,
+}
+
+/// O que os casos do TLS compartilham.
+struct Ctx<'a> {
+    tls: &'a TlsCliente,
+    sess: &'a mut Session,
+    quota: Handle,
+    net_ep: Handle,
+}
+
+/// O servidor que o caso quer alcançar, e a vaga dos anéis.
+#[derive(Clone, Copy)]
+struct Alvo<'a> {
+    port: u16,
+    name: &'a str,
+    pin: &'a str,
+    slot: u64,
+}
+
+/// `open` no `tlsd`, entregando o endpoint do `netd`. `Err(e)` é uma recusa do
+/// serviço (`Ok(Err(e))`); `Err` de fora é falha do teste.
+fn tls_open(
+    ctx: &mut Ctx,
+    alvo: &Alvo,
+) -> Result<Result<TlsConn, tls_cliente::TlsError>, &'static str> {
+    let Ctx {
+        tls,
+        sess,
+        quota,
+        net_ep,
+    } = ctx;
+    let (quota, net_ep) = (*quota, *net_ep);
+    let buf = &mut sess.buffer;
+    let Alvo {
+        port,
+        name,
+        pin,
+        slot,
+    } = *alvo;
+    let rx_obj = ostd::cap::create(
+        quota,
+        ObjectType::MemoryObject,
+        ostd::ring::object_bytes(RING_BYTES),
+    )
+    .map_err(|_| "criar o anel")?;
+    let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0)
+        .map_err(|_| "criar a Notification")?;
+    let va = VA + (8 + slot) * VA_STRIDE;
+    let rx =
+        Consumer::create(rx_obj, va, RING_BYTES, RX_KIND, ntfy).map_err(|_| "mapear o anel")?;
+    let rx_rw = ostd::cap::mint(rx_obj, Rights::MAP | Rights::READ | Rights::WRITE, 0, None)
+        .map_err(|_| "cunhar o anel")?;
+    let wake =
+        ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| "cunhar a Notification")?;
+    // O `tlsd` abre o socket por este endpoint: o `netd` aplica a política
+    // deste cliente.
+    let net = ostd::cap::mint(net_ep, Rights::SEND | Rights::GRANT, 0, None)
+        .map_err(|_| "cunhar o endpoint do netd")?;
+    let id = match tls.open(buf, net, rx_rw, wake, HOST, port, name, pin) {
+        Ok(Ok(id)) => id,
+        Ok(Err(e)) => return Ok(Err(e)),
+        Err(e) => {
+            ostd::debug::print_fmt(format_args!("netcli: tls open: erro {e:?}"));
+            return Err("open: IPC");
+        }
+    };
+    let Ok(Ok(tx_obj)) = tls.tx_ring(buf, id) else {
+        return Err("tx_ring");
+    };
+    let Ok(Ok(tx_sig)) = tls.tx_signal(buf, id) else {
+        return Err("tx_signal");
+    };
+    let tx =
+        Producer::open(tx_obj, va + 0x8_0000, RING_BYTES, tx_sig, 1).map_err(|_| "abrir o tx")?;
+    Ok(Ok(TlsConn { id, tx, rx }))
+}
+
+/// Espera o primeiro evento do `tlsd` e o devolve `(código, argumento)`.
+fn tls_event(c: &mut TlsConn) -> Option<(u8, u8)> {
+    let until = ostd::time::now_ns().saturating_add(TLS_NS);
+    let mut b = [0u8; 4096];
+    while ostd::time::now_ns() < until {
+        match c.rx.pop(&mut b) {
+            Ok(Some((KIND_EVENT, 2))) => return Some((b[0], b[1])),
+            Ok(Some(_)) => {}
+            Ok(None) => pause(1_000_000),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Contém `needle`?
+fn has(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// GET ao servidor bom no modo `pin`: handshake híbrido, resposta pelo anel.
+fn tls_get(ctx: &mut Ctx) -> Result<(), &'static str> {
+    let alvo = Alvo {
+        port: TLS_PORT,
+        name: TLS_NAME,
+        pin: TLS_PIN,
+        slot: 0,
+    };
+    let Ok(mut c) = tls_open(ctx, &alvo)? else {
+        return Err("open recusado");
+    };
+    match tls_event(&mut c) {
+        Some((TLS_EV_CONNECTED, _)) => {}
+        Some((TLS_EV_ERROR, why)) => {
+            ostd::debug::print_fmt(format_args!("netcli: tls: erro {why}"));
+            return Err("handshake falhou");
+        }
+        _ => return Err("handshake sem resposta"),
+    }
+    let request = b"GET / HTTP/1.1\r\nHost: tls.optimus.test\r\n\r\n";
+    c.tx.push(KIND_DATA, request)
+        .map_err(|_| "anel de transmissão")?;
+    let mut got = [0u8; 1024];
+    let mut n = 0;
+    let until = ostd::time::now_ns().saturating_add(TLS_NS);
+    let mut b = [0u8; 4096];
+    while ostd::time::now_ns() < until {
+        match c.rx.pop(&mut b) {
+            Ok(Some((KIND_DATA, m))) => {
+                let take = m.min(got.len() - n);
+                got[n..n + take].copy_from_slice(&b[..take]);
+                n += take;
+            }
+            Ok(Some((KIND_EVENT, 2))) if b[0] == TLS_EV_CLOSED => break,
+            Ok(Some((KIND_EVENT, 2))) if b[0] == TLS_EV_ERROR => return Err("erro na resposta"),
+            Ok(Some(_)) => {}
+            Ok(None) => pause(1_000_000),
+            Err(_) => return Err("anel de recepção"),
+        }
+    }
+    let reply = &got[..n];
+    if !has(reply, b"HTTP/1.1 200 OK") || !has(reply, b"optimus tlshost ok") {
+        return Err("resposta HTTP inesperada");
+    }
+    if !has(reply, b"kx=X25519MLKEM768") {
+        return Err("troca de chaves não foi a híbrida");
+    }
+    let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
+    ostd::debug::print("netcli: tls: GET ao servidor do host");
+    Ok(())
+}
+
+/// Servidor que o `tlsd` tem de recusar, com o motivo grosso `want`.
+fn tls_refused(ctx: &mut Ctx, port: u16, want: u8, slot: u64) -> Result<(), &'static str> {
+    let alvo = Alvo {
+        port,
+        name: TLS_NAME,
+        pin: TLS_PIN,
+        slot,
+    };
+    let Ok(mut c) = tls_open(ctx, &alvo)? else {
+        return Err("open recusado");
+    };
+    match tls_event(&mut c) {
+        Some((TLS_EV_ERROR, why)) if why == want => {
+            let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
+            Ok(())
+        }
+        Some((TLS_EV_ERROR, why)) => {
+            ostd::debug::print_fmt(format_args!("netcli: tls: motivo {why}, esperava {want}"));
+            Err("motivo da recusa errado")
+        }
+        _ => Err("servidor não foi recusado"),
+    }
+}
+
+fn tls_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
+    tls_get(ctx)?;
+    tls_refused(ctx, TLS_PORT + 1, TLS_ERR_TLS12_ONLY, 1)?;
+    ostd::debug::print("netcli: tls: servidor só TLS 1.2 recusado");
+    tls_refused(ctx, TLS_PORT + 2, TLS_ERR_NO_COMMON, 2)?;
+    ostd::debug::print("netcli: tls: servidor sem grupo híbrido recusado");
+    // Destino fora da política: o `netd` nega pelo badge deste cliente.
+    let fora = Alvo {
+        port: TLS_PORT + 20,
+        name: TLS_NAME,
+        pin: TLS_PIN,
+        slot: 3,
+    };
+    match tls_open(ctx, &fora)? {
+        Err(e) if e == tls_cliente::TlsError::Denied => {
+            ostd::debug::print("netcli: tls: destino fora da lista negado");
+        }
+        _ => return Err("destino fora da política não foi negado"),
+    }
+    // Sem `pin` a cadeia vale pela hora, e o relógio não está sincronizado
+    // (não há NTP no M6): falha fechada, sem tráfego.
+    let cadeia = Alvo {
+        port: TLS_PORT,
+        name: TLS_NAME,
+        pin: "",
+        slot: 4,
+    };
+    match tls_open(ctx, &cadeia)? {
+        Err(e) if e == tls_cliente::TlsError::ClockUnsynced => {
+            ostd::debug::print("netcli: tls: sem hora confiável, ClockUnsynced");
+        }
+        _ => return Err("cadeia sem relógio sincronizado foi aceita"),
+    }
+    Ok(())
+}
+
 fn main(start: Start) -> ! {
     let Ok(mut s) = Session::start(start.args) else {
         ostd::thread::exit()
@@ -260,7 +501,7 @@ fn main(start: Start) -> ! {
     }
     let _ = s.ready();
     let quota = Handle::from_raw(s.boot.quota().unwrap_or(0));
-    let Some(ep) = connect(&mut s) else {
+    let Some(ep) = connect(&mut s, b"optimus.net.Socket") else {
         ostd::debug::print("netcli: sem serviço de sockets");
         ostd::thread::exit()
     };
@@ -270,6 +511,21 @@ fn main(start: Start) -> ! {
     }
     if let Err(e) = udp(&cli, &mut s, quota) {
         ostd::debug::print_fmt(format_args!("netcli: udp: falhou ({e})"));
+    }
+    match connect(&mut s, b"optimus.net.Tls") {
+        Some(tls) => {
+            let tls = TlsCliente::new(tls);
+            let mut ctx = Ctx {
+                tls: &tls,
+                sess: &mut s,
+                quota,
+                net_ep: ep,
+            };
+            if let Err(e) = tls_tests(&mut ctx) {
+                ostd::debug::print_fmt(format_args!("netcli: tls: falhou ({e})"));
+            }
+        }
+        None => ostd::debug::print("netcli: tls: sem serviço"),
     }
     ostd::thread::exit()
 }

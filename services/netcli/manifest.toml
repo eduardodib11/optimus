@@ -12,10 +12,11 @@ restart = "never"
 
 [capabilities]
 needs = [
-  "mem:quota:768KiB",
+  "mem:quota:1MiB",
   "kernel:debug",
   "svc:optimus.net.Socket@1?",
-  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;conns=4;rate=20",
+  "svc:optimus.net.Tls@1?",
+  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:10.0.2.2:47109;connect=tcp:10.0.2.2:47110;connect=tcp:10.0.2.2:47111;conns=4;rate=20",
 ]
 provides = []
 

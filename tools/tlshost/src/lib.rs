@@ -39,6 +39,11 @@ pub const STAPLE_GOOD: &[u8] = include_bytes!("../fixtures/staple-bom.der");
 /// Ver [`STAPLE_GOOD`].
 pub const STAPLE_REVOKED: &[u8] = include_bytes!("../fixtures/staple-revogado.der");
 
+/// SHA-256 do SPKI de [`P256`] em hexadecimal: o `pin` que o `netcli` da
+/// imagem de teste entrega ao `tlsd` (`tests/interop.rs` confere o valor e que
+/// o `netcli` usa o mesmo).
+pub const P256_PIN_HEX: &str = "d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029";
+
 /// Nome nos certificados.
 pub const NAME: &str = "tls.optimus.test";
 
@@ -182,8 +187,8 @@ pub fn config(o: &Opts) -> Arc<ServerConfig> {
 /// Erro de E/S ou de TLS da conexão (o handshake que o cliente recusou
 /// aparece aqui; quem serve só registra).
 pub fn handle(stream: TcpStream, cfg: Arc<ServerConfig>) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let conn = ServerConnection::new(cfg).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(conn, stream);
     let mut req = Vec::new();
@@ -255,7 +260,9 @@ impl Server {
                         let cfg = Arc::clone(&cfg);
                         std::thread::spawn(move || {
                             let _ = conn.set_nonblocking(false);
-                            let _ = handle(conn, cfg);
+                            if let Err(e) = handle(conn, cfg) {
+                                eprintln!("tlshost: conexão: {e}");
+                            }
                         });
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(10)),
