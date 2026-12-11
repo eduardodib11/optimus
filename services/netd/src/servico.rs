@@ -23,9 +23,14 @@ use crate::rings::SockRings;
 use crate::socket_servidor::{ID_SOCKET, Socket, SocketError, despacha_socket};
 use crate::{FRAME_KIND, Nic, TxLink};
 
-/// Prazo de cada volta: curto com socket aberto, longo sem.
+/// Prazo de cada volta: curto com socket aberto e movimento, mais longo
+/// quando o socket está parado (uma conexão que espera resposta não pode
+/// roubar a CPU de quem trabalha, sob TCG), e longo sem socket.
 const BUSY_NS: u64 = 1_000_000;
+const QUIET_NS: u64 = 8_000_000;
 const IDLE_NS: u64 = 10_000_000;
+/// Voltas sem quadro nem chamada até o prazo passar de `BUSY_NS` a `QUIET_NS`.
+const QUIET_AFTER: u32 = 50;
 
 /// As decisões de política vão para o log do kernel, que o `logd` guarda
 /// (ADR 0068, item 8): cliente, destino e motivo, nunca os dados.
@@ -71,6 +76,8 @@ pub struct Net<'a> {
     ntfy: Handle,
     ep: Handle,
     reply: Handle,
+    /// Voltas seguidas sem quadro recebido nem chamada de cliente.
+    quiet: u32,
 }
 
 const fn wire(e: sock::Error) -> SocketError {
@@ -124,15 +131,18 @@ impl<'a> Net<'a> {
             ntfy,
             ep,
             reply,
+            quiet: 0,
         })
     }
 
     /// Uma volta: quadros recebidos, dados dos sockets e relógio.
-    fn turn(&mut self, now: u64) -> Result<(), &'static str> {
+    fn turn(&mut self, now: u64) -> Result<bool, &'static str> {
+        let mut moved = false;
         let mut frame = [0u8; onet::eth::MAX_FRAME];
         loop {
             match self.nic.rx.pop(&mut frame) {
                 Ok(Some((FRAME_KIND, n))) => {
+                    moved = true;
                     let mut up = Both {
                         probes: &mut self.probes,
                         table: &mut self.table,
@@ -153,21 +163,30 @@ impl<'a> Net<'a> {
             self.probes
                 .step(&mut self.stack, &mut TxLink(&mut self.nic.tx), now);
         }
-        Ok(())
+        Ok(moved)
     }
 
     /// Roda até um erro do kernel ou do anel da placa.
     pub fn run(&mut self) -> Result<(), &'static str> {
         loop {
-            self.turn(ostd::time::now_ns())?;
-            let wait = if self.table.is_active() {
+            if self.turn(ostd::time::now_ns())? {
+                self.quiet = 0;
+            } else {
+                self.quiet = self.quiet.saturating_add(1);
+            }
+            let wait = if !self.table.is_active() {
+                IDLE_NS
+            } else if self.quiet < QUIET_AFTER {
                 BUSY_NS
             } else {
-                IDLE_NS
+                QUIET_NS
             };
             let deadline = ostd::time::now_ns().saturating_add(wait);
             match ipc::recv(self.ep, self.reply, deadline) {
-                Ok(rec) => self.serve(&rec),
+                Ok(rec) => {
+                    self.quiet = 0;
+                    self.serve(&rec);
+                }
                 Err(Error::TimedOut | Error::PeerClosed) => {}
                 Err(_) => return Err("recepção de chamadas"),
             }
