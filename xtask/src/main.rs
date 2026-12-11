@@ -85,6 +85,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
+    ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
     ("utest", "services/utest/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
@@ -148,7 +149,7 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: devmgr em Running",
     "svcmgr: pcid em Running",
     "svcmgr: acpid em Running",
-    "svcmgr: 8 serviços em Running",
+    "svcmgr: 9 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -437,7 +438,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "utest" | "okfuzz" => {
+        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" => {
             &["-C", "relocation-model=static"]
         }
         _ => &[],
@@ -499,6 +500,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
+    ("tlsd", "tlsd"),
     ("keyd", "keyd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
@@ -1187,6 +1189,17 @@ macro_rules! m4_markers {
             "netcli: política: destino fora da lista negado",
             "netcli: tcp: eco do host",
             "netcli: udp: eco do host",
+            // T-654: o `tlsd` faz o handshake TLS 1.3 híbrido com o `tlshost`
+            // (modo `pin`) e entrega a resposta HTTP pelos anéis; recusa o
+            // servidor só TLS 1.2 e o sem o grupo híbrido; aplica o
+            // `NetAccess` do cliente (destino fora da lista negado) e falha
+            // fechado sem hora sincronizada.
+            "tlsd: pronto",
+            "netcli: tls: GET ao servidor do host",
+            "netcli: tls: servidor só TLS 1.2 recusado",
+            "netcli: tls: servidor sem grupo híbrido recusado",
+            "netcli: tls: destino fora da lista negado",
+            "netcli: tls: sem hora confiável, ClockUnsynced",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -1217,6 +1230,8 @@ const VIRTIO_SCENARIO: Scenario = Scenario {
     markers: m4_markers!(),
     forbidden: M4_FORBIDDEN,
     key: Some("a"),
+    // O `tlsd` faz handshakes de verdade sob TCG (T-657).
+    timeout: Duration::from_mins(8),
     ..SCENARIOS[0]
 };
 
@@ -1258,6 +1273,9 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: net: sem serviço",
     "netcli: tcp: falhou",
     "netcli: udp: falhou",
+    "netcli: tls: falhou",
+    "netcli: tls: sem serviço",
+    "tlsd: falhou",
     "netcli: sem serviço",
     "drvcli: input: falhou",
     "drvcli: input: sem driver",
@@ -1296,6 +1314,9 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: net: sem serviço",
     "netcli: tcp: falhou",
     "netcli: udp: falhou",
+    "netcli: tls: falhou",
+    "netcli: tls: sem serviço",
+    "tlsd: falhou",
     "netcli: sem serviço",
     "drvcli: input: falhou",
     "drvcli: input: sem driver",
@@ -2481,7 +2502,7 @@ fn persist(opts: &Options) -> Result {
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
             "virtio-gpu-pci,id=vgpu,disable-legacy=on",
         ],
-        window: Some(10_000),
+        window: Some(300_000),
         ..opts.clone()
     };
     build_test(&plain)?;
@@ -2598,6 +2619,8 @@ fn test(opts: &Options) -> Result {
         // Os cenários de drivers têm o `virtio-net`: o `netd` prova UDP e TCP
         // contra os servidores de eco do host.
         let _echo = HostEcho::start()?;
+        // O `tlsd` prova o handshake TLS 1.3 contra o `tlshost` (T-654).
+        let _tls = HostTls::start()?;
         let plain = Options {
             devices: vec![
                 "virtio-blk-pci,drive=vd0,disable-legacy=on",
@@ -2610,7 +2633,7 @@ fn test(opts: &Options) -> Result {
             ],
             // O `netcli` e as provas do `netd` com o eco do host levam alguns
             // segundos a mais sob TCG.
-            window: Some(10_000),
+            window: Some(300_000),
             ..opts.clone()
         };
         smoke(&plain, &[VIRTIO_SCENARIO])?;
@@ -2629,7 +2652,7 @@ fn test(opts: &Options) -> Result {
             ],
             // O `netcli` e as provas do `netd` com o eco do host levam alguns
             // segundos a mais sob TCG.
-            window: Some(10_000),
+            window: Some(300_000),
             ..opts.clone()
         };
         smoke(&iommu, &[VIRTIO_IOMMU_SCENARIO])?;
@@ -2835,6 +2858,60 @@ impl Drop for HostEcho {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+    }
+}
+
+/// Porta base do `tlshost` (`tools/tlshost`): a porta é do servidor bom, e as
+/// duas seguintes, dos que o `tlsd` tem de recusar (`services/netcli`).
+const HOST_TLS_PORT: u16 = 47109;
+
+/// O servidor TLS de host (`tools/tlshost`, `rustls`), que o `tlsd` da imagem
+/// de teste procura em 10.0.2.2. Crate própria fora do workspace: compila à
+/// parte e nunca entra na imagem (ADR 0003). Para ao sair de escopo.
+struct HostTls {
+    child: std::process::Child,
+}
+
+impl HostTls {
+    fn start() -> Result<Self> {
+        let manifest = root().join("tools/tlshost/Cargo.toml");
+        status(
+            cargo()
+                .args(["build", "--quiet", "--manifest-path"])
+                .arg(&manifest),
+        )?;
+        let bin = root().join("tools/tlshost/target/debug/tlshost");
+        let child = Command::new(&bin)
+            .args(["--ip", "127.0.0.1", "--base", &HOST_TLS_PORT.to_string()])
+            .stdout(Stdio::null())
+            .stderr(
+                std::fs::File::create(root().join("target/tlshost.log"))
+                    .map_err(|e| e.to_string())?,
+            )
+            .spawn()
+            .map_err(|e| format!("subindo {}: {e}", bin.display()))?;
+        let me = Self { child };
+        // Espera as três portas atenderem.
+        for n in 0..3 {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], HOST_TLS_PORT + n));
+            let up = (0..100).any(|_| {
+                std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    false
+                }
+            });
+            if !up {
+                return Err(format!("tlshost não atendeu em {addr}"));
+            }
+        }
+        Ok(me)
+    }
+}
+
+impl Drop for HostTls {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -3520,7 +3597,7 @@ mod tests {
                   info  [7376636d] svcmgr: devmgr em Running\r\n\
                   info  [7376636d] svcmgr: pcid em Running\r\n\
                   info  [7376636d] svcmgr: acpid em Running\r\n\
-                  info  [7376636d] svcmgr: 8 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 9 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

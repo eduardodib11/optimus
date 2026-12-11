@@ -72,7 +72,7 @@ pub mod code {
 }
 
 /// Tempo para o handshake, da abertura ao `Finished`.
-pub const HANDSHAKE_NS: u64 = 10_000_000_000;
+pub const HANDSHAKE_NS: u64 = 30_000_000_000;
 
 /// O que o handshake não deve tomar mais que isto da entrada.
 const INBUF: usize = MAX_RECORD + MAX_DATA;
@@ -157,6 +157,15 @@ pub struct Session {
     n_events: usize,
     /// Fim a caminho: o que falta é esvaziar `out` e os eventos.
     ending: bool,
+    /// O erro de TLS que acabou a conexão, para o log (o cliente só vê o
+    /// código grosso).
+    error: Option<Error>,
+    /// Código grosseiro do erro mostrado ao cliente (0 = nenhum).
+    code: u8,
+    /// Por que a rede falhou (só para o log).
+    why: &'static str,
+    /// A fase em que a sessão acabou (para o log).
+    failed_in: Phase,
 }
 
 /// Código do erro (ver [`code`]).
@@ -165,7 +174,7 @@ pub fn code_of(e: Error) -> u8 {
     use ox509::verify::VerifyError;
     match e {
         Error::Tls12Only | Error::PeerAlert(70) => code::TLS12_ONLY,
-        Error::HandshakeFailure | Error::PeerAlert(40) => code::NO_COMMON,
+        Error::HandshakeFailure | Error::PeerAlert(40 | 71) => code::NO_COMMON,
         Error::Revoked | Error::Ocsp(_) | Error::StapleRequired | Error::PeerAlert(44 | 113) => {
             code::REVOCATION
         }
@@ -204,7 +213,36 @@ impl Session {
             events: [[0; 2]; EVENTS],
             n_events: 0,
             ending: false,
+            error: None,
+            code: 0,
+            why: "",
+            failed_in: Phase::Connecting,
         }
+    }
+
+    /// O erro que acabou a conexão, se foi um erro de TLS (para o `logd`;
+    /// nunca vai ao cliente, item 11 da ADR 0070).
+    #[must_use]
+    pub fn error(&self) -> Option<Error> {
+        self.error
+    }
+
+    /// O código grosseiro que o cliente recebeu (0 se não houve erro).
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        self.code
+    }
+
+    /// Por que a rede falhou, se foi ela (só para o log).
+    #[must_use]
+    pub fn why(&self) -> &'static str {
+        self.why
+    }
+
+    /// A fase em que a sessão acabou.
+    #[must_use]
+    pub fn failed_in(&self) -> Phase {
+        self.failed_in
     }
 
     /// Em que ponto a conexão está.
@@ -239,8 +277,10 @@ impl Session {
 
     fn finish(&mut self, error: Option<u8>) {
         if let Some(c) = error {
+            self.code = c;
             self.event(event::ERROR, c);
         }
+        self.failed_in = self.phase;
         self.phase = Phase::Done;
         self.ending = true;
         self.app = 0..0;
@@ -248,6 +288,7 @@ impl Session {
 
     /// Alerta fatal (quando o erro é nosso) e fim.
     fn fail(&mut self, e: Error, net: &mut impl Net) {
+        self.error = Some(e);
         if self.out_pos == self.out_len {
             self.out_len = self.client.alert(e, &mut self.out);
             self.out_pos = 0;
@@ -256,7 +297,8 @@ impl Session {
         self.flush(net);
     }
 
-    fn fail_net(&mut self) {
+    fn fail_net(&mut self, why: &'static str) {
+        self.why = why;
         // Sem transporte não há a quem mandar alerta.
         self.out_len = 0;
         self.out_pos = 0;
@@ -301,7 +343,7 @@ impl Session {
             return busy;
         }
         if now_ns >= self.deadline_ns && self.phase != Phase::Open {
-            self.fail_net();
+            self.fail_net("prazo do handshake");
             self.flush_events(app);
             return true;
         }
@@ -333,7 +375,7 @@ impl Session {
             }
             Ok(Some(_)) | Err(_) => {
                 // Erro, recusa ou qualquer coisa fora de ordem.
-                self.fail_net();
+                self.fail_net("evento inesperado antes de conectar");
                 true
             }
             Ok(None) => false,
@@ -383,12 +425,12 @@ impl Session {
                 }
                 Ok(Some((EVENT, 2))) => {
                     // O TCP fechou sem `close_notify`: truncamento.
-                    self.fail_net();
+                    self.fail_net("TCP fechou sem close_notify");
                     return true;
                 }
                 Ok(None) => {}
                 _ => {
-                    self.fail_net();
+                    self.fail_net("leitura da rede com erro ou registro grande");
                     return true;
                 }
             }
@@ -455,3 +497,28 @@ impl Session {
         self.flush(net);
     }
 }
+
+/// O `pin` do contrato `Tls.open`: 64 dígitos hexadecimais (o SHA-256 do
+/// SPKI do servidor). `None` se não forem 64 dígitos.
+#[must_use]
+pub fn parse_pin(s: &str) -> Option<[u8; 32]> {
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return None;
+    }
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    let mut out = [0u8; 32];
+    for (o, p) in out.iter_mut().zip(b.chunks_exact(2)) {
+        *o = digit(p[0])? << 4 | digit(p[1])?;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;
