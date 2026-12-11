@@ -185,14 +185,19 @@ impl<'a> Layouts<'a> {
             });
             cursor += m.tamanho;
             align = align.max(m.alinhamento);
-            pior += self.cauda_max(&c.ty)?;
+            pior = pior
+                .checked_add(self.cauda_max(&c.ty)?)
+                .ok_or_else(|| "pior caso da cauda estoura u64".to_string())?;
         }
         let tamanho = arredonda(cursor, align);
         // O corpo termina arredondado a 8 bytes (ADR 0033, seção 3, item 4).
+        let pior_caso = arredonda(tamanho, 8)
+            .checked_add(pior)
+            .ok_or_else(|| "pior caso da cabeça estoura u64".to_string())?;
         Ok(Cabeca {
             campos: out,
             tamanho,
-            pior_caso: arredonda(tamanho, 8) + pior,
+            pior_caso,
         })
     }
 
