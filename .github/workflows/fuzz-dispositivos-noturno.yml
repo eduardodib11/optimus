@@ -1,6 +1,6 @@
 name: Fuzzing dos parsers de dispositivo (noturno)
 
-# T-421 (backlog M4), T-529 (backlog M5, OptFS e GPT) e T-650 (backlog M6, X.509): cada alvo de libFuzzer roda 30 min por noite, sem
+# T-421 (backlog M4), T-529 (backlog M5, OptFS e GPT) e T-650 (backlog M6, X.509) e T-641 (backlog M6, pilha IP do netd: quadro, IPv4, TCP, ICMP, DHCP, DNS, remontagem e política; ND e IPv6 entram com a T-640): cada alvo de libFuzzer roda 30 min por noite, sem
 # pânico (AML do acpid, varredura PCIe do opci, capabilities e fila do virtio-core). A campanha de 4 h
 # fica para o Gate 2 (`minutes` = 240). Alvos novos entram na matriz.
 # Uma falha grava o artefato em `crash-*` e sai com código diferente de zero.
@@ -41,6 +41,22 @@ jobs:
             target: arvore
           - dir: fuzz/ox509
             target: cert
+          - dir: fuzz/onet
+            target: frame
+          - dir: fuzz/onet
+            target: ip4
+          - dir: fuzz/onet
+            target: tcp
+          - dir: fuzz/onet
+            target: icmp
+          - dir: fuzz/onet
+            target: dhcp
+          - dir: fuzz/onet
+            target: dns
+          - dir: fuzz/onet
+            target: frag
+          - dir: fuzz/onet
+            target: policy
     steps:
       - uses: actions/checkout@v5
       - name: Nightly e cargo-fuzz (só ferramenta de fuzzing)

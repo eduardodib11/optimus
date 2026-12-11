@@ -1,0 +1,74 @@
+[package]
+name = "onet-fuzz"
+description = "Alvos de fuzz da pilha IP do netd (T-641; ADR 0069, item 6): quadro, IPv4, TCP, ICMP, DHCP, DNS, remontagem e política. Fora da imagem: só ferramenta de fuzzing, nightly."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Crate própria, fora do workspace principal: `libfuzzer-sys` nunca entra na
+# imagem do sistema nem no `cargo xtask build`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+onet = { path = "../../lib/onet" }
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ip4"
+path = "fuzz_targets/ip4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tcp"
+path = "fuzz_targets/tcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icmp"
+path = "fuzz_targets/icmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp"
+path = "fuzz_targets/dhcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns"
+path = "fuzz_targets/dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frag"
+path = "fuzz_targets/frag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false

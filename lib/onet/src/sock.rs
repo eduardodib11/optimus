@@ -16,8 +16,10 @@
 use alloc::vec::Vec;
 
 use crate::arp::Ip4;
+use crate::dns::{MAX_ADDRS, Name};
 use crate::policy::{Policy, Proto};
 use crate::ports::Ephemeral;
+use crate::resolver::{Answer, Resolver, StartError};
 use crate::stack::{Link, SendError, Stack, Upper};
 use crate::tcp::{ConnId, Error as TcpError, ListenId, Read, State};
 
@@ -54,6 +56,12 @@ pub const EV_ERR_TIMEOUT: u8 = 3;
 pub const EV_ERR_RING: u8 = 4;
 /// Evento no socket que escuta: há uma conexão esperando `accept`.
 pub const EV_INCOMING: u8 = 4;
+/// Argumento de [`EV_ERROR`]: o nome não resolveu (não existe, sem
+/// endereço, ou o servidor DNS não respondeu).
+pub const EV_ERR_NAME: u8 = 5;
+/// Argumento de [`EV_ERROR`]: o nome resolveu só para endereços internos
+/// (*DNS rebinding*), que a política não lista.
+pub const EV_ERR_REBIND: u8 = 6;
 
 /// Por que uma operação de socket não vale (o `SocketError` do contrato).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +104,9 @@ pub trait Rings {
 pub trait Audit {
     /// Uma decisão sobre `connect` a `ip:port`.
     fn decision(&mut self, client: u32, proto: Proto, ip: Ip4, port: u16, ok: bool, why: &str);
+    /// Uma decisão sobre `connect` ao nome `name` (e `port`). O `ip` de uma
+    /// resolução recusada por *rebinding* vai por [`Audit::decision`].
+    fn name(&mut self, client: u32, proto: Proto, name: &[u8], port: u16, ok: bool, why: &str);
     /// Uma decisão sobre `listen` na porta local `port`.
     fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str);
     /// Uma conexão de entrada de `peer`, na porta local `port`, aceita ou
@@ -113,6 +124,8 @@ enum St {
     Connected,
     /// TCP escutando.
     Listening,
+    /// Esperando o DNS para decidir o endereço.
+    Resolving,
     /// Acabou (erro ou fechado pelo outro lado e avisado): só `close`.
     Dead,
 }
@@ -132,6 +145,10 @@ struct Sock<R> {
     /// Escuta (`St::Listening`) e a conexão que espera `accept`.
     listener: Option<ListenId>,
     pending: Option<ConnId>,
+    /// O número do socket (o índice na tabela).
+    slot: u32,
+    /// O nome pedido por `connect_name`.
+    name: Option<Name>,
 }
 
 struct Client {
@@ -168,6 +185,9 @@ pub struct Table<R: Rings> {
     socks: Vec<Option<Sock<R>>>,
     clients: Vec<Client>,
     udp_ports: Ephemeral,
+    resolver: Resolver,
+    /// Respostas do cache do DNS, entregues na próxima volta.
+    cached: Vec<(u32, Answer)>,
 }
 
 const fn split(badge: u64) -> (u32, u32) {
@@ -188,6 +208,8 @@ impl<R: Rings> Table<R> {
             socks: Vec::new(),
             clients: Vec::new(),
             udp_ports: Ephemeral::new(),
+            resolver: Resolver::new(),
+            cached: Vec::new(),
         }
     }
 
@@ -280,6 +302,8 @@ impl<R: Rings> Table<R> {
             held: None,
             listener: None,
             pending: None,
+            slot: u32::try_from(slot).map_err(|_| Error::Limit)?,
+            name: None,
         });
         u32::try_from(slot).map_err(|_| Error::Limit)
     }
@@ -343,26 +367,193 @@ impl<R: Rings> Table<R> {
             return Err(Error::Limit);
         }
         audit.decision(id, proto, ip, port, true, "política");
+        let slot = usize::try_from(sock).map_err(|_| Error::BadRequest)?;
+        self.begin(stack, slot, ip, port, now, random)
+    }
+
+    /// Começa a conexão (TCP) ou fixa o par (UDP) do socket `slot`, que já
+    /// passou pela política.
+    fn begin(
+        &mut self,
+        stack: &mut Stack,
+        slot: usize,
+        ip: Ip4,
+        port: u16,
+        now: u64,
+        random: u32,
+    ) -> Result<(), Error> {
+        let proto = self
+            .socks
+            .get(slot)
+            .and_then(Option::as_ref)
+            .ok_or(Error::BadRequest)?
+            .proto;
         match proto {
             Proto::Tcp => {
                 let conn = stack
                     .tcp
                     .connect(ip, port, now, random)
                     .map_err(|_| Error::NoRoute)?;
-                let s = self.sock_mut(badge, sock)?;
-                s.conn = Some(conn);
-                s.st = St::Connecting;
+                if let Some(s) = self.socks[slot].as_mut() {
+                    s.conn = Some(conn);
+                    s.st = St::Connecting;
+                }
             }
             Proto::Udp => {
                 let lport = self.udp_ports.alloc(random).ok_or(Error::NoRoute)?;
-                let s = self.sock_mut(badge, sock)?;
-                s.lport = lport;
-                s.st = St::Connected;
+                if let Some(s) = self.socks[slot].as_mut() {
+                    s.lport = lport;
+                    s.st = St::Connected;
+                }
             }
         }
-        let s = self.sock_mut(badge, sock)?;
-        s.peer = (ip, port);
+        if let Some(s) = self.socks[slot].as_mut() {
+            s.peer = (ip, port);
+        }
         Ok(())
+    }
+
+    /// Como [`Table::connect`], mas por nome: a política é a do nome
+    /// (`connect=<proto>:<nome>:<portas>`), o DNS decide o endereço e o
+    /// resultado chega pelo `rx` (o evento [`EV_CONNECTED`] ou [`EV_ERROR`]
+    /// com [`EV_ERR_NAME`] ou [`EV_ERR_REBIND`]). Um nome que resolve só
+    /// para endereço interno (loopback, privado, *link-local*) é recusado,
+    /// salvo se a política também lista aquele endereço: é o *DNS rebinding*
+    /// (ADR 0068, item 3).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Denied`], [`Error::BadRequest`], [`Error::Busy`],
+    /// [`Error::Limit`] (taxa, ou consultas demais) e [`Error::NoRoute`]
+    /// (sem servidor DNS).
+    #[allow(clippy::too_many_arguments, reason = "o que um connect precisa")]
+    pub fn connect_name<A: Audit, L: Link>(
+        &mut self,
+        stack: &mut Stack,
+        link: &mut L,
+        audit: &mut A,
+        badge: u64,
+        sock: u32,
+        text: &[u8],
+        port: u16,
+        now: u64,
+        random: (u32, u32),
+    ) -> Result<(), Error> {
+        let (id, _) = split(badge);
+        let policy = self
+            .client_mut(badge)
+            .map(|c| c.policy)
+            .ok_or(Error::Denied)?;
+        let s = self.sock_mut(badge, sock)?;
+        let proto = s.proto;
+        if s.st != St::Idle {
+            return Err(Error::Busy);
+        }
+        let Some(name) = Name::new(text).filter(|_| port != 0) else {
+            audit.name(id, proto, text, port, false, "nome inválido");
+            return Err(Error::BadRequest);
+        };
+        if !policy.allows_name(proto, name.as_bytes(), port) {
+            audit.name(id, proto, name.as_bytes(), port, false, "fora da política");
+            return Err(Error::Denied);
+        }
+        if !self.client_mut(badge).is_some_and(|c| c.take_token(now)) {
+            audit.name(id, proto, name.as_bytes(), port, false, "taxa de conexões");
+            return Err(Error::Limit);
+        }
+        audit.name(id, proto, name.as_bytes(), port, true, "política");
+        let slot = usize::try_from(sock).map_err(|_| Error::BadRequest)?;
+        if let Some(s) = self.socks[slot].as_mut() {
+            s.peer = ([0; 4], port);
+            s.name = Some(name);
+        }
+        if let Some(answer) = self.resolver.lookup(&name, now) {
+            // O cache responde na hora; o resultado vira evento na volta.
+            self.set_resolving(slot);
+            self.resolver_done_push(slot, answer);
+            return Ok(());
+        }
+        let (dns, n) = stack.dns_servers();
+        self.resolver
+            .start(
+                stack,
+                link,
+                &mut self.udp_ports,
+                &dns[..n],
+                name,
+                sock,
+                now,
+                random,
+            )
+            .map_err(|e| match e {
+                StartError::Busy => Error::Limit,
+                StartError::NoServer | StartError::NoPort => Error::NoRoute,
+            })?;
+        self.set_resolving(slot);
+        Ok(())
+    }
+
+    fn set_resolving(&mut self, slot: usize) {
+        if let Some(s) = self.socks[slot].as_mut() {
+            s.st = St::Resolving;
+        }
+    }
+
+    /// O resultado do DNS (do cache) entra na fila do resolvedor.
+    fn resolver_done_push(&mut self, slot: usize, answer: Answer) {
+        self.cached.push((u32::try_from(slot).unwrap_or(0), answer));
+    }
+
+    /// Aplica o resultado do DNS ao socket `slot`: conecta ao primeiro
+    /// endereço que a política aceita, ou avisa o erro.
+    fn resolved<A: Audit>(
+        &mut self,
+        stack: &mut Stack,
+        audit: &mut A,
+        slot: u32,
+        answer: Answer,
+        now: u64,
+        random: u32,
+    ) {
+        let Ok(i) = usize::try_from(slot) else { return };
+        let Some(s) = self.socks.get(i).and_then(Option::as_ref) else {
+            return;
+        };
+        if s.st != St::Resolving {
+            return;
+        }
+        let (owner, proto, port) = (s.owner, s.proto, s.peer.1);
+        let policy = self
+            .clients
+            .iter()
+            .find(|c| c.id == owner)
+            .map_or(Policy::DENY, |c| c.policy);
+        let fail = |this: &mut Self, why: u8| {
+            if let Some(s) = this.socks[i].as_mut() {
+                s.st = St::Dead;
+                event(s, EV_ERROR, why);
+            }
+        };
+        let Answer::Addrs { addrs, n } = answer else {
+            fail(self, EV_ERR_NAME);
+            return;
+        };
+        let pick = addrs[..n.min(MAX_ADDRS)]
+            .iter()
+            .copied()
+            .find(|&ip| !internal(ip) || policy.allows_ip(proto, ip, port));
+        let Some(ip) = pick else {
+            audit.decision(owner, proto, addrs[0], port, false, "rebinding");
+            fail(self, EV_ERR_REBIND);
+            return;
+        };
+        audit.decision(owner, proto, ip, port, true, "nome resolvido");
+        if let Some(s) = self.socks[i].as_mut() {
+            s.st = St::Idle;
+        }
+        if self.begin(stack, i, ip, port, now, random).is_err() {
+            fail(self, EV_ERR_NAME);
+        }
     }
 
     /// Põe o socket TCP a escutar em `port`. Só vale com `listen=tcp:` na
@@ -478,6 +669,10 @@ impl<R: Rings> Table<R> {
         if let Some(c) = self.clients.iter_mut().find(|c| c.id == s.owner) {
             c.open = c.open.saturating_sub(1);
         }
+        if s.st == St::Resolving {
+            self.resolver.cancel(s.slot, stack, &mut self.udp_ports);
+            self.cached.retain(|c| c.0 != s.slot);
+        }
         if let Some(l) = s.listener {
             // Reinicia o que ninguém aceitou.
             stack.tcp.unlisten(l);
@@ -510,7 +705,23 @@ impl<R: Rings> Table<R> {
 
     /// Um passo dos sockets: leva os registros do `tx` ao UDP e ao TCP e o
     /// que chegou ao `rx`. Chamado a cada volta do laço do `netd`.
-    pub fn pump<L: Link>(&mut self, stack: &mut Stack, link: &mut L, now: u64) {
+    pub fn pump<L: Link, A: Audit>(
+        &mut self,
+        stack: &mut Stack,
+        link: &mut L,
+        audit: &mut A,
+        now: u64,
+        random: u32,
+    ) {
+        // O DNS primeiro: um nome que resolveu vira conexão nesta volta.
+        let (dns, n) = stack.dns_servers();
+        self.resolver
+            .poll(stack, link, &mut self.udp_ports, &dns[..n], now, random);
+        let mut done = core::mem::take(&mut self.cached);
+        done.extend(self.resolver.take_done());
+        for (slot, answer) in done {
+            self.resolved(stack, audit, slot, answer, now, random);
+        }
         for i in 0..self.socks.len() {
             let Some(mut s) = self.socks[i].take() else {
                 continue;
@@ -522,6 +733,19 @@ impl<R: Rings> Table<R> {
             self.socks[i] = Some(s);
         }
     }
+}
+
+/// Endereço que um nome público não deveria dar: o próprio host, rede
+/// privada, *link-local*, "este" endereço, grupo e reservado.
+const fn internal(ip: Ip4) -> bool {
+    ip[0] == 0
+        || ip[0] == 10
+        || ip[0] == 127
+        || (ip[0] == 100 && ip[1] >= 64 && ip[1] < 128)
+        || (ip[0] == 169 && ip[1] == 254)
+        || (ip[0] == 172 && ip[1] >= 16 && ip[1] < 32)
+        || (ip[0] == 192 && ip[1] == 168)
+        || ip[0] >= 224
 }
 
 fn event<R: Rings>(s: &mut Sock<R>, code: u8, arg: u8) {
@@ -621,7 +845,7 @@ fn pump_tcp<R: Rings>(s: &mut Sock<R>, stack: &mut Stack, now: u64) {
                 }
             }
         }
-        St::Idle | St::Dead | St::Listening => {}
+        St::Idle | St::Dead | St::Listening | St::Resolving => {}
     }
 }
 
@@ -656,6 +880,9 @@ fn pump_udp<R: Rings, L: Link>(s: &mut Sock<R>, stack: &mut Stack, link: &mut L,
 
 impl<R: Rings> Upper for Table<R> {
     fn udp(&mut self, src: Ip4, sport: u16, dport: u16, data: &[u8]) -> bool {
+        if self.resolver.udp(src, sport, dport, data) {
+            return true;
+        }
         let found = self.socks.iter_mut().flatten().find(|s| {
             s.proto == Proto::Udp
                 && s.st == St::Connected

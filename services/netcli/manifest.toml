@@ -15,7 +15,7 @@ needs = [
   "mem:quota:768KiB",
   "kernel:debug",
   "svc:optimus.net.Socket@1?",
-  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;conns=4;rate=20",
+  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:localhost:47108;listen=tcp:47302;conns=4;rate=20",
 ]
 provides = []
 

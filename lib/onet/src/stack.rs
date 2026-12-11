@@ -83,6 +83,8 @@ pub struct Stack {
     pub tcp: Tcp,
     dhcp: dhcp::Client,
     dhcp_on: bool,
+    /// Servidores DNS de configuração fixa, quando não há concessão DHCP.
+    dns_static: ([Ip4; dhcp::MAX_DNS], usize),
     /// Gerador (xorshift64*) dos `xid` do DHCP; o `netd` o semeia do DRBG.
     rng: u64,
 }
@@ -105,6 +107,7 @@ impl Stack {
             tcp: Tcp::new([0; 16]),
             dhcp: dhcp::Client::new(mac),
             dhcp_on: false,
+            dns_static: ([[0; 4]; dhcp::MAX_DNS], 0),
             rng: 0x9e37_79b9_7f4a_7c15,
         }
     }
@@ -130,6 +133,23 @@ impl Stack {
     /// Liga o cliente DHCP: a configuração passa a vir da concessão.
     pub fn start_dhcp(&mut self) {
         self.dhcp_on = true;
+    }
+
+    /// Define servidores DNS fixos (até [`dhcp::MAX_DNS`]), usados enquanto
+    /// não houver concessão DHCP.
+    pub fn set_dns(&mut self, servers: &[Ip4]) {
+        let n = servers.len().min(dhcp::MAX_DNS);
+        self.dns_static.0[..n].copy_from_slice(&servers[..n]);
+        self.dns_static.1 = n;
+    }
+
+    /// Os servidores DNS em uso: os da concessão, ou os fixos.
+    #[must_use]
+    pub fn dns_servers(&self) -> ([Ip4; dhcp::MAX_DNS], usize) {
+        match self.dhcp.lease() {
+            Some(l) if l.dns_count > 0 && self.cfg.ip != [0; 4] => (l.dns, l.dns_count),
+            _ => self.dns_static,
+        }
     }
 
     /// O cliente DHCP (estado e concessão).

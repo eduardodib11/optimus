@@ -44,6 +44,18 @@ impl Audit for Printer {
         ));
     }
 
+    fn name(&mut self, client: u32, proto: Proto, name: &[u8], port: u16, ok: bool, why: &str) {
+        let p = match proto {
+            Proto::Tcp => "tcp",
+            Proto::Udp => "udp",
+        };
+        let v = if ok { "permitido" } else { "negado" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: política: cliente {client} {p} nome {}:{port} {v} ({why})",
+            core::str::from_utf8(name).unwrap_or("?")
+        ));
+    }
+
     fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str) {
         let v = if ok { "permitido" } else { "negado" };
         ostd::debug::print_fmt(format_args!(
@@ -160,8 +172,13 @@ impl<'a> Net<'a> {
                 Err(_) => return Err("anel de recepção corrompido"),
             }
         }
-        self.table
-            .pump(&mut self.stack, &mut TxLink(&mut self.nic.tx), now);
+        self.table.pump(
+            &mut self.stack,
+            &mut TxLink(&mut self.nic.tx),
+            &mut Printer,
+            now,
+            random(),
+        );
         self.stack.tick(&mut TxLink(&mut self.nic.tx), now);
         if crate::TESTE {
             self.probes
@@ -376,6 +393,32 @@ impl Socket for Net<'_> {
         Ok(())
     }
 
+    fn connect_name(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        sock: u32,
+        name: &str,
+        port: u16,
+    ) -> Result<(), SocketError> {
+        let now = ostd::time::now_ns();
+        self.table
+            .connect_name(
+                &mut self.stack,
+                &mut TxLink(&mut self.nic.tx),
+                &mut Printer,
+                ctx.badge,
+                sock,
+                name.as_bytes(),
+                port,
+                now,
+                (random(), random()),
+            )
+            .map_err(wire)?;
+        // A consulta DNS sai já.
+        self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+        Ok(())
+    }
+
     fn listen(
         &mut self,
         ctx: &crate::socket_servidor::Contexto,
@@ -396,7 +439,14 @@ impl Socket for Net<'_> {
         let now = ostd::time::now_ns();
         let r = self
             .table
-            .accept(&mut self.stack, &mut Printer, ctx.badge, listener, sock, now)
+            .accept(
+                &mut self.stack,
+                &mut Printer,
+                ctx.badge,
+                listener,
+                sock,
+                now,
+            )
             .map_err(wire);
         // Uma conexão recusada vira RST agora.
         self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);

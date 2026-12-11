@@ -236,6 +236,9 @@ struct Options {
     devices: Vec<&'static str>,
     /// Objetos do QEMU (`-object`), como o `rng-random` do virtio-rng.
     objects: Vec<String>,
+    /// Redirecionamentos da rede de usuário (`hostfwd`) do host para o
+    /// convidado: o `HostScan` varre portas por eles.
+    hostfwd: Vec<String>,
 }
 
 impl Default for Options {
@@ -259,6 +262,7 @@ impl Default for Options {
             window: None,
             devices: Vec::new(),
             objects: Vec::new(),
+            hostfwd: Vec::new(),
         }
     }
 }
@@ -790,7 +794,12 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
     }
     // Rede de usuário (slirp) para o `virtio-net-pci`: responde ao ARP.
     if opts.devices.iter().any(|d| d.starts_with("virtio-net-pci")) {
-        cmd.args(["-netdev", "user,id=vn0"]);
+        let mut netdev = String::from("user,id=vn0");
+        for f in &opts.hostfwd {
+            netdev.push_str(",hostfwd=");
+            netdev.push_str(f);
+        }
+        cmd.args(["-netdev", &netdev]);
     }
     for object in &opts.objects {
         cmd.args(["-object", object]);
@@ -1187,6 +1196,16 @@ macro_rules! m4_markers {
             "netcli: política: destino fora da lista negado",
             "netcli: tcp: eco do host",
             "netcli: udp: eco do host",
+            // T-638: a entrada é bloqueada; só a porta da política escuta, e o
+            // processo que passa do limite de sockets é contido.
+            // T-639: nome fora da política negado sem consulta; o que a política
+            // lista é resolvido (ou, sem DNS no ambiente, desiste sem travar).
+            "netcli: dns: nome fora da política negado",
+            "netcli: dns: consulta concluída",
+            "netcli: firewall: listen fora da política negado",
+            "netcli: firewall: escutando",
+            "netcli: firewall: entrada aprovada atendida",
+            "netcli: firewall: limite de sockets contido",
             "drvcli: input ok",
             "drvcli: input evento 0x1e",
             "drvcli: entropy ok",
@@ -1255,6 +1274,8 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: net: sem serviço",
     "netcli: tcp: falhou",
     "netcli: udp: falhou",
+    "netcli: firewall: falhou",
+    "netcli: dns: falhou",
     "netcli: sem serviço",
     "drvcli: input: falhou",
     "drvcli: input: sem driver",
@@ -1293,6 +1314,8 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: net: sem serviço",
     "netcli: tcp: falhou",
     "netcli: udp: falhou",
+    "netcli: firewall: falhou",
+    "netcli: dns: falhou",
     "netcli: sem serviço",
     "drvcli: input: falhou",
     "drvcli: input: sem driver",
@@ -2511,11 +2534,14 @@ fn test(opts: &Options) -> Result {
                 "virtio-gpu-pci,id=vgpu,disable-legacy=on",
             ],
             // O `netcli` e as provas do `netd` com o eco do host levam alguns
-            // segundos a mais sob TCG.
-            window: Some(10_000),
+            // segundos a mais sob TCG; o `netcli` espera a varredura do host.
+            window: Some(25_000),
+            hostfwd: HostScan::forwards(),
             ..opts.clone()
         };
+        let scan = HostScan::start();
         smoke(&plain, &[VIRTIO_SCENARIO])?;
+        scan.finish()?;
         virtio_console_out()?;
         keyd_entropy(opts)?;
         let iommu = Options {
@@ -2529,12 +2555,14 @@ fn test(opts: &Options) -> Result {
                 "virtio-net-pci,netdev=vn0,disable-legacy=on,iommu_platform=on",
                 "virtio-gpu-pci,id=vgpu,disable-legacy=on,iommu_platform=on",
             ],
-            // O `netcli` e as provas do `netd` com o eco do host levam alguns
-            // segundos a mais sob TCG.
-            window: Some(10_000),
+            // Com tradução de DMA o TCG é mais lento ainda.
+            window: Some(45_000),
+            hostfwd: HostScan::forwards(),
             ..opts.clone()
         };
+        let scan = HostScan::start();
         smoke(&iommu, &[VIRTIO_IOMMU_SCENARIO])?;
+        scan.finish()?;
         virtio_console_out()?;
     }
     if opts.suite == "keyd" {
@@ -2731,6 +2759,102 @@ impl Drop for HostEcho {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+    }
+}
+
+/// Porta que o `netcli` escuta com aprovação da política (`netcli`).
+const GUEST_LISTEN_PORT: u16 = 47302;
+/// Primeira porta do host dos redirecionamentos do `HostScan`.
+const SCAN_BASE: u16 = 47310;
+/// Portas do convidado que a varredura confere: serviços comuns que nada
+/// escuta (T-638: entrada bloqueada por padrão). A última, `GUEST_LISTEN_PORT`,
+/// é a única aprovada.
+const SCAN_PORTS: &[u16] = &[22, 23, 80, 443, 445, 3389, 8080, GUEST_LISTEN_PORT];
+
+/// Varredura de portas do host contra o convidado (T-638), pelo `hostfwd` da
+/// rede de usuário do QEMU: a porta aprovada atende (eco), as demais não
+/// podem ficar abertas. Uma conexão que o convidado reinicia aparece no host
+/// como fim de arquivo ou reinício; uma que fica de pé sem responder é porta
+/// aberta.
+struct HostScan {
+    thread: std::thread::JoinHandle<std::result::Result<(), String>>,
+}
+
+impl HostScan {
+    fn forwards() -> Vec<String> {
+        (SCAN_BASE..)
+            .zip(SCAN_PORTS)
+            .map(|(h, g)| format!("tcp:127.0.0.1:{h}-:{g}"))
+            .collect()
+    }
+
+    fn start() -> Self {
+        Self {
+            thread: std::thread::spawn(Self::run),
+        }
+    }
+
+    fn run() -> std::result::Result<(), String> {
+        use std::io::{Read, Write};
+        use std::net::{SocketAddr, TcpStream};
+        let host = |i: usize| -> SocketAddr {
+            SocketAddr::from(([127, 0, 0, 1], SCAN_BASE + u16::try_from(i).unwrap_or(0)))
+        };
+        let last = SCAN_PORTS.len() - 1;
+        // 1. A porta aprovada atende: tenta até o QEMU e o `netcli` subirem.
+        let deadline = std::time::Instant::now() + Duration::from_secs(150);
+        let mut served = false;
+        while std::time::Instant::now() < deadline && !served {
+            if let Ok(mut c) = TcpStream::connect_timeout(&host(last), Duration::from_secs(1)) {
+                let _ = c.set_read_timeout(Some(Duration::from_secs(3)));
+                if c.write_all(b"firewall").is_ok() {
+                    let mut b = [0u8; 8];
+                    served = c.read_exact(&mut b).is_ok() && &b == b"firewall";
+                }
+            }
+            if !served {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+        if !served {
+            return Err("a porta aprovada do convidado não atendeu".into());
+        }
+        // 2. As demais estão fechadas: o convidado reinicia a conexão.
+        for (i, port) in SCAN_PORTS.iter().enumerate().take(last) {
+            let mut c = TcpStream::connect_timeout(&host(i), Duration::from_secs(3))
+                .map_err(|e| format!("redirecionamento da porta {port}: {e}"))?;
+            c.set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(|e| e.to_string())?;
+            let mut b = [0u8; 16];
+            match c.read(&mut b) {
+                Ok(0) => {}
+                Ok(_) => return Err(format!("porta {port} do convidado respondeu dado")),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Err(format!("porta {port} do convidado está aberta"));
+                }
+                // Reinício da conexão: fechada.
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result {
+        let r = self
+            .thread
+            .join()
+            .map_err(|_| "a varredura do host entrou em pânico".to_string())?;
+        r?;
+        println!(
+            "xtask: varredura de {} portas do host: só a aprovada ({GUEST_LISTEN_PORT}) responde",
+            SCAN_PORTS.len()
+        );
+        Ok(())
     }
 }
 

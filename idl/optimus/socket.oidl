@@ -26,7 +26,7 @@
 // `rx`. UDP é "conectado": o `connect` fixa o par e só os datagramas dele
 // chegam. `proto`: 0 UDP, 1 TCP; `ip` tem o primeiro byte do endereço nos 8
 // bits altos.
-package optimus.net @1.1;
+package optimus.net @1.0;
 
 enum SocketError : u8 { Denied, Limit, Quota, BadRequest, NoRoute, Busy }
 
@@ -38,7 +38,7 @@ interface Socket {
     // Fecha o socket e devolve os anéis. TCP: fecha com FIN, ou com RST se
     // ficou dado sem ler.
     close(sock: u32) -> result<(), SocketError>;
-    // 1.1: entrada. `listen` põe um socket TCP a escutar em `port`; só vale com
+    // Entrada (T-638). `listen` põe um socket TCP a escutar em `port`; só vale com
     // `listen=tcp:<portas>` na política do cliente (a entrada é bloqueada por
     // padrão, SDD 10.2) e a porta é do cliente que a pediu. Quando chega uma
     // conexão, o `rx` do socket que escuta recebe o evento 4 (`EV_INCOMING`);
@@ -47,5 +47,12 @@ interface Socket {
     // taxa (`rate=`) vale em `connect` e em `accept`; passou dela, `Limit` e
     // a conexão de entrada é reiniciada.
     listen(sock: u32, port: u16) -> result<(), SocketError>;
+    // `connect` por nome (T-639): a política é a do nome (`connect=<proto>:<nome>:
+    // <portas>`), o `netd` resolve pelo DNS do DHCP e conecta ao primeiro
+    // endereço aceitável; o resultado chega no `rx` como no `connect`: evento 1
+    // (conectou) ou 3 com argumento 5 (nome não resolveu) ou 6 (resolveu só
+    // para endereço interno, *DNS rebinding*; vale se a política lista o IP).
+    // Nome fora da política: `Denied` na hora, sem consulta.
+    connect_name(sock: u32, name: string<64>, port: u16) -> result<(), SocketError>;
     accept(listener: u32, sock: u32) -> result<(), SocketError>;
 }

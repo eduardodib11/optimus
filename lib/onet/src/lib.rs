@@ -18,16 +18,20 @@ extern crate alloc;
 
 pub mod arp;
 pub mod dhcp;
+pub mod dns;
 pub mod eth;
 pub mod frag;
 pub mod icmp;
 pub mod ip4;
 pub mod policy;
 pub mod ports;
+pub mod resolver;
 pub mod sock;
 pub mod stack;
 pub mod tcp;
 pub mod udp;
 
+#[cfg(test)]
+mod robustez;
 #[cfg(test)]
 mod tests;

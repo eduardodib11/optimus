@@ -110,6 +110,8 @@ struct Log {
     dec: Vec<(u32, Proto, Ip4, u16, bool)>,
     /// `listen` e `accept`: (cliente, porta local, aceito, motivo).
     entrada: Vec<(u32, u16, bool, String)>,
+    /// `connect` por nome: (cliente, nome, porta, aceito, motivo).
+    nomes: Vec<(u32, String, u16, bool, String)>,
 }
 
 impl Audit for Log {
@@ -120,6 +122,16 @@ impl Audit for Log {
     fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str) {
         self.entrada
             .push((client, port, ok, format!("listen: {why}")));
+    }
+
+    fn name(&mut self, client: u32, _: Proto, name: &[u8], port: u16, ok: bool, why: &str) {
+        self.nomes.push((
+            client,
+            String::from_utf8_lossy(name).into_owned(),
+            port,
+            ok,
+            why.to_string(),
+        ));
     }
 
     fn accept(&mut self, client: u32, _: (Ip4, u16), port: u16, ok: bool, why: &str) {
@@ -151,6 +163,9 @@ struct Net {
     conns: Vec<usize>,
     t: Table<Fake>,
     now: u64,
+    /// O que o servidor DNS (SRV:53) sabe: nome e endereço.
+    zone: Vec<(&'static str, Ip4)>,
+    log: Log,
 }
 
 impl Net {
@@ -165,6 +180,7 @@ impl Net {
         let (mut wa, mut wb) = (Wire::default(), Wire::default());
         a.set_config(&mut wa, cfg(CLI));
         b.set_config(&mut wb, cfg(SRV));
+        a.set_dns(&[SRV]);
         let listen = b.tcp.listen(7, 4).unwrap();
         Self {
             a,
@@ -176,6 +192,8 @@ impl Net {
             conns: Vec::new(),
             t: Table::new(),
             now: 1_000_000,
+            zone: Vec::new(),
+            log: Log::default(),
         }
     }
 
@@ -188,7 +206,8 @@ impl Net {
     fn run(&mut self, ms: u64) {
         for _ in 0..ms {
             self.now += 1_000_000;
-            self.t.pump(&mut self.a, &mut self.wa, self.now);
+            self.t
+                .pump(&mut self.a, &mut self.wa, &mut self.log, self.now, 0x77);
             self.a.tick(&mut self.wa, self.now);
             self.b.tick(&mut self.wb, self.now);
             while let Some(c) = self.b.tcp.accept(self.listen) {
@@ -202,6 +221,11 @@ impl Net {
             }
             // UDP: o eco devolve o datagrama.
             for (src, sport, dport, d) in core::mem::take(&mut self.echo.udp) {
+                let d = if dport == 53 {
+                    dns_answer(&d, &self.zone)
+                } else {
+                    d
+                };
                 let _ = self
                     .b
                     .send_udp(&mut self.wb, dport, src, sport, &d, self.now);
@@ -540,4 +564,130 @@ fn taxa_de_conexoes_contem_so_quem_passa() {
     assert_eq!(tenta(&mut n, BADGE), Ok(()));
     assert_eq!(tenta(&mut n, BADGE), Err(Error::Limit));
     assert!(log.dec.iter().any(|d| !d.4));
+}
+
+/// Resposta do servidor DNS de mentira: eco da pergunta e, se o nome está na
+/// zona, o registro `A`; senão `NXDOMAIN`.
+fn dns_answer(q: &[u8], zone: &[(&str, Ip4)]) -> Vec<u8> {
+    let mut at = 12;
+    let mut name = String::new();
+    while q[at] != 0 {
+        let l = usize::from(q[at]);
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(core::str::from_utf8(&q[at + 1..at + 1 + l]).unwrap());
+        at += 1 + l;
+    }
+    let mut m = q[..at + 5].to_vec();
+    match zone.iter().find(|z| z.0 == name) {
+        Some((_, ip)) => {
+            m[2..4].copy_from_slice(&0x8180u16.to_be_bytes());
+            m[6..8].copy_from_slice(&1u16.to_be_bytes());
+            m.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+            m.extend(ip);
+        }
+        None => m[2..4].copy_from_slice(&0x8183u16.to_be_bytes()),
+    }
+    m
+}
+
+fn connect_name(n: &mut Net, id: u32, name: &str, port: u16) -> Result<(), Error> {
+    let mut log = Log::default();
+    let r = n.t.connect_name(
+        &mut n.a,
+        &mut n.wa,
+        &mut log,
+        BADGE,
+        id,
+        name.as_bytes(),
+        port,
+        n.now,
+        (0x1234, 0x5678),
+    );
+    n.log.nomes.extend(log.nomes);
+    r
+}
+
+#[test]
+fn connect_por_nome_resolve_e_conecta() {
+    let mut n = Net::new();
+    n.zone.push(("eco.exemplo.com", SRV));
+    // O nome resolve para um endereço interno (o do servidor de teste), que a
+    // política lista também: passa.
+    n.allow("connect=tcp:eco.exemplo.com:7;connect=tcp:10.0.2.2:7");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "Eco.Exemplo.com", 7), Ok(()));
+    n.run(300);
+    assert_eq!(r.events(), [(EV_CONNECTED, 0)]);
+    r.send(b"oi por nome");
+    n.run(100);
+    assert_eq!(r.drain(), b"oi por nome");
+    // A segunda vez vem do cache: nenhuma consulta nova sai.
+    let (id2, r2) = open(&mut n, Proto::Tcp);
+    let antes = n.t.resolver.pending();
+    assert_eq!(connect_name(&mut n, id2, "eco.exemplo.com", 7), Ok(()));
+    assert_eq!(antes, n.t.resolver.pending());
+    n.run(100);
+    assert_eq!(r2.events(), [(EV_CONNECTED, 0)]);
+}
+
+#[test]
+fn nome_fora_da_politica_nao_gera_consulta() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:eco.exemplo.com:7");
+    let (id, _) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "outro.com", 7), Err(Error::Denied));
+    // Porta fora da regra.
+    assert_eq!(
+        connect_name(&mut n, id, "eco.exemplo.com", 8),
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        connect_name(&mut n, id, "nome inválido", 7),
+        Err(Error::BadRequest)
+    );
+    assert_eq!(n.t.resolver.pending(), 0);
+    n.run(50);
+    assert!(n.echo.udp.is_empty());
+    assert!(n.log.nomes.iter().all(|e| !e.3));
+}
+
+#[test]
+fn dns_rebinding_e_recusado() {
+    let mut n = Net::new();
+    // Um nome "público" que passou a apontar para o host, a rede interna e o
+    // roteador: nenhum endereço vale sem uma regra de IP.
+    n.zone.push(("mal.exemplo.com", [127, 0, 0, 1]));
+    n.zone.push(("lan.exemplo.com", [192, 168, 1, 10]));
+    n.allow("connect=tcp:*.exemplo.com:*");
+    for nome in ["mal.exemplo.com", "lan.exemplo.com"] {
+        let (id, r) = open(&mut n, Proto::Tcp);
+        assert_eq!(connect_name(&mut n, id, nome, 80), Ok(()));
+        n.run(200);
+        assert_eq!(r.events(), [(EV_ERROR, EV_ERR_REBIND)], "{nome}");
+    }
+    // Nenhum SYN saiu.
+    assert!(n.a.tcp.pop_out().is_none());
+}
+
+#[test]
+fn nome_inexistente_vira_evento_de_erro() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*.exemplo.com:*");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "nao.exemplo.com", 80), Ok(()));
+    n.run(200);
+    assert_eq!(r.events(), [(EV_ERROR, EV_ERR_NAME)]);
+}
+
+#[test]
+fn fechar_socket_cancela_a_consulta() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:*.exemplo.com:*");
+    let (id, _) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "a.exemplo.com", 80), Ok(()));
+    assert_eq!(n.t.resolver.pending(), 1);
+    n.t.close(&mut n.a, BADGE, id, n.now).unwrap();
+    assert_eq!(n.t.resolver.pending(), 0);
 }
