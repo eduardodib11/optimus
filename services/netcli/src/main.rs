@@ -19,6 +19,8 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, Producer};
 use ostd::rt::Start;
@@ -83,11 +85,22 @@ fn interface_id(name: &[u8]) -> u32 {
     hash(&full[..name.len() + 2])
 }
 
-/// Cede a vez até passar `ns` (sem `Notification` nem `Timer`: uma thread
-/// parada numa notificação da própria tabela não morre no desligamento do
-/// `svcmgr`; ADR 0029).
+/// O endpoint e o `Reply` em que `pause` dorme (ninguém envia nada: é só um
+/// `recv` com prazo, que não gasta CPU como uma espera ativa e, ao contrário
+/// de uma `Notification` da própria tabela, não segura a thread no
+/// desligamento do `svcmgr`; ADR 0029).
+static SLEEP_EP: AtomicU32 = AtomicU32::new(0);
+static SLEEP_REPLY: AtomicU32 = AtomicU32::new(0);
+
+/// Dorme `ns`; sem o endpoint (falha ao criá-lo) cede a vez até passar.
 fn pause(ns: u64) {
     let until = ostd::time::now_ns().saturating_add(ns);
+    let ep = SLEEP_EP.load(Ordering::Relaxed);
+    let reply = SLEEP_REPLY.load(Ordering::Relaxed);
+    if ep != 0 && reply != 0 {
+        let _ = ostd::ipc::recv(Handle::from_raw(ep), Handle::from_raw(reply), until);
+        return;
+    }
     while ostd::time::now_ns() < until {
         ostd::thread::yield_now();
     }
@@ -501,6 +514,13 @@ fn main(start: Start) -> ! {
     }
     let _ = s.ready();
     let quota = Handle::from_raw(s.boot.quota().unwrap_or(0));
+    if let (Ok(ep), Ok(reply)) = (
+        ostd::cap::create(quota, ObjectType::Endpoint, 0),
+        ostd::cap::create(quota, ObjectType::Reply, 0),
+    ) {
+        SLEEP_EP.store(ep.raw(), Ordering::Relaxed);
+        SLEEP_REPLY.store(reply.raw(), Ordering::Relaxed);
+    }
     let Some(ep) = connect(&mut s, b"optimus.net.Socket") else {
         ostd::debug::print("netcli: sem serviço de sockets");
         ostd::thread::exit()
