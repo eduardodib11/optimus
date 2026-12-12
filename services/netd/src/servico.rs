@@ -26,11 +26,11 @@ use crate::{FRAME_KIND, Nic, TxLink};
 /// Prazo de cada volta: curto com socket aberto e movimento, mais longo
 /// quando o socket está parado (uma conexão que espera resposta não pode
 /// roubar a CPU de quem trabalha, sob TCG), e longo sem socket.
-const BUSY_NS: u64 = 1_000_000;
-const QUIET_NS: u64 = 8_000_000;
+const BUSY_NS: u64 = 2_000_000;
+const QUIET_NS: u64 = 10_000_000;
 const IDLE_NS: u64 = 10_000_000;
 /// Voltas sem quadro nem chamada até o prazo passar de `BUSY_NS` a `QUIET_NS`.
-const QUIET_AFTER: u32 = 50;
+const QUIET_AFTER: u32 = 20;
 
 /// As decisões de política vão para o log do kernel, que o `logd` guarda
 /// (ADR 0068, item 8): cliente, destino e motivo, nunca os dados.
@@ -97,8 +97,10 @@ pub struct Net<'a> {
     /// Na heap: a pilha tem uns 11 KiB e a pilha de 64 KiB do processo não
     /// aguenta as cópias de um valor desses entre as funções de partida.
     stack: Box<Stack>,
-    table: Table<SockRings>,
-    probes: Probes,
+    /// Na heap, como a pilha: o `Net` passa por valor entre as funções de
+    /// partida e a pilha de 64 KiB do processo não aguenta várias cópias.
+    table: Box<Table<SockRings>>,
+    probes: Box<Probes>,
     quota: Handle,
     ntfy: Handle,
     ep: Handle,
@@ -152,8 +154,8 @@ impl<'a> Net<'a> {
             s,
             nic,
             stack,
-            table: Table::new(),
-            probes: Probes::new(),
+            table: Box::new(Table::new()),
+            probes: Box::new(Probes::new()),
             quota,
             ntfy,
             ep,
