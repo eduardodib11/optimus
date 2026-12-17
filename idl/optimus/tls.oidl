@@ -1,0 +1,38 @@
+// TLS 1.3 cliente (T-654; ADR 0070, itens 2, 4, 7 e 8): o `tlsd` abre a
+// conexão TCP no `netd`, faz o handshake e entrega ao cliente um par de anéis
+// em claro. Quem chama nunca vê a cifra, os certificados nem as chaves.
+//
+// O cliente entrega o próprio endpoint do `netd` (`net`, com `GRANT`): o
+// `tlsd` abre o socket por ele, e o `netd` confere a política `NetAccess`
+// (`net:access:`) do cliente, não a do `tlsd`. Sem política, `open` falha com
+// `Denied` e nada sai pela rede.
+//
+// Os anéis são os de `socket.oidl` (`RING_BYTES` = 8192, registros de dados
+// do tipo 1 até 4088 bytes; quem consome cria o anel). Recepção: o cliente
+// consome e cria o anel e o entrega em `open`, com a `Notification` em que
+// dorme. Transmissão: o `tlsd` cria o anel; o cliente o pega em `tx_ring` e o
+// abre como produtor com o `SIGNAL` de `tx_signal`.
+//
+// Eventos no `rx` (tipo 2, dois bytes `código`, `argumento`): 1 conectou (o
+// handshake terminou; só então se escreve no `tx`); 2 o servidor fechou com
+// `close_notify` e tudo foi lido; 3 a conexão falhou, com o motivo no
+// argumento: 1 rede, 2 relógio, 3 certificado, 4 revogação, 5 só TLS 1.2,
+// 6 sem grupo ou suíte em comum, 7 outro. O motivo é grosso de propósito: não
+// há detalhe sobre falhas de cifra (item 11).
+//
+// `name` é o nome do servidor (DNS, ASCII) ou vazio para um endereço IP, que
+// se confere contra os `IP:` do certificado. `pin` vazio usa as raízes do
+// sistema e exige hora de parede sincronizada (`ClockUnsynced` senão); com 64
+// dígitos hexadecimais, é o SHA-256 do SPKI do servidor: a cadeia e o relógio
+// deixam de importar (item 7). O OCSP grampeado vale como a ADR 0071, item 6.
+package optimus.net @1.0;
+
+enum TlsError : u8 { Denied, Limit, Quota, BadRequest, NoRoute, Busy, ClockUnsynced }
+
+interface Tls {
+    open(net: handle<Endpoint>, rx: handle<MemoryObject>, wake: handle<Notification>, ip: u32, port: u16, name: string<253>, pin: string<64>) -> result<u32, TlsError>;
+    tx_ring(conn: u32) -> result<handle<MemoryObject>, TlsError>;
+    tx_signal(conn: u32) -> result<handle<Notification>, TlsError>;
+    // Fecha com `close_notify` e devolve os anéis.
+    close(conn: u32) -> result<(), TlsError>;
+}

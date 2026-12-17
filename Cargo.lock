@@ -560,6 +560,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tlsd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "otls",
+ "ox509",
+]
+
+[[package]]
 name = "toml"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"

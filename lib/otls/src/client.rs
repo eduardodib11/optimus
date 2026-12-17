@@ -161,11 +161,12 @@ struct Inner<'a, V> {
     verifier: V,
     state: State,
     session_id: [u8; 32],
-    hello: [u8; MAX_CLIENT_HELLO],
+    /// Na heap: o `Inner` fica pequeno na pilha curta de um processo.
+    hello: Box<[u8]>,
     hello_len: usize,
     suites: [Suite; 2],
     n_suites: usize,
-    mlkem_dk: Secret<DK_LEN>,
+    mlkem_dk: Box<Secret<DK_LEN>>,
     x25519_sk: Secret<32>,
     suite: Option<Suite>,
     transcript: Option<Transcript>,
@@ -175,7 +176,7 @@ struct Inner<'a, V> {
     read: Option<RecordKeys>,
     write: Option<RecordKeys>,
     cert_request: Option<([u8; 255], usize)>,
-    spki: [u8; MAX_SPKI],
+    spki: Box<[u8]>,
     spki_len: usize,
     ocsp: Option<Ocsp>,
 }
@@ -225,11 +226,11 @@ impl<'a, V: SignatureVerifier> Client<'a, V> {
             verifier,
             state: State::Start,
             session_id,
-            hello: [0; MAX_CLIENT_HELLO],
+            hello: vec![0; MAX_CLIENT_HELLO].into_boxed_slice(),
             hello_len: 0,
             suites,
             n_suites: n,
-            mlkem_dk,
+            mlkem_dk: Box::new(mlkem_dk),
             x25519_sk,
             suite: None,
             transcript: None,
@@ -239,7 +240,7 @@ impl<'a, V: SignatureVerifier> Client<'a, V> {
             read: None,
             write: None,
             cert_request: None,
-            spki: [0; MAX_SPKI],
+            spki: vec![0; MAX_SPKI].into_boxed_slice(),
             spki_len: 0,
             ocsp: None,
         };
@@ -557,7 +558,7 @@ impl<V: SignatureVerifier> Inner<'_, V> {
             _ => return Err(Error::IllegalParameter),
         };
         // As chaves efêmeras não servem para mais nada.
-        self.mlkem_dk = Secret::zeroed();
+        *self.mlkem_dk = Secret::zeroed();
         self.x25519_sk = Secret::zeroed();
         let mut t = Transcript::new(suite);
         t.update(&self.hello[..self.hello_len]);

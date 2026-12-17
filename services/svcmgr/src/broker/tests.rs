@@ -416,3 +416,34 @@ fn politica_de_rede_nao_vira_capability_e_o_netd_a_le() {
     assert_eq!(b.net_policy(2), None);
     assert_eq!(b.net_policy(99), None);
 }
+
+/// Quem pede o `tlsd` leva `SEND|GRANT` (entrega o endpoint do `netd` e os
+/// anéis); quem pede o `timed` leva só `SEND` (ADR 0070, item 1).
+#[test]
+fn clientes_do_tlsd_levam_grant_e_os_do_timed_nao() {
+    let mut b = Broker::new(vec![
+        manifest("timed", &["kernel:debug"], &["optimus.time.Clock@1.0"]),
+        manifest(
+            "tlsd",
+            &["svc:optimus.time.Clock@1"],
+            &["optimus.net.Tls@1.0"],
+        ),
+        manifest("cli", &["svc:optimus.net.Tls@1"], &[]),
+    ])
+    .expect("corretor");
+    let mut caps = Fake::default();
+    sobe(&mut b, 0, &mut caps);
+    sobe(&mut b, 1, &mut caps);
+    sobe(&mut b, 2, &mut caps);
+    let rights_of = |id: u32| -> Vec<Rights> {
+        caps.sent_to(child(id))
+            .into_iter()
+            .filter(|(_, _, badge)| *badge != 0)
+            .map(|(_, r, _)| r)
+            .collect()
+    };
+    // O `tlsd` (1) chama o `timed`: só `SEND`; o cliente (2) chama o `tlsd`.
+    assert!(rights_of(1).contains(&CLIENT_RIGHTS));
+    assert!(rights_of(2).contains(&NET_CLIENT_RIGHTS));
+    assert!(!rights_of(1).contains(&NET_CLIENT_RIGHTS));
+}

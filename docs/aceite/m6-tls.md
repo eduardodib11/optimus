@@ -31,3 +31,35 @@ Os casos de mensagens malformadas (`ServerHello` com extensão repetida, HRR,
 `CertificateVerify` e `Finished` errados, registros truncados) ficam nos testes
 do próprio `otls` (`client_tests`, `msg_tests`) e no fuzz do handshake
 (T-658), onde o servidor de teste é escrito para errar de propósito.
+
+## Dentro da imagem (T-654 e T-657)
+
+O `netcli` (cliente de teste, com `NetAccess` para o `tools/tlshost`) fala com o
+`tlsd` da imagem; o `cargo xtask test virtio` sobe o `tlshost` no host (portas
+47109 a 47111, `target/tlshost.log` guarda o que ele registrar) e confere os
+marcadores do serial. O destino atravessa o `netd` com a política do cliente:
+o `tlsd` recebe o endpoint do `netd` do próprio cliente, com `GRANT`, e abre o
+socket por ele.
+
+| Caso | Marcador | O que prova |
+|---|---|---|
+| GET em modo `pin`, servidor com `X25519MLKEM768` | `netcli: tls: GET ao servidor do host` | handshake híbrido completo e dados nos dois sentidos pelos anéis |
+| Servidor só TLS 1.2 | `netcli: tls: servidor só TLS 1.2 recusado` | o cliente vê o código grosso 5 (`Tls12Only`), sem detalhe de decifragem |
+| Servidor sem o grupo híbrido | `netcli: tls: servidor sem grupo híbrido recusado` | código grosso 6 (sem grupo ou suíte em comum) |
+| Destino fora da política `NetAccess` | `netcli: tls: destino fora da lista negado` | `Denied` vem do `netd`, pelo badge do cliente |
+| Modo cadeia sem hora confiável | `netcli: tls: sem hora confiável, ClockUnsynced` | falha fechada, sem tráfego (o `timed` não sincroniza no M6) |
+
+Notas de execução, para quem mexer na imagem:
+
+- O handshake leva alguns segundos sob TCG, e o cenário com VT-d ainda mais:
+  as janelas do `xtask` (`svcmgr.janela`) e o prazo do cenário virtio subiram, e
+  o `root` espera o `svcmgr` até 10 min (era 30 s).
+- `otls`, `ox509` e `optcrypt` compilam com `opt-level = 2` também no perfil de
+  desenvolvimento: em nível 0 o ML-KEM gasta mais pilha do que os 64 KiB fixos
+  do processo e custa dezenas de segundos por handshake.
+- O `tlsd` espera chamadas por até 5 ms enquanto há conexão. Com 1 ms ele
+  acordava tanto que os clientes de prioridade menor ficavam sem CPU.
+- A pilha de 64 KiB é o limite: o `Inner` do cliente TLS e os buffers grandes
+  ficam na heap (`Box`), e o pico medido no host é de uns 45 KiB.
+- A sessão acabada fica no `tlsd` por até 30 s, ou até o `close` do cliente,
+  para ele ler o motivo no anel antes de a conexão sumir.
