@@ -112,6 +112,18 @@ pub trait Socket {
     -> Result<(), SocketError>;
     /// Método `close` (ordinal 4).
     fn close(&mut self, ctx: &Contexto, sock: u32) -> Result<(), SocketError>;
+    /// Método `listen` (ordinal 5).
+    fn listen(&mut self, ctx: &Contexto, sock: u32, port: u16) -> Result<(), SocketError>;
+    /// Método `connect_name` (ordinal 6).
+    fn connect_name(
+        &mut self,
+        ctx: &Contexto,
+        sock: u32,
+        name: &str,
+        port: u16,
+    ) -> Result<(), SocketError>;
+    /// Método `accept` (ordinal 7).
+    fn accept(&mut self, ctx: &Contexto, listener: u32, sock: u32) -> Result<(), SocketError>;
 }
 
 fn pedido_socket_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u8, u64, u64), Error> {
@@ -223,6 +235,66 @@ fn resp_ok_socket_4(saida: &mut [u8]) -> Result<usize, Error> {
 }
 
 fn resp_err_socket_4(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_5<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, u16), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.u16()?))
+}
+
+fn resp_ok_socket_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_5(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_6<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, &'a str, u16), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.string(64)?, r.u16()?))
+}
+
+fn resp_ok_socket_6(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_6(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_7<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, u32), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.u32()?))
+}
+
+fn resp_ok_socket_7(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_7(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -424,6 +496,111 @@ pub fn despacha_socket<S: Socket>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_socket_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_sock, p_port) = match pedido_socket_5(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.listen(&ctx, p_sock, p_port) {
+                Ok(()) => match resp_ok_socket_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        6 => {
+            if e.corpo.len() as u64 > 80 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 16) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_sock, p_name, p_port) = match pedido_socket_6(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.connect_name(&ctx, p_sock, p_name, p_port) {
+                Ok(()) => match resp_ok_socket_6(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_6(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        7 => {
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_listener, p_sock) = match pedido_socket_7(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.accept(&ctx, p_listener, p_sock) {
+                Ok(()) => match resp_ok_socket_7(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_7(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

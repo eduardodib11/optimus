@@ -26,11 +26,11 @@ use crate::{FRAME_KIND, Nic, TxLink};
 /// Prazo de cada volta: curto com socket aberto e movimento, mais longo
 /// quando o socket está parado (uma conexão que espera resposta não pode
 /// roubar a CPU de quem trabalha, sob TCG), e longo sem socket.
-const BUSY_NS: u64 = 1_000_000;
-const QUIET_NS: u64 = 8_000_000;
+const BUSY_NS: u64 = 2_000_000;
+const QUIET_NS: u64 = 10_000_000;
 const IDLE_NS: u64 = 10_000_000;
 /// Voltas sem quadro nem chamada até o prazo passar de `BUSY_NS` a `QUIET_NS`.
-const QUIET_AFTER: u32 = 50;
+const QUIET_AFTER: u32 = 20;
 
 /// As decisões de política vão para o log do kernel, que o `logd` guarda
 /// (ADR 0068, item 8): cliente, destino e motivo, nunca os dados.
@@ -46,6 +46,33 @@ impl Audit for Printer {
         ostd::debug::print_fmt(format_args!(
             "netd: política: cliente {client} {p} {}.{}.{}.{}:{port} {v} ({why})",
             ip[0], ip[1], ip[2], ip[3]
+        ));
+    }
+
+    fn name(&mut self, client: u32, proto: Proto, name: &[u8], port: u16, ok: bool, why: &str) {
+        let p = match proto {
+            Proto::Tcp => "tcp",
+            Proto::Udp => "udp",
+        };
+        let v = if ok { "permitido" } else { "negado" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: política: cliente {client} {p} nome {}:{port} {v} ({why})",
+            core::str::from_utf8(name).unwrap_or("?")
+        ));
+    }
+
+    fn listen(&mut self, client: u32, port: u16, ok: bool, why: &str) {
+        let v = if ok { "permitido" } else { "negado" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: firewall: cliente {client} listen tcp/{port} {v} ({why})"
+        ));
+    }
+
+    fn accept(&mut self, client: u32, peer: ([u8; 4], u16), port: u16, ok: bool, why: &str) {
+        let v = if ok { "aceita" } else { "recusada" };
+        ostd::debug::print_fmt(format_args!(
+            "netd: firewall: cliente {client} entrada {}.{}.{}.{}:{} em tcp/{port} {v} ({why})",
+            peer.0[0], peer.0[1], peer.0[2], peer.0[3], peer.1
         ));
     }
 }
@@ -70,8 +97,10 @@ pub struct Net<'a> {
     /// Na heap: a pilha tem uns 11 KiB e a pilha de 64 KiB do processo não
     /// aguenta as cópias de um valor desses entre as funções de partida.
     stack: Box<Stack>,
-    table: Table<SockRings>,
-    probes: Probes,
+    /// Na heap, como a pilha: o `Net` passa por valor entre as funções de
+    /// partida e a pilha de 64 KiB do processo não aguenta várias cópias.
+    table: Box<Table<SockRings>>,
+    probes: Box<Probes>,
     quota: Handle,
     ntfy: Handle,
     ep: Handle,
@@ -125,8 +154,8 @@ impl<'a> Net<'a> {
             s,
             nic,
             stack,
-            table: Table::new(),
-            probes: Probes::new(),
+            table: Box::new(Table::new()),
+            probes: Box::new(Probes::new()),
             quota,
             ntfy,
             ep,
@@ -156,8 +185,13 @@ impl<'a> Net<'a> {
                 Err(_) => return Err("anel de recepção corrompido"),
             }
         }
-        self.table
-            .pump(&mut self.stack, &mut TxLink(&mut self.nic.tx), now);
+        self.table.pump(
+            &mut self.stack,
+            &mut TxLink(&mut self.nic.tx),
+            &mut Printer,
+            now,
+            random(),
+        );
         self.stack.tick(&mut TxLink(&mut self.nic.tx), now);
         if crate::TESTE {
             self.probes
@@ -379,6 +413,66 @@ impl Socket for Net<'_> {
         // O SYN sai já, sem esperar a próxima volta.
         self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
         Ok(())
+    }
+
+    fn connect_name(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        sock: u32,
+        name: &str,
+        port: u16,
+    ) -> Result<(), SocketError> {
+        let now = ostd::time::now_ns();
+        self.table
+            .connect_name(
+                &mut self.stack,
+                &mut TxLink(&mut self.nic.tx),
+                &mut Printer,
+                ctx.badge,
+                sock,
+                name.as_bytes(),
+                port,
+                now,
+                (random(), random()),
+            )
+            .map_err(wire)?;
+        // A consulta DNS sai já.
+        self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+        Ok(())
+    }
+
+    fn listen(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        sock: u32,
+        port: u16,
+    ) -> Result<(), SocketError> {
+        self.table
+            .listen(&mut self.stack, &mut Printer, ctx.badge, sock, port)
+            .map_err(wire)
+    }
+
+    fn accept(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        listener: u32,
+        sock: u32,
+    ) -> Result<(), SocketError> {
+        let now = ostd::time::now_ns();
+        let r = self
+            .table
+            .accept(
+                &mut self.stack,
+                &mut Printer,
+                ctx.badge,
+                listener,
+                sock,
+                now,
+            )
+            .map_err(wire);
+        // Uma conexão recusada vira RST agora.
+        self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+        r
     }
 
     fn close(

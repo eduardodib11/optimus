@@ -22,6 +22,7 @@ extern crate alloc;
 
 pub mod arp;
 pub mod dhcp;
+pub mod dns;
 pub mod eth;
 pub mod frag;
 pub mod icmp;
@@ -31,6 +32,7 @@ pub mod ip6;
 pub mod nd;
 pub mod policy;
 pub mod ports;
+pub mod resolver;
 pub mod slaac;
 pub mod sock;
 pub mod stack;

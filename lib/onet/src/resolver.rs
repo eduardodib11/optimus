@@ -1,0 +1,417 @@
+//! Resolvedor DNS do `netd` (T-639; ADR 0068, item 3, e ADR 0069, item 6).
+//!
+//! Consulta `A` por UDP ao servidor que o DHCP deu (no QEMU, o 10.0.2.3 do
+//! *slirp*), com ID e porta de origem sorteados (imprevisíveis para quem não
+//! vê o tráfego), retransmite, e repete por TCP quando a resposta vem
+//! truncada. A resposta passa por [`crate::dns::parse_response`], que confere
+//! ID, pergunta e cadeia; uma resposta falsa (ID errado, origem errada) é
+//! ignorada e a consulta segue esperando a verdadeira. Há cache com TTL e
+//! cache negativo (`NXDOMAIN` e "sem endereço" ficam 30 s).
+//!
+//! Tudo é puro: o tempo e o sorteio entram como parâmetros e a rede pela
+//! [`Stack`]. Quem usa o resultado (a tabela de sockets) decide a política.
+
+use alloc::vec::Vec;
+
+use crate::arp::Ip4;
+use crate::dns::{self, MAX_ADDRS, MAX_UDP, Name, Reply};
+use crate::ports::Ephemeral;
+use crate::stack::{Link, Stack};
+use crate::tcp::{ConnId, Read, State};
+
+/// Consultas em andamento.
+pub const MAX_QUERIES: usize = 4;
+/// Entradas do cache.
+pub const CACHE_SLOTS: usize = 16;
+/// Espera pela resposta antes de repetir (ns).
+pub const RETRY_NS: u64 = 1_000_000_000;
+/// Envios por consulta, antes de desistir.
+pub const MAX_TRIES: u8 = 3;
+/// Quanto dura o cache negativo (ns).
+pub const NEG_TTL_NS: u64 = 30_000_000_000;
+/// Prazo da repetição por TCP (ns).
+pub const TCP_WAIT_NS: u64 = 5_000_000_000;
+/// A porta dos servidores DNS.
+pub const DNS_PORT: u16 = 53;
+
+/// O que a consulta deu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Endereços (de 1 a [`MAX_ADDRS`]).
+    Addrs {
+        /// Endereços IPv4.
+        addrs: [Ip4; MAX_ADDRS],
+        /// Quantos de `addrs` valem.
+        n: usize,
+    },
+    /// O nome não existe.
+    NxDomain,
+    /// O nome existe e não tem endereço `A`.
+    NoData,
+    /// Sem resposta ou o servidor falhou.
+    Failed,
+}
+
+/// Por que uma consulta não começou.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// Nenhum servidor DNS conhecido (sem concessão DHCP).
+    NoServer,
+    /// Consultas demais em andamento.
+    Busy,
+    /// Sem porta de origem livre.
+    NoPort,
+}
+
+#[derive(Clone, Copy)]
+struct CacheEntry {
+    name: Name,
+    answer: Answer,
+    expires: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Udp,
+    TcpConnecting(ConnId),
+    TcpWaiting(ConnId),
+}
+
+struct Query {
+    name: Name,
+    waiter: u32,
+    id: u16,
+    port: u16,
+    stage: Stage,
+    /// O servidor a quem a consulta foi: só dele a resposta vale.
+    server: Ip4,
+    sent: bool,
+    tries: u8,
+    deadline: u64,
+    /// Resposta válida que chegou por UDP, ainda não tratada.
+    got: Option<Reply>,
+    /// A consulta pronta para o TCP (com o tamanho na frente) e o que já
+    /// voltou dele.
+    framed: Vec<u8>,
+    answer_buf: Vec<u8>,
+}
+
+/// O resolvedor.
+pub struct Resolver {
+    queries: [Option<Query>; MAX_QUERIES],
+    cache: [Option<CacheEntry>; CACHE_SLOTS],
+    done: Vec<(u32, Answer)>,
+}
+
+impl Default for Resolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Resolver {
+    /// Resolvedor vazio.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            queries: [const { None }; MAX_QUERIES],
+            cache: [None; CACHE_SLOTS],
+            done: Vec::new(),
+        }
+    }
+
+    /// Consultas em andamento.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.queries.iter().flatten().count()
+    }
+
+    /// O cache tem resposta para `name` (positiva ou negativa) ainda válida.
+    #[must_use]
+    pub fn lookup(&self, name: &Name, now: u64) -> Option<Answer> {
+        self.cache
+            .iter()
+            .flatten()
+            .find(|e| e.expires > now && e.name == *name)
+            .map(|e| e.answer)
+    }
+
+    fn remember(&mut self, name: Name, answer: Answer, ttl_ns: u64, now: u64) {
+        if ttl_ns == 0 {
+            return;
+        }
+        let entry = CacheEntry {
+            name,
+            answer,
+            expires: now.saturating_add(ttl_ns),
+        };
+        // Mesma pergunta, vaga livre ou vencida, e por fim a que vence antes.
+        let slot = self
+            .cache
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|e| e.name == name))
+            .or_else(|| self.cache.iter().position(Option::is_none))
+            .or_else(|| {
+                self.cache
+                    .iter()
+                    .position(|e| e.as_ref().is_some_and(|e| e.expires <= now))
+            })
+            .or_else(|| {
+                self.cache
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.as_ref().map_or(0, |e| e.expires))
+                    .map(|(i, _)| i)
+            });
+        if let Some(i) = slot {
+            self.cache[i] = Some(entry);
+        }
+    }
+
+    /// Começa a consulta de `name` para `waiter` (a tabela dá o que ela quer
+    /// de volta). `random` traz dois sorteios independentes: um para o ID e
+    /// outro para a porta de origem.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError`].
+    #[allow(clippy::too_many_arguments, reason = "o que uma consulta precisa")]
+    pub fn start<L: Link>(
+        &mut self,
+        stack: &mut Stack,
+        link: &mut L,
+        ports: &mut Ephemeral,
+        servers: &[Ip4],
+        name: Name,
+        waiter: u32,
+        now: u64,
+        random: (u32, u32),
+    ) -> Result<(), StartError> {
+        let server = *servers.first().ok_or(StartError::NoServer)?;
+        let i = self
+            .queries
+            .iter()
+            .position(Option::is_none)
+            .ok_or(StartError::Busy)?;
+        let port = ports.alloc(random.1).ok_or(StartError::NoPort)?;
+        self.queries[i] = Some(Query {
+            name,
+            waiter,
+            id: u16::try_from(random.0 & 0xFFFF).unwrap_or(0),
+            port,
+            stage: Stage::Udp,
+            server,
+            sent: false,
+            tries: 0,
+            deadline: now,
+            got: None,
+            framed: Vec::new(),
+            answer_buf: Vec::new(),
+        });
+        self.send(i, stack, link, now);
+        Ok(())
+    }
+
+    /// Manda (ou repete) a consulta UDP. Sem MAC ou vaga ainda, o próximo
+    /// passo tenta de novo sem gastar uma tentativa.
+    fn send<L: Link>(&mut self, i: usize, stack: &mut Stack, link: &mut L, now: u64) {
+        let Some(q) = self.queries[i].as_mut() else {
+            return;
+        };
+        let mut buf = [0u8; MAX_UDP];
+        let Some(n) = dns::build_query(q.id, &q.name, &mut buf) else {
+            return;
+        };
+        if stack
+            .send_udp(link, q.port, q.server, DNS_PORT, &buf[..n], now)
+            .is_ok()
+        {
+            q.sent = true;
+            q.tries += 1;
+            q.deadline = now.saturating_add(RETRY_NS);
+        }
+    }
+
+    /// Um datagrama UDP que chegou: `true` se a porta é de uma consulta (o
+    /// que não vale é ignorado em silêncio, sem "porta inalcançável", para
+    /// não dizer a um atacante qual porta está em uso).
+    pub fn udp(&mut self, src: Ip4, sport: u16, dport: u16, data: &[u8]) -> bool {
+        let Some(q) = self
+            .queries
+            .iter_mut()
+            .flatten()
+            .find(|q| q.port == dport && q.stage == Stage::Udp)
+        else {
+            return false;
+        };
+        if src == q.server
+            && sport == DNS_PORT
+            && q.got.is_none()
+            && let Ok(r) = dns::parse_response(data, q.id, &q.name)
+        {
+            q.got = Some(r);
+        }
+        true
+    }
+
+    fn finish(&mut self, i: usize, stack: &mut Stack, ports: &mut Ephemeral, answer: Answer) {
+        if let Some(q) = self.queries[i].take() {
+            ports.release(q.port);
+            if let Stage::TcpConnecting(c) | Stage::TcpWaiting(c) = q.stage {
+                stack.tcp.abort(c);
+            }
+            self.done.push((q.waiter, answer));
+        }
+    }
+
+    fn apply(
+        &mut self,
+        i: usize,
+        reply: Reply,
+        stack: &mut Stack,
+        ports: &mut Ephemeral,
+        now: u64,
+        random: u32,
+    ) {
+        let Some(name) = self.queries[i].as_ref().map(|q| q.name) else {
+            return;
+        };
+        match reply {
+            Reply::Addrs { addrs, n, ttl } => {
+                let a = Answer::Addrs { addrs, n };
+                self.remember(name, a, u64::from(ttl) * 1_000_000_000, now);
+                self.finish(i, stack, ports, a);
+            }
+            Reply::NxDomain => {
+                self.remember(name, Answer::NxDomain, NEG_TTL_NS, now);
+                self.finish(i, stack, ports, Answer::NxDomain);
+            }
+            Reply::NoData => {
+                self.remember(name, Answer::NoData, NEG_TTL_NS, now);
+                self.finish(i, stack, ports, Answer::NoData);
+            }
+            Reply::Failure(_) => self.finish(i, stack, ports, Answer::Failed),
+            Reply::Truncated => self.retry_over_tcp(i, stack, ports, now, random),
+        }
+    }
+
+    /// A resposta não coube em UDP: repete a consulta por TCP.
+    fn retry_over_tcp(
+        &mut self,
+        i: usize,
+        stack: &mut Stack,
+        ports: &mut Ephemeral,
+        now: u64,
+        random: u32,
+    ) {
+        let Some(q) = self.queries[i].as_mut() else {
+            return;
+        };
+        let mut buf = [0u8; MAX_UDP];
+        let Some(n) = dns::build_query(q.id, &q.name, &mut buf) else {
+            self.finish(i, stack, ports, Answer::Failed);
+            return;
+        };
+        let Ok(conn) = stack.tcp.connect(q.server, DNS_PORT, now, random) else {
+            self.finish(i, stack, ports, Answer::Failed);
+            return;
+        };
+        q.framed.clear();
+        q.framed
+            .extend_from_slice(&u16::try_from(n).unwrap_or(0).to_be_bytes());
+        q.framed.extend_from_slice(&buf[..n]);
+        q.stage = Stage::TcpConnecting(conn);
+        q.deadline = now.saturating_add(TCP_WAIT_NS);
+    }
+
+    /// Um passo: respostas que chegaram, retransmissões, o TCP e os prazos.
+    /// `servers` são os do DHCP; a cada retransmissão vai ao seguinte.
+    pub fn poll<L: Link>(
+        &mut self,
+        stack: &mut Stack,
+        link: &mut L,
+        ports: &mut Ephemeral,
+        servers: &[Ip4],
+        now: u64,
+        random: u32,
+    ) {
+        for i in 0..MAX_QUERIES {
+            let Some(q) = self.queries[i].as_mut() else {
+                continue;
+            };
+            if let Some(r) = q.got.take() {
+                self.apply(i, r, stack, ports, now, random);
+                continue;
+            }
+            match q.stage {
+                Stage::Udp => {
+                    if !q.sent {
+                        self.send(i, stack, link, now);
+                    } else if now >= q.deadline {
+                        if q.tries >= MAX_TRIES {
+                            self.finish(i, stack, ports, Answer::Failed);
+                        } else {
+                            q.sent = false;
+                            if !servers.is_empty() {
+                                q.server = servers[usize::from(q.tries) % servers.len()];
+                            }
+                            self.send(i, stack, link, now);
+                        }
+                    }
+                }
+                Stage::TcpConnecting(c) => match stack.tcp.state(c) {
+                    Some(State::Established) => {
+                        let _ = stack.tcp.write(c, &q.framed, now);
+                        q.stage = Stage::TcpWaiting(c);
+                    }
+                    Some(State::SynSent | State::SynRcvd) if now < q.deadline => {}
+                    _ => self.finish(i, stack, ports, Answer::Failed),
+                },
+                Stage::TcpWaiting(c) => {
+                    let mut tmp = [0u8; 512];
+                    while let Ok(Read::Data(n)) = stack.tcp.read(c, &mut tmp) {
+                        if q.answer_buf.len() + n > 2 + 65535 {
+                            break;
+                        }
+                        q.answer_buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let want = q
+                        .answer_buf
+                        .get(..2)
+                        .map(|b| 2 + usize::from(u16::from_be_bytes([b[0], b[1]])));
+                    if let Some(w) = want
+                        && q.answer_buf.len() >= w
+                    {
+                        let parsed = dns::parse_response(&q.answer_buf[2..w], q.id, &q.name);
+                        match parsed {
+                            Ok(Reply::Truncated) | Err(_) => {
+                                self.finish(i, stack, ports, Answer::Failed);
+                            }
+                            Ok(r) => self.apply(i, r, stack, ports, now, random),
+                        }
+                    } else if now >= q.deadline {
+                        self.finish(i, stack, ports, Answer::Failed);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cancela as consultas de `waiter` (o socket fechou).
+    pub fn cancel(&mut self, waiter: u32, stack: &mut Stack, ports: &mut Ephemeral) {
+        for i in 0..MAX_QUERIES {
+            if self.queries[i].as_ref().is_some_and(|q| q.waiter == waiter) {
+                self.finish(i, stack, ports, Answer::Failed);
+            }
+        }
+        self.done.retain(|d| d.0 != waiter);
+    }
+
+    /// Tira as consultas que terminaram desde a última vez.
+    pub fn take_done(&mut self) -> Vec<(u32, Answer)> {
+        core::mem::take(&mut self.done)
+    }
+}
+
+#[cfg(test)]
+mod tests;

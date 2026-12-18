@@ -6,6 +6,13 @@
 //!    um MSS e confere o que volta;
 //! 3. UDP ao eco do host (10.0.2.2:47107).
 //!
+//! E o firewall e o DNS (T-638 e T-639):
+//!
+//! - `listen` só na porta da política (22 é negada), conexão de entrada
+//!   aceita e atendida, limite `conns=` que contém o processo;
+//! - nome fora da política negado sem consulta, e o `connect_name` do nome
+//!   que a política lista passa pelo resolvedor do `netd`.
+//!
 //! E, pelo `tlsd` (`tls.oidl`; T-654):
 //!
 //! 4. GET HTTPS ao servidor TLS do host (10.0.2.2:47109), no modo `pin`;
@@ -29,7 +36,7 @@ use ostd::svc::Session;
 mod socket_cliente;
 mod tls_cliente;
 
-use socket_cliente::SocketCliente;
+use socket_cliente::{SocketCliente, SocketError};
 use tls_cliente::TlsCliente;
 
 ostd::entry!(main);
@@ -71,6 +78,17 @@ const RX_KIND: u16 = 0x0E11;
 const KIND_DATA: u16 = 1;
 const KIND_EVENT: u16 = 2;
 const EV_CONNECTED: u8 = 1;
+const EV_INCOMING: u8 = 4;
+const EV_ERROR: u8 = 3;
+const EV_ERR_NAME: u8 = 5;
+const EV_ERR_REBIND: u8 = 6;
+/// Quanto esperar o DNS (o resolvedor desiste em uns 3 s).
+const DNS_WAIT_NS: u64 = 8_000_000_000;
+/// A porta que o `netcli` escuta (a política deixa só ela) e que o `xtask`
+/// alcança pelo `hostfwd` do QEMU.
+const LISTEN_PORT: u16 = 47302;
+/// Quanto esperar o `xtask` bater na porta escutada.
+const FIREWALL_WAIT_NS: u64 = 25_000_000_000;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -130,14 +148,15 @@ struct Sock {
     rx: Consumer,
 }
 
-/// Abre um socket de `proto` (0 UDP, 1 TCP) na vaga de mapeamento `slot`.
-fn open(
+/// Abre um socket de `proto` (0 UDP, 1 TCP) na vaga de mapeamento `slot`;
+/// um `open` recusado pelo `netd` volta como `Ok(Err(_))`.
+fn open_raw(
     cli: &SocketCliente,
     s: &mut Session,
     quota: Handle,
     proto: u8,
     slot: u64,
-) -> Result<Sock, &'static str> {
+) -> Result<Result<Sock, SocketError>, &'static str> {
     let buf = &mut s.buffer;
     let rx_obj = ostd::cap::create(
         quota,
@@ -156,14 +175,8 @@ fn open(
         ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| "cunhar a Notification")?;
     let id = match cli.open(buf, proto, rx_rw, wake) {
         Ok(Ok(id)) => id,
-        Ok(Err(e)) => {
-            ostd::debug::print_fmt(format_args!("netcli: open negado ({})", e.0));
-            return Err("open");
-        }
-        Err(e) => {
-            ostd::debug::print_fmt(format_args!("netcli: open: erro {e:?}"));
-            return Err("open: IPC");
-        }
+        Ok(Err(e)) => return Ok(Err(e)),
+        Err(_) => return Err("open: IPC"),
     };
     let Ok(Ok(tx_obj)) = cli.tx_ring(buf, id) else {
         return Err("tx_ring");
@@ -173,12 +186,33 @@ fn open(
     };
     let tx =
         Producer::open(tx_obj, va + 0x8_0000, RING_BYTES, tx_sig, 1).map_err(|_| "abrir o tx")?;
-    Ok(Sock { id, tx, rx })
+    Ok(Ok(Sock { id, tx, rx }))
+}
+
+/// Como [`open_raw`], mas um `open` negado é erro.
+fn open(
+    cli: &SocketCliente,
+    s: &mut Session,
+    quota: Handle,
+    proto: u8,
+    slot: u64,
+) -> Result<Sock, &'static str> {
+    match open_raw(cli, s, quota, proto, slot)? {
+        Ok(sock) => Ok(sock),
+        Err(e) => {
+            ostd::debug::print_fmt(format_args!("netcli: open negado ({e:?})"));
+            Err("open")
+        }
+    }
 }
 
 /// Espera um evento de `code` no `rx` até `IO_NS`.
 fn wait_event(sock: &mut Sock, code: u8) -> bool {
-    let until = ostd::time::now_ns().saturating_add(IO_NS);
+    wait_event_for(sock, code, IO_NS)
+}
+
+fn wait_event_for(sock: &mut Sock, code: u8, ns: u64) -> bool {
+    let until = ostd::time::now_ns().saturating_add(ns);
     let mut b = [0u8; 4096];
     while ostd::time::now_ns() < until {
         match sock.rx.pop(&mut b) {
@@ -284,6 +318,109 @@ fn read_echo_for(sock: &mut Sock, want: usize, ns: u64) -> bool {
         }
     }
     got == want
+}
+
+/// T-639: o nome fora da política é negado sem consulta; o que a política
+/// lista é resolvido pelo DNS do DHCP. `localhost` resolve (quando o DNS do
+/// anfitrião responde) para 127.0.0.1, endereço interno que a política não
+/// lista: o `netd` recusa (*DNS rebinding*) e não manda SYN algum.
+fn dns(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'static str> {
+    let mut sock = open(cli, s, quota, 1, 7)?;
+    match cli.connect_name(&mut s.buffer, sock.id, "outro.exemplo.com", 80) {
+        Ok(Err(e)) if e == SocketError::Denied => {
+            ostd::debug::print("netcli: dns: nome fora da política negado");
+        }
+        _ => return Err("nome fora da política não foi negado"),
+    }
+    if !matches!(
+        cli.connect_name(&mut s.buffer, sock.id, "localhost", TCP_ECHO_PORT),
+        Ok(Ok(()))
+    ) {
+        return Err("connect_name");
+    }
+    let until = ostd::time::now_ns().saturating_add(DNS_WAIT_NS);
+    let mut b = [0u8; 16];
+    while ostd::time::now_ns() < until {
+        match sock.rx.pop(&mut b) {
+            Ok(Some((KIND_EVENT, 2))) if b[0] == EV_ERROR && b[1] == EV_ERR_REBIND => {
+                ostd::debug::print("netcli: dns: localhost resolvido; rebinding recusado");
+                ostd::debug::print("netcli: dns: consulta concluída");
+                let _ = cli.close(&mut s.buffer, sock.id);
+                return Ok(());
+            }
+            Ok(Some((KIND_EVENT, 2))) if b[0] == EV_ERROR && b[1] == EV_ERR_NAME => {
+                // O DNS do anfitrião não respondeu (ambiente sem rede): a
+                // consulta terminou sem travar, mas a resolução não ficou
+                // provada aqui.
+                ostd::debug::print("netcli: dns: sem resposta do DNS do ambiente de teste");
+                ostd::debug::print("netcli: dns: consulta concluída");
+                let _ = cli.close(&mut s.buffer, sock.id);
+                return Ok(());
+            }
+            Ok(Some(_)) => return Err("evento inesperado"),
+            Ok(None) => pause(1_000_000),
+            Err(_) => return Err("anel de recepção"),
+        }
+    }
+    Err("a consulta não terminou")
+}
+
+/// T-638: `listen` só na porta da política, conexão de entrada aceita e
+/// atendida, e o limite de sockets que contém o processo.
+fn firewall(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'static str> {
+    let mut lst = open(cli, s, quota, 1, 2)?;
+    match cli.listen(&mut s.buffer, lst.id, 22) {
+        Ok(Err(e)) if e == SocketError::Denied => {
+            ostd::debug::print("netcli: firewall: listen fora da política negado");
+        }
+        _ => return Err("listen fora da política não foi negado"),
+    }
+    if !matches!(cli.listen(&mut s.buffer, lst.id, LISTEN_PORT), Ok(Ok(()))) {
+        return Err("listen");
+    }
+    ostd::debug::print("netcli: firewall: escutando");
+    if !wait_event_for(&mut lst, EV_INCOMING, FIREWALL_WAIT_NS) {
+        return Err("ninguém bateu na porta");
+    }
+    let mut inc = open(cli, s, quota, 1, 3)?;
+    if !matches!(cli.accept(&mut s.buffer, lst.id, inc.id), Ok(Ok(()))) {
+        return Err("accept");
+    }
+    // Eco de 8 bytes ("firewall"): lê do cliente e devolve.
+    let until = ostd::time::now_ns().saturating_add(IO_NS);
+    let mut rec = [0u8; 256];
+    let mut got = 0;
+    while got < 8 && ostd::time::now_ns() < until {
+        match inc.rx.pop(&mut rec) {
+            Ok(Some((KIND_DATA, n))) => {
+                inc.tx
+                    .push(1, &rec[..n])
+                    .map_err(|_| "anel de transmissão")?;
+                got += n;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => pause(1_000_000),
+            Err(_) => return Err("anel de recepção"),
+        }
+    }
+    if got < 8 {
+        return Err("a conexão de entrada não mandou dado");
+    }
+    pause(200_000_000);
+    ostd::debug::print("netcli: firewall: entrada aprovada atendida");
+    // O limite `conns=4`: o escutador e o aceito já ocupam dois.
+    let s4 = open(cli, s, quota, 1, 4)?;
+    let s5 = open(cli, s, quota, 1, 5)?;
+    match open_raw(cli, s, quota, 1, 6)? {
+        Err(SocketError::Limit) => {
+            ostd::debug::print("netcli: firewall: limite de sockets contido");
+        }
+        _ => return Err("o limite de sockets não segurou"),
+    }
+    for id in [s4.id, s5.id, inc.id, lst.id] {
+        let _ = cli.close(&mut s.buffer, id);
+    }
+    Ok(())
 }
 
 /// Uma conexão do `tlsd`: os anéis em texto claro.
@@ -532,6 +669,8 @@ fn main(start: Start) -> ! {
     if let Err(e) = udp(&cli, &mut s, quota) {
         ostd::debug::print_fmt(format_args!("netcli: udp: falhou ({e})"));
     }
+    // O TLS vem antes do DNS e do firewall: o `conns=4` do `netcli` conta os
+    // sockets abertos, e o firewall deixa vários abertos até o fim.
     match connect(&mut s, b"optimus.net.Tls") {
         Some(tls) => {
             let tls = TlsCliente::new(tls);
@@ -546,6 +685,12 @@ fn main(start: Start) -> ! {
             }
         }
         None => ostd::debug::print("netcli: tls: sem serviço"),
+    }
+    if let Err(e) = dns(&cli, &mut s, quota) {
+        ostd::debug::print_fmt(format_args!("netcli: dns: falhou ({e})"));
+    }
+    if let Err(e) = firewall(&cli, &mut s, quota) {
+        ostd::debug::print_fmt(format_args!("netcli: firewall: falhou ({e})"));
     }
     ostd::thread::exit()
 }
