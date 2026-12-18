@@ -1,0 +1,16 @@
+[package]
+name = "odot"
+description = "Cliente de DNS sobre TLS (RFC 7858): enquadramento e conferência da resposta (T-656, ADR 0073)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+onet = { path = "../onet" }
+
+[lints]
+workspace = true

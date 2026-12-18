@@ -232,7 +232,9 @@ dependencies = [
 name = "netcli"
 version = "0.1.0"
 dependencies = [
+ "odot",
  "oidl-rt",
+ "onet",
  "optcrypt",
  "ostd",
 ]
@@ -276,6 +278,13 @@ version = "0.1.0"
 dependencies = [
  "oidl-rt",
  "optcrypt",
+]
+
+[[package]]
+name = "odot"
+version = "0.1.0"
+dependencies = [
+ "onet",
 ]
 
 [[package]]

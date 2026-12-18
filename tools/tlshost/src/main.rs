@@ -3,13 +3,14 @@
 //!
 //! - `base`: o bom (P-256, TLS 1.3, grupo híbrido);
 //! - `base + 1`: só TLS 1.2 (o `tlsd` tem de recusar);
-//! - `base + 2`: TLS 1.3 sem o grupo híbrido (o `tlsd` tem de recusar).
+//! - `base + 2`: TLS 1.3 sem o grupo híbrido (o `tlsd` tem de recusar);
+//! - `base + 3`: DNS sobre TLS (T-656), o bom com o serviço de DNS.
 //!
 //! Fica no ar até o processo ser morto.
 
 use std::net::SocketAddr;
 
-use tlshost::{Opts, Server};
+use tlshost::{Opts, Server, Service};
 
 fn main() -> Result<(), String> {
     let mut ip = "127.0.0.1".to_owned();
@@ -44,9 +45,17 @@ fn main() -> Result<(), String> {
         },
     )
     .map_err(|e| e.to_string())?;
+    let dns = Server::start(
+        at(3)?,
+        &Opts {
+            service: Service::Dns,
+            ..Opts::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
     println!(
-        "tlshost: bom {}, TLS 1.2 {}, sem híbrido {}",
-        good.addr, old.addr, plain.addr
+        "tlshost: bom {}, TLS 1.2 {}, sem híbrido {}, DoT {}",
+        good.addr, old.addr, plain.addr, dns.addr
     );
     loop {
         std::thread::park();

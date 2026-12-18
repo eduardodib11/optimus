@@ -83,6 +83,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
+    ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -115,6 +116,7 @@ const HOST_TESTED: &[&str] = &[
     "olegacy",
     "oinput",
     "onet",
+    "odot",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -1219,6 +1221,9 @@ macro_rules! m4_markers {
             "netcli: tls: servidor sem grupo híbrido recusado",
             "netcli: tls: destino fora da lista negado",
             "netcli: tls: sem hora confiável, ClockUnsynced",
+    "netcli: dot: nome resolvido pelo servidor DoT do host",
+    "netcli: dot: nome inexistente deu NXDOMAIN",
+    "netcli: dot: resposta com ID errado recusada",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -3016,8 +3021,8 @@ impl HostTls {
             .spawn()
             .map_err(|e| format!("subindo {}: {e}", bin.display()))?;
         let me = Self { child };
-        // Espera as três portas atenderem.
-        for n in 0..3 {
+        // Espera as quatro portas atenderem.
+        for n in 0..4 {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], HOST_TLS_PORT + n));
             let up = (0..100).any(|_| {
                 std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() || {

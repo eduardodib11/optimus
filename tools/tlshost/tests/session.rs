@@ -14,7 +14,7 @@ use otls::session::{
 };
 use ox509::Certificate;
 use ox509::verify::{Anchors, ServerName};
-use tlshost::{CA, NAME, Opts, P256, Server};
+use tlshost::{CA, DOT_ADDR, DOT_FALSE_NAME, DOT_NAME, NAME, Opts, P256, Server, Service};
 
 const MSS: usize = 1448;
 
@@ -319,4 +319,49 @@ fn servidor_que_fecha_sem_close_notify_e_erro_de_rede() {
         "{:?}",
         r.app.events
     );
+}
+
+/// Manda `q` pela sessão e devolve a mensagem DNS inteira que voltar.
+fn dot_ask(r: &mut Run, q: &odot::Query) -> Vec<u8> {
+    r.app.got.clear();
+    for c in q.request().chunks(MAX_DATA) {
+        r.app.to_server.push_back(c.to_vec());
+    }
+    let mut reader = odot::Reader::new();
+    let mut fed = 0;
+    r.run_until(4096, |r| r.app.got.len() > fed || r.s.is_done());
+    loop {
+        fed += reader.feed(&r.app.got[fed..]).unwrap();
+        if let Some(m) = reader.message() {
+            return m.to_vec();
+        }
+        let before = r.app.got.len();
+        r.run_until(4096, |r| r.app.got.len() > before || r.s.is_done());
+        assert!(r.app.got.len() > before, "a sessão acabou sem a resposta");
+    }
+}
+
+#[test]
+fn dns_sobre_tls_resolve_nega_e_recusa_resposta_falsa() {
+    use onet::dns::{ParseError, Reply};
+    let s = server(Opts {
+        service: Service::Dns,
+        ..Opts::default()
+    });
+    let mut r = Run::new(s.addr, NAME, true);
+    r.run_until(4096, |r| r.s.phase() == Phase::Open);
+    // Uma conexão, três consultas em sequência.
+    let q = odot::Query::new(0x4242, DOT_NAME).unwrap();
+    let m = dot_ask(&mut r, &q);
+    let Reply::Addrs { addrs, n, ttl } = q.check(&m).unwrap() else {
+        panic!("esperava endereços");
+    };
+    assert_eq!((n, ttl, addrs[0]), (1, 60, DOT_ADDR));
+    let q = odot::Query::new(0x4243, "nao.existe.optimus.test").unwrap();
+    let m = dot_ask(&mut r, &q);
+    assert_eq!(q.check(&m).unwrap(), Reply::NxDomain);
+    // O servidor responde com o ID trocado: a resposta é falsa.
+    let q = odot::Query::new(0x4244, DOT_FALSE_NAME).unwrap();
+    let m = dot_ask(&mut r, &q);
+    assert_eq!(q.check(&m), Err(ParseError::WrongId));
 }

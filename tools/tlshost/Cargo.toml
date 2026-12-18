@@ -24,3 +24,5 @@ rustls = { version = "0.23", default-features = true }
 otls = { path = "../../lib/otls" }
 ox509 = { path = "../../lib/ox509" }
 optcrypt = { path = "../../lib/optcrypt" }
+odot = { path = "../../lib/odot" }
+onet = { path = "../../lib/onet" }
