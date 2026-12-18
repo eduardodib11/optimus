@@ -36,7 +36,7 @@ do próprio `otls` (`client_tests`, `msg_tests`) e no fuzz do handshake
 
 O `netcli` (cliente de teste, com `NetAccess` para o `tools/tlshost`) fala com o
 `tlsd` da imagem; o `cargo xtask test virtio` sobe o `tlshost` no host (portas
-47109 a 47111, `target/tlshost.log` guarda o que ele registrar) e confere os
+47109 a 47112, `target/tlshost.log` guarda o que ele registrar) e confere os
 marcadores do serial. O destino atravessa o `netd` com a política do cliente:
 o `tlsd` recebe o endpoint do `netd` do próprio cliente, com `GRANT`, e abre o
 socket por ele.
@@ -48,6 +48,9 @@ socket por ele.
 | Servidor sem o grupo híbrido | `netcli: tls: servidor sem grupo híbrido recusado` | código grosso 6 (sem grupo ou suíte em comum) |
 | Destino fora da política `NetAccess` | `netcli: tls: destino fora da lista negado` | `Denied` vem do `netd`, pelo badge do cliente |
 | Modo cadeia sem hora confiável | `netcli: tls: sem hora confiável, ClockUnsynced` | falha fechada, sem tráfego (o `timed` não sincroniza no M6) |
+| DoT: nome existente (T-656) | `netcli: dot: nome resolvido pelo servidor DoT do host` | `odot` + `tlsd` + `netd`: consulta `A` com prefixo de tamanho, 10.9.9.9 |
+| DoT: nome inexistente, mesma conexão | `netcli: dot: nome inexistente deu NXDOMAIN` | a conexão atende consultas em sequência |
+| DoT: resposta com ID errado | `netcli: dot: resposta com ID errado recusada` | `WrongId`: resposta falsa não vale |
 
 Notas de execução, para quem mexer na imagem:
 
