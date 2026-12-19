@@ -57,6 +57,8 @@ const TCP_ECHO_PORT: u16 = 47108;
 /// O servidor TLS do host (`tools/tlshost`): bom, só TLS 1.2 e sem o grupo
 /// híbrido, em portas seguidas.
 const TLS_PORT: u16 = 47109;
+/// O servidor de DNS sobre TLS do host (`tlshost`, base + 3).
+const DOT_PORT: u16 = 47112;
 const TLS_NAME: &str = "tls.optimus.test";
 /// SHA-256 do SPKI do certificado do servidor bom (`tools/tlshost`).
 const TLS_PIN: &str = "d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029";
@@ -634,6 +636,83 @@ fn tls_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
         }
         _ => return Err("cadeia sem relógio sincronizado foi aceita"),
     }
+    dot_tests(ctx)
+}
+
+/// Consulta `q` pela conexão `DoT` `c` e devolve a mensagem DNS que voltar.
+fn dot_ask(c: &mut TlsConn, q: &odot::Query, out: &mut [u8; odot::MAX_MSG]) -> Option<usize> {
+    c.tx.push(KIND_DATA, q.request()).ok()?;
+    let mut reader = odot::Reader::new();
+    let until = ostd::time::now_ns().saturating_add(TLS_NS);
+    let mut b = [0u8; 4096];
+    while ostd::time::now_ns() < until {
+        match c.rx.pop(&mut b) {
+            Ok(Some((KIND_DATA, m))) => {
+                let mut at = 0;
+                while at < m {
+                    at += reader.feed(&b[at..m]).ok()?;
+                    if let Some(msg) = reader.message() {
+                        out[..msg.len()].copy_from_slice(msg);
+                        return Some(msg.len());
+                    }
+                }
+            }
+            Ok(Some((KIND_EVENT, 2))) if b[0] != TLS_EV_CONNECTED => return None,
+            Ok(Some(_)) => {}
+            Ok(None) => pause(1_000_000),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// ID de consulta sorteado pelo kernel (o `keyd` na imagem final).
+fn dns_id() -> u16 {
+    let mut b = [0u8; 2];
+    let _ = ostd::rand::secure_fill(&mut b);
+    u16::from_be_bytes(b)
+}
+
+/// DNS sobre TLS (T-656): resolve um nome pelo servidor `DoT` do host, por
+/// uma só conexão com o `tlsd`; um nome que não existe dá `NXDOMAIN` e uma
+/// resposta com o ID trocado é recusada.
+fn dot_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
+    use onet::dns::{ParseError, Reply};
+    let alvo = Alvo {
+        port: DOT_PORT,
+        name: TLS_NAME,
+        pin: TLS_PIN,
+        slot: 5,
+    };
+    let Ok(mut c) = tls_open(ctx, &alvo)? else {
+        return Err("open do DoT recusado");
+    };
+    match tls_event(&mut c) {
+        Some((TLS_EV_CONNECTED, _)) => {}
+        _ => return Err("handshake do DoT falhou"),
+    }
+    let mut msg = [0u8; odot::MAX_MSG];
+    let q = odot::Query::new(dns_id(), "dot.optimus.test").ok_or("consulta")?;
+    let n = dot_ask(&mut c, &q, &mut msg).ok_or("sem resposta do DoT")?;
+    match q.check(&msg[..n]) {
+        Ok(Reply::Addrs { addrs, n: 1, .. }) if addrs[0] == [10, 9, 9, 9] => {
+            ostd::debug::print("netcli: dot: nome resolvido pelo servidor DoT do host");
+        }
+        _ => return Err("o DoT resolveu o nome errado"),
+    }
+    let q = odot::Query::new(dns_id(), "nao.existe.optimus.test").ok_or("consulta")?;
+    let n = dot_ask(&mut c, &q, &mut msg).ok_or("sem resposta do DoT (NXDOMAIN)")?;
+    if q.check(&msg[..n]) != Ok(Reply::NxDomain) {
+        return Err("o DoT não deu NXDOMAIN");
+    }
+    ostd::debug::print("netcli: dot: nome inexistente deu NXDOMAIN");
+    let q = odot::Query::new(dns_id(), "falso.optimus.test").ok_or("consulta")?;
+    let n = dot_ask(&mut c, &q, &mut msg).ok_or("sem resposta do DoT (falsa)")?;
+    if q.check(&msg[..n]) != Err(ParseError::WrongId) {
+        return Err("resposta com ID errado foi aceita");
+    }
+    ostd::debug::print("netcli: dot: resposta com ID errado recusada");
+    let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
     Ok(())
 }
 

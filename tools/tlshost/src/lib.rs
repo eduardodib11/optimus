@@ -7,7 +7,13 @@
 //! restrição de propósito (só TLS 1.2, sem o grupo híbrido, sem uma suíte,
 //! com OCSP grampeado, pedindo certificado do cliente).
 //!
-//! O servidor responde um GET HTTP/1.1: `/` devolve uma linha com o grupo e a
+//! Com [`Service::Dns`] o servidor é um resolvedor DNS sobre TLS (RFC 7858,
+//! T-656): lê consultas `A` com o prefixo de 2 bytes de tamanho, na mesma
+//! conexão quantas vierem, e responde `dot.optimus.test` com 10.9.9.9,
+//! `falso.optimus.test` com o ID trocado (resposta falsa) e o resto com
+//! `NXDOMAIN`.
+//!
+//! O servidor HTTP responde um GET HTTP/1.1: `/` devolve uma linha com o grupo e a
 //! suíte negociados, `/big` devolve 1 MiB, `/rekey` troca as chaves de
 //! tráfego antes de responder (KeyUpdate). Os certificados são de teste (ver
 //! `fixtures/gerar.sh`): uma CA de P-256 e três folhas, `tls.optimus.test`.
@@ -89,9 +95,20 @@ pub enum Suites {
     Aes256,
 }
 
+/// O que o servidor serve depois do handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    /// GET HTTP/1.1.
+    Http,
+    /// DNS sobre TLS (RFC 7858).
+    Dns,
+}
+
 /// Como o servidor se comporta.
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
+    /// O que serve.
+    pub service: Service,
     /// Folha apresentada.
     pub leaf: Leaf,
     /// Só TLS 1.2 (o cliente do `tlsd` tem de recusar).
@@ -109,6 +126,7 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Self {
+            service: Service::Http,
             leaf: Leaf::P256,
             tls12_only: false,
             hybrid: true,
@@ -180,17 +198,104 @@ pub fn config(o: &Opts) -> Arc<ServerConfig> {
     Arc::new(cfg.expect("certificado de teste"))
 }
 
+/// Endereço que `dot.optimus.test` resolve.
+pub const DOT_ADDR: [u8; 4] = [10, 9, 9, 9];
+/// Nome que o servidor DoT responde com ID errado.
+pub const DOT_FALSE_NAME: &str = "falso.optimus.test";
+/// Nome que o servidor DoT resolve.
+pub const DOT_NAME: &str = "dot.optimus.test";
+
+/// Monta a resposta DNS de `query` (sem o prefixo de tamanho), ou `None` se
+/// a consulta for malformada.
+#[must_use]
+pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
+    if query.len() < 17 || u16::from_be_bytes([query[4], query[5]]) != 1 {
+        return None;
+    }
+    // A pergunta: rótulos até o zero, depois tipo e classe.
+    let mut at = 12;
+    let mut name = String::new();
+    loop {
+        let l = usize::from(*query.get(at)?);
+        if l == 0 {
+            at += 1;
+            break;
+        }
+        if l > 63 {
+            return None;
+        }
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(std::str::from_utf8(query.get(at + 1..at + 1 + l)?).ok()?);
+        at += 1 + l;
+    }
+    let question = query.get(12..at + 4)?;
+    let mut id = [query[0], query[1]];
+    let (rcode, answer) = match name.as_str() {
+        DOT_NAME => (0u8, true),
+        DOT_FALSE_NAME => {
+            id = [!id[0], !id[1]];
+            (0, true)
+        }
+        _ => (3, false),
+    };
+    let mut out = Vec::new();
+    out.extend_from_slice(&id);
+    out.extend_from_slice(&[0x81, 0x80 | rcode]);
+    out.extend_from_slice(&[0, 1, 0, u8::from(answer), 0, 0, 0, 0]);
+    out.extend_from_slice(question);
+    if answer {
+        // Ponteiro para o nome da pergunta, tipo A, classe IN, TTL 60.
+        out.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        out.extend_from_slice(&DOT_ADDR);
+    }
+    Some(out)
+}
+
+/// Atende DNS sobre TLS: consultas com prefixo de 2 bytes de tamanho, até o
+/// cliente fechar.
+fn handle_dns(tls: &mut StreamOwned<ServerConnection, TcpStream>) -> io::Result<()> {
+    loop {
+        let mut len = [0u8; 2];
+        match tls.read_exact(&mut len) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        let mut q = vec![0u8; usize::from(u16::from_be_bytes(len))];
+        tls.read_exact(&mut q)?;
+        let Some(a) = dns_answer(&q) else {
+            return Ok(());
+        };
+        let framed_len = u16::try_from(a.len()).map_err(io::Error::other)?;
+        tls.write_all(&framed_len.to_be_bytes())?;
+        tls.write_all(&a)?;
+        tls.flush()?;
+    }
+}
+
 /// Atende uma conexão: lê o pedido, responde e fecha com `close_notify`.
 ///
 /// # Errors
 ///
 /// Erro de E/S ou de TLS da conexão (o handshake que o cliente recusou
 /// aparece aqui; quem serve só registra).
-pub fn handle(stream: TcpStream, cfg: Arc<ServerConfig>) -> io::Result<()> {
+pub fn handle(
+    stream: TcpStream,
+    cfg: Arc<ServerConfig>,
+    service: Service,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let conn = ServerConnection::new(cfg).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(conn, stream);
+    if service == Service::Dns {
+        handle_dns(&mut tls)?;
+        tls.conn.send_close_notify();
+        tls.flush()?;
+        return Ok(());
+    }
     let mut req = Vec::new();
     let mut buf = [0u8; 2048];
     while !req.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -251,6 +356,7 @@ impl Server {
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
         let cfg = config(o);
+        let service = o.service;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
@@ -260,7 +366,7 @@ impl Server {
                         let cfg = Arc::clone(&cfg);
                         std::thread::spawn(move || {
                             let _ = conn.set_nonblocking(false);
-                            if let Err(e) = handle(conn, cfg) {
+                            if let Err(e) = handle(conn, cfg, service) {
                                 eprintln!("tlshost: conexão: {e}");
                             }
                         });
