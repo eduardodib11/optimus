@@ -2934,7 +2934,9 @@ impl HostScan {
         let mut served = false;
         while std::time::Instant::now() < deadline && !served {
             if let Ok(mut c) = TcpStream::connect_timeout(&host(last), Duration::from_secs(1)) {
-                let _ = c.set_read_timeout(Some(Duration::from_secs(3)));
+                // A escuta do convidado atende uma conexão só: se esta passar
+                // do prazo (TCG lento na CI), a seguinte não seria atendida.
+                let _ = c.set_read_timeout(Some(Duration::from_secs(30)));
                 if c.write_all(b"firewall").is_ok() {
                     let mut b = [0u8; 8];
                     served = c.read_exact(&mut b).is_ok() && &b == b"firewall";
