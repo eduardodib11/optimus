@@ -319,7 +319,8 @@ fn parse(args: &[String]) -> Result<Options> {
             }
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
-            | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "all" => {
+            | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
+            | "net-isolamento" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -2612,6 +2613,109 @@ fn persist(opts: &Options) -> Result {
 }
 
 #[allow(clippy::too_many_lines, reason = "uma entrada por suíte")]
+/// Opções do cenário de drivers com `virtio-net` sem IOMMU (rede do QEMU).
+fn net_options(opts: &Options) -> Options {
+    Options {
+        devices: vec![
+            "virtio-blk-pci,drive=vd0,disable-legacy=on",
+            "virtio-rng-pci,disable-legacy=on",
+            "virtio-serial-pci,disable-legacy=on",
+            "virtconsole,chardev=vcon",
+            "virtio-keyboard-pci,disable-legacy=on",
+            "virtio-net-pci,netdev=vn0,disable-legacy=on",
+            "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+        ],
+        // O `netcli` e as provas do `netd` com o eco do host levam alguns
+        // segundos a mais sob TCG.
+        window: Some(300_000),
+        hostfwd: HostScan::forwards(),
+        ..opts.clone()
+    }
+}
+
+/// Pacotes de rede e TLS testados no host.
+const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
+
+/// T-673: a suíte de rede (`cargo xtask test net`) e, com `net-isolamento`,
+/// o aceite de segurança da T-672. Roda os testes do host da pilha e o boot
+/// com `virtio-net`, que prova (marcadores do cenário) o que segue: sem
+/// `NetAccess` o socket é negado; destino e nome fora da lista são negados;
+/// a entrada não pedida é descartada (varredura de portas do host); e o TLS
+/// recusa o servidor fraco e o destino fora da lista.
+fn net(opts: &Options) -> Result {
+    for package in NET_PACKAGES {
+        status(cargo().args(["test", "--package", package]))?;
+    }
+    if opts.suite == "net-isolamento" {
+        net_isolamento_manifestos()?;
+    }
+    let _echo = HostEcho::start()?;
+    let _tls = HostTls::start()?;
+    let plain = net_options(opts);
+    let scan = HostScan::start();
+    smoke(&plain, &[VIRTIO_SCENARIO])?;
+    scan.finish()
+}
+
+/// T-672: `NetAccess` (`net:access:`) só existe nos manifestos da lista
+/// abaixo; nenhum processo de IA (`ai-*`) pode pedi-lo, nunca (ADR 0068).
+fn net_isolamento_manifestos() -> Result {
+    const COM_NET_ACCESS: &[&str] = &["netcli"];
+    let mut vistos = Vec::new();
+    let dirs = std::fs::read_dir("services").map_err(|e| format!("services: {e}"))?;
+    for dir in dirs.flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        let Ok(text) = std::fs::read_to_string(dir.path().join("manifest.toml")) else {
+            continue;
+        };
+        let pede = text
+            .lines()
+            .any(|l| !l.trim_start().starts_with('#') && l.contains("net:access"));
+        if pede {
+            if name.starts_with("ai-") {
+                return Err(format!("{name}: processo de IA nunca recebe NetAccess"));
+            }
+            if !COM_NET_ACCESS.contains(&name.as_str()) {
+                return Err(format!("{name}: NetAccess fora da lista aprovada"));
+            }
+            vistos.push(name);
+        }
+    }
+    for esperado in COM_NET_ACCESS {
+        if !vistos.iter().any(|v| v == esperado) {
+            return Err(format!("{esperado}: deveria ter NetAccess"));
+        }
+    }
+    println!("net-isolamento: NetAccess só em {vistos:?}");
+    Ok(())
+}
+
+/// O mesmo cenário de drivers com `intel-iommu` e `iommu_platform=on`.
+fn virtio_iommu(opts: &Options) -> Result {
+    let iommu = Options {
+        devices: vec![
+            "intel-iommu",
+            "virtio-blk-pci,drive=vd0,disable-legacy=on,iommu_platform=on",
+            "virtio-rng-pci,disable-legacy=on,iommu_platform=on",
+            "virtio-serial-pci,disable-legacy=on,iommu_platform=on",
+            "virtconsole,chardev=vcon",
+            "virtio-keyboard-pci,disable-legacy=on,iommu_platform=on",
+            "virtio-net-pci,netdev=vn0,disable-legacy=on,iommu_platform=on",
+            "virtio-gpu-pci,id=vgpu,disable-legacy=on,iommu_platform=on",
+        ],
+        // O `netcli` e as provas do `netd` com o eco do host levam alguns
+        // segundos a mais sob TCG.
+        window: Some(300_000),
+        hostfwd: HostScan::forwards(),
+        ..opts.clone()
+    };
+    let scan = HostScan::start();
+    smoke(&iommu, &[VIRTIO_IOMMU_SCENARIO])?;
+    scan.finish()?;
+    virtio_console_out()?;
+    Ok(())
+}
+
 fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "unit" | "all") {
         status(cargo().args([
@@ -2643,54 +2747,22 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "iommu" | "all") {
         iommu(opts)?;
     }
+    if matches!(opts.suite.as_str(), "net" | "net-isolamento") {
+        net(opts)?;
+    }
     if matches!(opts.suite.as_str(), "virtio" | "all") {
         // Os cenários de drivers têm o `virtio-net`: o `netd` prova UDP e TCP
         // contra os servidores de eco do host.
         let _echo = HostEcho::start()?;
         // O `tlsd` prova o handshake TLS 1.3 contra o `tlshost` (T-654).
         let _tls = HostTls::start()?;
-        let plain = Options {
-            devices: vec![
-                "virtio-blk-pci,drive=vd0,disable-legacy=on",
-                "virtio-rng-pci,disable-legacy=on",
-                "virtio-serial-pci,disable-legacy=on",
-                "virtconsole,chardev=vcon",
-                "virtio-keyboard-pci,disable-legacy=on",
-                "virtio-net-pci,netdev=vn0,disable-legacy=on",
-                "virtio-gpu-pci,id=vgpu,disable-legacy=on",
-            ],
-            // O `netcli` e as provas do `netd` com o eco do host levam alguns
-            // segundos a mais sob TCG.
-            window: Some(300_000),
-            hostfwd: HostScan::forwards(),
-            ..opts.clone()
-        };
+        let plain = net_options(opts);
         let scan = HostScan::start();
         smoke(&plain, &[VIRTIO_SCENARIO])?;
         scan.finish()?;
         virtio_console_out()?;
         keyd_entropy(opts)?;
-        let iommu = Options {
-            devices: vec![
-                "intel-iommu",
-                "virtio-blk-pci,drive=vd0,disable-legacy=on,iommu_platform=on",
-                "virtio-rng-pci,disable-legacy=on,iommu_platform=on",
-                "virtio-serial-pci,disable-legacy=on,iommu_platform=on",
-                "virtconsole,chardev=vcon",
-                "virtio-keyboard-pci,disable-legacy=on,iommu_platform=on",
-                "virtio-net-pci,netdev=vn0,disable-legacy=on,iommu_platform=on",
-                "virtio-gpu-pci,id=vgpu,disable-legacy=on,iommu_platform=on",
-            ],
-            // O `netcli` e as provas do `netd` com o eco do host levam alguns
-            // segundos a mais sob TCG.
-            window: Some(300_000),
-            hostfwd: HostScan::forwards(),
-            ..opts.clone()
-        };
-        let scan = HostScan::start();
-        smoke(&iommu, &[VIRTIO_IOMMU_SCENARIO])?;
-        scan.finish()?;
-        virtio_console_out()?;
+        virtio_iommu(opts)?;
     }
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;

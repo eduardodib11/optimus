@@ -77,6 +77,8 @@ jobs:
         run: cargo xtask test chaos
       - name: Armazenamento, formato, GPT e OptFS (T-531)
         run: cargo xtask test storage
+      - name: Isolamento da rede (T-672)
+        run: cargo xtask test net-isolamento
 
   # Miri sobre os testes do alocador (ADR 0039, item 1): só nos PRs que mudam
   # a lib/oalloc. O GitHub Actions não filtra `paths` por job, então o job
