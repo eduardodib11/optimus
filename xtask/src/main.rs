@@ -321,7 +321,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
-            | "net-isolamento" | "all" => {
+            | "net-isolamento" | "caos-net" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -2615,6 +2615,54 @@ fn persist(opts: &Options) -> Result {
 }
 
 #[allow(clippy::too_many_lines, reason = "uma entrada por suíte")]
+/// T-671: o `svcmgr` mata o `netd` com uma conexão TCP em curso do `netcli`
+/// (eco de caos do host); o cliente vê a queda, o `svcmgr` reinicia o `netd`
+/// (`restart = "always"`), o `netd` novo religa o `virtio-net` e uma conexão
+/// nova ecoa. `OPTIMUS_CAOS_NET_MS` fixa o instante da queda.
+fn caos_net(opts: &Options) -> Result {
+    let alvo = env::var("OPTIMUS_CAOS_NET_ALVO").unwrap_or_else(|_| "netd".into());
+    let delay: u64 = env::var("OPTIMUS_CAOS_NET_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30_000);
+    let _echo = HostEcho::with_caos(true)?;
+    let _tls = HostTls::start()?;
+    let plain = Options {
+        kill: Some(format!("{alvo} {delay}")),
+        ..net_options(opts)
+    };
+    build_test(&plain)?;
+    let txt = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+    let markers: &'static [&'static str] = Box::leak(
+        vec![
+            "netcli: caos: ligado",
+            txt(format!("svcmgr: mata: {alvo} voltou")),
+            "netcli: caos: queda vista",
+            "netcli: caos: netd de volta, eco ok",
+        ]
+        .into_boxed_slice(),
+    );
+    let forbidden: &'static [&'static str] = Box::leak(
+        vec![
+            "netcli: caos: netd não caiu",
+            "netcli: caos: falhou",
+            txt(format!("svcmgr: mata: {alvo} não voltou")),
+            txt(format!("svcmgr: mata: {alvo} não está vivo")),
+            "okernel: FALTA",
+            "PÂNICO",
+        ]
+        .into_boxed_slice(),
+    );
+    let sc = Scenario {
+        name: "queda do netd com TCP em curso",
+        markers,
+        forbidden,
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
 /// Opções do cenário de drivers com `virtio-net` sem IOMMU (rede do QEMU).
 fn net_options(opts: &Options) -> Options {
     Options {
@@ -2748,6 +2796,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "iommu" | "all") {
         iommu(opts)?;
+    }
+    if opts.suite == "caos-net" {
+        caos_net(opts)?;
     }
     if matches!(opts.suite.as_str(), "net" | "net-isolamento") {
         net(opts)?;
@@ -2898,9 +2949,58 @@ struct HostEcho {
 const HOST_UDP_ECHO_PORT: u16 = 47107;
 /// Porta TCP do eco (`services/netd/src/probe.rs`).
 const HOST_TCP_ECHO_PORT: u16 = 47108;
+/// Eco TCP só do teste de caos da rede (`services/netcli`, `CAOS_PORT`).
+const HOST_CAOS_ECHO_PORT: u16 = 47113;
+
+/// Eco TCP do host em `port` (uma thread por conexão), até `stop`.
+fn spawn_tcp_echo(port: u16, stop: &Arc<AtomicBool>) -> Result<std::thread::JoinHandle<()>> {
+    let tcp = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("eco TCP do host na porta {port}: {e}"))?;
+    tcp.set_nonblocking(true)
+        .map_err(|e| format!("eco TCP do host: {e}"))?;
+    let flag = Arc::clone(stop);
+    let t2 = std::thread::spawn(move || {
+        while !flag.load(Ordering::Relaxed) {
+            match tcp.accept() {
+                Ok((mut conn, _)) => {
+                    let flag = Arc::clone(&flag);
+                    std::thread::spawn(move || {
+                        let _ = conn.set_nonblocking(false);
+                        let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut buf = [0u8; 2048];
+                        while !flag.load(Ordering::Relaxed) {
+                            match std::io::Read::read(&mut conn, &mut buf) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    if std::io::Write::write_all(&mut conn, &buf[..n]).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) => {}
+                                Err(_) => break,
+                            }
+                        }
+                    });
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    });
+    Ok(t2)
+}
 
 impl HostEcho {
     fn start() -> Result<Self> {
+        Self::with_caos(false)
+    }
+
+    /// Com `caos`, sobe também o eco da fase de caos do `netcli` (T-671).
+    fn with_caos(caos: bool) -> Result<Self> {
         let udp = std::net::UdpSocket::bind(("127.0.0.1", HOST_UDP_ECHO_PORT))
             .map_err(|e| format!("eco UDP do host na porta {HOST_UDP_ECHO_PORT}: {e}"))?;
         udp.set_read_timeout(Some(Duration::from_millis(100)))
@@ -2915,48 +3015,11 @@ impl HostEcho {
                 }
             }
         });
-        let tcp = std::net::TcpListener::bind(("127.0.0.1", HOST_TCP_ECHO_PORT))
-            .map_err(|e| format!("eco TCP do host na porta {HOST_TCP_ECHO_PORT}: {e}"))?;
-        tcp.set_nonblocking(true)
-            .map_err(|e| format!("eco TCP do host: {e}"))?;
-        let flag = Arc::clone(&stop);
-        let t2 = std::thread::spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                match tcp.accept() {
-                    Ok((mut conn, _)) => {
-                        let flag = Arc::clone(&flag);
-                        std::thread::spawn(move || {
-                            let _ = conn.set_nonblocking(false);
-                            let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
-                            let mut buf = [0u8; 2048];
-                            while !flag.load(Ordering::Relaxed) {
-                                match std::io::Read::read(&mut conn, &mut buf) {
-                                    Ok(0) => break,
-                                    Ok(n) => {
-                                        if std::io::Write::write_all(&mut conn, &buf[..n]).is_err()
-                                        {
-                                            break;
-                                        }
-                                    }
-                                    Err(e)
-                                        if matches!(
-                                            e.kind(),
-                                            std::io::ErrorKind::WouldBlock
-                                                | std::io::ErrorKind::TimedOut
-                                        ) => {}
-                                    Err(_) => break,
-                                }
-                            }
-                        });
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
-                }
-            }
-        });
-        Ok(Self {
-            stop,
-            threads: vec![t, t2],
-        })
+        let mut threads = vec![t, spawn_tcp_echo(HOST_TCP_ECHO_PORT, &stop)?];
+        if caos {
+            threads.push(spawn_tcp_echo(HOST_CAOS_ECHO_PORT, &stop)?);
+        }
+        Ok(Self { stop, threads })
     }
 }
 
