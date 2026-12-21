@@ -1,6 +1,6 @@
 # ADR 0073: DNS sobre TLS (DoT) pelo `tlsd`
 
-- Status: proposta (T-656); a revisar pelo Eduardo
+- Status: aceita (2026-12-21, aprovada pelo Eduardo; T-656)
 - Data: 2026-12-18
 - Origem: backlog do M6, T-656 (SDD v1.0, seção 10.1 e linha N6 do modelo de ameaças)
 - Relaciona-se com: ADR 0068 (`netd`, `connect_name`), 0069 (item 1: "DoT pelo `tlsd`"), 0070 (`tlsd`)
