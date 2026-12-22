@@ -2041,6 +2041,9 @@ fn check_display_frame(monitor: &Path) -> Result {
     const APP: [u8; 3] = [0xff, 0, 0];
     const SHELL: [u8; 3] = [0, 0, 0xff];
     const OVERLAY: [u8; 3] = [0, 0xff, 0];
+    // O modo do `virtio-gpu`.
+    const WIDTH: usize = 640;
+    const HEIGHT: usize = 480;
     let shot = root().join("target/displayd.ppm");
     let mut last = String::from("sem captura");
     for _ in 0..10 {
@@ -2048,21 +2051,21 @@ fn check_display_frame(monitor: &Path) -> Result {
         monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
         thread::sleep(Duration::from_millis(300));
         let Ok(bytes) = fs::read(&shot) else { continue };
-        let Some((64, 64, pixels)) = parse_ppm(&bytes) else {
-            last = "captura que não é de 64x64".into();
+        let Some((WIDTH, HEIGHT, pixels)) = parse_ppm(&bytes) else {
+            last = "captura que não é de 640x480".into();
             continue;
         };
         let expected = |x: usize, y: usize| match (x, y) {
             (_, 0..28) => STRIP,
             (0..32, 28..44) => APP,
-            (48.., 56..) => OVERLAY,
+            (624.., 472..) => OVERLAY,
             _ => SHELL,
         };
         let wrong = pixels
             .chunks(3)
-            .take(64 * 64)
+            .take(WIDTH * HEIGHT)
             .enumerate()
-            .filter(|(i, p)| **p != expected(i % 64, i / 64))
+            .filter(|(i, p)| **p != expected(i % WIDTH, i / WIDTH))
             .count();
         if wrong == 0 {
             println!("xtask: displayd: dois clientes compostos abaixo da faixa");
