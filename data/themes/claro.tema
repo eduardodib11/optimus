@@ -1,0 +1,12 @@
+# Variante clara, para ambiente muito iluminado.
+fundo       = #eef2f5
+painel      = #ffffff
+texto       = #101a24
+texto-fraco = #4a5d6e
+destaque    = #006f80
+destaque-2  = #8f4d18
+borda-cor   = #7b93a6
+ok          = #1d6f42
+alerta      = #b3261e
+borda       = 1
+raio        = 8
