@@ -283,8 +283,7 @@ impl<R: Rings> Table<R> {
     /// `NetAccess`".
     pub fn set_policy(&mut self, stack: &mut Stack, badge: u64, policy: Policy, now: u64) {
         let (id, generation) = split(badge);
-        self.close_owner(stack, id, now);
-        self.clients.retain(|c| c.id != id);
+        self.forget(stack, id, now);
         self.clients.push(Client {
             id,
             generation,
@@ -293,6 +292,33 @@ impl<R: Rings> Table<R> {
             milli: u32::from(policy.max_rate()) * 1000,
             stamp: now,
         });
+    }
+
+    /// Os badges dos clientes com socket aberto: quem o `netd` precisa
+    /// saber se continua vivo.
+    pub fn holders(&self) -> impl Iterator<Item = u64> + '_ {
+        self.clients
+            .iter()
+            .filter(|c| c.open > 0)
+            .map(|c| (u64::from(c.generation) << 32) | u64::from(c.id))
+    }
+
+    /// O serviço `id` morreu: reinicia (RST) as conexões dele, solta os
+    /// anéis e esquece a política (ADR 0068, item 6). Devolve quantos
+    /// sockets fechou.
+    pub fn forget(&mut self, stack: &mut Stack, id: u32, now: u64) -> usize {
+        let mut closed = 0;
+        for i in 0..self.socks.len() {
+            if let Some(s) = self.socks[i].take_if(|s| s.owner == id) {
+                if let (Proto::Tcp, Some(conn)) = (s.proto, s.conn) {
+                    stack.tcp.abort(conn);
+                }
+                drop(self.release(stack, s, now));
+                closed += 1;
+            }
+        }
+        self.clients.retain(|c| c.id != id);
+        closed
     }
 
     fn client_mut(&mut self, badge: u64) -> Option<&mut Client> {
@@ -759,17 +785,6 @@ impl<R: Rings> Table<R> {
             _ => {}
         }
         s.rings
-    }
-
-    /// Fecha tudo o que o serviço `id` deixou aberto.
-    fn close_owner(&mut self, stack: &mut Stack, id: u32, now: u64) {
-        for i in 0..self.socks.len() {
-            if self.socks[i].as_ref().is_some_and(|s| s.owner == id)
-                && let Some(s) = self.socks[i].take()
-            {
-                drop(self.release(stack, s, now));
-            }
-        }
     }
 
     /// Um passo dos sockets: leva os registros do `tx` ao UDP e ao TCP e o

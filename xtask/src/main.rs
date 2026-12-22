@@ -1237,6 +1237,8 @@ macro_rules! m4_markers {
             "netcli: firewall: escutando",
             "netcli: firewall: entrada aprovada atendida",
             "netcli: firewall: limite de sockets contido",
+            "netcli: fim com um socket aberto",
+            "morto: 1 socket(s) fechado(s)",
             // T-654: o `tlsd` faz o handshake TLS 1.3 híbrido com o `tlshost`
             // (modo `pin`) e entrega a resposta HTTP pelos anéis; recusa o
             // servidor só TLS 1.2 e o sem o grupo híbrido; aplica o
