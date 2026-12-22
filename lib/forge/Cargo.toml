@@ -1,0 +1,13 @@
+[package]
+name = "forge"
+description = "Rasterizador 2D em ponto fixo do Optimus: retângulos, caminhos, antialiasing, recorte e gradientes (T-711, ADR 0075)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true
