@@ -22,7 +22,7 @@ fn hash(text: &[u8]) -> u32 {
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
-fn pause() {
+pub fn pause() {
     let until = ostd::time::now_ns().saturating_add(50_000_000);
     while ostd::time::now_ns() < until {
         ostd::thread::yield_now();
@@ -59,6 +59,19 @@ impl Client {
     /// Conecta e registra a `Notification`. `Err(true)`: o `svcmgr` negou
     /// por o manifesto não ter a capability.
     pub fn connect(mut session: Session) -> Result<Self, bool> {
+        let quota = Handle::from_raw(session.boot.quota().unwrap_or(0));
+        let (display, notify) = Self::attach(&mut session, quota)?;
+        Ok(Self {
+            session,
+            display,
+            notify,
+            quota,
+            surfaces: 0,
+        })
+    }
+
+    /// Endpoint do `displayd` com uma `Notification` nova registrada.
+    fn attach(session: &mut Session, quota: Handle) -> Result<(SurfaceCliente, Handle), bool> {
         let iid = hash(b"optimus.display.Surface@1");
         let until = ostd::time::now_ns().saturating_add(WAIT_NS);
         let ep = loop {
@@ -70,20 +83,27 @@ impl Client {
                 _ => return Err(false),
             }
         };
-        let quota = Handle::from_raw(session.boot.quota().unwrap_or(0));
         let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
         let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
         let display = SurfaceCliente::new(ep);
         if !matches!(display.set_notify(&mut session.buffer, signal), Ok(Ok(()))) {
             return Err(false);
         }
-        Ok(Self {
-            session,
-            display,
-            notify: ntfy,
-            quota,
-            surfaces: 0,
-        })
+        Ok((display, ntfy))
+    }
+
+    /// Depois de `PeerClosed`: volta ao `displayd` novo pelo `svcmgr` (ADR
+    /// 0074, item 10). A `Notification` é nova para não sobrar bit de quadro
+    /// da instância morta.
+    #[allow(dead_code, reason = "só o cliente de caos")]
+    pub fn reconnect(&mut self) -> bool {
+        let Ok((display, notify)) = Self::attach(&mut self.session, self.quota) else {
+            return false;
+        };
+        let _ = ostd::cap::delete(self.notify);
+        self.display = display;
+        self.notify = notify;
+        true
     }
 
     /// Um `MemoryObject` de `bytes` pintado de `argb` e a cópia só de leitura
@@ -98,6 +118,9 @@ impl Client {
             px.copy_from_slice(&argb.to_le_bytes());
         }
         let read = ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).ok()?;
+        // O mapeamento e a cópia seguram o objeto: sem a original, a cota
+        // volta quando o `displayd` larga a superfície (ou morre).
+        let _ = ostd::cap::delete(obj);
         Some((read, map))
     }
 
@@ -111,38 +134,46 @@ impl Client {
     ) -> Option<Result<u32, SurfaceError>> {
         let stride = (u32::from(width) * 4).next_multiple_of(16);
         let (cap, _map) = self.buffer(u64::from(stride) * u64::from(height), argb)?;
-        self.display
-            .create_surface(&mut self.session.buffer, cap, width, height, stride, role)
-            .ok()
+        let r =
+            self.display
+                .create_surface(&mut self.session.buffer, cap, width, height, stride, role);
+        let _ = ostd::cap::delete(cap);
+        r.ok()
     }
 
     /// `present` da superfície inteira.
     pub fn present(&mut self, surface: u32) -> Option<Result<(), SurfaceError>> {
+        self.try_present(surface).ok()
+    }
+
+    /// Como [`Client::present`], com o erro de IPC.
+    pub fn try_present(
+        &mut self,
+        surface: u32,
+    ) -> Result<Result<(), SurfaceError>, ostd::kabi::Error> {
         // `count` 0 e os 16 retângulos zerados.
         let r = [0u64; 16];
-        self.display
-            .present(
-                &mut self.session.buffer,
-                surface,
-                0,
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                r[4],
-                r[5],
-                r[6],
-                r[7],
-                r[8],
-                r[9],
-                r[10],
-                r[11],
-                r[12],
-                r[13],
-                r[14],
-                r[15],
-            )
-            .ok()
+        self.display.present(
+            &mut self.session.buffer,
+            surface,
+            0,
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+            r[5],
+            r[6],
+            r[7],
+            r[8],
+            r[9],
+            r[10],
+            r[11],
+            r[12],
+            r[13],
+            r[14],
+            r[15],
+        )
     }
 
     /// Espera o buffer ser liberado e o bit de próximo quadro.
@@ -161,7 +192,16 @@ impl Client {
 
     /// Cria, apresenta e espera o quadro.
     pub fn show(&mut self, width: u16, height: u16, role: Role, argb: u32) -> bool {
-        matches!(self.create(width, height, role, argb), Some(Ok(id))
-            if matches!(self.present(id), Some(Ok(()))) && self.wait_frame())
+        self.show_id(width, height, role, argb).is_some()
+    }
+
+    /// [`Client::show`] que devolve o id da superfície.
+    pub fn show_id(&mut self, width: u16, height: u16, role: Role, argb: u32) -> Option<u32> {
+        match self.create(width, height, role, argb) {
+            Some(Ok(id)) if matches!(self.present(id), Some(Ok(()))) && self.wait_frame() => {
+                Some(id)
+            }
+            _ => None,
+        }
     }
 }

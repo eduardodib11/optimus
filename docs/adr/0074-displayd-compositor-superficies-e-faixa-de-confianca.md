@@ -56,3 +56,8 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - Pendência do item 10: o `displayd` só percebe a morte de um cliente quando o mesmo serviço volta com geração nova (o modelo da ADR 0072). Soltar na volta seguinte do laço espera um mecanismo do `svcmgr` ou do kernel (o mesmo da T-736).
 - Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
 - A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
+
+## Notas de implementação (T-741, 2026-12-22)
+
+- `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
+- Sobre o item 10: só o pedido em voo na hora da queda volta com `PeerClosed`. O pedido seguinte volta com `InvalidHandle`, porque o `svcmgr` revoga as cópias do endpoint da instância morta. O cliente trata os dois como queda.
