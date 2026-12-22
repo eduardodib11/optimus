@@ -1,0 +1,13 @@
+# Alto contraste (ADR 0041, item 8): preto e branco, sem transparência,
+# bordas grossas e cantos retos.
+fundo       = #000000
+painel      = #000000
+texto       = #ffffff
+texto-fraco = #ffffff
+destaque    = #ffff00
+destaque-2  = #00ffff
+borda-cor   = #ffffff
+ok          = #00ff00
+alerta      = #ff8080
+borda       = 2
+raio        = 0
