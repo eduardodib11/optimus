@@ -37,7 +37,7 @@ use ostd::process::{self, Spec};
 use ostd::rt::Start;
 use ostd::vm::{Mapping, SELF};
 use osvc::{Method, SvcError};
-use svcmgr::broker::Boot as Desc;
+use svcmgr::broker::{Boot as Desc, interface_id};
 use svcmgr::plan::Plan;
 use svcmgr::supervisor::{Action, Exit, Policy, Supervisor};
 
@@ -199,6 +199,19 @@ fn deliver_and_start(
 /// Supervisão a mais depois de `svcmgr.mata` (T-541), em ns.
 const MATA_EXTRA_NS: u64 = 6_000_000_000;
 
+/// Interface que não existe: o `connect` nela é o aviso do `drvcli` de que
+/// já gravou o primeiro commit (`svcmgr.mata` com `escrita`).
+const AVISO_ESCRITA: &str = "optimus.test.Escrita";
+
+/// Quanto `svcmgr.mata` com `escrita` espera o aviso: folgado, porque o
+/// cliente leva mais de 1 min para começar sob TCG carregado (o teto do
+/// cenário é o do `xtask`).
+const AVISO_NS: u64 = 300_000_000_000;
+
+/// Quanto `svcmgr.mata` espera o alvo voltar. Mais que [`READY_NS`]: o teste
+/// é de recuperação, não de tempo, e sob carga o reinício passa de 5 s.
+const MATA_VOLTA_NS: u64 = 30_000_000_000;
+
 /// Quanto o desligamento espera um serviço sair sozinho depois de perder o
 /// endpoint, antes de apagá-lo (T-612).
 const SHUTDOWN_GRACE_NS: u64 = 50_000_000;
@@ -230,6 +243,8 @@ struct Svcmgr<'a> {
     live: Vec<Option<Started>>,
     /// Mortes que o próprio `svcmgr` causou (teste de caos).
     induced: Vec<u32>,
+    /// O cliente do teste de caos avisou que está gravando.
+    escrevendo: bool,
     /// Recursos dos drivers que morreram sozinhos, guardados para o reinício
     /// (ADR 0067, item 3); `driver_stop` e o desligamento os apagam.
     kept: Vec<(u32, Vec<(Handle, u32)>)>,
@@ -724,6 +739,8 @@ impl Svcmgr<'_> {
             }
             (true, Some(Method::Connect)) => match osvc::decode_connect(&req[..r.corpo]) {
                 Ok((interface, minor)) => {
+                    // Cai no `connect` normal, que recusa: não há provedor.
+                    self.escrevendo |= interface == interface_id(AVISO_ESCRITA, 1);
                     let got = self.plan.broker.connect(
                         r.badge,
                         interface,
@@ -800,8 +817,8 @@ impl Svcmgr<'_> {
     }
 
     /// Mata o processo de `id` ([`kill`]) e espera que volte a `Running`
-    /// em [`READY_NS`]. Devolve o tempo da volta, em ns.
-    fn kill_and_wait(&mut self, id: u32) -> Option<u64> {
+    /// em `wait_ns`. Devolve o tempo da volta, em ns.
+    fn kill_and_wait(&mut self, id: u32, wait_ns: u64) -> Option<u64> {
         let cspace = self.started(id).map(|s| s.child.cspace)?;
         let t0 = ostd::time::now_ns();
         self.induced.push(id);
@@ -809,7 +826,7 @@ impl Svcmgr<'_> {
             self.induced.retain(|&x| x != id);
             return None;
         }
-        let deadline = t0.saturating_add(READY_NS);
+        let deadline = t0.saturating_add(wait_ns);
         loop {
             if ostd::time::now_ns() >= deadline {
                 return None;
@@ -817,6 +834,17 @@ impl Svcmgr<'_> {
             if self.serve_one(deadline) == Some(id) {
                 return Some(ostd::time::now_ns().saturating_sub(t0));
             }
+        }
+    }
+
+    /// Atende o canal de controle até o aviso de [`AVISO_ESCRITA`].
+    fn esperar_escrita(&mut self) {
+        let until = ostd::time::now_ns().saturating_add(AVISO_NS);
+        while !self.escrevendo && ostd::time::now_ns() < until {
+            let _ = self.serve_one(until);
+        }
+        if !self.escrevendo {
+            ostd::debug::print("svcmgr: mata: sem aviso de escrita");
         }
     }
 
@@ -831,7 +859,7 @@ impl Svcmgr<'_> {
             ostd::debug::print_fmt(format_args!("svcmgr: mata: {nome} não está vivo"));
             return;
         };
-        match self.kill_and_wait(id) {
+        match self.kill_and_wait(id, MATA_VOLTA_NS) {
             Some(ns) => ostd::debug::print_fmt(format_args!(
                 "svcmgr: mata: {nome} voltou em {} ms",
                 ns / 1_000_000
@@ -867,7 +895,7 @@ impl Svcmgr<'_> {
                 ostd::debug::print("svcmgr: caos: nenhum serviço vivo");
                 return;
             };
-            let back = self.kill_and_wait(id);
+            let back = self.kill_and_wait(id, READY_NS);
             let n = name(&self.plan, id);
             if let Some(ns) = back {
                 worst = worst.max(ns);
@@ -954,6 +982,7 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
         sup: Supervisor::new(&policies),
         live,
         induced: Vec::new(),
+        escrevendo: false,
         kept: Vec::new(),
         kept_quota: Vec::new(),
         pending: Vec::new(),
@@ -980,13 +1009,21 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
     {
         s.chaos(rounds);
     }
-    // T-541: `svcmgr.mata` = `<serviço> <atraso em ms>`.
-    if let Some((nome, ms)) =
+    // T-541: `svcmgr.mata` = `<serviço> <atraso em ms> [escrita]`; com
+    // `escrita` o atraso conta do aviso do cliente, não da partida.
+    if let Some((nome, ms, escrita)) =
         s.fs.find("svcmgr.mata")
             .and_then(|e| core::str::from_utf8(e.data).ok())
-            .and_then(|t| t.trim().split_once(' '))
-            .and_then(|(n, ms)| Some((n, ms.trim().parse::<u64>().ok()?)))
+            .and_then(|t| {
+                let mut w = t.split_whitespace();
+                let nome = w.next()?;
+                let ms = w.next()?.parse::<u64>().ok()?;
+                Some((nome, ms, w.next() == Some("escrita")))
+            })
     {
+        if escrita {
+            s.esperar_escrita();
+        }
         s.kill_named(nome, ms.saturating_mul(1_000_000));
         // A recuperação dos clientes (prazo de conclusão de 2 s, remontagem e
         // novos commits) cabe depois da queda.
