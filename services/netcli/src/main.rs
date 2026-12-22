@@ -64,8 +64,13 @@ const TCP_ECHO_PORT: u16 = 47108;
 /// Eco do host que só existe no teste de caos da rede (T-671): sem ele o
 /// `netcli` pula a fase de caos.
 const CAOS_PORT: u16 = 47113;
-/// Quanto a fase de caos espera a queda do `netd`.
+/// Quanto a fase de caos espera a queda do `netd` ou do `tlsd`.
 const CAOS_RODADA_NS: u64 = 180_000_000_000;
+/// Servidor do host que só existe no teste de caos do `tlsd` (T-732): aceita
+/// a conexão, lê o `ClientHello` e nunca responde.
+const CAOS_TLS_PORT: u16 = 47114;
+/// Sockets da tabela do `netd` (`onet::sock::MAX_SOCKETS`).
+const NETD_SOCKETS: u32 = 16;
 
 /// O servidor TLS do host (`tools/tlshost`): bom, só TLS 1.2 e sem o grupo
 /// híbrido, em portas seguidas.
@@ -623,11 +628,17 @@ fn has(hay: &[u8], needle: &[u8]) -> bool {
 
 /// GET ao servidor bom no modo `pin`: handshake híbrido, resposta pelo anel.
 fn tls_get(ctx: &mut Ctx) -> Result<(), &'static str> {
+    tls_get_slot(ctx, 0)?;
+    ostd::debug::print("netcli: tls: GET ao servidor do host");
+    Ok(())
+}
+
+fn tls_get_slot(ctx: &mut Ctx, slot: u64) -> Result<(), &'static str> {
     let alvo = Alvo {
         port: TLS_PORT,
         name: TLS_NAME,
         pin: TLS_PIN,
-        slot: 0,
+        slot,
     };
     let Ok(mut c) = tls_open(ctx, &alvo)? else {
         return Err("open recusado");
@@ -669,7 +680,6 @@ fn tls_get(ctx: &mut Ctx) -> Result<(), &'static str> {
         return Err("troca de chaves não foi a híbrida");
     }
     let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
-    ostd::debug::print("netcli: tls: GET ao servidor do host");
     Ok(())
 }
 
@@ -875,6 +885,134 @@ fn caos(ep: Handle, s: &mut Session, quota: Handle) -> Handle {
     nep
 }
 
+/// T-732: se o `xtask` subiu o servidor que não responde, deixa um handshake
+/// TLS em curso até o `svcmgr` matar o `tlsd`. A chamada seguinte tem de dar
+/// `PeerClosed`; o `tlsd` novo faz um handshake completo, e os sockets que o
+/// morto deixou abertos em nome deste cliente têm de poder ser fechados.
+/// Devolve o endpoint do `tlsd` novo, ou o mesmo sem caos.
+fn caos_tls(tls: Handle, net_ep: Handle, s: &mut Session, quota: Handle) -> Handle {
+    // Sem o servidor do caos (execução normal) a conexão é recusada.
+    let cli = SocketCliente::new(net_ep);
+    let Ok(Ok(mut probe)) = open_raw(&cli, s, quota, 1, 22) else {
+        return tls;
+    };
+    let ligado = matches!(
+        cli.connect(&mut s.buffer, probe.id, HOST, CAOS_TLS_PORT),
+        Ok(Ok(()))
+    ) && wait_event(&mut probe, EV_CONNECTED);
+    let _ = cli.close(&mut s.buffer, probe.id);
+    if !ligado {
+        return tls;
+    }
+    match caos_tls_queda(tls, net_ep, s, quota) {
+        Ok(novo) => novo,
+        Err(e) => {
+            ostd::debug::print_fmt(format_args!("netcli: caos-tls: falhou ({e})"));
+            tls
+        }
+    }
+}
+
+fn caos_tls_queda(
+    tls: Handle,
+    net_ep: Handle,
+    s: &mut Session,
+    quota: Handle,
+) -> Result<Handle, &'static str> {
+    let velho = TlsCliente::new(tls);
+    let preso = Alvo {
+        port: CAOS_TLS_PORT,
+        name: TLS_NAME,
+        pin: TLS_PIN,
+        slot: 16,
+    };
+    let until = ostd::time::now_ns().saturating_add(CAOS_RODADA_NS);
+    let mut conn: Option<TlsConn> = None;
+    let mut b = [0u8; 4096];
+    loop {
+        if ostd::time::now_ns() >= until {
+            return Err("o tlsd não caiu");
+        }
+        if let Some(c) = &mut conn {
+            // O `tlsd` desiste do handshake parado: abre outro.
+            if matches!(c.rx.pop(&mut b), Ok(Some((KIND_EVENT, 2)))) {
+                let _ = velho.close(&mut s.buffer, c.id);
+                conn = None;
+                continue;
+            }
+            // Um `close` de conexão que não existe só confere se o serviço vive.
+            // Chamada em curso na queda dá `PeerClosed`; depois dela o
+            // `svcmgr` já revogou o endpoint, e a chamada seguinte falha no
+            // handle.
+            match velho.close(&mut s.buffer, u32::MAX) {
+                Ok(_) => {}
+                Err(e @ (Error::PeerClosed | Error::InvalidHandle)) => {
+                    ostd::debug::print_fmt(format_args!("netcli: caos-tls: chamada deu {e:?}"));
+                    break;
+                }
+                Err(e) => {
+                    ostd::debug::print_fmt(format_args!("netcli: caos-tls: erro {e:?}"));
+                    return Err("erro inesperado na queda");
+                }
+            }
+        } else {
+            let mut ctx = Ctx {
+                tls: &velho,
+                sess: s,
+                quota,
+                net_ep,
+            };
+            match tls_open(&mut ctx, &preso) {
+                Ok(Ok(c)) => {
+                    conn = Some(c);
+                    ostd::debug::print("netcli: caos-tls: handshake em curso");
+                }
+                Ok(Err(_)) => return Err("open recusado"),
+                // O `tlsd` caiu entre a conferência e o `open`.
+                Err(e) => return Err(e),
+            }
+        }
+        pause(100_000_000);
+    }
+    drop(conn);
+    ostd::debug::print("netcli: caos-tls: queda vista");
+    let novo = connect(s, b"optimus.net.Tls").ok_or("o tlsd não voltou")?;
+    let tls_novo = TlsCliente::new(novo);
+    let mut ctx = Ctx {
+        tls: &tls_novo,
+        sess: s,
+        quota,
+        net_ep,
+    };
+    tls_get_slot(&mut ctx, 17)?;
+    ostd::debug::print("netcli: caos-tls: tlsd de volta, GET ok");
+    fechar_orfaos(net_ep, s)?;
+    Ok(novo)
+}
+
+/// O `netd` não nota a morte do `tlsd`: o socket do handshake em curso fica
+/// aberto no nome deste cliente (limite conhecido da T-732). Quem o recupera
+/// é o próprio cliente, fechando os números que não abriu; aqui não há outro
+/// socket aberto. Mais de um órfão é falha.
+fn fechar_orfaos(net_ep: Handle, s: &mut Session) -> Result<(), &'static str> {
+    let cli = SocketCliente::new(net_ep);
+    let mut orfaos = 0u32;
+    for id in 0..NETD_SOCKETS {
+        match cli.close(&mut s.buffer, id) {
+            Ok(Ok(())) => orfaos += 1,
+            Ok(Err(_)) => {}
+            Err(_) => return Err("o netd não respondeu"),
+        }
+    }
+    ostd::debug::print_fmt(format_args!(
+        "netcli: caos-tls: {orfaos} orfao(s) fechado(s)"
+    ));
+    if orfaos > 1 {
+        return Err("órfãos demais no netd");
+    }
+    Ok(())
+}
+
 fn caos_payload() -> [u8; 512] {
     let mut p = [0u8; 512];
     for (i, b) in p.iter_mut().enumerate() {
@@ -920,7 +1058,7 @@ fn main(start: Start) -> ! {
     // sockets abertos, e o firewall deixa vários abertos até o fim.
     match connect(&mut s, b"optimus.net.Tls") {
         Some(tls) => {
-            let tls = TlsCliente::new(tls);
+            let tls = TlsCliente::new(caos_tls(tls, ep, &mut s, quota));
             let mut ctx = Ctx {
                 tls: &tls,
                 sess: &mut s,
