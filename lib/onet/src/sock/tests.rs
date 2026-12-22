@@ -795,3 +795,20 @@ fn sem_servidor_configurado_dns_upstream_nao_abre_nada() {
     let (id, _) = open(&mut n, Proto::Tcp);
     assert_eq!(connect(&mut n, id, 853), Err(Error::Denied));
 }
+
+#[test]
+fn cliente_morto_tem_os_sockets_reiniciados() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:10.0.2.2:7;conns=2");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect(&mut n, id, 7), Ok(()));
+    n.run(50);
+    assert_eq!(n.t.holders().collect::<Vec<_>>(), [BADGE]);
+    // Morreu (o serviço 7): nada fica, nem a política.
+    assert_eq!(n.t.forget(&mut n.a, 7, n.now), 1);
+    assert!(!n.t.is_active());
+    assert!(!n.t.knows(BADGE));
+    assert_eq!(n.t.holders().count(), 0);
+    n.run(50);
+    drop(r);
+}
