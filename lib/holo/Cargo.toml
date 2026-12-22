@@ -1,0 +1,19 @@
+[package]
+name = "holo"
+description = "Toolkit declarativo de interface do Optimus: árvore, layout flexbox, animações e redução de movimento sobre o forge (T-716, ADR 0075)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+forge = { path = "../forge" }
+
+[dev-dependencies]
+ofont = { path = "../ofont" }
+
+[lints]
+workspace = true
