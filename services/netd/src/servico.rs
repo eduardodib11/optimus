@@ -7,6 +7,7 @@
 //! de recepção da placa, leva os dados dos sockets, dá a vez ao relógio da
 //! pilha e bloqueia em `recv` com prazo curto, que é o que dorme.
 
+use onet::dnscfg::DnsConfig;
 use onet::policy::{Policy, Proto};
 use onet::sock::{self, Audit, Table};
 use onet::stack::{Stack, Upper};
@@ -15,13 +16,19 @@ use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::svc::Session;
 
+use crate::dnslink::{AttachError, DnsLink};
 use crate::netconfig_servidor::{
     self as cfg, Config, ConfigError, ID_CONFIG, NetStatus, despacha_config,
 };
 use crate::probe::Probes;
 use crate::rings::SockRings;
-use crate::socket_servidor::{ID_SOCKET, Socket, SocketError, despacha_socket};
+use crate::socket_servidor::{DnsUpstream, ID_SOCKET, Socket, SocketError, despacha_socket};
 use crate::{FRAME_KIND, LIVE_EVERY_NS, Nic, TxLink};
+
+/// Versão menor que o `netd` serve em `Socket@1` e `Config@1` (T-730; ADR
+/// 0076): o servidor gerado recusa o método de uma versão acima desta.
+const MINOR_SOCKET: u16 = 1;
+const MINOR_CONFIG: u16 = 1;
 
 /// Prazo de cada volta: curto com socket aberto e movimento, mais longo
 /// quando o socket está parado (uma conexão que espera resposta não pode
@@ -101,6 +108,8 @@ pub struct Net<'a> {
     /// partida e a pilha de 64 KiB do processo não aguenta várias cópias.
     table: Box<Table<SockRings>>,
     probes: Box<Probes>,
+    /// O enlace do DNS seguro (T-730; ADR 0076).
+    dns: Box<DnsLink>,
     quota: Handle,
     ntfy: Handle,
     ep: Handle,
@@ -144,6 +153,7 @@ impl<'a> Net<'a> {
         quota: Handle,
         ntfy: Handle,
         ep: Handle,
+        dns: DnsConfig,
     ) -> Result<Self, Error> {
         let reply = ostd::cap::create(quota, ObjectType::Reply, 0)?;
         let mut stack = Box::new(Stack::new(nic.mac));
@@ -154,12 +164,16 @@ impl<'a> Net<'a> {
         stack.seed(seed);
         stack.start_dhcp();
         stack.start_ipv6();
+        let mut table = Box::new(Table::new());
+        // O resolvedor só fala por DoT: sem `netd.dns`, nada sai em claro.
+        table.set_dns(dns.dot.map(|d| (d.ip, d.port)), dns.plain);
         Ok(Self {
             s,
             nic,
             stack,
-            table: Box::new(Table::new()),
+            table,
             probes: Box::new(Probes::new()),
+            dns: Box::new(DnsLink::new(dns)),
             quota,
             ntfy,
             ep,
@@ -223,6 +237,7 @@ impl<'a> Net<'a> {
             now,
             random(),
         );
+        self.dns.step(&mut self.table, now);
         self.stack.tick(&mut TxLink(&mut self.nic.tx), now);
         if crate::TESTE {
             self.probes
@@ -271,7 +286,7 @@ impl<'a> Net<'a> {
             *dst = u64::from(*src);
         }
         let mut corpo = [0u8; 64];
-        let mut saida = [0u8; 64];
+        let mut saida = [0u8; 192];
         let mut caps_out = [0u64; 1];
         let built = match ipc::copia(&mut self.s.buffer, &rec.msg, &mut corpo) {
             Ok(n) => {
@@ -284,7 +299,7 @@ impl<'a> Net<'a> {
                         corpo: &corpo[..n],
                         caps: &caps[..ncaps],
                     };
-                    despacha_socket(self, 0, &e, &mut saida, &mut caps_out)
+                    despacha_socket(self, MINOR_SOCKET, &e, &mut saida, &mut caps_out)
                         .map(|d| (d.rotulo, d.corpo, d.caps))
                 } else if id == ID_CONFIG {
                     let e = cfg::Entrada {
@@ -293,7 +308,7 @@ impl<'a> Net<'a> {
                         corpo: &corpo[..n],
                         caps: &caps[..ncaps],
                     };
-                    despacha_config(self, 0, &e, &mut saida, &mut caps_out)
+                    despacha_config(self, MINOR_CONFIG, &e, &mut saida, &mut caps_out)
                         .map(|d| (d.rotulo, d.corpo, d.caps))
                 } else {
                     None
@@ -350,6 +365,44 @@ impl<'a> Net<'a> {
         let now = ostd::time::now_ns();
         self.table.set_policy(&mut self.stack, badge, policy, now);
         Ok(())
+    }
+
+    /// O enlace do DNS seguro só é do cliente com a regra `dns=upstream`.
+    fn dns_allowed(&mut self, badge: u64) -> Result<(), SocketError> {
+        self.ensure_policy(badge)?;
+        if self.table.dns_link_allowed(badge) {
+            Ok(())
+        } else {
+            ostd::debug::print_fmt(format_args!(
+                "netd: política: cliente {} sem dns=upstream, enlace negado",
+                badge & 0xFFFF_FFFF
+            ));
+            Err(SocketError::Denied)
+        }
+    }
+
+    fn attach_dns_inner(
+        &mut self,
+        badge: u64,
+        q: Handle,
+        wake: Handle,
+    ) -> Result<u32, SocketError> {
+        self.dns_allowed(badge)?;
+        if self.dns.config().dot.is_none() {
+            return Err(SocketError::NoRoute);
+        }
+        let now = ostd::time::now_ns();
+        let r = self
+            .dns
+            .attach(&mut self.table, self.quota, self.ntfy, badge, q, wake, now);
+        match r {
+            Ok(id) => {
+                ostd::debug::print_fmt(format_args!("netd: dns: enlace seguro {id} no ar"));
+                Ok(id)
+            }
+            Err(AttachError::BadRequest) => Err(SocketError::BadRequest),
+            Err(AttachError::Quota) => Err(SocketError::Quota),
+        }
     }
 
     fn open_inner(
@@ -473,6 +526,74 @@ impl Socket for Net<'_> {
         Ok(())
     }
 
+    fn attach_dns(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        queries: u64,
+        wake: u64,
+    ) -> Result<u32, SocketError> {
+        let (Ok(q), Ok(w)) = (u32::try_from(queries), u32::try_from(wake)) else {
+            return Err(SocketError::BadRequest);
+        };
+        let (q, w) = (Handle::from_raw(q), Handle::from_raw(w));
+        let r = self.attach_dns_inner(ctx.badge, q, w);
+        if r.is_err() {
+            // Nada ficou com o enlace: as capabilities do `tlsd` saem daqui.
+            let _ = ostd::cap::delete(q);
+            let _ = ostd::cap::delete(w);
+        }
+        r
+    }
+
+    fn dns_ring(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        link: u32,
+    ) -> Result<u64, SocketError> {
+        self.dns_allowed(ctx.badge)?;
+        let obj = self
+            .dns
+            .responses_object(ctx.badge, link)
+            .ok_or(SocketError::BadRequest)?;
+        grant(obj, Rights::MAP | Rights::READ | Rights::WRITE)
+    }
+
+    fn dns_signal(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        link: u32,
+    ) -> Result<u64, SocketError> {
+        self.dns_allowed(ctx.badge)?;
+        self.dns
+            .responses_object(ctx.badge, link)
+            .ok_or(SocketError::BadRequest)?;
+        grant(self.ntfy, Rights::SIGNAL)
+    }
+
+    fn dns_upstream(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+    ) -> Result<DnsUpstream, SocketError> {
+        self.dns_allowed(ctx.badge)?;
+        let up = self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        Ok(DnsUpstream {
+            ip: u32::from_be_bytes(up.ip),
+            port: up.port,
+        })
+    }
+
+    fn dns_name(&mut self, ctx: &crate::socket_servidor::Contexto) -> Result<&[u8], SocketError> {
+        self.dns_allowed(ctx.badge)?;
+        self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        Ok(self.dns.name_bytes())
+    }
+
+    fn dns_pin(&mut self, ctx: &crate::socket_servidor::Contexto) -> Result<&[u8], SocketError> {
+        self.dns_allowed(ctx.badge)?;
+        self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        Ok(self.dns.pin_bytes())
+    }
+
     fn listen(
         &mut self,
         ctx: &crate::socket_servidor::Contexto,
@@ -535,5 +656,9 @@ impl Config for Net<'_> {
             gateway: ip(c.gateway),
             dns: 0,
         })
+    }
+
+    fn dns_mode(&mut self, _: &cfg::Contexto) -> Result<u8, ConfigError> {
+        Ok(self.dns.mode(&self.table))
     }
 }

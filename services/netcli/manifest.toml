@@ -1,7 +1,8 @@
 # Cliente de teste dos sockets do `netd` (T-637; ADR 0068): o único serviço
 # com `NetAccess`. A política deixa ir só aos servidores de eco do host que o
 # `xtask` sobe (UDP 47107 e TCP 47108, no 10.0.2.2 do QEMU): o que sai da lista
-# é negado. Parte pelo `devmgr`, casado com o controlador SATA do q35
+# é negado. Os nomes `*.optimus.test` (T-730) são os que o servidor `DoT` do
+# host resolve para a prova do DNS seguro. Parte pelo `devmgr`, casado com o controlador SATA do q35
 # (`8086:2922`), que existe em toda VM do teste e não tem outro driver; o
 # `netd` só existe depois do casamento dele, então a necessidade é opcional.
 [service]
@@ -16,7 +17,7 @@ needs = [
   "kernel:debug",
   "svc:optimus.net.Socket@1?",
   "svc:optimus.net.Tls@1?",
-  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:localhost:47108;connect=tcp:10.0.2.2:47109;connect=tcp:10.0.2.2:47110;connect=tcp:10.0.2.2:47111;connect=tcp:10.0.2.2:47112;connect=tcp:10.0.2.2:47113;listen=tcp:47302;conns=4;rate=20",
+  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:localhost:47108;connect=tcp:10.0.2.2:47109-47113;connect=tcp:*.optimus.test:47108;listen=tcp:47302;conns=4;rate=20",
 ]
 provides = []
 

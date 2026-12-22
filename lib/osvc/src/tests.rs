@@ -77,6 +77,7 @@ fn rotulos() {
         Method::DriverStart,
         Method::DriverStop,
         Method::NetPolicy,
+        Method::NetDns,
     ] {
         assert_eq!(method_of(label(m)), Some(m));
     }
@@ -84,7 +85,8 @@ fn rotulos() {
     assert_eq!(label(Method::DriverStart) >> 16 & 0xFFFF, 2);
     assert_eq!(label(Method::DriverStop) >> 16 & 0xFFFF, 3);
     assert_eq!(label(Method::NetPolicy) >> 16 & 0xFFFF, 4);
-    assert_eq!(method_of(label(Method::Ready) | 5 << 16), None);
+    assert_eq!(label(Method::NetDns) >> 16 & 0xFFFF, 5);
+    assert_eq!(method_of(label(Method::Ready) | 6 << 16), None);
     assert_eq!(method_of(4), None);
     assert_eq!(SvcError::from_u8(3), Some(SvcError::Busy));
     assert_eq!(SvcError::from_u8(4), None);

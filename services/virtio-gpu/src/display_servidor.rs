@@ -111,6 +111,23 @@ fn enc_mode(w: &mut Writer<'_>, v: &Mode, base: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Struct `DisplayEvent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayEvent {
+    /// Campo `kind`.
+    pub kind: u8,
+    /// Campo `mode`.
+    pub mode: u16,
+}
+
+fn enc_display_event(w: &mut Writer<'_>, v: &DisplayEvent, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u8(v.kind)?;
+    w.seek(base + 2);
+    w.u16(v.mode)?;
+    Ok(())
+}
+
 /// Identificador da interface `DisplayDevice` (ADR 0033, seção 2).
 pub const ID_DISPLAYDEVICE: u32 = 0xF2FA998F;
 
@@ -122,7 +139,18 @@ pub trait DisplayDevice {
     fn mode(&mut self, ctx: &Contexto, index: u16) -> Result<Mode, DisplayError>;
     /// Método `set_mode` (ordinal 2).
     fn set_mode(&mut self, ctx: &Contexto, id: u16) -> Result<(), DisplayError>;
-    /// Método `present` (ordinal 3).
+    /// Método `create_buffer` (ordinal 3).
+    fn create_buffer(
+        &mut self,
+        ctx: &Contexto,
+        width: u16,
+        height: u16,
+    ) -> Result<u64, DisplayError>;
+    /// Método `events` (ordinal 4).
+    fn events(&mut self, ctx: &Contexto) -> Result<u64, DisplayError>;
+    /// Método `poll_event` (ordinal 5).
+    fn poll_event(&mut self, ctx: &Contexto) -> Result<DisplayEvent, DisplayError>;
+    /// Método `present` (ordinal 6).
     fn present(
         &mut self,
         ctx: &Contexto,
@@ -197,12 +225,9 @@ fn resp_err_display_device_2(saida: &mut [u8], v: &DisplayError) -> Result<usize
     Ok(escritor.finish())
 }
 
-fn pedido_display_device_3<'a>(
-    r: &mut Reader<'a>,
-    caps: &[u64],
-) -> Result<(u16, u16, u16, u16), Error> {
+fn pedido_display_device_3<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u16, u16), Error> {
     let _ = caps;
-    Ok((r.u16()?, r.u16()?, r.u16()?, r.u16()?))
+    Ok((r.u16()?, r.u16()?))
 }
 
 fn resp_ok_display_device_3(saida: &mut [u8]) -> Result<usize, Error> {
@@ -211,6 +236,63 @@ fn resp_ok_display_device_3(saida: &mut [u8]) -> Result<usize, Error> {
 }
 
 fn resp_err_display_device_3(saida: &mut [u8], v: &DisplayError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_display_device_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_display_device_4(saida: &mut [u8], v: &DisplayError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_display_device_5(saida: &mut [u8], v: &DisplayEvent) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 4)?;
+    {
+        let w = &mut escritor;
+        enc_display_event(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_display_device_5(saida: &mut [u8], v: &DisplayError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_display_device_6<'a>(
+    r: &mut Reader<'a>,
+    caps: &[u64],
+) -> Result<(u16, u16, u16, u16), Error> {
+    let _ = caps;
+    Ok((r.u16()?, r.u16()?, r.u16()?, r.u16()?))
+}
+
+fn resp_ok_display_device_6(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_display_device_6(saida: &mut [u8], v: &DisplayError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -332,11 +414,106 @@ pub fn despacha_display_device<S: DisplayDevice>(
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
+            let mut r = match Reader::new(e.corpo, 4) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_width, p_height) = match pedido_display_device_3(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.create_buffer(&ctx, p_width, p_height) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_display_device_3(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_display_device_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.events(&ctx) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_display_device_4(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_display_device_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.poll_event(&ctx) {
+                Ok(x) => match resp_ok_display_device_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_display_device_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        6 => {
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
             let mut r = match Reader::new(e.corpo, 8) {
                 Ok(r) => r,
                 Err(_) => return protocolo(4),
             };
-            let (p_x, p_y, p_width, p_height) = match pedido_display_device_3(&mut r, e.caps) {
+            let (p_x, p_y, p_width, p_height) = match pedido_display_device_6(&mut r, e.caps) {
                 Ok(x) => x,
                 Err(_) => return protocolo(4),
             };
@@ -345,7 +522,7 @@ pub fn despacha_display_device<S: DisplayDevice>(
             }
             let ctx = Contexto { badge: e.badge };
             match s.present(&ctx, p_x, p_y, p_width, p_height) {
-                Ok(()) => match resp_ok_display_device_3(saida) {
+                Ok(()) => match resp_ok_display_device_6(saida) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(0, 0),
                         corpo: n,
@@ -353,7 +530,7 @@ pub fn despacha_display_device<S: DisplayDevice>(
                     }),
                     Err(_) => protocolo(5),
                 },
-                Err(x) => match resp_err_display_device_3(saida, &x) {
+                Err(x) => match resp_err_display_device_6(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

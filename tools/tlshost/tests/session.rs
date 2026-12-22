@@ -14,7 +14,10 @@ use otls::session::{
 };
 use ox509::Certificate;
 use ox509::verify::{Anchors, ServerName};
-use tlshost::{CA, DOT_ADDR, DOT_FALSE_NAME, DOT_NAME, NAME, Opts, P256, Server, Service};
+use tlshost::{
+    CA, DOT_ADDR, DOT_ECHO_ADDR, DOT_ECHO_NAME, DOT_FALSE_NAME, DOT_NAME, NAME, Opts, P256,
+    Server, Service,
+};
 
 const MSS: usize = 1448;
 
@@ -357,6 +360,13 @@ fn dns_sobre_tls_resolve_nega_e_recusa_resposta_falsa() {
         panic!("esperava endereços");
     };
     assert_eq!((n, ttl, addrs[0]), (1, 60, DOT_ADDR));
+    // O nome do eco (T-730) aponta para o host da imagem de teste.
+    let q = odot::Query::new(0x4245, DOT_ECHO_NAME).unwrap();
+    let m = dot_ask(&mut r, &q);
+    let Reply::Addrs { addrs, n, .. } = q.check(&m).unwrap() else {
+        panic!("esperava endereços");
+    };
+    assert_eq!((n, addrs[0]), (1, DOT_ECHO_ADDR));
     let q = odot::Query::new(0x4243, "nao.existe.optimus.test").unwrap();
     let m = dot_ask(&mut r, &q);
     assert_eq!(q.check(&m).unwrap(), Reply::NxDomain);
