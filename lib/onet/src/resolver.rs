@@ -8,6 +8,14 @@
 //! ignorada e a consulta segue esperando a verdadeira. Há cache com TTL e
 //! cache negativo (`NXDOMAIN` e "sem endereço" ficam 30 s).
 //!
+//! **DNS seguro (T-730; ADR 0076).** Com [`Resolver::set_secure`] o resolvedor
+//! só fala por DoT: a consulta vai para uma fila ([`Resolver::dot_out_peek`])
+//! que o `netd` leva ao enlace do `tlsd`, e a resposta volta por
+//! [`Resolver::dot_message`], que a confere como entrada hostil (ID,
+//! pergunta e cadeia). Uma consulta que não volta em 1 s é repetida, até 3
+//! vezes. Sem enlace, ou esgotadas as tentativas, a resposta é
+//! [`Answer::Unavailable`], salvo `claro=permite`, que volta ao UDP e TCP.
+//!
 //! Tudo é puro: o tempo e o sorteio entram como parâmetros e a rede pela
 //! [`Stack`]. Quem usa o resultado (a tabela de sockets) decide a política.
 
@@ -50,6 +58,9 @@ pub enum Answer {
     NoData,
     /// Sem resposta ou o servidor falhou.
     Failed,
+    /// DNS seguro indisponível: sem enlace DoT e sem permissão para consultar
+    /// em claro, ou o enlace não respondeu.
+    Unavailable,
 }
 
 /// Por que uma consulta não começou.
@@ -72,6 +83,8 @@ struct CacheEntry {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
+    /// Consulta no enlace DoT (T-730).
+    Dot,
     Udp,
     TcpConnecting(ConnId),
     TcpWaiting(ConnId),
@@ -101,6 +114,12 @@ pub struct Resolver {
     queries: [Option<Query>; MAX_QUERIES],
     cache: [Option<CacheEntry>; CACHE_SLOTS],
     done: Vec<(u32, Answer)>,
+    /// DNS seguro ligado: só o DoT, ou o claro se `plain`.
+    secure: bool,
+    plain: bool,
+    dot_up: bool,
+    /// Consultas (sem o prefixo de tamanho) esperando o enlace.
+    dot_out: Vec<Vec<u8>>,
 }
 
 impl Default for Resolver {
@@ -117,6 +136,117 @@ impl Resolver {
             queries: [const { None }; MAX_QUERIES],
             cache: [None; CACHE_SLOTS],
             done: Vec::new(),
+            secure: false,
+            plain: true,
+            dot_up: false,
+            dot_out: Vec::new(),
+        }
+    }
+
+    /// Liga o DNS seguro. Com `plain` (`claro=permite`), a consulta sem
+    /// enlace cai para o DNS do DHCP; sem ele, falha com
+    /// [`Answer::Unavailable`] e nada sai em claro.
+    pub const fn set_secure(&mut self, plain: bool) {
+        self.secure = true;
+        self.plain = plain;
+    }
+
+    /// O enlace DoT está no ar.
+    #[must_use]
+    pub const fn dot_up(&self) -> bool {
+        self.dot_up
+    }
+
+    /// Enlace no ar (`up`) ou caído. Um enlace novo recebe de novo as
+    /// consultas que ainda esperam resposta (ADR 0076, item 4); o que estava
+    /// na fila do enlace velho se perde.
+    pub fn dot_link(&mut self, up: bool, now: u64) {
+        self.dot_up = up;
+        self.dot_out.clear();
+        for q in self
+            .queries
+            .iter_mut()
+            .flatten()
+            .filter(|q| q.stage == Stage::Dot)
+        {
+            q.sent = false;
+            q.deadline = now.saturating_add(RETRY_NS);
+            if up {
+                q.tries = 0;
+            }
+        }
+    }
+
+    /// A próxima consulta para o enlace (mensagem DNS, sem o prefixo).
+    #[must_use]
+    pub fn dot_out_peek(&self) -> Option<&[u8]> {
+        self.dot_out.first().map(Vec::as_slice)
+    }
+
+    /// Tira a consulta que [`Resolver::dot_out_peek`] mostrou.
+    pub fn dot_out_pop(&mut self) {
+        if !self.dot_out.is_empty() {
+            self.dot_out.remove(0);
+        }
+    }
+
+    /// Uma mensagem inteira (sem o prefixo) que voltou do enlace. Confere o ID
+    /// e a pergunta de cada consulta em andamento; o que não casa com
+    /// nenhuma é resposta falsa ou atrasada e é descartado em silêncio.
+    pub fn dot_message(&mut self, msg: &[u8]) {
+        for q in self.queries.iter_mut().flatten() {
+            if q.stage == Stage::Dot
+                && q.got.is_none()
+                && let Ok(r) = dns::parse_response(msg, q.id, &q.name)
+            {
+                q.got = Some(r);
+                return;
+            }
+        }
+    }
+
+    /// Põe a consulta `i` na fila do enlace.
+    fn send_dot(&mut self, i: usize, now: u64) {
+        let Some(q) = self.queries[i].as_mut() else {
+            return;
+        };
+        let mut buf = [0u8; MAX_UDP];
+        if let Some(n) = dns::build_query(q.id, &q.name, &mut buf) {
+            self.dot_out.push(buf[..n].to_vec());
+            q.sent = true;
+            q.tries += 1;
+            q.deadline = now.saturating_add(RETRY_NS);
+        }
+    }
+
+    /// O enlace não deu resposta: cai para o claro se `claro=permite`, senão
+    /// desiste.
+    #[allow(clippy::too_many_arguments, reason = "o que o passo do resolvedor tem")]
+    fn dot_exhausted<L: Link>(
+        &mut self,
+        i: usize,
+        stack: &mut Stack,
+        link: &mut L,
+        ports: &mut Ephemeral,
+        servers: &[Ip4],
+        now: u64,
+        random: u32,
+    ) {
+        if self.plain
+            && let Some(&server) = servers.first()
+            && let Some(port) = ports.alloc(random)
+        {
+            if let Some(q) = self.queries[i].as_mut() {
+                q.stage = Stage::Udp;
+                q.port = port;
+                q.server = server;
+                q.sent = false;
+                q.tries = 0;
+                q.deadline = now;
+            }
+            self.send(i, stack, link, now);
+        } else {
+            self.finish(i, stack, ports, Answer::Unavailable);
         }
     }
 
@@ -187,12 +317,36 @@ impl Resolver {
         now: u64,
         random: (u32, u32),
     ) -> Result<(), StartError> {
-        let server = *servers.first().ok_or(StartError::NoServer)?;
         let i = self
             .queries
             .iter()
             .position(Option::is_none)
             .ok_or(StartError::Busy)?;
+        if self.secure && !self.dot_up {
+            if !self.plain {
+                // Sem enlace e sem `claro=permite`: nada sai em claro.
+                self.done.push((waiter, Answer::Unavailable));
+                return Ok(());
+            }
+        } else if self.secure {
+            self.queries[i] = Some(Query {
+                name,
+                waiter,
+                id: u16::try_from(random.0 & 0xFFFF).unwrap_or(0),
+                port: 0,
+                stage: Stage::Dot,
+                server: [0; 4],
+                sent: false,
+                tries: 0,
+                deadline: now,
+                got: None,
+                framed: Vec::new(),
+                answer_buf: Vec::new(),
+            });
+            self.send_dot(i, now);
+            return Ok(());
+        }
+        let server = *servers.first().ok_or(StartError::NoServer)?;
         let port = ports.alloc(random.1).ok_or(StartError::NoPort)?;
         self.queries[i] = Some(Query {
             name,
@@ -256,7 +410,9 @@ impl Resolver {
 
     fn finish(&mut self, i: usize, stack: &mut Stack, ports: &mut Ephemeral, answer: Answer) {
         if let Some(q) = self.queries[i].take() {
-            ports.release(q.port);
+            if q.stage != Stage::Dot {
+                ports.release(q.port);
+            }
             if let Stage::TcpConnecting(c) | Stage::TcpWaiting(c) = q.stage {
                 stack.tcp.abort(c);
             }
@@ -291,6 +447,14 @@ impl Resolver {
                 self.finish(i, stack, ports, Answer::NoData);
             }
             Reply::Failure(_) => self.finish(i, stack, ports, Answer::Failed),
+            // Sem TCP dentro do DoT: uma resposta truncada ali é falha.
+            Reply::Truncated
+                if self.queries[i]
+                    .as_ref()
+                    .is_some_and(|q| q.stage == Stage::Dot) =>
+            {
+                self.finish(i, stack, ports, Answer::Failed);
+            }
             Reply::Truncated => self.retry_over_tcp(i, stack, ports, now, random),
         }
     }
@@ -344,6 +508,26 @@ impl Resolver {
                 continue;
             }
             match q.stage {
+                Stage::Dot => {
+                    if !q.sent {
+                        if self.dot_up {
+                            self.send_dot(i, now);
+                        } else if now >= q.deadline {
+                            self.dot_exhausted(i, stack, link, ports, servers, now, random);
+                        }
+                    } else if now >= q.deadline {
+                        if q.tries >= MAX_TRIES {
+                            self.dot_exhausted(i, stack, link, ports, servers, now, random);
+                        } else {
+                            q.sent = false;
+                            if self.dot_up {
+                                self.send_dot(i, now);
+                            } else {
+                                q.deadline = now.saturating_add(RETRY_NS);
+                            }
+                        }
+                    }
+                }
                 Stage::Udp => {
                     if !q.sent {
                         self.send(i, stack, link, now);
