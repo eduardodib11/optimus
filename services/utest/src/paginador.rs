@@ -6,7 +6,7 @@
     clippy::cast_possible_truncation,
     reason = "índices pequenos em x86-64"
 )]
-use memd::{Decision, Denial, Kind, MemError, NULL_LIMIT, Pager};
+use memd::{Decision, Denial, Kind, MemError, NULL_LIMIT, Pager, Pressure};
 use ostd::cap::{create, delete, mint};
 use ostd::kabi::exit::CAUSE_FAULTED;
 use ostd::kabi::fault::PAGE_FAULT;
@@ -266,6 +266,197 @@ fn comprimida_com(ctx: &Ctx, obj: ostd::kabi::Handle, len: u64) -> Outcome {
     }
     if s.evicted == 0 || s.restored == 0 {
         return Err("a carga devia forçar despejo e restauração");
+    }
+    Ok(())
+}
+
+/// Onde o teste do cache mapeia os slots `LAZY`.
+const VA_CACHE: u64 = 0x6_0000_0000;
+
+/// Conteúdo de teste do bloco `i` (nunca zero, para o zerado não passar por
+/// ele).
+fn bloco(i: u64) -> [u8; 4096] {
+    let mut b = [0u8; 4096];
+    for (j, x) in b.iter_mut().enumerate() {
+        *x = (i as u8).wrapping_mul(7).wrapping_add(j as u8) | 1;
+    }
+    b
+}
+
+/// Lê os blocos `0..n` do cache; devolve `(acertos certos, perdidos, errados)`.
+fn confere(c: &mut obcache::BlockCache<memd::cache::LazySlots>, n: u64) -> (u32, u32, u32) {
+    let mut out = [0u8; 4096];
+    let (mut ok, mut lost, mut wrong) = (0, 0, 0);
+    for i in 0..n {
+        if !c.read(i, &mut out) {
+            lost += 1;
+        } else if out == bloco(i) {
+            ok += 1;
+        } else {
+            wrong += 1;
+        }
+    }
+    (ok, lost, wrong)
+}
+
+/// Aceite da T-733 (parte 1): o `memd` solta as páginas frias do cache de
+/// blocos (`Low`) e depois todas (`Critical`); o cache nunca devolve dado
+/// errado, conta o que perdeu como falha e volta a encher.
+pub fn cache_cede_sob_pressao(ctx: &Ctx) -> Outcome {
+    let q = child_quota(ctx, 1 << 20)?;
+    let verdict = cache_pressao_com(ctx, q);
+    let _ = delete(q);
+    verdict
+}
+
+fn cache_pressao_com(ctx: &Ctx, q: ostd::kabi::Handle) -> Outcome {
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicU32, Ordering};
+    use memd::cache::LazySlots;
+    use obcache::BlockCache;
+    const N: u64 = 64;
+    let slots = LazySlots::new(q, VA_CACHE, N as usize).map_err(|_| "LazySlots")?;
+    let obj = slots.object();
+    let mut cache = BlockCache::with_slots(slots, N as usize);
+    let wire = Wire::new(ctx)?;
+    let mut pager = Pager::new();
+    let owner = memd::owner_of(OWNER);
+    pager
+        .manage(owner, obj, VA_CACHE, N * PAGE_SIZE, Kind::Cache)
+        .map_err(|_| "manage")?;
+    let phase = Arc::new(AtomicU32::new(0));
+    let ph = phase.clone();
+    let wait = move |n: u32| {
+        while ph.load(Ordering::Acquire) < n {
+            ostd::thread::yield_now();
+        }
+    };
+    let set = phase.clone();
+    let client = Builder::new()
+        .exception_endpoint(wire.exc)
+        .spawn(move || {
+            for i in 0..N {
+                cache.insert(i, &bloco(i));
+            }
+            let cheio = confere(&mut cache, N);
+            set.store(1, Ordering::Release); // main: pressão baixa sem nada frio
+            wait(2);
+            // Só a primeira metade é usada: a outra esfria.
+            let metade = confere(&mut cache, N / 2);
+            set.store(3, Ordering::Release); // main: pressão baixa, a metade fria cai
+            wait(4);
+            let depois_baixa = confere(&mut cache, N);
+            set.store(5, Ordering::Release); // main: pressão crítica
+            wait(6);
+            let depois_critica = confere(&mut cache, N);
+            for i in 0..N {
+                cache.insert(i, &bloco(i));
+            }
+            let refeito = confere(&mut cache, N);
+            set.store(7, Ordering::Release);
+            (cheio, metade, depois_baixa, depois_critica, refeito)
+        })
+        .map_err(|_| "spawn")?;
+    let go = |pager: &mut Pager, n: u32| {
+        memd::serve(pager, wire.ep, wire.reply, 20_000_000, |_| {
+            phase.load(Ordering::Acquire) == n
+        })
+    };
+    go(&mut pager, 1).map_err(|_| "serve 1")?;
+    let committed = |what| mem::stats().map(|s| s.lazy_committed).map_err(|_| what);
+    let n1 = pager.shed(Pressure::Low, 256).map_err(|_| "shed 1")?;
+    phase.store(2, Ordering::Release);
+    go(&mut pager, 3).map_err(|_| "serve 3")?;
+    let antes_baixa = committed("stats")?;
+    let n2 = pager.shed(Pressure::Low, 256).map_err(|_| "shed 2")?;
+    let depois_baixa = committed("stats")?;
+    phase.store(4, Ordering::Release);
+    go(&mut pager, 5).map_err(|_| "serve 5")?;
+    let antes_critica = committed("stats")?;
+    let n3 = pager.shed(Pressure::Critical, 0).map_err(|_| "shed 3")?;
+    let depois_critica = committed("stats")?;
+    phase.store(6, Ordering::Release);
+    memd::serve(&mut pager, wire.ep, wire.reply, 20_000_000, |p| {
+        phase.load(Ordering::Acquire) == 7 || p.denied > 0
+    })
+    .map_err(|_| "serve fim")?;
+    let (cheio, metade, baixa, critica, refeito) = client.join().map_err(|_| "o cliente morreu")?;
+    let p = |args: core::fmt::Arguments<'_>| ostd::debug::print_fmt(args);
+    p(format_args!(
+        "utest: cache: baixa {n1}+{n2} págs ({antes_baixa}->{depois_baixa} quadros), crítica {n3} ({antes_critica}->{depois_critica})"
+    ));
+    if pager.denied != 0 {
+        return Err("o memd negou falta do cache");
+    }
+    if cheio != (N as u32, 0, 0) || metade != (N as u32 / 2, 0, 0) {
+        return Err("o cache cheio devia acertar tudo");
+    }
+    if baixa.2 + critica.2 + refeito.2 != 0 {
+        return Err("o cache devolveu dado errado");
+    }
+    if n2 == 0 || depois_baixa >= antes_baixa || baixa.1 == 0 || baixa.0 < N as u32 / 4 {
+        return Err("a pressão baixa devia soltar só as páginas frias");
+    }
+    if n3 < N || antes_critica < depois_critica + N / 2 || critica.0 != 0 {
+        return Err("a pressão crítica devia soltar tudo");
+    }
+    if refeito != (N as u32, 0, 0) {
+        return Err("o cache devia voltar a encher depois da pressão");
+    }
+    Ok(())
+}
+
+/// Aceite da T-733 (parte 2): o cache maior que a cota do objeto `LAZY` não
+/// estoura: o `memd` solta páginas frias da própria região em vez de negar a
+/// falta, e o que sobra confere.
+pub fn cache_nao_passa_da_cota(ctx: &Ctx) -> Outcome {
+    const QUOTA: u64 = 1 << 20;
+    let q = child_quota(ctx, QUOTA)?;
+    let verdict = cache_cota_com(ctx, q, QUOTA / PAGE_SIZE * 3 / 2);
+    let _ = delete(q);
+    verdict
+}
+
+fn cache_cota_com(ctx: &Ctx, q: ostd::kabi::Handle, n: u64) -> Outcome {
+    use memd::cache::LazySlots;
+    use obcache::BlockCache;
+    let slots = LazySlots::new(q, VA_CACHE, n as usize).map_err(|_| "LazySlots")?;
+    let obj = slots.object();
+    let mut cache = BlockCache::with_slots(slots, n as usize);
+    let wire = Wire::new(ctx)?;
+    let mut pager = Pager::new();
+    let owner = memd::owner_of(OWNER);
+    pager
+        .manage(owner, obj, VA_CACHE, n * PAGE_SIZE, Kind::Cache)
+        .map_err(|_| "manage")?;
+    let done = alloc::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    let client = Builder::new()
+        .exception_endpoint(wire.exc)
+        .spawn(move || {
+            for i in 0..n {
+                cache.insert(i, &bloco(i));
+            }
+            let r = confere(&mut cache, n);
+            flag.store(true, core::sync::atomic::Ordering::Release);
+            r
+        })
+        .map_err(|_| "spawn")?;
+    memd::serve(&mut pager, wire.ep, wire.reply, 20_000_000, |p| {
+        p.denied > 0 || done.load(core::sync::atomic::Ordering::Acquire)
+    })
+    .map_err(|_| "serve")?;
+    let (ok, lost, wrong) = client.join().map_err(|_| "o cliente morreu (cota?)")?;
+    ostd::debug::print_fmt(format_args!(
+        "utest: cache: {n} blocos em cota de {} quadros: {ok} acertos, {lost} perdidos, {} páginas soltas",
+        (1 << 20) / PAGE_SIZE,
+        pager.shed_pages
+    ));
+    if pager.denied != 0 || wrong != 0 {
+        return Err("o memd negou falta ou o cache devolveu dado errado");
+    }
+    if pager.shed_pages == 0 || lost == 0 || ok == 0 {
+        return Err("a cota devia forçar a soltura de páginas e deixar acertos");
     }
     Ok(())
 }
