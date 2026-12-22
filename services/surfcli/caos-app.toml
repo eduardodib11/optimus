@@ -1,0 +1,14 @@
+# Cliente do caos do `displayd` (T-741): só entra no bootfs da suíte
+# `caos-display` do `xtask`.
+[service]
+name = "surfcli-caos-app"
+binary = "surfcli-c"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.display.Surface@1"]
+provides = []
+
+[limits]
+max_threads = 1
