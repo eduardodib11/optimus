@@ -1,0 +1,55 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "chart",
+   "grafico": "linha",
+   "rotulos": [
+    "seg",
+    "ter",
+    "qua"
+   ],
+   "series": [
+    {
+     "nome": "CPU",
+     "pontos": [
+      10,
+      20.5,
+      15
+     ]
+    },
+    {
+     "nome": "RAM",
+     "pontos": [
+      30,
+      31,
+      29
+     ]
+    }
+   ]
+  },
+  {
+   "tipo": "chart",
+   "grafico": "barras",
+   "series": [
+    {
+     "nome": "x",
+     "pontos": [
+      1,
+      2,
+      3,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "tipo": "chart",
+   "grafico": "area",
+   "fonte": "serie_cpu"
+  }
+ ]
+}

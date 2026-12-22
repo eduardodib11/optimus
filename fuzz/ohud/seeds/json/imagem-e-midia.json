@@ -1,0 +1,25 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "image",
+   "fonte": "foto",
+   "descricao": "Foto da fábrica"
+  },
+  {
+   "tipo": "media",
+   "midia": "audio",
+   "fonte": "capa",
+   "descricao": "Capa do álbum",
+   "controles": [
+    "anterior",
+    "tocar",
+    "pausar",
+    "proximo"
+   ]
+  }
+ ]
+}

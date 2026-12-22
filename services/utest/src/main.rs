@@ -96,6 +96,14 @@ const TESTS: &[Test] = &[
         run: paginador::comprimida_1_5x,
     },
     Test {
+        name: "memd.cache_cede_sob_pressao",
+        run: paginador::cache_cede_sob_pressao,
+    },
+    Test {
+        name: "memd.cache_nao_passa_da_cota",
+        run: paginador::cache_nao_passa_da_cota,
+    },
+    Test {
         name: "dev.portas_de_es",
         run: portas::portas_de_es,
     },

@@ -1,0 +1,13 @@
+[package]
+name = "ojson"
+description = "Leitor JSON estrito do HUD Spec (ADR 0077, T-717): sem alocação, sem ponto flutuante, com limites."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

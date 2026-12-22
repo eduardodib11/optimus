@@ -1,0 +1,13 @@
+[package]
+name = "ofont"
+description = "Parser OpenType/TrueType do forge (ADR 0075, T-712a): só leitura, contornos glyf, cmap, hmtx, kern, GSUB e GPOS mínimos, com limites."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

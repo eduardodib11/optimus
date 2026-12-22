@@ -1,0 +1,13 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "file-grid",
+   "fonte": "dir_docs",
+   "titulo": "Documentos"
+  }
+ ]
+}
