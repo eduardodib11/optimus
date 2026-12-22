@@ -292,6 +292,10 @@ name = "oelf"
 version = "0.1.0"
 
 [[package]]
+name = "ofont"
+version = "0.1.0"
+
+[[package]]
 name = "ogpt"
 version = "0.1.0"
 
@@ -733,6 +737,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ofont",
  "optcrypt",
  "optfs",
  "optfs-format",
