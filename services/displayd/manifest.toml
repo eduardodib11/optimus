@@ -1,0 +1,16 @@
+# `displayd` (T-713; ADR 0074): o compositor, único cliente do
+# `DisplayDevice` (ADR 0047). Sobe em todo boot e só liga o vídeo quando um
+# cliente chega; o `virtio-gpu` só existe depois do casamento do dispositivo,
+# então a necessidade é opcional.
+[service]
+name = "displayd"
+binary = "displayd"
+priority = 125
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.display.DisplayDevice@1?"]
+provides = ["optimus.display.Surface@1.0"]
+
+[limits]
+max_threads = 1

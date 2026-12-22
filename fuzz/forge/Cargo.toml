@@ -1,0 +1,26 @@
+[package]
+name = "forge-fuzz"
+description = "Alvo de fuzz do texto do forge (T-742; ADR 0075, item 7): shaping, hinting e cache de glifos com texto arbitrário. Fora da imagem: só ferramenta de fuzzing, nightly."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Crate própria, fora do workspace principal: `libfuzzer-sys` nunca entra na
+# imagem do sistema nem no `cargo xtask build`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+forge = { path = "../../lib/forge" }
+ofont = { path = "../../lib/ofont" }
+
+[[bin]]
+name = "texto"
+path = "fuzz_targets/texto.rs"
+test = false
+doc = false
+bench = false

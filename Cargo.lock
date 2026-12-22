@@ -75,6 +75,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "displayd"
+version = "0.1.0"
+dependencies = [
+ "gpu-hal",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "drvcli"
 version = "0.1.0"
 dependencies = [
@@ -130,6 +141,14 @@ version = "0.1.0"
 dependencies = [
  "oidl-rt",
  "ostd",
+]
+
+[[package]]
+name = "holo"
+version = "0.1.0"
+dependencies = [
+ "forge",
+ "ofont",
 ]
 
 [[package]]
@@ -565,6 +584,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "surfcli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "svcmgr"
 version = "0.1.0"
 dependencies = [
@@ -663,6 +692,7 @@ dependencies = [
  "memd",
  "obcache",
  "obfs",
+ "optcrypt",
  "ostd",
  "timed",
 ]

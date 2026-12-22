@@ -13,6 +13,7 @@ bench = false
 [dependencies]
 ostd = { path = "../../lib/ostd" }
 obfs = { path = "../../lib/obfs" }
+optcrypt = { path = "../../lib/optcrypt" }
 memd = { path = "../memd" }
 obcache = { path = "../../lib/obcache" }
 timed = { path = "../timed" }

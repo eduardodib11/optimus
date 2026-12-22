@@ -15,6 +15,7 @@ use ostd::boxed::Box;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::svc::Session;
+use ostd::vec::Vec;
 
 use crate::dnslink::{AttachError, DnsLink};
 use crate::netconfig_servidor::{
@@ -38,6 +39,11 @@ const QUIET_NS: u64 = 10_000_000;
 const IDLE_NS: u64 = 10_000_000;
 /// Voltas sem quadro nem chamada até o prazo passar de `BUSY_NS` a `QUIET_NS`.
 const QUIET_AFTER: u32 = 20;
+/// De quanto em quanto tempo perguntar ao `svcmgr` se os clientes com
+/// socket aberto ainda vivem, e o prazo da pergunta (o `svcmgr` ocupado não
+/// para a pilha; a volta seguinte pergunta de novo).
+const SWEEP_NS: u64 = 500_000_000;
+const SWEEP_CALL_NS: u64 = 20_000_000;
 
 /// As decisões de política vão para o log do kernel, que o `logd` guarda
 /// (ADR 0068, item 8): cliente, destino e motivo, nunca os dados.
@@ -120,6 +126,8 @@ pub struct Net<'a> {
     down: bool,
     /// Quando verificar o driver (ou tentar religar) de novo.
     next_live: u64,
+    /// Próxima conferência dos clientes vivos.
+    sweep_at: u64,
 }
 
 const fn wire(e: sock::Error) -> SocketError {
@@ -181,6 +189,7 @@ impl<'a> Net<'a> {
             quiet: 0,
             down: false,
             next_live: 0,
+            sweep_at: 0,
         })
     }
 
@@ -246,6 +255,34 @@ impl<'a> Net<'a> {
         Ok(moved)
     }
 
+    /// Fecha os sockets de quem morreu sem esperar outro `open` (T-736; ADR
+    /// 0068, item 6). O `netd` não vê a morte sozinho: pergunta ao `svcmgr`.
+    /// Sem resposta, nada muda.
+    fn sweep(&mut self, now: u64) {
+        if now < self.sweep_at {
+            return;
+        }
+        self.sweep_at = now.saturating_add(SWEEP_NS);
+        let holders: Vec<u64> = self.table.holders().collect();
+        for badge in holders {
+            let (id, generation) = (badge & 0xFFFF_FFFF, badge >> 32);
+            let Ok(id) = u32::try_from(id) else { continue };
+            let until = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
+            match self.s.instance_until(id, until) {
+                Ok(live) if u64::from(live) != generation => {
+                    let n = self.table.forget(&mut self.stack, id, now);
+                    self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+                    ostd::debug::print_fmt(format_args!(
+                        "netd: cliente {id} morto: {n} socket(s) fechado(s)"
+                    ));
+                }
+                Ok(_) => {}
+                // O `svcmgr` não respondeu: os demais ficariam na fila.
+                Err(_) => break,
+            }
+        }
+    }
+
     /// Roda até um erro do kernel ou do anel da placa.
     pub fn run(&mut self) -> Result<(), &'static str> {
         loop {
@@ -255,6 +292,7 @@ impl<'a> Net<'a> {
             } else {
                 self.quiet = self.quiet.saturating_add(1);
             }
+            self.sweep(ostd::time::now_ns());
             let wait = if !self.table.is_active() {
                 IDLE_NS
             } else if self.quiet < QUIET_AFTER {

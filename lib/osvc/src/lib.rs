@@ -37,10 +37,14 @@ pub enum Method {
     /// `net_dns()` (1.5; só para quem provê `optimus.net.Socket`): o texto do
     /// `netd.dns` do bootfs (T-730; ADR 0076, item 7).
     NetDns = 9,
+    /// `instance(id) -> u16` (1.6; só para quem provê
+    /// `optimus.net.Socket`): a geração da instância viva de `id`, 0 se
+    /// não há nenhuma.
+    Instance = 10,
 }
 
 /// Versão menor do protocolo.
-pub const MINOR: u16 = 5;
+pub const MINOR: u16 = 6;
 
 /// `SvcError` no fio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +91,7 @@ pub fn label(m: Method) -> u64 {
         Method::DriverStop => 3,
         Method::NetPolicy => 4,
         Method::NetDns => 5,
+        Method::Instance => 6,
         _ => 0,
     };
     (u64::from(interface_id()) << 32) | (minor << 16) | m as u64
@@ -110,6 +115,7 @@ pub fn method_of(label: u64) -> Option<Method> {
         7 => Method::DriverStop,
         8 => Method::NetPolicy,
         9 => Method::NetDns,
+        10 => Method::Instance,
         _ => return None,
     })
 }
@@ -337,6 +343,30 @@ pub fn decode_policy(body: &[u8]) -> oidl_rt::Result<&str> {
     let s = r.string(MAX_POLICY)?;
     r.finish()?;
     Ok(s)
+}
+
+/// Cabeça da resposta de `instance`.
+const INSTANCE_HEAD: usize = 2;
+
+/// Codifica a resposta de `instance` (o pedido é o de `name_of`).
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] sem espaço em `out`.
+pub fn encode_instance(generation: u16, out: &mut [u8]) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, INSTANCE_HEAD)?;
+    w.u16(generation)?;
+    Ok(w.finish())
+}
+
+/// Decodifica a resposta de `instance`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_instance(body: &[u8]) -> oidl_rt::Result<u16> {
+    let mut r = Reader::new(body, INSTANCE_HEAD)?;
+    let generation = r.u16()?;
+    r.finish()?;
+    Ok(generation)
 }
 
 /// Cabeça de `driver(index: u16)`.
