@@ -4,6 +4,11 @@
 # parede ao `timed` (sem hora sincronizada, a cadeia falha fechada) e abre os
 # sockets pelo endpoint do `netd` que o próprio cliente entrega, então a
 # política `NetAccess` aplicada é a dele, nunca a do `tlsd`.
+#
+# Uma exceção (T-730; ADR 0076): o enlace do DNS seguro. O `tlsd` chama o
+# `netd` (nunca o contrário), lê o servidor DoT do `netd.dns`, abre a sessão
+# TLS com ele e entrega os anéis por `attach_dns`. A regra `dns=upstream` do
+# `NetAccess` permite só isso: o enlace e a conexão TCP a esse servidor.
 [service]
 name = "tlsd"
 binary = "tlsd"
@@ -11,7 +16,13 @@ priority = 140
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:5MiB", "kernel:debug", "svc:optimus.time.Clock@1"]
+needs = [
+  "mem:quota:5MiB",
+  "kernel:debug",
+  "svc:optimus.time.Clock@1",
+  "svc:optimus.net.Socket@1?",
+  "net:access:dns=upstream",
+]
 provides = ["optimus.net.Tls@1.0"]
 
 [limits]

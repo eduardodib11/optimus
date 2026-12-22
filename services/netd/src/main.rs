@@ -19,6 +19,7 @@ use ostd::ring::{Consumer, Producer};
 use ostd::rt::Start;
 use ostd::svc::Session;
 
+mod dnslink;
 mod net_cliente;
 #[allow(unused_imports, reason = "código gerado")]
 mod netconfig_servidor;
@@ -29,6 +30,7 @@ mod servico;
 mod socket_servidor;
 
 use net_cliente::NetDeviceCliente;
+use onet::dnscfg::DnsConfig;
 use onet::eth::{self, Mac};
 use onet::stack::Link;
 use servico::Net;
@@ -159,6 +161,41 @@ impl Nic {
     }
 }
 
+/// Lê o `netd.dns` do bootfs pelo `svcmgr` (T-730; ADR 0076, item 7). Sem o
+/// arquivo, ou com texto inválido, vale o padrão: sem servidor `DoT` e sem
+/// consulta em claro, ou seja, `connect_name` falha fechado.
+fn load_dns(s: &mut Session) -> DnsConfig {
+    let mut buf = [0u8; osvc::MAX_POLICY];
+    let text = s
+        .net_dns(&mut buf)
+        .ok()
+        .and_then(|n| core::str::from_utf8(&buf[..n]).ok());
+    let cfg = match text.map(DnsConfig::parse) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            ostd::debug::print_fmt(format_args!("netd: dns: netd.dns inválido ({e:?}), padrão"));
+            DnsConfig::DEFAULT
+        }
+        None => DnsConfig::DEFAULT,
+    };
+    match cfg.dot {
+        Some(d) => ostd::debug::print_fmt(format_args!(
+            "netd: dns: servidor DoT {}.{}.{}.{}:{}, consulta em claro {}",
+            d.ip[0],
+            d.ip[1],
+            d.ip[2],
+            d.ip[3],
+            d.port,
+            if cfg.plain { "permitida" } else { "negada" }
+        )),
+        None => ostd::debug::print_fmt(format_args!(
+            "netd: dns: sem servidor DoT, consulta em claro {}",
+            if cfg.plain { "permitida" } else { "negada" }
+        )),
+    }
+    cfg
+}
+
 /// Laço da pilha: dorme até chegar quadro ou vencer o relógio, esvazia o
 /// anel de recepção e dá a vez ao relógio.
 fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
@@ -173,7 +210,8 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         .provided(interface_id(b"optimus.net.Socket"))
         .map(Handle::from_raw)
         .ok_or("sem endpoint de sockets")?;
-    let mut net = Net::new(s, nic, quota, ntfy, ep).map_err(|_| "criar o serviço")?;
+    let dns = load_dns(s);
+    let mut net = Net::new(s, nic, quota, ntfy, ep, dns).map_err(|_| "criar o serviço")?;
     net.run()
 }
 
