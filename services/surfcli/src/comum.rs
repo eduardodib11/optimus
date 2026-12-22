@@ -1,0 +1,167 @@
+//! O que os dois clientes de teste fazem: conectar ao `displayd`, criar uma
+//! superfície de cor sólida, apresentá-la e esperar o quadro.
+
+use ostd::kabi::{Handle, ObjectType, Rights};
+use ostd::rt::Start;
+use ostd::svc::{Session, SvcError};
+use ostd::vm::{Mapping, SELF};
+
+use crate::surface_cliente::{Role, SurfaceCliente, SurfaceError};
+
+/// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
+const KIND_KERNEL: u8 = 5;
+/// Onde as superfícies ficam mapeadas.
+const SURFACE_VA: u64 = 0x30_0000_0000;
+const VA_STEP: u64 = 0x10_0000;
+/// Quanto esperar o `displayd` subir e o quadro sair.
+const WAIT_NS: u64 = 10_000_000_000;
+const CALL_NS: u64 = 200_000_000;
+
+fn hash(text: &[u8]) -> u32 {
+    let h = optcrypt::blake3::hash(text);
+    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+}
+
+fn pause() {
+    let until = ostd::time::now_ns().saturating_add(50_000_000);
+    while ostd::time::now_ns() < until {
+        ostd::thread::yield_now();
+    }
+}
+
+/// Sessão com o `svcmgr`, o log ligado e `ready` dado.
+pub fn start(start: &Start) -> Option<Session> {
+    let mut s = Session::start(start.args).ok()?;
+    if let Some(c) = s
+        .boot
+        .caps()
+        .iter()
+        .find(|c| c.kind == KIND_KERNEL && c.name_hash == hash(b"debug"))
+    {
+        ostd::debug::set_log(Handle::from_raw(c.handle));
+    }
+    s.ready().ok()?;
+    Some(s)
+}
+
+/// Um cliente ligado ao `displayd`.
+pub struct Client {
+    /// A sessão.
+    pub session: Session,
+    /// O contrato.
+    pub display: SurfaceCliente,
+    notify: Handle,
+    quota: Handle,
+    surfaces: u64,
+}
+
+impl Client {
+    /// Conecta e registra a `Notification`. `Err(true)`: o `svcmgr` negou
+    /// por o manifesto não ter a capability.
+    pub fn connect(mut session: Session) -> Result<Self, bool> {
+        let iid = hash(b"optimus.display.Surface@1");
+        let until = ostd::time::now_ns().saturating_add(WAIT_NS);
+        let ep = loop {
+            let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
+            match session.connect_svc_until(iid, 0, call_until) {
+                Ok(Ok(h)) => break h,
+                Ok(Err(SvcError::NotInManifest)) => return Err(true),
+                _ if ostd::time::now_ns() < until => pause(),
+                _ => return Err(false),
+            }
+        };
+        let quota = Handle::from_raw(session.boot.quota().unwrap_or(0));
+        let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
+        let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
+        let display = SurfaceCliente::new(ep);
+        if !matches!(display.set_notify(&mut session.buffer, signal), Ok(Ok(()))) {
+            return Err(false);
+        }
+        Ok(Self {
+            session,
+            display,
+            notify: ntfy,
+            quota,
+            surfaces: 0,
+        })
+    }
+
+    /// Um `MemoryObject` de `bytes` pintado de `argb` e a cópia só de leitura
+    /// que vai ao `displayd`.
+    pub fn buffer(&mut self, bytes: u64, argb: u32) -> Option<(Handle, Mapping)> {
+        let bytes = bytes.next_multiple_of(4096);
+        let obj = ostd::cap::create(self.quota, ObjectType::MemoryObject, bytes).ok()?;
+        let va = SURFACE_VA + self.surfaces * VA_STEP;
+        self.surfaces += 1;
+        let mut map = Mapping::new(SELF, obj, va, bytes, ostd::kabi::vm::WRITE).ok()?;
+        for px in map.bytes_mut()?.chunks_exact_mut(4) {
+            px.copy_from_slice(&argb.to_le_bytes());
+        }
+        let read = ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).ok()?;
+        Some((read, map))
+    }
+
+    /// `create_surface` de cor sólida.
+    pub fn create(
+        &mut self,
+        width: u16,
+        height: u16,
+        role: Role,
+        argb: u32,
+    ) -> Option<Result<u32, SurfaceError>> {
+        let stride = (u32::from(width) * 4).next_multiple_of(16);
+        let (cap, _map) = self.buffer(u64::from(stride) * u64::from(height), argb)?;
+        self.display
+            .create_surface(&mut self.session.buffer, cap, width, height, stride, role)
+            .ok()
+    }
+
+    /// `present` da superfície inteira.
+    pub fn present(&mut self, surface: u32) -> Option<Result<(), SurfaceError>> {
+        // `count` 0 e os 16 retângulos zerados.
+        let r = [0u64; 16];
+        self.display
+            .present(
+                &mut self.session.buffer,
+                surface,
+                0,
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                r[5],
+                r[6],
+                r[7],
+                r[8],
+                r[9],
+                r[10],
+                r[11],
+                r[12],
+                r[13],
+                r[14],
+                r[15],
+            )
+            .ok()
+    }
+
+    /// Espera o buffer ser liberado e o bit de próximo quadro.
+    pub fn wait_frame(&self) -> bool {
+        let until = ostd::time::now_ns().saturating_add(WAIT_NS);
+        let mut bits = 0;
+        while bits & 0b11 != 0b11 {
+            if ostd::time::now_ns() > until {
+                return false;
+            }
+            bits |= ostd::cap::ntfy_poll(self.notify).unwrap_or(0);
+            ostd::thread::yield_now();
+        }
+        true
+    }
+
+    /// Cria, apresenta e espera o quadro.
+    pub fn show(&mut self, width: u16, height: u16, role: Role, argb: u32) -> bool {
+        matches!(self.create(width, height, role, argb), Some(Ok(id))
+            if matches!(self.present(id), Some(Ok(()))) && self.wait_frame())
+    }
+}

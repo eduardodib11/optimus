@@ -75,6 +75,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "displayd"
+version = "0.1.0"
+dependencies = [
+ "gpu-hal",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "drvcli"
 version = "0.1.0"
 dependencies = [
@@ -557,6 +568,16 @@ name = "storaged"
 version = "0.1.0"
 dependencies = [
  "ogpt",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "surfcli"
+version = "0.1.0"
+dependencies = [
  "oidl-rt",
  "optcrypt",
  "ostd",

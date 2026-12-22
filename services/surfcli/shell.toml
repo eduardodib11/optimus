@@ -1,0 +1,14 @@
+# Cliente de teste do `displayd` (T-713): só entra no bootfs do cenário de
+# composição do `xtask`.
+[service]
+name = "cockpit"
+binary = "surfcli-b"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.display.Surface@1"]
+provides = []
+
+[limits]
+max_threads = 1
