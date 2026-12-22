@@ -53,6 +53,11 @@ const IO_NS: u64 = 5_000_000_000;
 const HOST: u32 = u32::from_be_bytes([10, 0, 2, 2]);
 const UDP_ECHO_PORT: u16 = 47107;
 const TCP_ECHO_PORT: u16 = 47108;
+/// Eco do host que só existe no teste de caos da rede (T-671): sem ele o
+/// `netcli` pula a fase de caos.
+const CAOS_PORT: u16 = 47113;
+/// Quanto a fase de caos espera a queda do `netd`.
+const CAOS_RODADA_NS: u64 = 180_000_000_000;
 
 /// O servidor TLS do host (`tools/tlshost`): bom, só TLS 1.2 e sem o grupo
 /// híbrido, em portas seguidas.
@@ -716,6 +721,79 @@ fn dot_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// T-671: se o `xtask` subiu o eco de caos, mantém uma conexão TCP em curso
+/// enquanto o `svcmgr` mata o `netd`; vê a queda, religa ao `netd` que o
+/// `svcmgr` reinicia e prova que uma conexão nova funciona. Devolve o cliente
+/// (endpoint) do `netd` novo, ou o mesmo sem caos.
+fn caos(ep: Handle, s: &mut Session, quota: Handle) -> Handle {
+    let cli = SocketCliente::new(ep);
+    let Ok(Ok(mut sock)) = open_raw(&cli, s, quota, 1, 8) else {
+        return ep;
+    };
+    if !matches!(
+        cli.connect(&mut s.buffer, sock.id, HOST, CAOS_PORT),
+        Ok(Ok(()))
+    ) || !wait_event(&mut sock, EV_CONNECTED)
+    {
+        // Sem o eco de caos (execução normal): nada a fazer.
+        let _ = cli.close(&mut s.buffer, sock.id);
+        return ep;
+    }
+    ostd::debug::print("netcli: caos: ligado");
+    let payload = caos_payload();
+    let until = ostd::time::now_ns().saturating_add(CAOS_RODADA_NS);
+    let mut caiu = false;
+    while ostd::time::now_ns() < until {
+        if sock.tx.push(1, &payload).is_err()
+            || !read_echo_for(&mut sock, payload.len(), 2_000_000_000)
+        {
+            caiu = true;
+            break;
+        }
+        pause(50_000_000);
+    }
+    if !caiu {
+        ostd::debug::print("netcli: caos: netd não caiu");
+        return ep;
+    }
+    ostd::debug::print("netcli: caos: queda vista");
+    let Some(ep_novo) = connect(s, b"optimus.net.Socket") else {
+        ostd::debug::print("netcli: caos: falhou (netd não voltou)");
+        return ep;
+    };
+    let nep = ep_novo;
+    let novo = SocketCliente::new(nep);
+    // O `netd` novo pode levar alguns segundos para religar o dispositivo e
+    // renovar o DHCP: tenta de novo até o eco voltar.
+    for tentativa in 0..20 {
+        if let Ok(Ok(mut nova)) = open_raw(&novo, s, quota, 1, 9 + tentativa) {
+            if matches!(
+                novo.connect(&mut s.buffer, nova.id, HOST, CAOS_PORT),
+                Ok(Ok(()))
+            ) && wait_event(&mut nova, EV_CONNECTED)
+                && nova.tx.push(1, &payload).is_ok()
+                && read_echo_for(&mut nova, payload.len(), 5_000_000_000)
+            {
+                let _ = novo.close(&mut s.buffer, nova.id);
+                ostd::debug::print("netcli: caos: netd de volta, eco ok");
+                return nep;
+            }
+            let _ = novo.close(&mut s.buffer, nova.id);
+        }
+        pause(1_000_000_000);
+    }
+    ostd::debug::print("netcli: caos: falhou (sem eco depois da queda)");
+    nep
+}
+
+fn caos_payload() -> [u8; 512] {
+    let mut p = [0u8; 512];
+    for (i, b) in p.iter_mut().enumerate() {
+        *b = byte(i);
+    }
+    p
+}
+
 fn main(start: Start) -> ! {
     let Ok(mut s) = Session::start(start.args) else {
         ostd::thread::exit()
@@ -741,6 +819,7 @@ fn main(start: Start) -> ! {
         ostd::debug::print("netcli: sem serviço de sockets");
         ostd::thread::exit()
     };
+    let ep = caos(ep, &mut s, quota);
     let cli = SocketCliente::new(ep);
     if let Err(e) = tcp(&cli, &mut s, quota) {
         ostd::debug::print_fmt(format_args!("netcli: tcp: falhou ({e})"));

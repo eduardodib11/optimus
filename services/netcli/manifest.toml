@@ -16,7 +16,7 @@ needs = [
   "kernel:debug",
   "svc:optimus.net.Socket@1?",
   "svc:optimus.net.Tls@1?",
-  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:localhost:47108;connect=tcp:10.0.2.2:47109;connect=tcp:10.0.2.2:47110;connect=tcp:10.0.2.2:47111;connect=tcp:10.0.2.2:47112;listen=tcp:47302;conns=4;rate=20",
+  "net:access:connect=tcp:10.0.2.2:47108;connect=udp:10.0.2.2:47107;connect=tcp:localhost:47108;connect=tcp:10.0.2.2:47109;connect=tcp:10.0.2.2:47110;connect=tcp:10.0.2.2:47111;connect=tcp:10.0.2.2:47112;connect=tcp:10.0.2.2:47113;listen=tcp:47302;conns=4;rate=20",
 ]
 provides = []
 
