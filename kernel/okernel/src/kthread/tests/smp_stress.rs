@@ -36,7 +36,9 @@ use okernel::thread::Thread;
 use super::super::{UserEntry, start_on};
 use super::smp::{LIMIT, MS, gone, option, wait_for};
 use super::smp_ipc::{em_corrida, spawn_on};
-use super::{DATA_VA, Process, delete, process, settled, thread, tlb, user_symbol};
+use super::{
+    DATA_VA, Process, com_processo_vivo, delete, process, settled, thread, tlb, user_symbol,
+};
 use crate::kcap::root_quota;
 use crate::kipc::tests::{BADGE, create, give, user_words};
 use crate::ksmp;
@@ -212,18 +214,21 @@ impl Mutex {
     fn monta(rng: &mut Rng, online: usize, running: &mut Running) -> Result<Self, &'static str> {
         let p = process(5)?;
         let mut handles = Vec::new();
-        for i in 0..4u64 {
-            let cpu = rng.cpu(online);
-            let (h, t) = thread(&p)?;
-            let entry = UserEntry {
-                rip: user_symbol(&raw const user_mutex),
-                rsp: DATA_VA + (i + 2) * PAGE_SIZE,
-                args: [DATA_VA, DATA_VA + 8, MUTEX_ROUNDS],
-            };
-            ensure!(start_on(&t, &entry, cpu).is_ok());
-            handles.push(h);
-            running.push((t, cpu));
-        }
+        com_processo_vivo(&p, || {
+            for i in 0..4u64 {
+                let cpu = rng.cpu(online);
+                let (h, t) = thread(&p)?;
+                let entry = UserEntry {
+                    rip: user_symbol(&raw const user_mutex),
+                    rsp: DATA_VA + (i + 2) * PAGE_SIZE,
+                    args: [DATA_VA, DATA_VA + 8, MUTEX_ROUNDS],
+                };
+                ensure!(start_on(&t, &entry, cpu).is_ok());
+                handles.push(h);
+                running.push((t, cpu));
+            }
+            Ok(())
+        })?;
         Ok(Self { p, handles })
     }
 
@@ -263,16 +268,19 @@ impl Cdt {
             let space = Object::CapSpace(Arc::clone(&other.cspace));
             let remote = give(p, &space, Rights::MANAGE, 0)?;
             caps[side] = (root, remote);
-            for i in 0..2u64 {
-                let page = DATA_VA + (1 + i) * PAGE_SIZE;
-                user_words(p, page + 16, Some([u64::from(remote.raw())]))?;
-                let cpu = rng.cpu(online);
-                let args = [u64::from(root.raw()), CHURN_ROUNDS, page];
-                let (h, t) = spawn_on(p, &raw const user_cap_churn, args, 1 + i, cpu)?;
-                handles[side].push(h);
-                pages.push((side, page));
-                running.push((t, cpu));
-            }
+            com_processo_vivo(p, || {
+                for i in 0..2u64 {
+                    let page = DATA_VA + (1 + i) * PAGE_SIZE;
+                    user_words(p, page + 16, Some([u64::from(remote.raw())]))?;
+                    let cpu = rng.cpu(online);
+                    let args = [u64::from(root.raw()), CHURN_ROUNDS, page];
+                    let (h, t) = spawn_on(p, &raw const user_cap_churn, args, 1 + i, cpu)?;
+                    handles[side].push(h);
+                    pages.push((side, page));
+                    running.push((t, cpu));
+                }
+                Ok(())
+            })?;
         }
         Ok(Self {
             pair,

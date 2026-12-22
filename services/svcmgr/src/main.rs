@@ -248,8 +248,9 @@ struct Svcmgr<'a> {
     /// Recursos dos drivers que morreram sozinhos, guardados para o reinício
     /// (ADR 0067, item 3); `driver_stop` e o desligamento os apagam.
     kept: Vec<(u32, Vec<(Handle, u32)>)>,
-    /// A cota do filho morto desses drivers: o reinício a reaproveita, pois
-    /// objetos do morto (anéis que o `virtio-blk` ainda mapeia) a prendem.
+    /// A cota do filho que morreu sozinho e vai voltar: o reinício a
+    /// reaproveita, pois objetos do morto que outro processo ainda segura
+    /// (anéis que o cliente ou o `netd` mapeiam) a prendem (T-732).
     kept_quota: Vec<(u32, Handle)>,
     /// Recursos que o `devmgr` deu a cada driver, até o `driver_start`.
     pending: Vec<(u32, Vec<(Handle, u32)>)>,
@@ -289,16 +290,17 @@ impl Svcmgr<'_> {
     /// Parte `id` e liga a morte do processo ao bit dele em `deaths`.
     fn launch(&mut self, id: u32) -> bool {
         // Driver que morreu sozinho: parte de novo com os mesmos recursos.
+        let reuse = self.take_quota(id);
         if let Some(i) = self.kept.iter().position(|(d, _)| *d == id) {
             let (_, res) = self.kept.swap_remove(i);
-            let reuse = self
-                .kept_quota
-                .iter()
-                .position(|(d, _)| *d == id)
-                .map(|j| self.kept_quota.swap_remove(j).1);
             return self.launch_with(id, Some(&res), reuse);
         }
-        self.launch_with(id, None, None)
+        self.launch_with(id, None, reuse)
+    }
+
+    fn take_quota(&mut self, id: u32) -> Option<Handle> {
+        let i = self.kept_quota.iter().position(|(d, _)| *d == id)?;
+        Some(self.kept_quota.swap_remove(i).1)
     }
 
     /// Como [`Svcmgr::launch`]; um driver leva os recursos `devices`, que
@@ -423,8 +425,7 @@ impl Svcmgr<'_> {
             let kept = self.live[id as usize]
                 .as_mut()
                 .map(|s| core::mem::take(&mut s.devices));
-            let driver = kept.as_ref().is_some_and(|k| !k.is_empty());
-            let quota = self.retire_keep(id, driver, 0);
+            let quota = self.retire_keep(id, true, 0);
             if let Some(k) = kept.filter(|k| !k.is_empty()) {
                 self.kept.retain(|(d, _)| *d != id);
                 self.kept.push((id, k));
@@ -447,10 +448,14 @@ impl Svcmgr<'_> {
                 )),
                 Action::Stop => {
                     ostd::debug::print_fmt(format_args!("svcmgr: {n} terminou ({exit:?})"));
+                    self.drop_quota(id);
                 }
-                Action::Alert { failures } => ostd::debug::print_fmt(format_args!(
-                    "svcmgr: error: {n} falhou {failures} vezes em 1 min; fica Failed"
-                )),
+                Action::Alert { failures } => {
+                    ostd::debug::print_fmt(format_args!(
+                        "svcmgr: error: {n} falhou {failures} vezes em 1 min; fica Failed"
+                    ));
+                    self.drop_quota(id);
+                }
             }
         }
         for id in self.sup.due(ostd::time::now_ns()) {
@@ -462,6 +467,13 @@ impl Svcmgr<'_> {
                 self.sup
                     .induced(id, ostd::time::now_ns().saturating_add(RETRY_NS));
             }
+        }
+    }
+
+    /// Quem não volta devolve a cota já.
+    fn drop_quota(&mut self, id: u32) {
+        if let Some(q) = self.take_quota(id) {
+            let _ = ostd::cap::delete(q);
         }
     }
 
