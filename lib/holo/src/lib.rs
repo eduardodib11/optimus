@@ -11,7 +11,8 @@
 //!
 //! Limites fixos: [`MAX_NODES`] nós, profundidade [`MAX_DEPTH`], lado de no
 //! máximo [`MAX_DIM`] px. Fora disso a operação devolve [`Error`], nunca
-//! pânico. Tema, escala e alto contraste são da T-720.
+//! pânico. A paleta vem de um arquivo de tema ([`Theme`], com alto contraste
+//! num deles) e a escala de 100 a 300 % é aplicada por [`Tree::scaled`].
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -32,13 +33,19 @@ extern crate alloc;
 mod anim;
 mod layout;
 mod paint;
+mod scale;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tema;
+mod theme;
 mod tree;
 
 pub use anim::{Animator, Easing, Prop, Tween};
 pub use layout::{Measure, layout};
 pub use paint::paint;
+pub use scale::Scale;
+pub use theme::{MAX_METRIC, MAX_THEME_LEN, Theme, ThemeError};
 pub use tree::{
     Align, Border, Dim, Direction, Edges, Error, Justify, Kind, MAX_DEPTH, MAX_DIM, MAX_NODES,
     NodeId, Style, Tree,
