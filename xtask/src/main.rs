@@ -1189,6 +1189,8 @@ macro_rules! m4_markers {
             "drvcli: keyd: volume desbloqueado",
             "drvcli: keyd: volume trancado sem a senha",
             "drvcli: display ok",
+            // T-710: o quadro do driver, pintado pela fila do `gpu-hal`.
+            "drvcli: gpu-hal: quadro de cor sólida ok",
             "drvcli: optfs ok",
             "drvcli: storage ok",
             // T-633: o `netd` obtém 10.0.2.15, o roteador e o DNS do servidor
@@ -1299,6 +1301,7 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
     "drvcli: display: sem driver",
+    "drvcli: gpu-hal: falhou",
     "drvcli: storage: falhou",
     "drvcli: storage: sem serviço",
     "storaged: falhou",
@@ -1342,6 +1345,7 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
     "drvcli: display: sem driver",
+    "drvcli: gpu-hal: falhou",
     "drvcli: storage: falhou",
     "drvcli: storage: sem serviço",
     "storaged: falhou",
