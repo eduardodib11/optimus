@@ -364,7 +364,7 @@ fn table(phases: &[Phase]) -> String {
 
 /// Compara com o relatório anterior do mesmo `suffix`, grava o novo e
 /// devolve a lista de métricas que passaram do gate (vazia se não houve).
-fn emit(
+pub(super) fn emit(
     mut report: String,
     metrics: &[(String, u64)],
     suffix: &str,

@@ -16,6 +16,7 @@ use std::{env, fs, sync::mpsc, thread};
 
 mod bench;
 mod bench_io;
+mod bench_net;
 mod perfil;
 mod unsafe_budget;
 
@@ -358,6 +359,7 @@ fn main() -> ExitCode {
         "kani" => kani(),
         "bench" => bench::bench(&opts),
         "bench-io" => bench_io::bench_io(),
+        "bench-net" => bench_net::bench_net(),
         "perfil" => perfil::perfil(&opts),
         other => Err(format!("subcomando desconhecido: {other}")),
     });

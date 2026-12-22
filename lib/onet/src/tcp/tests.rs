@@ -1028,3 +1028,33 @@ fn sonda_de_cauda_recupera_o_fim_perdido_sem_rto() {
     assert_eq!(st.timeouts, 0, "{st:?}");
     assert_eq!(st.probes, 1, "{st:?}");
 }
+
+/// Contagens determinísticas do TCP para o `cargo xtask bench-net` (T-674,
+/// ADR 0069, item 8). Roda só sob demanda (`--ignored`) e imprime uma linha
+/// por cenário: `bench-net: <nome> <chave>=<valor> ...`. Todas as métricas
+/// são "menor é melhor" e não dependem da máquina (rede simulada, semente
+/// fixa); o tempo é simulado.
+#[test]
+#[ignore = "roda pelo cargo xtask bench-net"]
+fn bench_rede() {
+    let cenarios: [(&str, usize, u32, u32); 4] = [
+        ("latencia_1kib", 1 << 10, 0, 0),
+        ("vazao_8mib_sem_perda", 8 << 20, 0, 0),
+        ("vazao_8mib_perda_2", 8 << 20, 2, 5),
+        ("vazao_64mib_perda_2", 64 << 20, 2, 5),
+    ];
+    for (nome, bytes, loss, reorder) in cenarios {
+        let mut net = Net::new();
+        net.loss = loss;
+        net.reorder = reorder;
+        net.reorder_ms = 2;
+        let (st, ms) = bulk(&mut net, bytes, 8_000_000);
+        // Segmentos que cruzaram o fio dos dois lados: proxy das cópias
+        // (cada segmento é montado e remontado uma vez na pilha).
+        println!(
+            "bench-net: {nome} ms_simulados={ms} segmentos={} retx={} recuperacoes_rapidas={} \
+             timeouts={}",
+            net.sent, st.retx_segments, st.fast_recoveries, st.timeouts
+        );
+    }
+}
