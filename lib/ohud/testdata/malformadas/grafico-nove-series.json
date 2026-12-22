@@ -1,0 +1,68 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "chart",
+   "grafico": "linha",
+   "series": [
+    {
+     "nome": "0",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "1",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "2",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "3",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "4",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "5",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "6",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "7",
+     "pontos": [
+      1
+     ]
+    },
+    {
+     "nome": "8",
+     "pontos": [
+      1
+     ]
+    }
+   ]
+  }
+ ]
+}

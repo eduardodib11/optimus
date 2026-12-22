@@ -1,0 +1,50 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "form",
+   "id": "agendar",
+   "titulo": "Agendar",
+   "campos": [
+    {
+     "nome": "assunto",
+     "rotulo": "Assunto",
+     "tipo": "texto",
+     "obrigatorio": true,
+     "max": 120
+    },
+    {
+     "nome": "duracao",
+     "rotulo": "Minutos",
+     "tipo": "numero",
+     "min": 5,
+     "max": 240
+    },
+    {
+     "nome": "sala",
+     "rotulo": "Sala",
+     "tipo": "escolha",
+     "opcoes": [
+      "A",
+      "B",
+      "C"
+     ]
+    },
+    {
+     "nome": "lembrar",
+     "rotulo": "Lembrar",
+     "tipo": "marca"
+    },
+    {
+     "nome": "dia",
+     "rotulo": "Dia",
+     "tipo": "data"
+    }
+   ],
+   "enviar": "Agendar"
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "ohud"
+description = "Validador de HUD Spec do cockpit (ADR 0077, T-717): esquema fechado, limites fixos, nada é desenhado pela metade."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+ojson = { path = "../ojson" }
+
+[lints]
+workspace = true
