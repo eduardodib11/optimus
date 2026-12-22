@@ -4,11 +4,11 @@
 //! A tag é conferida em tempo constante antes de decifrar (P6).
 
 pub use crate::aead::AuthError;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 use crate::arch::x86_64 as cpu;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 use crate::poly1305::TAG_LEN;
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 use crate::secret::{Secret, ct_eq, wipe};
 
 /// Bytes da chave.
@@ -17,23 +17,23 @@ pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 12;
 
 /// Chave AES-256 expandida.
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 pub struct AesGcm(cpu::Keys);
 
 /// Esta CPU tem AES-NI e PCLMULQDQ?
 #[must_use]
 pub fn available() -> bool {
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    #[cfg(target_arch = "x86_64")]
     {
         cpu::supported()
     }
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+    #[cfg(not(target_arch = "x86_64"))]
     {
         false
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 impl AesGcm {
     /// Expande `key`; `None` sem AES-NI ou PCLMULQDQ.
     #[must_use]

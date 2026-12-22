@@ -190,15 +190,8 @@ pub fn par_que_mente(ctx: &Ctx) -> Outcome {
     Ok(())
 }
 
-/// Aceite: [`ITEMS`] números em ordem entre dois processos; o produtor
-/// repete o `push` quando o anel está cheio (o descarte é contado, não
-/// perdido: o item volta a ser oferecido).
-pub fn dois_processos(ctx: &Ctx) -> Outcome {
-    let (object, ntfy) = new_ring(ctx)?;
-    let mut cons = sys(
-        Consumer::create(object, VA_A, DATA_LEN, KIND, ntfy),
-        "Consumer::create",
-    )?;
+/// Carrega outro processo com o ELF do próprio `utest`, que está no bootfs.
+pub fn load_self(ctx: &Ctx) -> Result<process::Child, &'static str> {
     let fs_len = {
         let head = sys(
             Mapping::new(SELF, ctx.bootfs, BOOTFS_VA, 4096, 0),
@@ -213,7 +206,7 @@ pub fn dois_processos(ctx: &Ctx) -> Outcome {
     )?;
     let fs = obfs::Image::parse(fs_map.bytes()).map_err(|_| "bootfs inválido")?;
     let elf = fs.find("utest").ok_or("utest fora do bootfs")?;
-    let child = sys(
+    sys(
         process::load(&Spec {
             elf: elf.data,
             quota: ctx.quota,
@@ -223,7 +216,19 @@ pub fn dois_processos(ctx: &Ctx) -> Outcome {
             priority: 150,
         }),
         "process::load",
+    )
+}
+
+/// Aceite: [`ITEMS`] números em ordem entre dois processos; o produtor
+/// repete o `push` quando o anel está cheio (o descarte é contado, não
+/// perdido: o item volta a ser oferecido).
+pub fn dois_processos(ctx: &Ctx) -> Outcome {
+    let (object, ntfy) = new_ring(ctx)?;
+    let mut cons = sys(
+        Consumer::create(object, VA_A, DATA_LEN, KIND, ntfy),
+        "Consumer::create",
     )?;
+    let child = load_self(ctx)?;
     let c_quota = sys(child.give(child.quota, Rights::CREATE, 0), "give quota")?;
     let c_ring = sys(
         child.give(object, Rights::MAP | Rights::READ | Rights::WRITE, 0),
