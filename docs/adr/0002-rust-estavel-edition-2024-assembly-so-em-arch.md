@@ -50,3 +50,11 @@ Mudanças em relação ao texto anterior:
 - O assembly passa a valer para o `arch/` de cada crate permitida, com o
 -   caminho real do kernel (`kernel/okernel/src/arch/`) e o `lib/ostd/src/arch/`,
 -   que já tinha assembly desde o M2.
+
+## Emenda de 2026-12-22 (ADR 0078)
+
+- O assembly também vale em `lib/optcrypt/src/arch/`, só com o conjunto SIMD
+  da ADR 0078 (SSE a SSE4.2, AES-NI e PCLMULQDQ). Cada crate nova com SIMD
+  entra por emenda à ADR 0078.
+- O `cargo xtask check` recusa `asm!`, `global_asm!` e `naked_asm!` fora dos
+  caminhos permitidos (`xtask/src/asm_policy.rs`).
