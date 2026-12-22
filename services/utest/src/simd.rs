@@ -4,6 +4,9 @@
 
 use alloc::vec::Vec;
 
+use optcrypt::aes_gcm::{self, AesGcm};
+use optcrypt::secret::Secret;
+
 use ostd::arch::cpu;
 use ostd::arch::{simd_reset, xmm_read, xmm_write};
 
@@ -92,6 +95,64 @@ pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
         ostd::debug::print_fmt(format_args!(
             "utest: simd: XINUSE não rastreado nesta CPU, só os XMM conferidos"
         ));
+    }
+    Ok(())
+}
+
+/// Decodifica hexadecimal de um vetor de teste.
+fn hex(s: &str) -> Vec<u8> {
+    s.as_bytes()
+        .chunks(2)
+        .map(|p| {
+            let d = |c: u8| u8::try_from(char::from(c).to_digit(16).unwrap_or(0)).unwrap_or(0);
+            (d(p[0]) << 4) | d(p[1])
+        })
+        .collect()
+}
+
+/// AES-256-GCM na imagem (T-734): o caso 16 do documento do GCM (NIST),
+/// a volta pelo `open` e, com XINUSE de verdade, o SSE de novo no estado
+/// inicial depois de cada operação.
+pub fn aes_gcm_na_imagem(_: &Ctx) -> Outcome {
+    if !aes_gcm::available() {
+        ostd::debug::print_fmt(format_args!(
+            "utest: simd: CPU sem AES-NI, AES-GCM não conferido"
+        ));
+        return Ok(());
+    }
+    let tracked = cpu::xinuse().is_some_and(|x| x & 0b10 == 0);
+    let sse_init = || !tracked || cpu::xinuse().is_some_and(|x| x & 0b10 == 0);
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&hex(
+        "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+    ));
+    let g = AesGcm::new(&Secret::take(&mut key)).ok_or("AesGcm::new recusou com AES-NI")?;
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&hex("cafebabefacedbaddecaf888"));
+    let aad = hex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+    let plain = hex(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+    );
+    let mut buf = plain.clone();
+    let tag = g.seal(&nonce, &aad, &mut buf);
+    if !sse_init() {
+        return Err("XINUSE do SSE ligado depois do seal");
+    }
+    let want = hex(
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+    );
+    if buf != want || tag[..] != hex("76fc6ece0f4e1768cddf8853bb2d551b")[..] {
+        return Err("AES-GCM diverge do caso 16 do NIST");
+    }
+    g.open(&nonce, &aad, &mut buf, &tag)
+        .map_err(|_| "open recusou a própria tag")?;
+    if buf != plain || !sse_init() {
+        return Err("open não devolveu o texto ou deixou o SSE sujo");
+    }
+    let mut regs = [[0xffu8; 16]; 16];
+    xmm_read(&mut regs);
+    if regs != [[0u8; 16]; 16] {
+        return Err("AES-GCM deixou dados nos XMM");
     }
     Ok(())
 }

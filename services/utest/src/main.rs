@@ -311,6 +311,10 @@ const TESTS: &[Test] = &[
         name: "simd.isolados_entre_threads",
         run: simd::isolados_entre_threads,
     },
+    Test {
+        name: "simd.aes_gcm_na_imagem",
+        run: simd::aes_gcm_na_imagem,
+    },
     #[cfg(utest_falha)]
     Test {
         name: "proposital",

@@ -5,7 +5,7 @@
 //! chave mesmo que o número `e` se repita após uma queda.
 
 use crate::aead::{self, AuthError};
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(target_arch = "x86_64")]
 use crate::aes_gcm::AesGcm;
 use crate::chacha20::{KEY_LEN, NONCE_LEN};
 use crate::hkdf;
@@ -39,7 +39,7 @@ pub enum Algo {
 )]
 enum Cipher {
     ChaCha(Secret<KEY_LEN>),
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    #[cfg(target_arch = "x86_64")]
     Aes(AesGcm),
 }
 
@@ -47,9 +47,9 @@ impl Cipher {
     fn new(algo: Algo, key: Secret<KEY_LEN>) -> Result<Self, Error> {
         match algo {
             Algo::ChaCha20Poly1305 => Ok(Self::ChaCha(key)),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Algo::Aes256Gcm => AesGcm::new(&key).map(Self::Aes).ok_or(Error::Unsupported),
-            #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+            #[cfg(not(target_arch = "x86_64"))]
             Algo::Aes256Gcm => Err(Error::Unsupported),
         }
     }
@@ -57,7 +57,7 @@ impl Cipher {
     fn seal(&self, nonce: &[u8; NONCE_LEN], aad: &[u8], buf: &mut [u8]) -> [u8; TAG_LEN] {
         match self {
             Self::ChaCha(k) => aead::seal(k, nonce, aad, buf),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Self::Aes(g) => g.seal(nonce, aad, buf),
         }
     }
@@ -71,7 +71,7 @@ impl Cipher {
     ) -> Result<(), AuthError> {
         match self {
             Self::ChaCha(k) => aead::open(k, nonce, aad, buf, tag),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Self::Aes(g) => g.open(nonce, aad, buf, tag),
         }
     }
