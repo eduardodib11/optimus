@@ -82,6 +82,9 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("i8042d", "services/i8042d/src/main.rs", USER_TARGET),
     ("ps2mouse", "services/ps2mouse/src/main.rs", USER_TARGET),
     ("drvcli", "services/drvcli/src/main.rs", USER_TARGET),
+    ("gpu-hal", "lib/gpu-hal/src/lib.rs", KERNEL_TARGET),
+    ("displayd", "services/displayd/src/main.rs", USER_TARGET),
+    ("surfcli", "services/surfcli/src/app.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
@@ -129,6 +132,8 @@ const HOST_TESTED: &[&str] = &[
     "ofont",
     "forge",
     "holo",
+    "gpu-hal",
+    "displayd",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -163,7 +168,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: devmgr em Running",
     "svcmgr: pcid em Running",
     "svcmgr: acpid em Running",
-    "svcmgr: 9 serviços em Running",
+    "svcmgr: displayd em Running",
+    "svcmgr: 10 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -215,6 +221,16 @@ const KTEST_ROUNDS: u64 = 100;
 
 type Result<T = ()> = std::result::Result<T, String>;
 
+/// Que serviços vão no bootfs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bootfs {
+    /// Os de todo boot.
+    Default,
+    /// Composição do `displayd` (T-713): entram os clientes de teste, a
+    /// captura confere o quadro e o `drvcli` fica de fora.
+    Display,
+}
+
 /// Opções de linha de comando comuns aos subcomandos.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Options {
@@ -246,6 +262,8 @@ struct Options {
     kill: Option<String>,
     /// Entrada `svcmgr.janela` do bootfs: ms a mais de supervisão.
     window: Option<u64>,
+    /// Que serviços vão no bootfs.
+    bootfs: Bootfs,
     /// Entrada `netd.dns` do bootfs (T-730; ADR 0076): o servidor `DoT` e a
     /// política de queda. `None` não grava a entrada: o `netd` fica sem
     /// servidor e sem consulta em claro.
@@ -279,6 +297,7 @@ impl Default for Options {
             chaos: None,
             kill: None,
             window: None,
+            bootfs: Bootfs::Default,
             dns: None,
             devices: Vec::new(),
             objects: Vec::new(),
@@ -337,7 +356,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
-            | "net-isolamento" | "caos-net" | "all" => {
+            | "net-isolamento" | "caos-net" | "display" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -463,9 +482,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
+        | "surfcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -522,6 +540,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("i8042d", "i8042d"),
     ("ps2mouse", "ps2mouse"),
     ("drvcli", "drvcli"),
+    ("displayd", "displayd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -531,20 +550,34 @@ const BOOTFS: &[(&str, &str)] = &[
     ("okfuzz", "okfuzz"),
 ];
 
+/// Os clientes de teste do `displayd`, só no bootfs da composição (T-713):
+/// (nome na imagem, binário) e os manifestos, em `services/surfcli/`.
+const DISPLAY_BINS: &[(&str, &str)] = &[("surfcli-a", "surfcli-a"), ("surfcli-b", "surfcli-b")];
+const DISPLAY_MANIFESTS: &[&str] = &["app.toml", "shell.toml", "negado.toml"];
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
-fn manifests(bin: &Path) -> Result<Vec<(String, PathBuf)>> {
+fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     let out = root().join("target/manifests");
     let mut inputs: Vec<PathBuf> = fs::read_dir(root().join("services"))
         .map_err(|e| format!("lendo services/: {e}"))?
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
+    if bootfs == Bootfs::Display {
+        // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
+        // fora, para só o `displayd` escrever nele.
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        let dir = root().join("services/surfcli");
+        inputs.extend(DISPLAY_MANIFESTS.iter().map(|m| dir.join(m)));
+    }
     inputs.sort();
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
+    // Manifestos de um bootfs anterior não entram neste.
+    let _ = fs::remove_dir_all(out.join("manifest"));
     status(
         cargo()
             .args(["run", "--quiet", "--package", "mkmanifest", "--", "--elf"])
@@ -576,10 +609,15 @@ fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
     let mut cmd = cargo();
     cmd.args(["run", "--quiet", "--package", "mkobfs", "--", "-o"])
         .arg(output);
-    for (name, file) in BOOTFS {
+    let display = if opts.bootfs == Bootfs::Display {
+        DISPLAY_BINS
+    } else {
+        &[]
+    };
+    for (name, file) in BOOTFS.iter().chain(display) {
         cmd.arg(format!("{name}={}", bin.join(file).display()));
     }
-    for (name, file) in manifests(&bin)? {
+    for (name, file) in manifests(&bin, opts.bootfs)? {
         cmd.arg(format!("{name}={}", file.display()));
     }
     if let Some(n) = opts.chaos {
@@ -1870,7 +1908,11 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         if let Some(key) = sc.key {
             inject_key(&monitor, key, &raw, &mut last_key);
         }
-        shoot_gpu(&monitor, &raw, &mut gpu_shot);
+        if opts.bootfs == Bootfs::Display {
+            shoot_display(&monitor, &raw, &mut gpu_shot);
+        } else {
+            shoot_gpu(&monitor, &raw, &mut gpu_shot);
+        }
         let frozen = sc.exit.is_none() && seen_all(&raw);
         if frozen || start.elapsed() > sc.timeout {
             if !frozen {
@@ -1977,6 +2019,91 @@ fn check_gpu_frame(monitor: &Path) -> Result {
     Err(format!(
         "o quadro do virtio-gpu não é de cor sólida ({last})"
     ))
+}
+
+/// Linhas dos dois clientes do `displayd` depois de o quadro deles sair.
+const APP_DONE: &str = "surfcli: app composto";
+const SHELL_DONE: &str = "surfcli: cockpit composto";
+
+/// Captura o quadro (uma vez) quando os dois clientes viram os seus quadros.
+fn shoot_display(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+    let text = String::from_utf8_lossy(raw);
+    if shot.is_none() && text.contains(APP_DONE) && text.contains(SHELL_DONE) {
+        *shot = Some(check_display_frame(monitor));
+    }
+}
+
+/// Confere a composição dos dois clientes (T-713): a faixa de 28 linhas sem
+/// pixel de cliente, o app vermelho sobre o `shell` azul e a `overlay` verde
+/// no canto inferior direito.
+fn check_display_frame(monitor: &Path) -> Result {
+    const STRIP: [u8; 3] = [0x20, 0x28, 0x30];
+    const APP: [u8; 3] = [0xff, 0, 0];
+    const SHELL: [u8; 3] = [0, 0, 0xff];
+    const OVERLAY: [u8; 3] = [0, 0xff, 0];
+    let shot = root().join("target/displayd.ppm");
+    let mut last = String::from("sem captura");
+    for _ in 0..10 {
+        let _ = fs::remove_file(&shot);
+        monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+        thread::sleep(Duration::from_millis(300));
+        let Ok(bytes) = fs::read(&shot) else { continue };
+        let Some((64, 64, pixels)) = parse_ppm(&bytes) else {
+            last = "captura que não é de 64x64".into();
+            continue;
+        };
+        let expected = |x: usize, y: usize| match (x, y) {
+            (_, 0..28) => STRIP,
+            (0..32, 28..44) => APP,
+            (48.., 56..) => OVERLAY,
+            _ => SHELL,
+        };
+        let wrong = pixels
+            .chunks(3)
+            .take(64 * 64)
+            .enumerate()
+            .filter(|(i, p)| **p != expected(i % 64, i / 64))
+            .count();
+        if wrong == 0 {
+            println!("xtask: displayd: dois clientes compostos abaixo da faixa");
+            return Ok(());
+        }
+        last = format!("{wrong} pixels fora do esperado");
+    }
+    Err(format!("o quadro do displayd não confere ({last})"))
+}
+
+/// T-713: o `displayd` compõe dois clientes de teste no `virtio-gpu`, e um
+/// terceiro, sem a capability, nem o endpoint recebe.
+fn displayd_composition(opts: &Options) -> Result {
+    let plain = Options {
+        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        bootfs: Bootfs::Display,
+        // O `virtio-gpu` e os clientes sobem depois da partida: sem o
+        // `drvcli`, nada mais segura o `svcmgr` até o quadro sair.
+        window: Some(20_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "displayd: composição de dois clientes",
+        markers: &[
+            "surfcli: sem capability: Surface negada",
+            "surfcli: recusas do displayd ok",
+            APP_DONE,
+            SHELL_DONE,
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "surfcli: falhou",
+            "displayd: falhou",
+            "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
 }
 
 /// Pede ao monitor do QEMU uma captura da tela e confere a tela de pânico:
@@ -2882,6 +3009,10 @@ fn test(opts: &Options) -> Result {
         virtio_console_out()?;
         keyd_entropy(opts)?;
         virtio_iommu(opts)?;
+        displayd_composition(opts)?;
+    }
+    if opts.suite == "display" {
+        displayd_composition(opts)?;
     }
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;
@@ -4011,7 +4142,8 @@ mod tests {
                   info  [7376636d] svcmgr: devmgr em Running\r\n\
                   info  [7376636d] svcmgr: pcid em Running\r\n\
                   info  [7376636d] svcmgr: acpid em Running\r\n\
-                  info  [7376636d] svcmgr: 9 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: displayd em Running\r\n\
+                  info  [7376636d] svcmgr: 10 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

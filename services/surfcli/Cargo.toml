@@ -1,0 +1,27 @@
+[package]
+name = "surfcli"
+description = "surfcli: clientes de teste do displayd (T-713)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "surfcli-a"
+path = "src/app.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "surfcli-b"
+path = "src/shell.rs"
+test = false
+bench = false
+
+[dependencies]
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true

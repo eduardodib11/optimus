@@ -47,3 +47,12 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 2. Superfícies por `MemoryObject` do cliente com `MAP|READ`, fences por `Notification`, um buffer por superfície no Lite.
 3. Faixa de 28 px fixa no topo, em todos os modos, sem pixel de cliente.
 4. Pedidos à faixa por `Trusted@1`, assíncronos, com o nome do pedinte mostrado pelo próprio `displayd`.
+
+## Notas de implementação (T-713, 2026-12-22)
+
+- Contrato em `idl/optimus/surface.oidl`. `present` leva a contagem e 16 campos de dano soltos porque o `oidlc` ainda não aceita `vec` em parâmetro. `attach_input` entra com a T-715.
+- `shell` e `overlay` são só do serviço `cockpit` (nome conferido no `svcmgr`). `shell` e `app` ficam no canto superior esquerdo da área dos clientes e `overlay` no canto inferior direito.
+- O vídeo só é ligado no primeiro pedido de um cliente. O `virtio-gpu` tem hoje um modo só, de 64x64; a Faixa com texto (T-714) precisa de um modo maior.
+- Pendência do item 10: o `displayd` só percebe a morte de um cliente quando o mesmo serviço volta com geração nova (o modelo da ADR 0072). Soltar na volta seguinte do laço espera um mecanismo do `svcmgr` ou do kernel (o mesmo da T-736).
+- Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
+- A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
