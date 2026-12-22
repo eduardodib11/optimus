@@ -1,6 +1,6 @@
 # ADR 0075: `gpu-hal` e `forge`: contrato do renderizador, formato de superfície e fontes OFL
 
-- Status: proposta (T-702; espera a aprovação do Eduardo antes de T-710, T-711 e T-712)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-702 (SDD v1.0, seção 11.1)
 - Relaciona-se com: ADR 0003 (sem crates externas), 0021 (SIMD do `oie`), 0025 (alvos soft-float), 0041 (Cockpit, itens 1, 6, 7 e 10), 0047 (`DisplayDevice`), 0074 (`displayd`)
@@ -40,7 +40,7 @@ Falta fixar o contrato do `gpu-hal` sem desenhar a GPU antes da hora, o formato 
 - O backend SIMD e a mistura em luz linear ficam registrados como pendências, presas à ADR de SSE em usuário.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões para aprovação
+## Decisões aprovadas
 
 1. `gpu-hal` como biblioteca do `displayd`, com comandos de CPU na v1 e a forma estilo Vulkan preservada para o M12.
 2. Superfície `ARGB8888` pré-multiplicada em sRGB, um formato só.

@@ -1,6 +1,6 @@
 # ADR 0077: HUD Spec: esquema, componentes da v1 e tokens de capability de leitura
 
-- Status: proposta (T-704; espera a aprovação do Eduardo antes de T-717 e T-719)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-704 (SDD v1.0, seções 4.2, 11.3 e 11.4)
 - Relaciona-se com: ADR 0019 (separação da IA), 0020 (OPS), 0023 (UI declarativa), 0025 (alvos soft-float), 0041 (Cockpit, itens 4 e 9), 0074 (`displayd`), 0075 (`forge`)
@@ -46,7 +46,7 @@ O validador lê texto escrito por um modelo que pode ter sido manipulado por inj
 - Sem o `ai-exec`, o M7 exercita a HUD Spec com o serviço de teste e os dados locais; o caminho completo da IA chega no M8.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões para aprovação
+## Decisões aprovadas
 
 1. JSON estrito, com limites fixos, sem ponto flutuante; qualquer erro recusa a spec inteira.
 2. Os doze componentes da v1 com campos fechados e estilo só semântico, sem cor livre.

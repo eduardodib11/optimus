@@ -1,6 +1,6 @@
 # ADR 0074: `displayd`: compositor, superfícies por capability e a Faixa de Confiança
 
-- Status: proposta (T-701; espera a aprovação do Eduardo antes de T-713, T-714 e T-715)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-701 (SDD v1.0, seções 11.1, 11.2 e 13; linha "Spoofing de interface" de 13.2)
 - Relaciona-se com: ADR 0001 (microkernel), 0023 (HUD Spec), 0036 (anéis SPSC), 0041 (Cockpit), 0047 (`DisplayDevice`), 0064 (`InputDevice`), 0075 (`gpu-hal` e `forge`)
@@ -41,7 +41,7 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - O orçamento de 24 MiB do Lite vale para `displayd` mais `cockpit` (T-743 mede).
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões para aprovação
+## Decisões aprovadas
 
 1. O `displayd` não interpreta conteúdo de IA; só compõe, desenha a faixa, roteia entrada e cadencia.
 2. Superfícies por `MemoryObject` do cliente com `MAP|READ`, fences por `Notification`, um buffer por superfície no Lite.

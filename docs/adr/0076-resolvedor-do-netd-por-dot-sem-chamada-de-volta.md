@@ -1,6 +1,6 @@
 # ADR 0076: resolvedor do `netd` por DoT, sem chamada de volta ao `tlsd`
 
-- Status: proposta (T-703; espera a aprovação do Eduardo antes de T-730)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-703; pendência do item 4 da ADR 0073 (o `Tls.attach`). SDD v1.0, seção 10.1 ("DNS-over-TLS padrão") e linha N6 do modelo de ameaças
 - Relaciona-se com: ADR 0007 (IPC síncrono), 0036 (anéis SPSC), 0067 (reconexão), 0068 (`netd` e `NetAccess`), 0070 (`tlsd`), 0073 (DoT pelo `tlsd`)
@@ -39,7 +39,7 @@ Esse esboço ainda trava. O `netd` e o `tlsd` têm uma thread cada (`max_threads
 - O risco nomeado na ADR 0073 (cliente com `connect=<nome>` consultar em claro) some com `claro=nega`.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões para aprovação
+## Decisões aprovadas
 
 1. Só o `tlsd` chama o `netd`; o método novo (`attach_dns`) é do `netd`, e o `Tls.attach` da ADR 0073 não é feito.
 2. O `tlsd` ganha a regra `dns=upstream`, que só serve ao enlace DoT.
