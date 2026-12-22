@@ -8,7 +8,8 @@
 //!
 //! O `forge` desenha numa [`Target`] (pixels `ARGB8888` com alfa
 //! pré-multiplicado, em sRGB) a partir de comandos ([`Command`]); não sabe de
-//! superfícies, IPC nem `gpu-hal`. O texto fica para a T-712b.
+//! superfícies, IPC nem `gpu-hal`. O texto (T-712b) está em [`Face`]: shaping,
+//! hinting leve vertical e cache de glifos sobre o `ofont`.
 //!
 //! Primitivas: retângulo, caminho de linhas e curvas quadráticas e cúbicas,
 //! traço (junções chanfradas, pontas retas), preenchimento par-ímpar e não
@@ -37,9 +38,16 @@ mod path;
 mod raster;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_texto;
+mod text;
 
 pub use canvas::{Canvas, Command, FillRule, Target, checksum};
 pub use color::Color;
 pub use fixed::{Fx, ONE, from_px, isqrt};
 pub use paint::{Paint, Stop};
 pub use path::{Path, Point, Rect};
+pub use text::{
+    Face, Features, LineMetrics, MAX_CHARS, MAX_HINT_SIZE, MAX_SIZE, MIN_SIZE, Mask, Placed,
+    Shaped, Style, shape,
+};

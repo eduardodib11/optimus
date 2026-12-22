@@ -121,6 +121,30 @@ impl<'a, 'b> Canvas<'a, 'b> {
         }
     }
 
+    /// Pinta `paint` com a cobertura de `mask` (um glifo), com o canto de
+    /// cima à esquerda em `(x, y)`; respeita o recorte.
+    pub fn draw_mask(&mut self, x: i32, y: i32, mask: &crate::text::Mask, paint: &Paint) {
+        let r = Rect::new(
+            x,
+            y,
+            x.saturating_add(mask.width),
+            y.saturating_add(mask.height),
+        )
+        .intersect(self.clip());
+        if r.is_empty() {
+            return;
+        }
+        for py in r.y0..r.y1 {
+            let row = &mask.data[(py - y) as usize * mask.width as usize..][..mask.width as usize];
+            for px in r.x0..r.x1 {
+                let a = row[(px - x) as usize];
+                if a > 0 {
+                    self.blend(px, py, paint, u32::from(a));
+                }
+            }
+        }
+    }
+
     /// Preenche um caminho com antialiasing.
     pub fn fill_path(&mut self, path: &Path, rule: FillRule, paint: &Paint) {
         let polys = path.flatten();
