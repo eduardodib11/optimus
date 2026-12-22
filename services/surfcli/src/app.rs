@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod comum;
+mod sessao;
 mod surface_cliente;
 
 use comum::Client;
@@ -39,7 +40,7 @@ fn refusals(c: &mut Client) -> Option<()> {
 }
 
 fn main(start: Start) -> ! {
-    let Some(session) = comum::start(&start) else {
+    let Some(session) = sessao::start(&start) else {
         ostd::thread::exit()
     };
     match Client::connect(session) {

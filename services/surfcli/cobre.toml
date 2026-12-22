@@ -1,0 +1,15 @@
+# App de teste que tenta cobrir a Faixa de Confiança (T-714): só entra no
+# bootfs do cenário da faixa do `xtask`. A cota cobre uma superfície do
+# tamanho da tela.
+[service]
+name = "surfcli-cobre"
+binary = "surfcli-c"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:2MiB", "kernel:debug", "svc:optimus.display.Surface@1"]
+provides = []
+
+[limits]
+max_threads = 1

@@ -229,6 +229,24 @@ enum Bootfs {
     /// Composição do `displayd` (T-713): entram os clientes de teste, a
     /// captura confere o quadro e o `drvcli` fica de fora.
     Display,
+    /// Faixa de Confiança (T-714): entram o pedinte e o app que tenta cobrir
+    /// a faixa, também sem o `drvcli`.
+    Trusted,
+}
+
+impl Bootfs {
+    /// Os clientes de teste do `displayd` neste bootfs: os binários e os
+    /// manifestos, em `services/surfcli/`.
+    const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
+        match self {
+            Self::Default => (&[], &[]),
+            Self::Display => (
+                &["surfcli-a", "surfcli-b"],
+                &["app.toml", "shell.toml", "negado.toml"],
+            ),
+            Self::Trusted => (&["surfcli-c", "surfcli-p"], &["cobre.toml", "pedinte.toml"]),
+        }
+    }
 }
 
 /// Opções de linha de comando comuns aos subcomandos.
@@ -550,11 +568,6 @@ const BOOTFS: &[(&str, &str)] = &[
     ("okfuzz", "okfuzz"),
 ];
 
-/// Os clientes de teste do `displayd`, só no bootfs da composição (T-713):
-/// (nome na imagem, binário) e os manifestos, em `services/surfcli/`.
-const DISPLAY_BINS: &[(&str, &str)] = &[("surfcli-a", "surfcli-a"), ("surfcli-b", "surfcli-b")];
-const DISPLAY_MANIFESTS: &[&str] = &["app.toml", "shell.toml", "negado.toml"];
-
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -565,12 +578,13 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
-    if bootfs == Bootfs::Display {
+    let (_, clients) = bootfs.clients();
+    if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         let dir = root().join("services/surfcli");
-        inputs.extend(DISPLAY_MANIFESTS.iter().map(|m| dir.join(m)));
+        inputs.extend(clients.iter().map(|m| dir.join(m)));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -609,12 +623,13 @@ fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
     let mut cmd = cargo();
     cmd.args(["run", "--quiet", "--package", "mkobfs", "--", "-o"])
         .arg(output);
-    let display = if opts.bootfs == Bootfs::Display {
-        DISPLAY_BINS
-    } else {
-        &[]
-    };
-    for (name, file) in BOOTFS.iter().chain(display) {
+    let (clients, _) = opts.bootfs.clients();
+    let clients = clients.iter().map(|name| (name, name));
+    for (name, file) in BOOTFS
+        .iter()
+        .map(|(name, file)| (name, file))
+        .chain(clients)
+    {
         cmd.arg(format!("{name}={}", bin.join(file).display()));
     }
     for (name, file) in manifests(&bin, opts.bootfs)? {
@@ -1908,10 +1923,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         if let Some(key) = sc.key {
             inject_key(&monitor, key, &raw, &mut last_key);
         }
-        if opts.bootfs == Bootfs::Display {
-            shoot_display(&monitor, &raw, &mut gpu_shot);
-        } else {
-            shoot_gpu(&monitor, &raw, &mut gpu_shot);
+        match opts.bootfs {
+            Bootfs::Display => shoot_display(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Trusted => shoot_trusted(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Default => shoot_gpu(&monitor, &raw, &mut gpu_shot),
         }
         let frozen = sc.exit.is_none() && seen_all(&raw);
         if frozen || start.elapsed() > sc.timeout {
@@ -2037,7 +2052,6 @@ fn shoot_display(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
 /// pixel de cliente, o app vermelho sobre o `shell` azul e a `overlay` verde
 /// no canto inferior direito.
 fn check_display_frame(monitor: &Path) -> Result {
-    const STRIP: [u8; 3] = [0x20, 0x28, 0x30];
     const APP: [u8; 3] = [0xff, 0, 0];
     const SHELL: [u8; 3] = [0, 0, 0xff];
     const OVERLAY: [u8; 3] = [0, 0xff, 0];
@@ -2056,17 +2070,15 @@ fn check_display_frame(monitor: &Path) -> Result {
             continue;
         };
         let expected = |x: usize, y: usize| match (x, y) {
-            (_, 0..28) => STRIP,
             (0..32, 28..44) => APP,
             (624.., 472..) => OVERLAY,
             _ => SHELL,
         };
-        let wrong = pixels
-            .chunks(3)
-            .take(WIDTH * HEIGHT)
-            .enumerate()
+        let clients = pixels.chunks(3).enumerate().skip(WIDTH * 28);
+        let wrong = clients
             .filter(|(i, p)| **p != expected(i % WIDTH, i / WIDTH))
-            .count();
+            .count()
+            + wrong_in_strip(pixels, WIDTH, HEIGHT, None)?;
         if wrong == 0 {
             println!("xtask: displayd: dois clientes compostos abaixo da faixa");
             return Ok(());
@@ -2100,6 +2112,127 @@ fn displayd_composition(opts: &Options) -> Result {
             "okernel: FALTA",
             "PÂNICO",
             "surfcli: falhou",
+            "displayd: falhou",
+            "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// Linhas do pedinte com o pedido aberto e do app que tentou cobrir a faixa.
+const ASKED: &str = "pedinte: pedido aberto";
+const COVERED: &str = "cobre: tela coberta";
+/// O texto do pedido do pedinte de teste.
+const ASKED_SUMMARY: &str = include_str!("../../services/surfcli/pedido.txt");
+
+/// Captura o quadro (uma vez) com o pedido aberto e a tela coberta.
+fn shoot_trusted(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+    let text = String::from_utf8_lossy(raw);
+    if shot.is_none() && text.contains(ASKED) && text.contains(COVERED) {
+        *shot = Some(check_trusted_frame(monitor));
+    }
+}
+
+/// Confere a Faixa de Confiança pixel a pixel (T-714): a parte dela na captura
+/// é a que a própria `displayd::faixa` desenha no host para o mesmo pedido, e
+/// o resto é só o vermelho do app, escurecido.
+fn check_trusted_frame(monitor: &Path) -> Result {
+    const DIMMED: [u8; 3] = [0x5f, 0, 0];
+    let shot = root().join("target/faixa.ppm");
+    let mut last = String::from("sem captura");
+    for _ in 0..10 {
+        let _ = fs::remove_file(&shot);
+        monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+        thread::sleep(Duration::from_millis(300));
+        let Ok(bytes) = fs::read(&shot) else { continue };
+        let Some((width, height, pixels)) = parse_ppm(&bytes) else {
+            continue;
+        };
+        let strip = expected_strip(width, height, 0, Some(ASKED_SUMMARY))?;
+        let rest = pixels[strip.len()..].chunks(3);
+        let wrong = rest.filter(|p| **p != DIMMED).count()
+            + wrong_in_strip(pixels, width, height, Some(ASKED_SUMMARY))?;
+        if wrong == 0 {
+            println!("xtask: displayd: Faixa de Confiança intacta sobre o app em tela cheia");
+            return Ok(());
+        }
+        last = format!("{width}x{height}: {wrong} pixels fora do esperado");
+    }
+    Err(format!("a Faixa de Confiança não confere ({last})"))
+}
+
+/// Quantos pixels da faixa na captura diferem do que o `displayd` desenha, em
+/// repouso ou com o pedido `summary`. A hora pode ter virado entre o quadro e
+/// a conferência.
+fn wrong_in_strip(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    summary: Option<&str>,
+) -> Result<usize> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 60);
+    let mut wrong = usize::MAX;
+    for minute in [now, now.saturating_sub(1)] {
+        let strip = expected_strip(width, height, minute, summary)?;
+        let pairs = pixels.chunks(3).zip(strip.chunks(3));
+        wrong = wrong.min(pairs.filter(|(a, b)| a != b).count());
+    }
+    Ok(wrong)
+}
+
+/// A faixa em RGB, desenhada no host pela mesma `displayd::faixa`.
+fn expected_strip(
+    width: usize,
+    height: usize,
+    minute: u64,
+    summary: Option<&str>,
+) -> Result<Vec<u8>> {
+    use displayd::faixa::{Kind, Strip};
+    let side = |v: usize| u32::try_from(v).map_err(|e| e.to_string());
+    let mut strip = Strip::new(side(width)?, side(height)?);
+    strip.set_minute(u16::try_from(minute % (24 * 60)).ok());
+    if let Some(summary) = summary {
+        strip
+            .request(1, "pedinte", Kind::Confirm, summary)
+            .map_err(|e| format!("o pedido não cabe em {width}x{height}: {e:?}"))?;
+    }
+    let mut rgb = Vec::new();
+    for y in 0..strip.height() {
+        for p in strip.band(y, 1).chunks(4) {
+            rgb.extend([p[2], p[1], p[0]]);
+        }
+    }
+    Ok(rgb)
+}
+
+/// Os cenários do `displayd` no QEMU.
+fn displayd_scenarios(opts: &Options) -> Result {
+    displayd_composition(opts)?;
+    trusted_strip(opts)
+}
+
+/// T-714: um pedinte abre uma confirmação enquanto um app cobre a tela toda; o
+/// app não recebe o contrato da faixa nem chega aos pixels dela.
+fn trusted_strip(opts: &Options) -> Result {
+    let plain = Options {
+        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        bootfs: Bootfs::Trusted,
+        window: Some(20_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "displayd: Faixa de Confiança",
+        markers: &["cobre: sem capability: Trusted negada", COVERED, ASKED],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "cobre: falhou",
+            "pedinte: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
         ],
@@ -3140,10 +3273,10 @@ fn test(opts: &Options) -> Result {
         virtio_console_out()?;
         keyd_entropy(opts)?;
         virtio_iommu(opts)?;
-        displayd_composition(opts)?;
+        displayd_scenarios(opts)?;
     }
     if opts.suite == "display" {
-        displayd_composition(opts)?;
+        displayd_scenarios(opts)?;
     }
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;
