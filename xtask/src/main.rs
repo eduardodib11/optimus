@@ -87,6 +87,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
+    ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -122,6 +123,7 @@ const HOST_TESTED: &[&str] = &[
     "odot",
     "ojson",
     "ohud",
+    "forge",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
