@@ -66,6 +66,7 @@ impl Inputs {
     /// Liga (ou troca) o anel de `owner`. Em erro, `signal` fica com o
     /// chamador.
     pub fn attach(&mut self, s: &mut Session, owner: u64, ring: Handle, signal: Handle) -> bool {
+        let idle = !self.active();
         let Some(slot) = self
             .rings
             .iter()
@@ -86,6 +87,10 @@ impl Inputs {
             signal,
         });
         self.connect(s);
+        // O que foi digitado enquanto ninguém recebia não vai a quem chega.
+        if idle {
+            self.drain();
+        }
         true
     }
 
@@ -102,8 +107,16 @@ impl Inputs {
         }
     }
 
-    /// Liga ao `inputd` e joga fora o que foi digitado antes de haver quem
-    /// recebesse.
+    /// Esvazia a fila do `inputd`, de 256 eventos, sem entregar.
+    fn drain(&mut self) {
+        for _ in 0..=256 {
+            if self.poll().is_none() {
+                break;
+            }
+        }
+    }
+
+    /// Liga ao `inputd`.
     fn connect(&mut self, s: &mut Session) {
         let now = ostd::time::now_ns();
         if self.inputd.is_some() || now < self.retry_at {
@@ -113,12 +126,7 @@ impl Inputs {
         let until = now.saturating_add(CALL_NS);
         if let Ok(Ok(ep)) = s.connect_svc_until(oinput::interface_id(), 1, until) {
             self.inputd = Some(ep);
-            // A fila do `inputd` tem 256 eventos.
-            for _ in 0..=256 {
-                if self.poll().is_none() {
-                    break;
-                }
-            }
+            self.drain();
         }
     }
 
