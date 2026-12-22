@@ -44,9 +44,19 @@ const TRY_NS: u64 = 50_000_000;
 const CALL_NS: u64 = 200_000_000;
 /// Anéis do `NetDevice`: 16 KiB de dados cada (o que `info()` informa).
 const RING_BYTES: u32 = 16384;
-/// Onde os anéis ficam mapeados.
-const TX_VA: u64 = 0x30_0100_0000;
-const RX_VA: u64 = 0x30_0200_0000;
+/// Onde os anéis ficam mapeados. O religamento a um driver reiniciado
+/// alterna entre dois pares de endereços: o `Nic` velho ainda está mapeado
+/// quando o novo se liga (T-731).
+const TX_VA: [u64; 2] = [0x30_0100_0000, 0x30_0300_0000];
+const RX_VA: [u64; 2] = [0x30_0200_0000, 0x30_0400_0000];
+/// Prazo de cada chamada de verificação do driver (`info`) e intervalo entre
+/// duas verificações: 100 ms bastam para o `netd` notar a queda enquanto o
+/// `svcmgr` religa o driver em ~100 ms, e uma chamada a cada 100 ms custa
+/// pouco ao laço.
+const LIVE_CALL_NS: u64 = 20_000_000;
+pub(crate) const LIVE_EVERY_NS: u64 = 100_000_000;
+/// Prazo de cada tentativa de religar ao driver reiniciado.
+const REATTACH_CALL_NS: u64 = 50_000_000;
 /// `kind` do registro de quadro nos dois anéis (ADR 0064).
 pub(crate) const FRAME_KIND: u16 = 1;
 /// Bits da `Notification` do `netd`: o anel de recepção e a espera do `pause`.
@@ -111,6 +121,15 @@ pub(crate) struct Nic {
     mac: Mac,
     tx: Producer,
     rx: Consumer,
+    /// Endpoint do `NetDevice` do driver (para ver se ele ainda vive) e o
+    /// objeto do anel de recepção, que o `netd` apaga ao trocar de driver.
+    ep: Handle,
+    rx_obj: Handle,
+    /// As outras capabilities da ligação (sessão, anel e sinal do driver, sinal
+    /// e mapa do anel de recepção), apagadas junto com as de cima.
+    held: [Handle; 5],
+    /// Par de endereços em uso (`TX_VA` e `RX_VA`).
+    slot: usize,
 }
 
 /// Os quadros da pilha saem pelo anel de transmissão.
@@ -125,7 +144,13 @@ impl Link for TxLink<'_> {
 impl Nic {
     /// Liga ao driver pelo contrato (ADR 0064): `info`, a sessão, o anel de
     /// transmissão do driver e o anel de recepção que o `netd` cria.
-    fn attach(s: &mut Session, ep: Handle, quota: Handle, ntfy: Handle) -> Option<Self> {
+    fn attach(
+        s: &mut Session,
+        ep: Handle,
+        quota: Handle,
+        ntfy: Handle,
+        slot: usize,
+    ) -> Option<Self> {
         let cli = NetDeviceCliente::new(ep);
         let buf = &mut s.buffer;
         let info = cli.info(buf).ok()?.ok()?;
@@ -136,7 +161,8 @@ impl Nic {
         {
             return None;
         }
-        let session = NetDeviceCliente::new(cli.session(buf).ok()?.ok()?);
+        let session_ep = cli.session(buf).ok()?.ok()?;
+        let session = NetDeviceCliente::new(session_ep);
         let tx_obj = session.tx_ring(buf).ok()?.ok()?;
         let tx_sig = session.tx_signal(buf).ok()?.ok()?;
         let rx_obj = ostd::cap::create(
@@ -145,17 +171,64 @@ impl Nic {
             ostd::ring::object_bytes(RING_BYTES),
         )
         .ok()?;
-        let rx = Consumer::create(rx_obj, RX_VA, RING_BYTES, 0x0E02, ntfy).ok()?;
+        let rx = Consumer::create(rx_obj, RX_VA[slot], RING_BYTES, 0x0E02, ntfy).ok()?;
         let rx_sig = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).ok()?;
         let rx_rw =
             ostd::cap::mint(rx_obj, Rights::MAP | Rights::READ | Rights::WRITE, 0, None).ok()?;
         session.attach_rx(buf, rx_rw, rx_sig).ok()?.ok()?;
-        let tx = Producer::open(tx_obj, TX_VA, RING_BYTES, tx_sig, RX_BIT).ok()?;
+        let tx = Producer::open(tx_obj, TX_VA[slot], RING_BYTES, tx_sig, RX_BIT).ok()?;
         Some(Self {
             mac: Mac::from_u64(info.mac),
             tx,
             rx,
+            ep,
+            rx_obj,
+            held: [session_ep, tx_obj, tx_sig, rx_sig, rx_rw],
+            slot,
         })
+    }
+
+    /// O driver ainda atende? `info` é barato e responde ao prazo curto; só
+    /// uma resposta de erro do kernel (endpoint revogado, `PeerClosed`) diz
+    /// que ele morreu. Um prazo vencido é driver ocupado, não morto.
+    pub(crate) fn alive(&self, s: &mut Session) -> bool {
+        // `info` é o método de ordinal 0: o rótulo é o id da interface nos
+        // 32 bits altos (ADR 0033). O cliente gerado não aceita prazo.
+        let label = u64::from(interface_id(b"optimus.net.NetDevice")) << 32;
+        let mut saida = [0u8; 16];
+        let until = ostd::time::now_ns().saturating_add(LIVE_CALL_NS);
+        !matches!(
+            ostd::ipc::call_corpo(self.ep, &mut s.buffer, label, &[], &mut saida, until),
+            Err(e) if e != Error::TimedOut
+        )
+    }
+
+    /// Uma tentativa de ligar ao driver que o `svcmgr` reiniciou (ADR 0067,
+    /// item 4: o driver novo parte com os mesmos recursos). `None` enquanto
+    /// ele ainda não chamou `ready` ou se `info` não bate com o que o `netd`
+    /// já configurou (o MAC é o do `Stack`).
+    pub(crate) fn reattach(&self, s: &mut Session, quota: Handle, ntfy: Handle) -> Option<Self> {
+        let until = ostd::time::now_ns().saturating_add(REATTACH_CALL_NS);
+        let ep = s
+            .connect_svc_until(interface_id(b"optimus.net.NetDevice"), 0, until)
+            .ok()?
+            .ok()?;
+        let nic = Self::attach(s, ep, quota, ntfy, 1 - self.slot);
+        if nic.as_ref().is_none_or(|n| n.mac != self.mac) {
+            let _ = ostd::cap::delete(ep);
+            return None;
+        }
+        nic
+    }
+
+    /// Larga o que o driver morto deixou: o endpoint e o anel de recepção.
+    /// Os mapas somem quando o `Nic` cai.
+    pub(crate) fn release(self) {
+        let _ = ostd::cap::delete(self.ep);
+        let _ = ostd::cap::delete(self.rx_obj);
+        for h in self.held {
+            let _ = ostd::cap::delete(h);
+        }
     }
 }
 
@@ -166,7 +239,7 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0)
         .map_err(|_| "criar a Notification")?;
     let ep = connect(s, b"optimus.net.NetDevice", timer, ntfy).ok_or("sem driver de rede")?;
-    let nic = Nic::attach(s, ep, quota, ntfy).ok_or("ligar ao NetDevice")?;
+    let nic = Nic::attach(s, ep, quota, ntfy, 0).ok_or("ligar ao NetDevice")?;
     // O endpoint de `Socket@1` que o `svcmgr` cria para o `netd` servir.
     let ep = s
         .boot

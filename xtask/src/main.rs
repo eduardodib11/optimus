@@ -85,6 +85,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
+    ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
@@ -119,6 +120,7 @@ const HOST_TESTED: &[&str] = &[
     "oinput",
     "onet",
     "odot",
+    "ofont",
     "forge",
 ];
 
@@ -2624,14 +2626,20 @@ fn persist(opts: &Options) -> Result {
 /// T-671: o `svcmgr` mata o `netd` com uma conexão TCP em curso do `netcli`
 /// (eco de caos do host); o cliente vê a queda, o `svcmgr` reinicia o `netd`
 /// (`restart = "always"`), o `netd` novo religa o `virtio-net` e uma conexão
-/// nova ecoa. `OPTIMUS_CAOS_NET_MS` fixa o instante da queda.
+/// nova ecoa. `OPTIMUS_CAOS_NET_ALVO=virtio-net` mata o driver no lugar do
+/// `netd` (T-731): o `netd` segue vivo e tem de religar ao driver que o
+/// `svcmgr` reinicia. `OPTIMUS_CAOS_NET_MS` fixa o instante da queda.
 fn caos_net(opts: &Options) -> Result {
     let alvo = env::var("OPTIMUS_CAOS_NET_ALVO").unwrap_or_else(|_| "netd".into());
     let delay: u64 = env::var("OPTIMUS_CAOS_NET_MS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(30_000);
-    let _echo = HostEcho::with_caos(true)?;
+    // Com o driver morto no lugar do `netd`, a conexão em curso pode
+    // sobreviver (o TCP retransmite): o eco do host a encerra bem depois da
+    // queda, e o `netcli` segue para a conexão nova (T-731).
+    let fecha = (alvo == "virtio-net").then(|| Duration::from_millis(delay + 25_000));
+    let _echo = HostEcho::with_caos(true, fecha)?;
     let _tls = HostTls::start()?;
     let plain = Options {
         kill: Some(format!("{alvo} {delay}")),
@@ -2639,15 +2647,20 @@ fn caos_net(opts: &Options) -> Result {
     };
     build_test(&plain)?;
     let txt = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
-    let markers: &'static [&'static str] = Box::leak(
-        vec![
-            "netcli: caos: ligado",
-            txt(format!("svcmgr: mata: {alvo} voltou")),
-            "netcli: caos: queda vista",
-            "netcli: caos: netd de volta, eco ok",
-        ]
-        .into_boxed_slice(),
-    );
+    let mut marcas = vec![
+        "netcli: caos: ligado",
+        txt(format!("svcmgr: mata: {alvo} voltou")),
+        "netcli: caos: queda vista",
+        "netcli: caos: netd de volta, eco ok",
+    ];
+    if alvo == "virtio-net" {
+        // T-731: o `netd` vive, nota a queda do driver e religa ao novo.
+        marcas.extend([
+            "netd: driver de rede caiu",
+            "netd: religou ao driver de rede",
+        ]);
+    }
+    let markers: &'static [&'static str] = Box::leak(marcas.into_boxed_slice());
     let forbidden: &'static [&'static str] = Box::leak(
         vec![
             "netcli: caos: netd não caiu",
@@ -2958,8 +2971,13 @@ const HOST_TCP_ECHO_PORT: u16 = 47108;
 /// Eco TCP só do teste de caos da rede (`services/netcli`, `CAOS_PORT`).
 const HOST_CAOS_ECHO_PORT: u16 = 47113;
 
-/// Eco TCP do host em `port` (uma thread por conexão), até `stop`.
-fn spawn_tcp_echo(port: u16, stop: &Arc<AtomicBool>) -> Result<std::thread::JoinHandle<()>> {
+/// Eco TCP do host em `port` (uma thread por conexão), até `stop`. Com
+/// `fecha`, encerra cada conexão passado esse tempo da abertura.
+fn spawn_tcp_echo(
+    port: u16,
+    stop: &Arc<AtomicBool>,
+    fecha: Option<Duration>,
+) -> Result<std::thread::JoinHandle<()>> {
     let tcp = std::net::TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("eco TCP do host na porta {port}: {e}"))?;
     tcp.set_nonblocking(true)
@@ -2974,7 +2992,10 @@ fn spawn_tcp_echo(port: u16, stop: &Arc<AtomicBool>) -> Result<std::thread::Join
                         let _ = conn.set_nonblocking(false);
                         let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
                         let mut buf = [0u8; 2048];
-                        while !flag.load(Ordering::Relaxed) {
+                        let aberta = std::time::Instant::now();
+                        while !flag.load(Ordering::Relaxed)
+                            && fecha.is_none_or(|t| aberta.elapsed() < t)
+                        {
                             match std::io::Read::read(&mut conn, &mut buf) {
                                 Ok(0) => break,
                                 Ok(n) => {
@@ -3002,11 +3023,13 @@ fn spawn_tcp_echo(port: u16, stop: &Arc<AtomicBool>) -> Result<std::thread::Join
 
 impl HostEcho {
     fn start() -> Result<Self> {
-        Self::with_caos(false)
+        Self::with_caos(false, None)
     }
 
-    /// Com `caos`, sobe também o eco da fase de caos do `netcli` (T-671).
-    fn with_caos(caos: bool) -> Result<Self> {
+    /// Com `caos`, sobe também o eco da fase de caos do `netcli` (T-671);
+    /// `fecha` é o tempo, desde a abertura da conexão, em que esse eco a
+    /// encerra (T-731).
+    fn with_caos(caos: bool, fecha: Option<Duration>) -> Result<Self> {
         let udp = std::net::UdpSocket::bind(("127.0.0.1", HOST_UDP_ECHO_PORT))
             .map_err(|e| format!("eco UDP do host na porta {HOST_UDP_ECHO_PORT}: {e}"))?;
         udp.set_read_timeout(Some(Duration::from_millis(100)))
@@ -3021,9 +3044,9 @@ impl HostEcho {
                 }
             }
         });
-        let mut threads = vec![t, spawn_tcp_echo(HOST_TCP_ECHO_PORT, &stop)?];
+        let mut threads = vec![t, spawn_tcp_echo(HOST_TCP_ECHO_PORT, &stop, None)?];
         if caos {
-            threads.push(spawn_tcp_echo(HOST_CAOS_ECHO_PORT, &stop)?);
+            threads.push(spawn_tcp_echo(HOST_CAOS_ECHO_PORT, &stop, fecha)?);
         }
         Ok(Self { stop, threads })
     }
@@ -3685,6 +3708,7 @@ fn check() -> Result {
         ]))?;
     }
     check_trust()?;
+    check_fonts()?;
     check_unsafe()
 }
 
@@ -3714,6 +3738,73 @@ fn check_trust() -> Result {
         "xtask: âncoras ok: {} raízes, SHA-256 {got}",
         anchors.iter().count()
     );
+    Ok(())
+}
+
+/// Descarta os contornos: a conferência só quer saber se todo glifo se lê.
+struct NoOutline;
+
+impl ofont::Sink for NoOutline {
+    fn move_to(&mut self, _: i32, _: i32) {}
+    fn line_to(&mut self, _: i32, _: i32) {}
+    fn quad_to(&mut self, _: i32, _: i32, _: i32, _: i32) {}
+    fn close(&mut self) {}
+}
+
+/// Fontes da interface (ADR 0075, item 8): cada `.ttf` de `data/fonts` tem de
+/// estar em `data/fonts/fontes.sha256` com o SHA-256 certo, a lista não pode
+/// ter arquivo ausente, e o `ofont` tem de ler a fonte inteira (todo glifo).
+/// Trocar uma fonte é uma mudança visível dos dois arquivos e pede ADR.
+fn check_fonts() -> Result {
+    let dir = root().join("data/fonts");
+    let list = fs::read_to_string(dir.join("fontes.sha256"))
+        .map_err(|e| format!("data/fonts/fontes.sha256: {e}"))?;
+    let mut listed = Vec::new();
+    for line in list.lines().filter(|l| !l.trim().is_empty()) {
+        let (want, name) = line
+            .split_once(char::is_whitespace)
+            .ok_or_else(|| format!("data/fonts/fontes.sha256: linha inválida `{line}`"))?;
+        let name = name.trim().trim_start_matches('*');
+        let data = fs::read(dir.join(name)).map_err(|e| format!("data/fonts/{name}: {e}"))?;
+        let got = optcrypt::sha256::hash(&data)
+            .iter()
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        if want != got {
+            return Err(format!(
+                "data/fonts/{name}: SHA-256 {got} difere de data/fonts/fontes.sha256"
+            ));
+        }
+        let font = ofont::Font::parse(&data)
+            .map_err(|e| format!("data/fonts/{name} recusada pelo ofont: {e:?}"))?;
+        for gid in 0..font.num_glyphs() {
+            font.outline(gid, &mut NoOutline)
+                .map_err(|e| format!("data/fonts/{name}: glifo {gid}: {e:?}"))?;
+        }
+        println!(
+            "xtask: fonte ok: {name}, {} glifos, SHA-256 {got}",
+            font.num_glyphs()
+        );
+        listed.push(name.to_string());
+    }
+    for entry in fs::read_dir(&dir).map_err(|e| format!("data/fonts: {e}"))? {
+        let path = entry.map_err(|e| format!("data/fonts: {e}"))?.path();
+        if path.extension().is_some_and(|e| e == "ttf" || e == "otf") {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if !listed.contains(&name) {
+                return Err(format!(
+                    "data/fonts/{name}: fora de data/fonts/fontes.sha256"
+                ));
+            }
+        }
+    }
+    if listed.is_empty() {
+        return Err("data/fonts/fontes.sha256 sem nenhuma fonte".into());
+    }
     Ok(())
 }
 
