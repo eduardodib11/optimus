@@ -16,6 +16,7 @@ cargo xtask build    # compila kernel, optboot e bibliotecas
 cargo xtask image    # monta a ESP em target/esp
 cargo xtask run      # dá boot no QEMU com serial no terminal
 cargo xtask test     # unitários, smoke test de boot, testes de kernel e de usuário no QEMU
+cargo xtask test display # dois clientes compostos pelo displayd no virtio-gpu, conferidos por captura
 cargo xtask test kernel  # só os testes de kernel (harness com isa-debug-exit)
 cargo xtask test user    # testes de usuário: o serviço utest do bootfs roda no anel 3 (--falha-proposital: inclui um teste que falha, o comando sai com erro)
 cargo xtask test smp     # testes de kernel, pânico SMP, 10⁶ alternâncias entre CPUs, 10⁵ shootdowns (release) e okfuzz de 20 s com -smp 2, 4 e 8 (--smp N: só N)

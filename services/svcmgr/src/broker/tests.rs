@@ -447,3 +447,26 @@ fn clientes_do_tlsd_levam_grant_e_os_do_timed_nao() {
     assert!(rights_of(2).contains(&NET_CLIENT_RIGHTS));
     assert!(!rights_of(1).contains(&NET_CLIENT_RIGHTS));
 }
+
+/// Quem pede o `displayd` leva `SEND|GRANT`: entrega o `MemoryObject` da
+/// superfície e a `Notification` (ADR 0074, itens 2 e 3).
+#[test]
+fn clientes_do_displayd_levam_grant() {
+    let mut b = Broker::new(vec![
+        manifest(
+            "displayd",
+            &["kernel:debug"],
+            &["optimus.display.Surface@1.0"],
+        ),
+        manifest("cli", &["svc:optimus.display.Surface@1"], &[]),
+    ])
+    .expect("corretor");
+    let mut caps = Fake::default();
+    sobe(&mut b, 0, &mut caps);
+    sobe(&mut b, 1, &mut caps);
+    assert!(
+        caps.sent_to(child(1))
+            .into_iter()
+            .any(|(_, r, badge)| badge != 0 && r == NET_CLIENT_RIGHTS)
+    );
+}

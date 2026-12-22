@@ -628,6 +628,28 @@ impl Svcmgr<'_> {
         }
     }
 
+    /// Resposta de `instance(who)`: o `netd` pergunta se o cliente dos
+    /// sockets abertos ainda vive (ADR 0068, item 6).
+    fn instance_answer(&self, id: u32, req: &[u8], body: &mut [u8]) -> (u64, usize) {
+        let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
+        let Ok(who) = osvc::decode_name_of(req) else {
+            return (osvc::REPLY_BAD_MESSAGE, 0);
+        };
+        if !self.plan.broker.is_net_server(id) {
+            return err(SvcError::NotInManifest, body);
+        }
+        // A geração é a metade alta do badge; serviço não partido (morto ou
+        // ainda sem partir) responde 0.
+        let generation = self
+            .started(who)
+            .and_then(|_| self.plan.broker.badge_of(who))
+            .map_or(0, |b| u16::try_from(b >> 32).unwrap_or(0));
+        match osvc::encode_instance(generation, body) {
+            Ok(n) => (osvc::REPLY_OK, n),
+            Err(_) => err(SvcError::Busy, body),
+        }
+    }
+
     /// Resposta de `driver(index)`: só o `devmgr` lê a lista de drivers.
     fn driver_answer(&self, id: u32, index: u16, body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
@@ -763,6 +785,7 @@ impl Svcmgr<'_> {
                 Err(_) => (osvc::REPLY_BAD_MESSAGE, 0),
             },
             (true, Some(Method::NetPolicy)) => self.policy_answer(id, &req[..r.corpo], &mut body),
+            (true, Some(Method::Instance)) => self.instance_answer(id, &req[..r.corpo], &mut body),
             (true, Some(Method::NetDns)) => self.dns_answer(id, &mut body),
             (
                 true,

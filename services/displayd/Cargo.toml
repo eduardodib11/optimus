@@ -1,0 +1,25 @@
+[package]
+name = "displayd"
+description = "displayd: compositor de superfícies (T-713; ADR 0074)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "displayd"
+test = false
+bench = false
+
+[dependencies]
+gpu-hal = { path = "../../lib/gpu-hal" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true

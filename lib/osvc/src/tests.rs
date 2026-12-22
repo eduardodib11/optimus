@@ -78,6 +78,7 @@ fn rotulos() {
         Method::DriverStop,
         Method::NetPolicy,
         Method::NetDns,
+        Method::Instance,
     ] {
         assert_eq!(method_of(label(m)), Some(m));
     }
@@ -86,7 +87,11 @@ fn rotulos() {
     assert_eq!(label(Method::DriverStop) >> 16 & 0xFFFF, 3);
     assert_eq!(label(Method::NetPolicy) >> 16 & 0xFFFF, 4);
     assert_eq!(label(Method::NetDns) >> 16 & 0xFFFF, 5);
-    assert_eq!(method_of(label(Method::Ready) | 6 << 16), None);
+    assert_eq!(label(Method::Instance) >> 16 & 0xFFFF, 6);
+    assert_eq!(method_of(label(Method::Ready) | 7 << 16), None);
+    let mut b = [0u8; MAX_SHORT_BYTES];
+    let n = encode_instance(7, &mut b).unwrap();
+    assert_eq!(decode_instance(&b[..n]), Ok(7));
     assert_eq!(method_of(4), None);
     assert_eq!(SvcError::from_u8(3), Some(SvcError::Busy));
     assert_eq!(SvcError::from_u8(4), None);
