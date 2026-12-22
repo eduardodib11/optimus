@@ -10,8 +10,9 @@
 //! Com [`Service::Dns`] o servidor é um resolvedor DNS sobre TLS (RFC 7858,
 //! T-656): lê consultas `A` com o prefixo de 2 bytes de tamanho, na mesma
 //! conexão quantas vierem, e responde `dot.optimus.test` com 10.9.9.9,
-//! `falso.optimus.test` com o ID trocado (resposta falsa) e o resto com
-//! `NXDOMAIN`.
+//! `falso.optimus.test` com o ID trocado (resposta falsa),
+//! `eco.optimus.test` com 10.0.2.2 (o próprio host, onde estão os servidores
+//! de eco da imagem de teste; T-730) e o resto com `NXDOMAIN`.
 //!
 //! O servidor HTTP responde um GET HTTP/1.1: `/` devolve uma linha com o grupo e a
 //! suíte negociados, `/big` devolve 1 MiB, `/rekey` troca as chaves de
@@ -204,6 +205,11 @@ pub const DOT_ADDR: [u8; 4] = [10, 9, 9, 9];
 pub const DOT_FALSE_NAME: &str = "falso.optimus.test";
 /// Nome que o servidor DoT resolve.
 pub const DOT_NAME: &str = "dot.optimus.test";
+/// Nome que o servidor DoT resolve para o host da imagem de teste (T-730): o
+/// `netd` o resolve pelo enlace DoT e o `netcli` conecta ao eco por ele.
+pub const DOT_ECHO_NAME: &str = "eco.optimus.test";
+/// Endereço de [`DOT_ECHO_NAME`]: o roteador do QEMU, que leva ao host.
+pub const DOT_ECHO_ADDR: [u8; 4] = [10, 0, 2, 2];
 
 /// Monta a resposta DNS de `query` (sem o prefixo de tamanho), ou `None` se
 /// a consulta for malformada.
@@ -232,8 +238,13 @@ pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
     }
     let question = query.get(12..at + 4)?;
     let mut id = [query[0], query[1]];
+    let mut addr = DOT_ADDR;
     let (rcode, answer) = match name.as_str() {
         DOT_NAME => (0u8, true),
+        DOT_ECHO_NAME => {
+            addr = DOT_ECHO_ADDR;
+            (0, true)
+        }
         DOT_FALSE_NAME => {
             id = [!id[0], !id[1]];
             (0, true)
@@ -248,7 +259,7 @@ pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
     if answer {
         // Ponteiro para o nome da pergunta, tipo A, classe IN, TTL 60.
         out.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
-        out.extend_from_slice(&DOT_ADDR);
+        out.extend_from_slice(&addr);
     }
     Some(out)
 }

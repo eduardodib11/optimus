@@ -1,0 +1,13 @@
+[package]
+name = "gpu-hal"
+description = "gpu-hal: camada de acesso ao vídeo do displayd (buffers, fila de comandos, fences); backend de CPU (T-710, ADR 0075)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

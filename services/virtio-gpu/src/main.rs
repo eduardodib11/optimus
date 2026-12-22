@@ -14,8 +14,8 @@
 
 use core::cell::RefCell;
 
-use ostd::ipc::{self, Message};
-use ostd::kabi::{Error, Handle, ObjectType};
+use ostd::ipc;
+use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::rt::Start;
 use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
@@ -24,7 +24,9 @@ use virtio_core::{F_ACCESS_PLATFORM, Mmio, Queue, Seg, Transport};
 
 mod display_servidor;
 
-use display_servidor::{Contexto, DisplayDevice, DisplayError, ID_DISPLAYDEVICE, Mode};
+use display_servidor::{
+    Contexto, DisplayDevice, DisplayError, DisplayEvent, ID_DISPLAYDEVICE, Mode,
+};
 
 ostd::entry!(main);
 
@@ -39,6 +41,8 @@ const CMD_IOVA: u64 = 0x10_1000;
 const FB_IOVA: u64 = 0x10_2000;
 const QUEUE_SIZE: usize = 8;
 const WAIT_NS: u64 = 1_000_000_000;
+/// Intervalo do laço de serviço (não há nada a fazer entre pedidos).
+const POLL_NS: u64 = 100_000_000;
 /// Offsets do pedido e da resposta na página de comandos.
 const RESP_AT: usize = 512;
 /// Recurso e scanout.
@@ -66,6 +70,11 @@ struct Gpu<'a> {
     cmd: Mapping,
     cmd_iova: u64,
     irq: Irq,
+    /// O `MemoryObject` do quadro e a `Notification` de eventos.
+    fb_obj: Handle,
+    ev_ntfy: Handle,
+    /// Evento por entregar: 0 nenhum, 1 troca de modo, 2 perdido.
+    ev_kind: u8,
 }
 
 impl Gpu<'_> {
@@ -102,9 +111,20 @@ impl Gpu<'_> {
         if resp == RESP_OK_NODATA {
             Ok(())
         } else {
+            self.event(2);
             ostd::debug::print_fmt(format_args!("virtio-gpu: comando {kind:#x}: {resp:#x}"));
             Err("o dispositivo recusou o comando")
         }
+    }
+}
+
+impl Gpu<'_> {
+    /// Guarda o evento (perda vale mais que troca de modo) e sinaliza.
+    fn event(&mut self, kind: u8) {
+        if kind > self.ev_kind {
+            self.ev_kind = kind;
+        }
+        let _ = ostd::cap::ntfy_signal(self.ev_ntfy, 1);
     }
 }
 
@@ -132,7 +152,39 @@ impl DisplayDevice for Gpu<'_> {
             CMD_SET_SCANOUT,
             &le(&[0, 0, WIDTH, HEIGHT, 0, RESOURCE_ID])[..24],
         )
+        .map_err(|_| DisplayError::Io)?;
+        self.event(1);
+        Ok(())
+    }
+
+    fn create_buffer(
+        &mut self,
+        _ctx: &Contexto,
+        width: u16,
+        height: u16,
+    ) -> Result<u64, DisplayError> {
+        if u32::from(width) != WIDTH || u32::from(height) != HEIGHT {
+            return Err(DisplayError::BadMode);
+        }
+        ostd::cap::mint(
+            self.fb_obj,
+            Rights::MAP | Rights::READ | Rights::WRITE,
+            0,
+            None,
+        )
+        .map(|c| u64::from(c.raw()))
         .map_err(|_| DisplayError::Io)
+    }
+
+    fn events(&mut self, _ctx: &Contexto) -> Result<u64, DisplayError> {
+        ostd::cap::mint(self.ev_ntfy, Rights::WAIT, 0, None)
+            .map(|c| u64::from(c.raw()))
+            .map_err(|_| DisplayError::Io)
+    }
+
+    fn poll_event(&mut self, _ctx: &Contexto) -> Result<DisplayEvent, DisplayError> {
+        let kind = core::mem::take(&mut self.ev_kind);
+        Ok(DisplayEvent { kind, mode: 0 })
     }
 
     fn present(
@@ -174,55 +226,34 @@ impl DisplayDevice for Gpu<'_> {
 
 /// Atende o contrato `DisplayDevice` em `ep` até o endpoint ser revogado.
 fn serve(ep: Handle, quota: Handle, buf: &mut ipc::Buffer, gpu: &mut Gpu<'_>) -> Error {
-    let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
-    let (mut corpo, mut saida) = ([0u8; 64], [0u8; 32]);
-    let mut rec = match ipc::recv(ep, reply, 0) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
-    loop {
-        let ctx = Contexto { badge: rec.badge };
-        let resp = if let Some((rotulo, w)) = display_servidor::despacha_display_device_palavras(
-            gpu,
-            rec.msg.label,
-            &rec.msg.words,
-            &ctx,
-        ) {
-            Ok(Message::new(rotulo, &w))
-        } else {
-            match ipc::copia(buf, &rec.msg, &mut corpo) {
-                Ok(n) => {
-                    let entrada = display_servidor::Entrada {
-                        rotulo: rec.msg.label,
-                        badge: rec.badge,
-                        corpo: &corpo[..n],
-                        caps: &[],
-                    };
-                    match display_servidor::despacha_display_device(
-                        gpu,
-                        0,
-                        &entrada,
-                        &mut saida,
-                        &mut [],
-                    ) {
-                        Some(d) => ipc::monta(buf, d.rotulo, &saida[..d.corpo]),
-                        None => Ok(Message::new(osvc::REPLY_BAD_MESSAGE, &[])),
-                    }
-                }
-                Err(_) => Ok(Message::new(osvc::REPLY_BAD_MESSAGE, &[])),
-            }
-        };
-        let Ok(resp) = resp else {
-            return Error::InvalidArgument;
-        };
-        rec = match ipc::reply_recv(ep, reply, &resp, 0) {
-            Ok(r) => r,
-            Err(e) => return e,
-        };
-    }
+    let gpu = RefCell::new(gpu);
+    vdrv::serve::serve(
+        ep,
+        quota,
+        buf,
+        POLL_NS,
+        &mut || {},
+        &mut |req, saida, caps_out| {
+            let entrada = display_servidor::Entrada {
+                rotulo: req.rotulo,
+                badge: req.badge,
+                corpo: req.corpo,
+                caps: req.caps,
+            };
+            let d = display_servidor::despacha_display_device(
+                &mut **gpu.borrow_mut(),
+                0,
+                &entrada,
+                saida,
+                caps_out,
+            )?;
+            Some(vdrv::serve::Resp {
+                rotulo: d.rotulo,
+                corpo: d.corpo,
+                caps: d.caps,
+            })
+        },
+    )
 }
 
 fn le(fields: &[u32]) -> [u8; 32] {
@@ -231,6 +262,38 @@ fn le(fields: &[u32]) -> [u8; 32] {
         out[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
     }
     out
+}
+
+/// O quadro: um `MemoryObject` só (o `displayd` o mapeia por `create_buffer`),
+/// pintado de `COLOR`; o dispositivo o enxerga uma página por entrada.
+fn make_frame(
+    quota: Handle,
+    domain: Handle,
+) -> Result<(Handle, Mapping, [u64; PAGES]), &'static str> {
+    let fb_obj = ostd::cap::create(quota, ObjectType::MemoryObject, PAGES as u64 * 4096)
+        .map_err(|_| "memória do quadro")?;
+    let mut fb_map = Mapping::new(
+        SELF,
+        fb_obj,
+        FB_VA,
+        PAGES as u64 * 4096,
+        ostd::kabi::vm::WRITE,
+    )
+    .map_err(|_| "mapear o quadro")?;
+    for px in fb_map
+        .bytes_mut()
+        .ok_or("quadro só de leitura")?
+        .chunks_exact_mut(4)
+    {
+        px.copy_from_slice(&[COLOR[2], COLOR[1], COLOR[0], 0xff]);
+    }
+    let mut fb_at = [0u64; PAGES];
+    for (i, at) in fb_at.iter_mut().enumerate() {
+        let off = i as u64 * 4096;
+        *at = ostd::dev::dma_map(domain, fb_obj, FB_IOVA + off, off, 4096, false)
+            .map_err(|_| "dma_map do quadro")?;
+    }
+    Ok((fb_obj, fb_map, fb_at))
 }
 
 fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
@@ -252,20 +315,9 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     };
     let queue_at = dma(queue_obj, QUEUE_IOVA, true)?;
     let cmd_at = dma(cmd_obj, CMD_IOVA, true)?;
-    // O quadro: uma página por entrada de apoio, pintada de `COLOR`.
-    let mut fb_at = [0u64; PAGES];
-    for (i, at) in fb_at.iter_mut().enumerate() {
-        let obj = mem(4096).map_err(|_| "página do quadro")?;
-        let mut m = map(obj, FB_VA + i as u64 * 4096)?;
-        for px in m
-            .bytes_mut()
-            .ok_or("quadro só de leitura")?
-            .chunks_exact_mut(4)
-        {
-            px.copy_from_slice(&[COLOR[2], COLOR[1], COLOR[0], 0xff]);
-        }
-        *at = dma(obj, FB_IOVA + i as u64 * 4096, false)?;
-    }
+    let (fb_obj, _fb_map, fb_at) = make_frame(quota, domain)?;
+    let ev_ntfy = ostd::cap::create(quota, ObjectType::Notification, 0)
+        .map_err(|_| "notificação de eventos")?;
     // Com IOMMU o `dma_map` devolve a IOVA; o dispositivo precisa de
     // `ACCESS_PLATFORM` para endereçar por ela.
     let required = if queue_at == QUEUE_IOVA {
@@ -291,6 +343,9 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         cmd,
         cmd_iova: cmd_at,
         irq,
+        fb_obj,
+        ev_ntfy,
+        ev_kind: 0,
     };
     ostd::debug::print("virtio-gpu: fila de controle pronta");
     gpu.command(

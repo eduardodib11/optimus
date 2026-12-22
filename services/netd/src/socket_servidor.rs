@@ -96,6 +96,23 @@ impl SocketError {
     }
 }
 
+/// Struct `DnsUpstream`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnsUpstream {
+    /// Campo `ip`.
+    pub ip: u32,
+    /// Campo `port`.
+    pub port: u16,
+}
+
+fn enc_dns_upstream(w: &mut Writer<'_>, v: &DnsUpstream, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u32(v.ip)?;
+    w.seek(base + 4);
+    w.u16(v.port)?;
+    Ok(())
+}
+
 /// Identificador da interface `Socket` (ADR 0033, seção 2).
 pub const ID_SOCKET: u32 = 0xEA972EB3;
 
@@ -124,6 +141,18 @@ pub trait Socket {
     ) -> Result<(), SocketError>;
     /// Método `accept` (ordinal 7).
     fn accept(&mut self, ctx: &Contexto, listener: u32, sock: u32) -> Result<(), SocketError>;
+    /// Método `attach_dns` (ordinal 8).
+    fn attach_dns(&mut self, ctx: &Contexto, queries: u64, wake: u64) -> Result<u32, SocketError>;
+    /// Método `dns_ring` (ordinal 9).
+    fn dns_ring(&mut self, ctx: &Contexto, link: u32) -> Result<u64, SocketError>;
+    /// Método `dns_signal` (ordinal 10).
+    fn dns_signal(&mut self, ctx: &Contexto, link: u32) -> Result<u64, SocketError>;
+    /// Método `dns_upstream` (ordinal 11).
+    fn dns_upstream(&mut self, ctx: &Contexto) -> Result<DnsUpstream, SocketError>;
+    /// Método `dns_name` (ordinal 12).
+    fn dns_name(&mut self, ctx: &Contexto) -> Result<&[u8], SocketError>;
+    /// Método `dns_pin` (ordinal 13).
+    fn dns_pin(&mut self, ctx: &Contexto) -> Result<&[u8], SocketError>;
 }
 
 fn pedido_socket_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u8, u64, u64), Error> {
@@ -304,6 +333,156 @@ fn resp_err_socket_7(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> 
     Ok(escritor.finish())
 }
 
+fn pedido_socket_8<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u64), Error> {
+    let mut ci = 0usize;
+    let _ = caps;
+    Ok((
+        {
+            let h = caps.get(ci).copied().ok_or(Error::BadMessage)?;
+            ci += 1;
+            h
+        },
+        {
+            let h = caps.get(ci).copied().ok_or(Error::BadMessage)?;
+            ci += 1;
+            h
+        },
+    ))
+}
+
+fn resp_ok_socket_8(saida: &mut [u8], v: &u32) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 4)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u32((*v))?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_socket_8(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_9<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32,), Error> {
+    let _ = caps;
+    Ok((r.u32()?,))
+}
+
+fn resp_ok_socket_9(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_9(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_socket_10<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32,), Error> {
+    let _ = caps;
+    Ok((r.u32()?,))
+}
+
+fn resp_ok_socket_10(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_socket_10(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_socket_11(saida: &mut [u8], v: &DnsUpstream) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        enc_dns_upstream(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_socket_11(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_socket_12(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        let off1 = {
+            w.seek(0);
+            w.vec((*v).len(), 1, 63)?
+        };
+        for (i1, el) in (*v).iter().enumerate() {
+            let at2 = off1 + i1 * 1;
+            w.seek(at2);
+            w.u8((*el))?;
+        }
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_socket_12(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_socket_13(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        let off2 = {
+            w.seek(0);
+            w.vec((*v).len(), 1, 32)?
+        };
+        for (i2, el) in (*v).iter().enumerate() {
+            let at2 = off2 + i2 * 1;
+            w.seek(at2);
+            w.u8((*el))?;
+        }
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_socket_13(saida: &mut [u8], v: &SocketError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Socket`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_socket<S: Socket>(
@@ -319,6 +498,9 @@ pub fn despacha_socket<S: Socket>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -354,6 +536,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -395,6 +580,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -436,6 +624,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         3 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 16 {
                 return protocolo(5);
             }
@@ -471,6 +662,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         4 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -506,6 +700,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         5 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -541,6 +738,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         6 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 80 {
                 return protocolo(5);
             }
@@ -576,6 +776,9 @@ pub fn despacha_socket<S: Socket>(
             }
         }
         7 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -601,6 +804,213 @@ pub fn despacha_socket<S: Socket>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_socket_7(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        8 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 0 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 0) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_queries, p_wake) = match pedido_socket_8(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.attach_dns(&ctx, p_queries, p_wake) {
+                Ok(x) => match resp_ok_socket_8(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_8(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        9 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 4) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_link,) = match pedido_socket_9(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_ring(&ctx, p_link) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_socket_9(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_socket_9(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        10 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 4) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_link,) = match pedido_socket_10(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_signal(&ctx, p_link) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_socket_10(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_socket_10(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        11 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_upstream(&ctx) {
+                Ok(x) => match resp_ok_socket_11(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_11(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        12 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_name(&ctx) {
+                Ok(x) => match resp_ok_socket_12(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_12(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        13 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_pin(&ctx) {
+                Ok(x) => match resp_ok_socket_13(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_socket_13(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

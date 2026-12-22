@@ -73,6 +73,23 @@ fn enc_mode(w: &mut Writer<'_>, v: &Mode, base: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Struct `DisplayEvent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayEvent {
+    /// Campo `kind`.
+    pub kind: u8,
+    /// Campo `mode`.
+    pub mode: u16,
+}
+
+fn enc_display_event(w: &mut Writer<'_>, v: &DisplayEvent, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u8(v.kind)?;
+    w.seek(base + 2);
+    w.u16(v.mode)?;
+    Ok(())
+}
+
 /// Cliente da interface `DisplayDevice` (T-345).
 pub struct DisplayDeviceCliente {
     /// Endpoint para onde as chamadas vão.
@@ -168,18 +185,15 @@ impl DisplayDeviceCliente {
         }
     }
 
-    /// Método `present` (ordinal 3).
-    pub fn present(
+    /// Método `create_buffer` (ordinal 3).
+    pub fn create_buffer(
         &self,
         buf: &mut ostd::ipc::Buffer,
-        x: u16,
-        y: u16,
         width: u16,
         height: u16,
-    ) -> Result<Result<(), DisplayError>, ostd::kabi::Error> {
+    ) -> Result<Result<ostd::kabi::Handle, DisplayError>, ostd::kabi::Error> {
         let mut pedido = [0u8; 8];
-        let n =
-            codifica_display_device_3(&mut pedido, &x, &y, &width, &height).map_err(erro_oidl)?;
+        let n = codifica_display_device_3(&mut pedido, &width, &height).map_err(erro_oidl)?;
         let mut saida = [0u8; 8];
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
@@ -190,12 +204,102 @@ impl DisplayDeviceCliente {
             0,
         )?;
         if rotulo >> 62 == 0 {
-            Ok(Ok(
-                decodifica_ok_display_device_3(&saida[..m]).map_err(erro_oidl)?
-            ))
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
         } else {
             Ok(Err(
                 decodifica_err_display_device_3(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `events` (ordinal 4).
+    pub fn events(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<ostd::kabi::Handle, DisplayError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_display_device_4(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xF2FA998F00000004,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
+        } else {
+            Ok(Err(
+                decodifica_err_display_device_4(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `poll_event` (ordinal 5).
+    pub fn poll_event(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<DisplayEvent, DisplayError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_display_device_5(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xF2FA998F00000005,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_display_device_5(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_display_device_5(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `present` (ordinal 6).
+    pub fn present(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        x: u16,
+        y: u16,
+        width: u16,
+        height: u16,
+    ) -> Result<Result<(), DisplayError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n =
+            codifica_display_device_6(&mut pedido, &x, &y, &width, &height).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xF2FA998F00000006,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_display_device_6(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_display_device_6(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -266,7 +370,71 @@ fn decodifica_err_display_device_2(corpo: &[u8]) -> Result<DisplayError, Error> 
     Ok(v)
 }
 
-fn codifica_display_device_3(
+fn codifica_display_device_3(saida: &mut [u8], width: &u16, height: &u16) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 4)?;
+    w.seek(0);
+    w.u16((*width))?;
+    w.seek(2);
+    w.u16((*height))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_display_device_3(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_display_device_3(corpo: &[u8]) -> Result<DisplayError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = DisplayError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_display_device_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_display_device_4(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_display_device_4(corpo: &[u8]) -> Result<DisplayError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = DisplayError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_display_device_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_display_device_5(corpo: &[u8]) -> Result<DisplayEvent, Error> {
+    let mut r = Reader::new(corpo, 4)?;
+    let v = DisplayEvent {
+        kind: r.u8()?,
+        mode: r.u16()?,
+    };
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_display_device_5(corpo: &[u8]) -> Result<DisplayError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = DisplayError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_display_device_6(
     saida: &mut [u8],
     x: &u16,
     y: &u16,
@@ -285,14 +453,14 @@ fn codifica_display_device_3(
     Ok(w.finish())
 }
 
-fn decodifica_ok_display_device_3(corpo: &[u8]) -> Result<(), Error> {
+fn decodifica_ok_display_device_6(corpo: &[u8]) -> Result<(), Error> {
     let r = Reader::new(corpo, 0)?;
     let _ = corpo;
     r.finish()?;
     Ok(())
 }
 
-fn decodifica_err_display_device_3(corpo: &[u8]) -> Result<DisplayError, Error> {
+fn decodifica_err_display_device_6(corpo: &[u8]) -> Result<DisplayError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = DisplayError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

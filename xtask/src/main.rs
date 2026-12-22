@@ -244,6 +244,10 @@ struct Options {
     kill: Option<String>,
     /// Entrada `svcmgr.janela` do bootfs: ms a mais de supervisão.
     window: Option<u64>,
+    /// Entrada `netd.dns` do bootfs (T-730; ADR 0076): o servidor `DoT` e a
+    /// política de queda. `None` não grava a entrada: o `netd` fica sem
+    /// servidor e sem consulta em claro.
+    dns: Option<String>,
     /// Dispositivos extras do QEMU, antes dos de sempre (a `intel-iommu`
     /// precisa vir antes dos dispositivos PCI).
     devices: Vec<&'static str>,
@@ -273,6 +277,7 @@ impl Default for Options {
             chaos: None,
             kill: None,
             window: None,
+            dns: None,
             devices: Vec::new(),
             objects: Vec::new(),
             hostfwd: Vec::new(),
@@ -592,6 +597,12 @@ fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
         fs::write(&file, format!("{k}\n"))
             .map_err(|e| format!("gravando {}: {e}", file.display()))?;
         cmd.arg(format!("svcmgr.mata={}", file.display()));
+    }
+    if let Some(text) = &opts.dns {
+        let file = root().join("target/netd.dns");
+        fs::write(&file, format!("{text}\n"))
+            .map_err(|e| format!("gravando {}: {e}", file.display()))?;
+        cmd.arg(format!("netd.dns={}", file.display()));
     }
     if let Some(n) = rounds {
         let file = root().join("target/hello.rounds");
@@ -1190,6 +1201,8 @@ macro_rules! m4_markers {
             "drvcli: keyd: volume desbloqueado",
             "drvcli: keyd: volume trancado sem a senha",
             "drvcli: display ok",
+            // T-710: o quadro do driver, pintado pela fila do `gpu-hal`.
+            "drvcli: gpu-hal: quadro de cor sólida ok",
             "drvcli: optfs ok",
             "drvcli: storage ok",
             // T-633: o `netd` obtém 10.0.2.15, o roteador e o DNS do servidor
@@ -1236,6 +1249,15 @@ macro_rules! m4_markers {
     "netcli: dot: nome resolvido pelo servidor DoT do host",
     "netcli: dot: nome inexistente deu NXDOMAIN",
     "netcli: dot: resposta com ID errado recusada",
+            // T-730 (ADR 0076): o `netd` lê o `netd.dns`, o `tlsd` abre a
+            // sessão com o servidor DoT e oferece o enlace, e `connect_name`
+            // resolve por ele: o nome do eco conecta, e uma resposta com o ID
+            // trocado vira "DNS seguro indisponível", sem cair para o claro.
+            "netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada",
+            "tlsd: dns: enlace seguro oferecido ao netd",
+            "netd: dns: enlace seguro 1 no ar",
+            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -1300,6 +1322,7 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
     "drvcli: display: sem driver",
+    "drvcli: gpu-hal: falhou",
     "drvcli: storage: falhou",
     "drvcli: storage: sem serviço",
     "storaged: falhou",
@@ -1343,6 +1366,7 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
     "drvcli: display: sem driver",
+    "drvcli: gpu-hal: falhou",
     "drvcli: storage: falhou",
     "drvcli: storage: sem serviço",
     "storaged: falhou",
@@ -2699,9 +2723,17 @@ fn net_options(opts: &Options) -> Options {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
+        dns: Some(TEST_NETD_DNS.into()),
         ..opts.clone()
     }
 }
+
+/// O `netd.dns` da imagem de teste (T-730; ADR 0076, item 9): o servidor `DoT`
+/// do `tlshost` (porta base + 3), autenticado pelo `pin` do SPKI dele, e
+/// `claro=nega`, o padrão: nada do que o `netd` resolve sai em claro. O
+/// `pin` é o de `tlshost::P256_PIN_HEX`.
+const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
+    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega";
 
 /// Pacotes de rede e TLS testados no host.
 const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
@@ -2730,7 +2762,8 @@ fn net(opts: &Options) -> Result {
 /// T-672: `NetAccess` (`net:access:`) só existe nos manifestos da lista
 /// abaixo; nenhum processo de IA (`ai-*`) pode pedi-lo, nunca (ADR 0068).
 fn net_isolamento_manifestos() -> Result {
-    const COM_NET_ACCESS: &[&str] = &["netcli"];
+    // O `tlsd` só tem a regra do enlace do DNS seguro (T-730; ADR 0076).
+    const COM_NET_ACCESS: &[&str] = &["netcli", "tlsd"];
     let mut vistos = Vec::new();
     let dirs = std::fs::read_dir("services").map_err(|e| format!("services: {e}"))?;
     for dir in dirs.flatten() {
@@ -2747,6 +2780,14 @@ fn net_isolamento_manifestos() -> Result {
             }
             if !COM_NET_ACCESS.contains(&name.as_str()) {
                 return Err(format!("{name}: NetAccess fora da lista aprovada"));
+            }
+            // O `tlsd` só pode ter o enlace do DNS seguro, nunca um destino.
+            let so_enlace = text
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#') && l.contains("net:access"))
+                .all(|l| l.trim().trim_end_matches(',') == "\"net:access:dns=upstream\"");
+            if name == "tlsd" && !so_enlace {
+                return Err("tlsd: o NetAccess só pode ser dns=upstream".into());
             }
             vistos.push(name);
         }
@@ -2777,6 +2818,7 @@ fn virtio_iommu(opts: &Options) -> Result {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
+        dns: Some(TEST_NETD_DNS.into()),
         ..opts.clone()
     };
     let scan = HostScan::start();
