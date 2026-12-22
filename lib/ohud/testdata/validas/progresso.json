@@ -1,0 +1,22 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "progress",
+   "rotulo": "Cópia",
+   "fracao": 0.42
+  },
+  {
+   "tipo": "progress",
+   "indeterminado": true,
+   "enfase": "aviso"
+  },
+  {
+   "tipo": "progress",
+   "fonte": "anel_rede"
+  }
+ ]
+}

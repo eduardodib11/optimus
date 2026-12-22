@@ -1,0 +1,20 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "text",
+   "texto": "Resumo do dia",
+   "nivel": "titulo",
+   "enfase": "sucesso",
+   "titulo": "Cabeçalho"
+  },
+  {
+   "tipo": "text",
+   "texto": "linha 1\nlinha 2\tcom tab",
+   "nivel": "legenda"
+  }
+ ]
+}

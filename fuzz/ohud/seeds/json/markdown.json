@@ -1,0 +1,12 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "markdown",
+   "texto": "# Título\n\n* item **forte**\n* [link](https://exemplo.invalido) vira texto\n\n> citação\n\n```\ncódigo\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+  }
+ ]
+}

@@ -305,6 +305,13 @@ name = "ogpt"
 version = "0.1.0"
 
 [[package]]
+name = "ohud"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+]
+
+[[package]]
 name = "oidl-rt"
 version = "0.1.0"
 
@@ -322,6 +329,10 @@ version = "0.1.0"
 dependencies = [
  "optcrypt",
 ]
+
+[[package]]
+name = "ojson"
+version = "0.1.0"
 
 [[package]]
 name = "okernel"

@@ -1,0 +1,13 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "image",
+   "fonte": "http://x/y.png",
+   "descricao": "d"
+  }
+ ]
+}
