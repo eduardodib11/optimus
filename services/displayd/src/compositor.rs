@@ -253,10 +253,10 @@ impl<P: AsRef<[u8]>> Compositor<P> {
         self.damage_screen(Some(all));
     }
 
-    /// Há o que compor?
+    /// Há o que compor, ou um `present` por responder?
     #[must_use]
-    pub const fn pending(&self) -> bool {
-        self.damaged > 0
+    pub fn pending(&self) -> bool {
+        self.damaged > 0 || self.iter().any(|s| s.presented)
     }
 
     /// Compõe só os retângulos com dano e os mostra pelo dispositivo.

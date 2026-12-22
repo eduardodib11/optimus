@@ -219,3 +219,18 @@ fn alfa_pre_multiplicado_mistura_com_o_fundo() {
     compose(&mut c, &mut f);
     assert_eq!(px(&f, 0, 28), BACKGROUND);
 }
+
+#[test]
+fn present_sem_area_visivel_tambem_libera_o_buffer() {
+    let mut c = Compositor::new(64, 64);
+    let mut f = vec![0; 64 * 256];
+    let id = add(&mut c, A, Role::App, 32, 16, RED);
+    compose(&mut c, &mut f);
+    // Dano fora da superfície: nada a desenhar, mas o cliente espera o sinal.
+    c.present(A, id, &[Rect::new(40, 40, 4, 4)]).unwrap();
+    assert!(c.pending());
+    let (signals, shown) = compose(&mut c, &mut f);
+    assert!(shown.is_empty());
+    assert_eq!(signals.owners(), &[A]);
+    assert!(!c.pending());
+}
