@@ -154,6 +154,12 @@ impl Mailbox {
         self.need_resched.load(Ordering::Acquire)
     }
 
+    /// Há `TLB` pendente: a caixa de entrada de shootdown já está escrita e
+    /// esta CPU ainda não a atendeu.
+    pub fn tlb_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire) & TLB != 0
+    }
+
     /// Pedidos atendidos de cada tipo: `RESCHED`, `CALL`, `TLB`.
     pub fn handled(&self) -> [u64; 3] {
         [0, 1, 2].map(|i| self.handled[i].load(Ordering::Relaxed))

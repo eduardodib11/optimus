@@ -133,6 +133,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "holo"
+version = "0.1.0"
+dependencies = [
+ "forge",
+ "ofont",
+]
+
+[[package]]
 name = "i8042d"
 version = "0.1.0"
 dependencies = [
@@ -663,6 +671,7 @@ dependencies = [
  "memd",
  "obcache",
  "obfs",
+ "optcrypt",
  "ostd",
  "timed",
 ]
