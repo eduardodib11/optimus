@@ -109,8 +109,14 @@ pub fn flush(root: u64, flush: Flush) {
         TIMEOUT_NS
     };
     let deadline = ktime::now_ns() + limit;
-    while !request.done() {
+    loop {
+        // Antes de conferir as confirmações: se o alvo gira aqui também, ele
+        // confirma antes da primeira conferência, e uma CPU que faz um
+        // shootdown atrás do outro nunca atenderia o pedido dele (IF=0).
         super::ipi::poll();
+        if request.done() {
+            break;
+        }
         core::hint::spin_loop();
         if ktime::now_ns() >= deadline {
             laggards(me, &targets, n);

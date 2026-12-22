@@ -948,5 +948,10 @@ fn main(start: Start) -> ! {
     if let Err(e) = firewall(&cli, &mut s, quota) {
         ostd::debug::print_fmt(format_args!("netcli: firewall: falhou ({e})"));
     }
+    // Sai com um socket aberto: o `netd` tem de notar a morte sozinho (T-736).
+    match open(&cli, &mut s, quota, 1, 7) {
+        Ok(_) => ostd::debug::print("netcli: fim com um socket aberto"),
+        Err(e) => ostd::debug::print_fmt(format_args!("netcli: firewall: falhou ({e})")),
+    }
     ostd::thread::exit()
 }

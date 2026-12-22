@@ -1,0 +1,31 @@
+// Superfícies do `displayd` (T-713; ADR 0074, itens 2 a 4). Só quem tem
+// `svc:optimus.display.Surface@1` no manifesto recebe o endpoint.
+//
+// O cliente cria o `MemoryObject` na própria cota (`ARGB8888`
+// pré-multiplicado, `stride` múltiplo de 16) e o entrega com `MAP|READ`. Quem
+// decide a posição é o `displayd`: `shell` e `app` no canto da área dos
+// clientes, `overlay` no canto inferior direito; `shell` e `overlay` são só
+// do `cockpit`.
+//
+// `present`: valem os `count` primeiros dos 16 retângulos de dano `r0`..`r15`,
+// cada um `x | y << 16 | largura << 32 | altura << 48`, em coordenadas da
+// superfície; `count` 0 é a superfície inteira. São campos soltos porque o
+// `oidlc` ainda não aceita `vec` em parâmetro; o fio é o de um vetor fixo. Depois de
+// compor, o `displayd` sinaliza na `Notification` de `set_notify` o bit 0
+// (buffer liberado) e o bit 1 (próximo quadro).
+package optimus.display @1.0;
+
+enum SurfaceError : u8 { BadSurface, BadBuffer, Denied, Limit, Io }
+
+enum Role : u8 { Shell, App, Overlay }
+
+// A tela: `top` é a primeira linha da área dos clientes (a altura da faixa).
+struct Output { width: u16, height: u16, top: u16 }
+
+interface Surface {
+    output() -> result<Output, SurfaceError>;
+    set_notify(notify: handle<Notification>) -> result<(), SurfaceError>;
+    create_surface(buffer: handle<MemoryObject>, width: u16, height: u16, stride: u32, role: Role) -> result<u32, SurfaceError>;
+    present(surface: u32, count: u8, r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64, r6: u64, r7: u64, r8: u64, r9: u64, r10: u64, r11: u64, r12: u64, r13: u64, r14: u64, r15: u64) -> result<(), SurfaceError>;
+    destroy_surface(surface: u32) -> result<(), SurfaceError>;
+}

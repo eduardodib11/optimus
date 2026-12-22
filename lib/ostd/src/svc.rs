@@ -232,6 +232,33 @@ impl Session {
         Ok(text.len())
     }
 
+    /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
+    /// 0 se não há nenhuma (morreu e não voltou). Com prazo, para quem
+    /// pergunta em laço (o `netd`). Só quem provê `optimus.net.Socket`
+    /// recebe.
+    ///
+    /// # Errors
+    ///
+    /// Os do kernel (`TimedOut` no prazo), `AccessDenied` se o `svcmgr`
+    /// recusar e `InvalidArgument` para resposta fora do protocolo.
+    pub fn instance_until(&mut self, id: u32, until: u64) -> Result<u16, Error> {
+        let mut req = [0u8; osvc::MAX_SHORT_BYTES];
+        let n = osvc::encode_name_of(id, &mut req).map_err(|_| Error::InvalidArgument)?;
+        let mut body = [0u8; osvc::MAX_SHORT_BYTES];
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::Instance),
+            &req[..n],
+            &mut body,
+            until,
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        osvc::decode_instance(&body[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
     /// `driver(index)` (1.1): o driver `index` do conjunto compilado, com
     /// as regras de `[match]`, decodificado de `out` (que precisa de
     /// [`osvc::MAX_DRIVER_BYTES`]). Só o `devmgr` recebe resposta.
