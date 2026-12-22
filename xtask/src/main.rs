@@ -356,7 +356,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
-            | "net-isolamento" | "caos-net" | "display" | "all" => {
+            | "net-isolamento" | "caos-net" | "caos-tlsd" | "display" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -2778,7 +2778,6 @@ fn persist(opts: &Options) -> Result {
     r
 }
 
-#[allow(clippy::too_many_lines, reason = "uma entrada por suíte")]
 /// T-671: o `svcmgr` mata o `netd` com uma conexão TCP em curso do `netcli`
 /// (eco de caos do host); o cliente vê a queda, o `svcmgr` reinicia o `netd`
 /// (`restart = "always"`), o `netd` novo religa o `virtio-net` e uma conexão
@@ -2836,6 +2835,131 @@ fn caos_net(opts: &Options) -> Result {
         ..VIRTIO_SCENARIO
     };
     boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-732: o `svcmgr` mata o `tlsd` com um handshake do `netcli` em curso (o
+/// servidor de caos lê o `ClientHello` e não responde). O `netcli` recebe
+/// `PeerClosed`, o `svcmgr` reinicia o `tlsd` (`restart = "on-failure"`), um
+/// handshake completo passa no `tlsd` novo e o enlace do DNS seguro volta. O
+/// socket TCP do handshake perdido fica no `netd` (limite conhecido) e o
+/// cliente o fecha. As chaves do morto ficam na
+/// memória dele, que o kernel só reusa zerada. `OPTIMUS_CAOS_TLS_MS` fixa o
+/// instante da queda.
+fn caos_tlsd(opts: &Options) -> Result {
+    let delay: u64 = env::var("OPTIMUS_CAOS_TLS_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(40_000);
+    let _echo = HostEcho::start()?;
+    let _tls = HostTls::start()?;
+    let mudo = HostMudo::start()?;
+    let plain = Options {
+        kill: Some(format!("tlsd {delay}")),
+        ..net_options(opts)
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "queda do tlsd no meio do handshake",
+        markers: &[
+            "netcli: caos-tls: handshake em curso",
+            "svcmgr: mata: tlsd voltou",
+            "netcli: caos-tls: queda vista",
+            "netcli: caos-tls: tlsd de volta, GET ok",
+            "orfao(s) fechado(s)",
+            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: firewall: limite de sockets contido",
+        ],
+        forbidden: &[
+            "netcli: firewall: falhou",
+            "netcli: caos-tls: falhou",
+            "netcli: tls: falhou",
+            "netcli: dns: falhou",
+            "svcmgr: mata: tlsd não voltou",
+            "svcmgr: mata: tlsd não está vivo",
+            "okernel: FALTA",
+            "PÂNICO",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    let scan = HostScan::start();
+    boot_scenario(&plain, &sc)?;
+    scan.finish()?;
+    if mudo.hellos.load(Ordering::SeqCst) == 0 {
+        return Err("caos-tlsd: nenhum ClientHello chegou ao servidor de caos".into());
+    }
+    Ok(())
+}
+
+/// Porta do servidor de caos do `tlsd` (`services/netcli`, `CAOS_TLS_PORT`).
+const HOST_MUDO_PORT: u16 = 47114;
+
+/// Servidor TCP que lê e nunca responde: deixa o handshake TLS em curso.
+struct HostMudo {
+    stop: Arc<AtomicBool>,
+    /// Conexões que mandaram o começo de um registro de handshake TLS.
+    hellos: Arc<std::sync::atomic::AtomicUsize>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HostMudo {
+    fn start() -> Result<Self> {
+        let tcp = std::net::TcpListener::bind(("127.0.0.1", HOST_MUDO_PORT))
+            .map_err(|e| format!("servidor mudo na porta {HOST_MUDO_PORT}: {e}"))?;
+        tcp.set_nonblocking(true)
+            .map_err(|e| format!("servidor mudo: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let hellos = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (flag, count) = (Arc::clone(&stop), Arc::clone(&hellos));
+        let thread = std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                let Ok((mut conn, _)) = tcp.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let (flag, count) = (Arc::clone(&flag), Arc::clone(&count));
+                std::thread::spawn(move || {
+                    let _ = conn.set_nonblocking(false);
+                    let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
+                    let mut buf = [0u8; 2048];
+                    let mut primeiro = true;
+                    while !flag.load(Ordering::Relaxed) {
+                        match std::io::Read::read(&mut conn, &mut buf) {
+                            Ok(0) => break,
+                            // 22 = registro de handshake do TLS.
+                            Ok(_) if primeiro => {
+                                primeiro = false;
+                                if buf[0] == 22 {
+                                    count.fetch_add(1, Ordering::SeqCst);
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e)
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) => {}
+                            Err(_) => break,
+                        }
+                    }
+                });
+            }
+        });
+        Ok(Self {
+            stop,
+            hellos,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for HostMudo {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Opções do cenário de drivers com `virtio-net` sem IOMMU (rede do QEMU).
@@ -2959,6 +3083,7 @@ fn virtio_iommu(opts: &Options) -> Result {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "uma entrada por suíte")]
 fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "unit" | "all") {
         status(cargo().args([
@@ -2992,6 +3117,9 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "caos-net" {
         caos_net(opts)?;
+    }
+    if opts.suite == "caos-tlsd" {
+        caos_tlsd(opts)?;
     }
     if matches!(opts.suite.as_str(), "net" | "net-isolamento") {
         net(opts)?;
