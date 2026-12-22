@@ -1,0 +1,13 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "progress",
+   "fracao": 0.5,
+   "indeterminado": true
+  }
+ ]
+}

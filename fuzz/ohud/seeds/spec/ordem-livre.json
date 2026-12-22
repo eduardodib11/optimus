@@ -1,0 +1,12 @@
+{
+ "paineis": [
+  {
+   "texto": "o tipo vem no fim",
+   "tipo": "text"
+  }
+ ],
+ "layout": "grade",
+ "titulo": "Ordem",
+ "id": "ordem.1",
+ "hud": 1
+}

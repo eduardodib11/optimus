@@ -14,6 +14,7 @@ bench = false
 ostd = { path = "../../lib/ostd" }
 obfs = { path = "../../lib/obfs" }
 memd = { path = "../memd" }
+obcache = { path = "../../lib/obcache" }
 timed = { path = "../timed" }
 
 [lints]
