@@ -56,3 +56,15 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - Pendência do item 10: o `displayd` só percebe a morte de um cliente quando o mesmo serviço volta com geração nova (o modelo da ADR 0072). Soltar na volta seguinte do laço espera um mecanismo do `svcmgr` ou do kernel (o mesmo da T-736).
 - Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
 - A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
+
+## Notas de implementação (T-714, 2026-12-22)
+
+- Contrato em `idl/optimus/trusted.oidl`. O `result(pedido)` do item 6 chama-se `answer`, porque `result` é palavra reservada do OIDL, e a senha sai por um método próprio, `password`, uma vez só. A `Notification` do pedinte leva o bit 0 quando há resposta.
+- O nome do pedinte vem do `svcmgr`. O resumo aparece numa caixa, sob o aviso de que o texto é do serviço; caracteres de controle e invisíveis (inclusive os de direção) viram um sinal visível. Pedido que não cabe inteiro na tela é recusado (`NoDisplay`): a faixa nunca mostra um resumo cortado.
+- Uma resposta só vale por tecla ou clique novos, dados pelo menos 700 ms depois de o quadro com aquele pedido sair. Enter ou Esc de quem já digitava, repetição de tecla presa e botão do mouse preso não respondem.
+- Pedidos são mostrados um por vez, na ordem de chegada: até 8 no total e 2 por serviço.
+- Uma thread não espera em dois endpoints. O laço bloqueia no `Surface` por até um quadro e sonda o `Trusted` antes de cada espera, o modelo da ADR 0060.
+- A senha é digitada em ABNT2 e aceita só ASCII imprimível, até 64 caracteres, até haver escolha de teclado.
+- Em repouso, a hora é UTC, lida do RTC no boot; o fuso e a hora sincronizada esperam uma fonte local. "Nuvem desligada" é texto fixo enquanto não houver nuvem.
+- A escala da interface (item 5) ainda é 1.
+- A entrada chega à faixa pela T-715: o `displayd::faixa` já trata teclas e cliques, testados no host. O cenário `cargo xtask test display` confere a faixa pixel a pixel, com um app em tela cheia por baixo.
