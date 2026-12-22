@@ -1,6 +1,6 @@
 // Protocolo entre os serviços e o `svcmgr` (ADR 0034, item 6). O código
 // à mão em lib/osvc segue esta especificação até os stubs gerados.
-package optimus.svc @1.4;
+package optimus.svc @1.5;
 
 struct CapDesc { kind: u8, index: u16, handle: u32, name_hash: u32 }
 struct Boot { caps: vec<CapDesc, 96>, generation: u16 }
@@ -29,4 +29,8 @@ interface Supervisor {
     // manifesto do serviço `id`, sem o prefixo; vazio se não tem (sem política,
     // nada é permitido).
     net_policy(id: u32) -> result<string<480>, SvcError>;
+    // Nasce na 1.5 (T-730; ADR 0076, item 7), também só para quem provê
+    // `optimus.net.Socket`: o texto da entrada `netd.dns` do bootfs (o
+    // servidor DoT e a política de queda); vazio se a imagem não a traz.
+    net_dns() -> result<string<480>, SvcError>;
 }

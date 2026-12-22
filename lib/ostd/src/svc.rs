@@ -204,6 +204,34 @@ impl Session {
         Ok(text.len())
     }
 
+    /// `net_dns()` (1.5): o texto de `netd.dns` do bootfs (o servidor `DoT` e a
+    /// política de queda, ADR 0076), copiado para `out`; devolve os bytes
+    /// (zero se a imagem não traz o arquivo). Só quem provê
+    /// `optimus.net.Socket` recebe.
+    ///
+    /// # Errors
+    ///
+    /// Os do kernel, `AccessDenied` se o `svcmgr` recusar e
+    /// `InvalidArgument` se `out` não couber o texto.
+    pub fn net_dns(&mut self, out: &mut [u8]) -> Result<usize, Error> {
+        let mut body = [0u8; osvc::MAX_POLICY_BYTES];
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::NetDns),
+            &[],
+            &mut body,
+            deadline(),
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        let text = osvc::decode_policy(&body[..m]).map_err(|_| Error::InvalidArgument)?;
+        let dst = out.get_mut(..text.len()).ok_or(Error::InvalidArgument)?;
+        dst.copy_from_slice(text.as_bytes());
+        Ok(text.len())
+    }
+
     /// `driver(index)` (1.1): o driver `index` do conjunto compilado, com
     /// as regras de `[match]`, decodificado de `out` (que precisa de
     /// [`osvc::MAX_DRIVER_BYTES`]). Só o `devmgr` recebe resposta.

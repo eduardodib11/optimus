@@ -1,7 +1,10 @@
 // Configuração de rede (T-637; ADR 0068, item 1), só leitura: o `netd` a
 // serve no mesmo endpoint de `Socket` (nota da ADR 0068). A escrita (DHCP,
 // UI de rede) chega com a T-633.
-package optimus.net @1.0;
+//
+// 1.1 (T-730; ADR 0076): `dns_mode` diz como o resolvedor consulta agora, para
+// o Cockpit mostrar "DNS em claro".
+package optimus.net @1.1;
 
 enum ConfigError : u8 { Busy }
 
@@ -18,4 +21,8 @@ struct NetStatus {
 
 interface Config {
     status() -> result<NetStatus, ConfigError>;
+    // 0 DNS seguro (enlace DoT no ar), 1 indisponível (sem enlace e
+    // `claro=nega`: `connect_name` falha), 2 em claro (sem enlace e
+    // `claro=permite`: DNS do DHCP por UDP e TCP).
+    dns_mode() -> result<u8, ConfigError>;
 }

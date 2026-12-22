@@ -122,6 +122,8 @@ pub const ID_CONFIG: u32 = 0xA18CCC64;
 pub trait Config {
     /// Método `status` (ordinal 0).
     fn status(&mut self, ctx: &Contexto) -> Result<NetStatus, ConfigError>;
+    /// Método `dns_mode` (ordinal 1).
+    fn dns_mode(&mut self, ctx: &Contexto) -> Result<u8, ConfigError>;
 }
 
 fn resp_ok_config_0(saida: &mut [u8], v: &NetStatus) -> Result<usize, Error> {
@@ -134,6 +136,26 @@ fn resp_ok_config_0(saida: &mut [u8], v: &NetStatus) -> Result<usize, Error> {
 }
 
 fn resp_err_config_0(saida: &mut [u8], v: &ConfigError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_config_1(saida: &mut [u8], v: &u8) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((*v))?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_config_1(saida: &mut [u8], v: &ConfigError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -158,6 +180,9 @@ pub fn despacha_config<S: Config>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if !e.corpo.is_empty() {
                 return protocolo(4);
             }
@@ -172,6 +197,33 @@ pub fn despacha_config<S: Config>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_config_0(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.dns_mode(&ctx) {
+                Ok(x) => match resp_ok_config_1(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_config_1(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

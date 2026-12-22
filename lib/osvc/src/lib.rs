@@ -34,10 +34,13 @@ pub enum Method {
     DriverStop = 7,
     /// `net_policy(id)` (1.4; só para quem provê `optimus.net.Socket`).
     NetPolicy = 8,
+    /// `net_dns()` (1.5; só para quem provê `optimus.net.Socket`): o texto do
+    /// `netd.dns` do bootfs (T-730; ADR 0076, item 7).
+    NetDns = 9,
 }
 
 /// Versão menor do protocolo.
-pub const MINOR: u16 = 4;
+pub const MINOR: u16 = 5;
 
 /// `SvcError` no fio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +86,7 @@ pub fn label(m: Method) -> u64 {
         Method::DriverGive | Method::DriverStart => 2,
         Method::DriverStop => 3,
         Method::NetPolicy => 4,
+        Method::NetDns => 5,
         _ => 0,
     };
     (u64::from(interface_id()) << 32) | (minor << 16) | m as u64
@@ -105,6 +109,7 @@ pub fn method_of(label: u64) -> Option<Method> {
         6 => Method::DriverStart,
         7 => Method::DriverStop,
         8 => Method::NetPolicy,
+        9 => Method::NetDns,
         _ => return None,
     })
 }
