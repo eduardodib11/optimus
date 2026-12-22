@@ -1,0 +1,12 @@
+# Tema padrão: metal escuro com ciano e cobre (ADR 0041, item 5).
+fundo       = #0b1118
+painel      = #16212c
+texto       = #e6f1fa
+texto-fraco = #9db2c4
+destaque    = #2fd4e8
+destaque-2  = #d98e4e
+borda-cor   = #2fd4e880
+ok          = #4ecb83
+alerta      = #ff6b5e
+borda       = 1
+raio        = 8
