@@ -345,6 +345,19 @@ fn serve(ep: Handle, quota: Handle, buf: &mut ipc::Buffer, svc: &mut Servico<'_>
     )
 }
 
+/// Solta, no domínio de DMA, os mapeamentos que uma encarnação anterior do
+/// driver pode ter deixado (o `svcmgr` devolve os mesmos recursos ao
+/// reiniciar, ADR 0067). Sem mapeamento ali o `dma_unmap` falha e nada muda.
+fn release_stale(domain: Handle) {
+    let page = 4096;
+    for iova in [RXQ_IOVA, TXQ_IOVA, TXBUF_IOVA] {
+        let _ = ostd::dev::dma_unmap(domain, iova, page);
+    }
+    for i in 0..RX_PAGES as u64 {
+        let _ = ostd::dev::dma_unmap(domain, RXBUF_IOVA + i * page, page);
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let (Some(irq), Some(domain)) = (vdrv::resource(s, b"irq0"), vdrv::resource(s, b"dma")) else {
@@ -353,6 +366,14 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let caps = vdrv::read_caps(s, CFG_VA)?;
     let device_cfg = caps.device.ok_or("sem configuração de dispositivo")?;
     let bar_map = vdrv::map_bar(s, BAR_VA, &[caps.common, caps.notify, caps.isr, device_cfg])?;
+    // Driver reiniciado depois de morrer (T-731, ADR 0067 item 4): o morto
+    // deixou o dispositivo ligado e as páginas dele mapeadas no domínio.
+    // Reseta o dispositivo primeiro (ele para de consultar as filas antigas)
+    // e só então solta os mapeamentos, para o novo mapear nos mesmos
+    // endereços.
+    let mut transport = Transport::new(Regs::new(&bar_map, caps.common.offset as usize));
+    transport.reset();
+    release_stale(domain);
     let mem = |size: u64| ostd::cap::create(quota, ObjectType::MemoryObject, size);
     let rxq_obj = mem(4096).map_err(|_| "página da fila rx")?;
     let txq_obj = mem(4096).map_err(|_| "página da fila tx")?;
@@ -391,7 +412,6 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     } else {
         0
     };
-    let mut transport = Transport::new(Regs::new(&bar_map, caps.common.offset as usize));
     let features = transport
         .negotiate(F_ACCESS_PLATFORM | F_MAC, required | F_MAC)
         .map_err(|_| "negociar as features")?;

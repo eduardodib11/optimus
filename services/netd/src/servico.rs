@@ -23,7 +23,7 @@ use crate::netconfig_servidor::{
 use crate::probe::Probes;
 use crate::rings::SockRings;
 use crate::socket_servidor::{DnsUpstream, ID_SOCKET, Socket, SocketError, despacha_socket};
-use crate::{FRAME_KIND, Nic, TxLink};
+use crate::{FRAME_KIND, LIVE_EVERY_NS, Nic, TxLink};
 
 /// Versão menor que o `netd` serve em `Socket@1` e `Config@1` (T-730; ADR
 /// 0076): o servidor gerado recusa o método de uma versão acima desta.
@@ -116,6 +116,10 @@ pub struct Net<'a> {
     reply: Handle,
     /// Voltas seguidas sem quadro recebido nem chamada de cliente.
     quiet: u32,
+    /// O driver de rede caiu e o `netd` tenta religar (T-731).
+    down: bool,
+    /// Quando verificar o driver (ou tentar religar) de novo.
+    next_live: u64,
 }
 
 const fn wire(e: sock::Error) -> SocketError {
@@ -175,7 +179,34 @@ impl<'a> Net<'a> {
             ep,
             reply,
             quiet: 0,
+            down: false,
+            next_live: 0,
         })
+    }
+
+    /// T-731 (ADR 0067, item 4): se o `svcmgr` reinicia o driver de rede, o
+    /// anel de transmissão e o endpoint que o `netd` guarda morrem com ele.
+    /// A cada `LIVE_EVERY_NS` o `netd` chama `info`; se o driver caiu, tenta
+    /// religar a cada volta do prazo até o driver novo chamar `ready`. A
+    /// pilha (endereço, rota, ARP e conexões) fica como está: os quadros
+    /// perdidos na queda voltam por retransmissão.
+    fn watch_driver(&mut self, now: u64) {
+        if now < self.next_live {
+            return;
+        }
+        self.next_live = now.saturating_add(LIVE_EVERY_NS);
+        if !self.down {
+            if self.nic.alive(self.s) {
+                return;
+            }
+            self.down = true;
+            ostd::debug::print("netd: driver de rede caiu");
+        }
+        if let Some(nic) = self.nic.reattach(self.s, self.quota, self.ntfy) {
+            core::mem::replace(&mut self.nic, nic).release();
+            self.down = false;
+            ostd::debug::print("netd: religou ao driver de rede");
+        }
     }
 
     /// Uma volta: quadros recebidos, dados dos sockets e relógio.
@@ -218,6 +249,7 @@ impl<'a> Net<'a> {
     /// Roda até um erro do kernel ou do anel da placa.
     pub fn run(&mut self) -> Result<(), &'static str> {
         loop {
+            self.watch_driver(ostd::time::now_ns());
             if self.turn(ostd::time::now_ns())? {
                 self.quiet = 0;
             } else {
