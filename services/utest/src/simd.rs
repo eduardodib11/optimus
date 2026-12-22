@@ -6,6 +6,10 @@ use alloc::vec::Vec;
 
 use optcrypt::aes_gcm::{self, AesGcm};
 use optcrypt::secret::Secret;
+use ostd::cap::{create, delete};
+use ostd::ipc::{self, Message};
+use ostd::kabi::{Handle, ObjectType, Rights, handle_pair, split_handle_pair};
+use ostd::rt::{Env, Start};
 
 use ostd::arch::cpu;
 use ostd::arch::{simd_reset, xmm_read, xmm_write};
@@ -28,8 +32,8 @@ fn pattern(seed: u8) -> [[u8; 16]; 16] {
 }
 
 /// Duas threads com padrões próprios e uma que nunca escreve nos XMM
-/// alternam por `yield` e por preempção; cada uma confere os próprios
-/// registradores a cada volta, e a limpa confere que eles seguem zerados.
+/// alternam por `yield`; cada uma confere os próprios registradores a cada
+/// volta, e a limpa confere que eles seguem zerados.
 pub fn isolados_entre_threads(_: &Ctx) -> Outcome {
     let mut hs = Vec::new();
     for seed in [0x5au8, 0xa5] {
@@ -65,6 +69,102 @@ pub fn isolados_entre_threads(_: &Ctx) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// `rdx` inicial do processo filho de [`isolados_entre_processos`]: o bit
+/// de `anel::CHILD_FLAG` e um que o número de itens do anel não alcança.
+pub const CHILD_ARG: u64 = 0b11 << 62;
+/// Rótulos das chamadas do filho: uma volta e o veredito.
+const ROUND: u64 = 1;
+const DONE: u64 = 2;
+
+/// O que o processo de semente `seed` espera nos XMM; 0 é o processo limpo,
+/// que nunca escreve neles.
+fn expected(seed: u8) -> [[u8; 16]; 16] {
+    if seed == 0 {
+        [[0; 16]; 16]
+    } else {
+        pattern(seed)
+    }
+}
+
+fn deadline() -> u64 {
+    ostd::time::now_ns() + 60_000_000_000
+}
+
+/// Dois processos alternam por IPC (`ipc_call` e `ipc_reply_recv`, a troca
+/// direta), primeiro com um filho que suja os XMM e depois com um limpo: os
+/// registradores de cada lado não mudam nem vazam para o outro.
+pub fn isolados_entre_processos(ctx: &Ctx) -> Outcome {
+    let ep = create(ctx.quota, ObjectType::Endpoint, 0).map_err(|_| "create(endpoint)")?;
+    let reply = create(ctx.quota, ObjectType::Reply, 0).map_err(|_| "create(reply)")?;
+    let result = [0xc3, 0]
+        .into_iter()
+        .try_for_each(|seed| com_filho(ctx, ep, reply, seed));
+    simd_reset();
+    let _ = (delete(reply), delete(ep));
+    result
+}
+
+fn com_filho(ctx: &Ctx, ep: Handle, reply: Handle, seed: u8) -> Outcome {
+    let child = super::anel::load_self(ctx)?;
+    let quota = child
+        .give(child.quota, Rights::CREATE, 0)
+        .map_err(|_| "give quota")?;
+    let to = child.give(ep, Rights::SEND, 0).map_err(|_| "give ep")?;
+    child
+        .start([handle_pair(quota, to), u64::from(seed), CHILD_ARG])
+        .map_err(|_| "start")?;
+    let want = pattern(0x69);
+    let mut got = [[0u8; 16]; 16];
+    xmm_write(&want);
+    let mut msg = ipc::recv(ep, reply, deadline()).map_err(|_| "o filho não chamou")?;
+    let mut rounds = 0;
+    let verdict = loop {
+        xmm_read(&mut got);
+        if got != want {
+            break Err("os XMM do processo pai mudaram numa troca por IPC");
+        }
+        if msg.msg.label == DONE {
+            break match msg.msg.words[0] {
+                1 if rounds == ROUNDS => Ok(()),
+                1 => Err("o filho não fez todas as voltas"),
+                _ => Err("os XMM do processo filho mudaram ou receberam os do pai"),
+            };
+        }
+        rounds += 1;
+        msg = ipc::reply_recv(ep, reply, &Message::default(), deadline())
+            .map_err(|_| "o filho parou de chamar")?;
+    };
+    let _ = ipc::send(reply, &Message::default(), 0);
+    for h in [child.thread, child.cspace, child.aspace, child.quota] {
+        let _ = delete(h);
+    }
+    verdict
+}
+
+/// Modo filho: [`ROUNDS`] chamadas ao pai, conferindo os XMM em cada volta.
+pub fn child(start: &Start) -> ! {
+    let (quota, ep) = split_handle_pair(start.args[0]);
+    ostd::rt::init(Env { quota });
+    let seed = start.args[1].to_le_bytes()[0];
+    let want = expected(seed);
+    if seed != 0 {
+        xmm_write(&want);
+    }
+    let mut got = [[0u8; 16]; 16];
+    let mut intact = true;
+    for _ in 0..ROUNDS {
+        xmm_read(&mut got);
+        intact &= got == want;
+        if ipc::call(ep, &Message::new(ROUND, &[]), deadline()).is_err() {
+            ostd::process::abort("utest simd: a chamada ao pai falhou");
+        }
+    }
+    xmm_read(&mut got);
+    intact &= got == want;
+    let _ = ipc::call(ep, &Message::new(DONE, &[u64::from(intact)]), deadline());
+    ostd::thread::exit()
 }
 
 /// `simd_reset` zera os XMM; com XINUSE de verdade (não no TCG), também

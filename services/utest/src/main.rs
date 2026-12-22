@@ -312,6 +312,10 @@ const TESTS: &[Test] = &[
         run: simd::isolados_entre_threads,
     },
     Test {
+        name: "simd.isolados_entre_processos",
+        run: simd::isolados_entre_processos,
+    },
+    Test {
         name: "simd.aes_gcm_na_imagem",
         run: simd::aes_gcm_na_imagem,
     },
@@ -1456,6 +1460,9 @@ fn table_entry(aspace: Handle, table: Handle, kind: u32) -> Option<Handle> {
 
 fn main(start: Start) -> ! {
     let handle = |raw: u64| Handle::from_raw(u32::try_from(raw).unwrap_or(0));
+    if start.args[2] == simd::CHILD_ARG {
+        simd::child(&start);
+    }
     if start.args[2] & anel::CHILD_FLAG != 0 {
         anel::child(&start);
     }

@@ -191,12 +191,11 @@ macro_rules! key_step {
     };
 }
 
-/// Cifra um bloco: `out = AES-256(rk, inp)`.
-fn enc_block(rk: &[[u8; 16]; 15], inp: &[u8; 16], out: &mut [u8; 16]) {
+/// Cifra um bloco: `out = AES-256(chave, inp)`.
+fn enc_block(keys: &Keys, inp: &[u8; 16], out: &mut [u8; 16]) {
     // SAFETY: lê 16 bytes de `inp` e grava 16 em `out` (`movdqu`); lê as
-    // 15 chaves de `rk`, que está em `Keys` (alinhado a 16) ou no início
-    // de um `Keys` em construção, como `aesenc` com memória exige; AES-NI
-    // conferido antes de existir um `Keys`; só xmm0; sem pilha.
+    // 15 chaves do início de `Keys`, alinhado a 16 como `aesenc` com memória
+    // exige; AES-NI conferido antes de existir um `Keys`; só xmm0; sem pilha.
     unsafe {
         asm!(
             "movdqu xmm0, [{i}]",
@@ -205,7 +204,7 @@ fn enc_block(rk: &[[u8; 16]; 15], inp: &[u8; 16], out: &mut [u8; 16]) {
             "movdqu [{o}], xmm0",
             i = in(reg) inp.as_ptr(),
             o = in(reg) out.as_mut_ptr(),
-            k = in(reg) rk.as_ptr(),
+            k = in(reg) keys.rk.as_ptr(),
             out("xmm0") _,
             options(nostack, preserves_flags),
         );
@@ -235,19 +234,19 @@ fn expand_inner(key: &[u8; 32]) -> Keys {
     key_step!(rk, 13, 0, 0xaa);
     key_step!(rk, 14, 0x40, 0xff);
     let mut h = [0u8; 16];
-    enc_block(&keys.rk, &[0; 16], &mut h);
+    enc_block(&keys, &[0; 16], &mut h);
     h.reverse();
     keys.hr = h;
     wipe(&mut h);
     keys
 }
 
-/// Xor do fluxo CTR em `blocks` blocos inteiros de `buf`, a partir do
-/// contador `ctr`; `tpl` é o nonce seguido de quatro zeros.
-fn ctr_blocks(keys: &Keys, tpl: &[u8; 16], ctr: u32, buf: &mut [u8], blocks: usize) {
-    debug_assert!(blocks * 16 <= buf.len());
-    // SAFETY: lê e grava `blocks` * 16 bytes de `buf` (quem chama garante
-    // o tamanho; `movdqu` sem alinhamento); lê `tpl` e as chaves (alinhadas
+/// Xor do fluxo CTR nos blocos inteiros de `buf`, a partir do contador
+/// `ctr`; `tpl` é o nonce seguido de quatro zeros.
+fn ctr_blocks(keys: &Keys, tpl: &[u8; 16], ctr: u32, buf: &mut [u8]) {
+    let blocks = buf.len() / 16;
+    // SAFETY: lê e grava `blocks` * 16 bytes, que cabem em `buf` pela conta
+    // acima (`movdqu` sem alinhamento); lê `tpl` e as chaves (alinhadas
     // em `Keys`); os desvios só dependem de `blocks`, que é público; xmm0 e
     // xmm1 e os registradores gerais declarados; sem pilha.
     unsafe {
@@ -283,12 +282,11 @@ fn ctr_blocks(keys: &Keys, tpl: &[u8; 16], ctr: u32, buf: &mut [u8], blocks: usi
     }
 }
 
-/// GHASH de `blocks` blocos inteiros de `data` sobre o estado `x` (bytes em
+/// GHASH dos blocos inteiros de `data` sobre o estado `x` (bytes em
 /// ordem invertida). Multiplicação em GF(2^128) da nota técnica da Intel.
-fn ghash_blocks(keys: &Keys, x: &mut [u8; 16], data: &[u8], blocks: usize) {
-    debug_assert!(blocks * 16 <= data.len());
-    // SAFETY: lê `blocks` * 16 bytes de `data` (quem chama garante o
-    // tamanho), lê e grava os 16 de `x`, lê `hr` e `REVERSE`, tudo com
+fn ghash_blocks(keys: &Keys, x: &mut [u8; 16], data: &[u8]) {
+    let blocks = data.len() / 16;
+    // SAFETY: lê `blocks` * 16 bytes, que cabem em `data` pela conta acima, lê e grava os 16 de `x`, lê `hr` e `REVERSE`, tudo com
     // `movdqu`; PCLMULQDQ e SSSE3 conferidos antes de existir um `Keys`;
     // sem desvio que dependa de dado, só de `blocks`; xmm0 a xmm9 e xmm15
     // declarados; sem pilha.
@@ -375,12 +373,12 @@ fn ghash_blocks(keys: &Keys, x: &mut [u8; 16], data: &[u8], blocks: usize) {
 /// GHASH de `data` inteiro, com o último bloco completado com zeros.
 fn ghash(keys: &Keys, x: &mut [u8; 16], data: &[u8]) {
     let full = data.len() / 16;
-    ghash_blocks(keys, x, data, full);
+    ghash_blocks(keys, x, data);
     let rest = &data[full * 16..];
     if !rest.is_empty() {
         let mut last = [0u8; 16];
         last[..rest.len()].copy_from_slice(rest);
-        ghash_blocks(keys, x, &last, 1);
+        ghash_blocks(keys, x, &last);
         wipe(&mut last);
     }
 }
@@ -412,10 +410,10 @@ pub fn tag(keys: &Keys, nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
     let mut lens = [0u8; 16];
     lens[..8].copy_from_slice(&((aad.len() as u64) * 8).to_be_bytes());
     lens[8..].copy_from_slice(&((ct.len() as u64) * 8).to_be_bytes());
-    ghash_blocks(keys, &mut x, &lens, 1);
+    ghash_blocks(keys, &mut x, &lens);
     x.reverse();
     let mut ek = [0u8; 16];
-    enc_block(&keys.rk, &ctr_block(nonce, 1), &mut ek);
+    enc_block(keys, &ctr_block(nonce, 1), &mut ek);
     reset();
     let mut t = [0u8; 16];
     for ((o, a), b) in t.iter_mut().zip(&x).zip(&ek) {
@@ -431,14 +429,14 @@ pub fn ctr(keys: &Keys, nonce: &[u8; 12], buf: &mut [u8]) {
     let mut tpl = [0u8; 16];
     tpl[..12].copy_from_slice(nonce);
     let full = buf.len() / 16;
-    ctr_blocks(keys, &tpl, 2, buf, full);
+    ctr_blocks(keys, &tpl, 2, buf);
     let rest = &mut buf[full * 16..];
     if !rest.is_empty() {
         let mut ks = [0u8; 16];
         // GCM limita a mensagem a 2^32 - 2 blocos; o contador dá a volta
         // como na especificação.
         let n = 2u32.wrapping_add(u32::try_from(full % (1 << 32)).unwrap_or(0));
-        enc_block(&keys.rk, &ctr_block(nonce, n), &mut ks);
+        enc_block(keys, &ctr_block(nonce, n), &mut ks);
         for (d, k) in rest.iter_mut().zip(&ks) {
             *d ^= k;
         }
