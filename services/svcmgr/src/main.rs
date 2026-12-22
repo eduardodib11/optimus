@@ -597,6 +597,25 @@ impl Svcmgr<'_> {
         }
     }
 
+    /// Resposta de `net_dns()`: só o `netd` lê o `netd.dns` do bootfs (T-730;
+    /// ADR 0076, item 7). Sem o arquivo o texto é vazio: o `netd` fica com o
+    /// padrão (sem servidor `DoT`, `claro=nega`).
+    fn dns_answer(&self, id: u32, body: &mut [u8]) -> (u64, usize) {
+        let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
+        if !self.plan.broker.is_net_server(id) {
+            return err(SvcError::NotInManifest, body);
+        }
+        let text = self
+            .fs
+            .find("netd.dns")
+            .and_then(|e| core::str::from_utf8(e.data).ok())
+            .unwrap_or("");
+        match osvc::encode_policy(text, body) {
+            Ok(n) => (osvc::REPLY_OK, n),
+            Err(_) => err(SvcError::Busy, body),
+        }
+    }
+
     /// Resposta de `driver(index)`: só o `devmgr` lê a lista de drivers.
     fn driver_answer(&self, id: u32, index: u16, body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
@@ -732,6 +751,7 @@ impl Svcmgr<'_> {
                 Err(_) => (osvc::REPLY_BAD_MESSAGE, 0),
             },
             (true, Some(Method::NetPolicy)) => self.policy_answer(id, &req[..r.corpo], &mut body),
+            (true, Some(Method::NetDns)) => self.dns_answer(id, &mut body),
             (
                 true,
                 Some(

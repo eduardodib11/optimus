@@ -691,3 +691,107 @@ fn fechar_socket_cancela_a_consulta() {
     n.t.close(&mut n.a, BADGE, id, n.now).unwrap();
     assert_eq!(n.t.resolver.pending(), 0);
 }
+
+// ---- DNS seguro (T-730; ADR 0076) -----------------------------------------
+
+/// Leva as consultas que o resolvedor pôs na fila do enlace e responde com a
+/// `zone` (o que o servidor DoT faria).
+fn dot_serve(n: &mut Net) {
+    while let Some(q) = n.t.dot_out_peek().map(<[u8]>::to_vec) {
+        n.t.dot_out_pop();
+        n.t.dot_message(&dns_answer(&q, &n.zone));
+    }
+}
+
+fn run_dot(n: &mut Net, ms: u64) {
+    for _ in 0..ms {
+        n.run(1);
+        dot_serve(n);
+    }
+}
+
+#[test]
+fn connect_por_nome_resolve_por_dot_sem_udp() {
+    let mut n = Net::new();
+    n.t.set_dns(Some((SRV, 853)), false);
+    n.t.dot_link(true, n.now);
+    n.zone.push(("eco.exemplo.com", SRV));
+    n.allow("connect=tcp:eco.exemplo.com:7;connect=tcp:10.0.2.2:7");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "eco.exemplo.com", 7), Ok(()));
+    run_dot(&mut n, 300);
+    assert_eq!(r.events(), [(EV_CONNECTED, 0)]);
+    // A consulta nunca saiu em UDP para o DNS do DHCP.
+    assert!(n.echo.udp.is_empty());
+}
+
+#[test]
+fn sem_enlace_e_sem_claro_o_cliente_recebe_o_argumento_7() {
+    let mut n = Net::new();
+    n.t.set_dns(Some((SRV, 853)), false);
+    n.zone.push(("eco.exemplo.com", SRV));
+    n.allow("connect=tcp:eco.exemplo.com:7;connect=tcp:10.0.2.2:7");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "eco.exemplo.com", 7), Ok(()));
+    n.run(50);
+    assert_eq!(r.events(), [(EV_ERROR, EV_ERR_DNS_SECURE)]);
+    assert!(n.echo.udp.is_empty());
+    // Nome que a política não lista continua negado na hora.
+    let (id2, _) = open(&mut n, Proto::Tcp);
+    assert_eq!(
+        connect_name(&mut n, id2, "outro.com", 7),
+        Err(Error::Denied)
+    );
+}
+
+#[test]
+fn enlace_que_nao_responde_da_o_argumento_7() {
+    let mut n = Net::new();
+    n.t.set_dns(Some((SRV, 853)), false);
+    n.t.dot_link(true, n.now);
+    n.allow("connect=tcp:*.exemplo.com:*");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "mudo.exemplo.com", 80), Ok(()));
+    n.run(3_200);
+    assert_eq!(r.events(), [(EV_ERROR, EV_ERR_DNS_SECURE)]);
+    assert!(n.echo.udp.is_empty());
+}
+
+#[test]
+fn claro_permite_sem_enlace_volta_ao_udp_do_dhcp() {
+    let mut n = Net::new();
+    n.t.set_dns(Some((SRV, 853)), true);
+    n.zone.push(("eco.exemplo.com", SRV));
+    n.allow("connect=tcp:eco.exemplo.com:7;connect=tcp:10.0.2.2:7");
+    let (id, r) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect_name(&mut n, id, "eco.exemplo.com", 7), Ok(()));
+    n.run(300);
+    assert_eq!(r.events(), [(EV_CONNECTED, 0)]);
+}
+
+#[test]
+fn regra_dns_upstream_abre_so_o_servidor_dot() {
+    let mut n = Net::new();
+    n.t.set_dns(Some((SRV, 853)), false);
+    n.allow("dns=upstream");
+    let (id, _) = open(&mut n, Proto::Tcp);
+    // Outra porta, outro endereço e UDP: negados.
+    assert_eq!(connect(&mut n, id, 80), Err(Error::Denied));
+    let mut log = Log::default();
+    assert_eq!(
+        n.t.connect(&mut n.a, &mut log, BADGE, id, [10, 0, 2, 9], 853, n.now, 1),
+        Err(Error::Denied)
+    );
+    let (udp, _) = open(&mut n, Proto::Udp);
+    assert_eq!(connect(&mut n, udp, 853), Err(Error::Denied));
+    // O servidor configurado passa, e só ele.
+    assert_eq!(connect(&mut n, id, 853), Ok(()));
+}
+
+#[test]
+fn sem_servidor_configurado_dns_upstream_nao_abre_nada() {
+    let mut n = Net::new();
+    n.allow("dns=upstream");
+    let (id, _) = open(&mut n, Proto::Tcp);
+    assert_eq!(connect(&mut n, id, 853), Err(Error::Denied));
+}

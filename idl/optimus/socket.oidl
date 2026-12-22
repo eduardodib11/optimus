@@ -19,16 +19,45 @@
 // dados (no TCP, no máximo um MSS por registro) e tipo 2, evento de dois
 // bytes (`código`, `argumento`): 1 conectou, 2 o outro lado fechou e tudo foi
 // lido, 3 erro (argumento: 1 recusada, 2 reiniciada, 3 sem resposta, 4 anel
-// de transmissão corrompido). O TCP só anuncia janela do tamanho do espaço
+// de transmissão corrompido, 5 o nome não resolveu, 6 *DNS rebinding*, 7 DNS
+// seguro indisponível, ADR 0076). O TCP só anuncia janela do tamanho do espaço
 // livre do `rx`: um cliente que não lê para o fluxo, sem perder dado.
 //
 // `connect` não espera: no TCP volta na hora e o evento 1 (ou 3) chega no
 // `rx`. UDP é "conectado": o `connect` fixa o par e só os datagramas dele
 // chegam. `proto`: 0 UDP, 1 TCP; `ip` tem o primeiro byte do endereço nos 8
 // bits altos.
-package optimus.net @1.0;
+//
+// Socket@1.1 (T-730; ADR 0076): o enlace do DNS seguro. O `netd` não chama o
+// `tlsd`; é o `tlsd` quem chama o `netd`. Quatro métodos, aceitos só de quem
+// tem a regra `dns=upstream` no `NetAccess` (o `tlsd`):
+//
+// - `dns_upstream` diz o servidor DoT do `netd.dns` (IP e porta), `dns_name`
+//   o nome dele (ASCII, vazio se não há) e `dns_pin` o SHA-256 do SPKI (32
+//   bytes, vazio se não há); sem servidor configurado, `NoRoute`;
+// - o `tlsd` abre a sessão TLS com ele pelo caminho normal (um socket TCP no
+//   `netd`) e então chama `attach_dns(consultas, wake)`: `consultas` é o anel
+//   (`MemoryObject`, `ostd::ring::object_bytes(8192)`) que o `tlsd` cria e
+//   consome, e `wake` a `Notification` em que dorme. O `netd` o abre como
+//   produtor e devolve o número do enlace;
+// - o anel de respostas, que o `netd` cria e consome, o `tlsd` pega por
+//   `dns_ring(enlace)` e `dns_signal(enlace)` e abre como produtor.
+//
+// Os anéis levam bytes do fluxo DoT (RFC 7858), registros de tipo 1: o `netd`
+// põe o prefixo de 2 bytes de tamanho em cada consulta e junta as respostas
+// (`odot::Reader`); o `tlsd` só move bytes. No de respostas há também eventos
+// de tipo 2 (`código`, `argumento`) do `tlsd`: 1 a sessão subiu, 2 fechou, 3
+// falhou. Um `attach_dns` novo substitui o enlace anterior.
+package optimus.net @1.1;
 
 enum SocketError : u8 { Denied, Limit, Quota, BadRequest, NoRoute, Busy }
+
+// O servidor DoT do `netd.dns`, com o primeiro byte do endereço nos 8 bits
+// altos de `ip`.
+struct DnsUpstream {
+    ip: u32,
+    port: u16
+}
 
 interface Socket {
     open(proto: u8, rx: handle<MemoryObject>, wake: handle<Notification>) -> result<u32, SocketError>;
@@ -55,4 +84,11 @@ interface Socket {
     // Nome fora da política: `Denied` na hora, sem consulta.
     connect_name(sock: u32, name: string<64>, port: u16) -> result<(), SocketError>;
     accept(listener: u32, sock: u32) -> result<(), SocketError>;
+    // Enlace do DNS seguro (1.1; ADR 0076): ver o cabeçalho.
+    attach_dns(queries: handle<MemoryObject>, wake: handle<Notification>) -> result<u32, SocketError>;
+    dns_ring(link: u32) -> result<handle<MemoryObject>, SocketError>;
+    dns_signal(link: u32) -> result<handle<Notification>, SocketError>;
+    dns_upstream() -> result<DnsUpstream, SocketError>;
+    dns_name() -> result<vec<u8, 63>, SocketError>;
+    dns_pin() -> result<vec<u8, 32>, SocketError>;
 }
