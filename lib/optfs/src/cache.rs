@@ -7,27 +7,34 @@
 //! do disco; a decifra fica no `Tx`).
 
 use crate::io::{BlockIo, IoError};
-use obcache::BlockCache;
+use obcache::{BlockCache, HeapSlots, Slots};
 use optfs_format::BLOCK_SIZE;
 
-/// `BlockIo` com cache LRU limitado pela cota do `optfs`.
-pub struct CachedIo<IO> {
+/// `BlockIo` com cache LRU limitado pela cota do `optfs`. Os blocos ficam
+/// no heap ([`HeapSlots`]) ou, no serviço, num objeto `LAZY` que o `memd`
+/// esvazia sob pressão (T-733).
+pub struct CachedIo<IO, S: Slots = HeapSlots> {
     inner: IO,
-    cache: BlockCache,
+    cache: BlockCache<S>,
 }
 
 impl<IO: BlockIo> CachedIo<IO> {
     /// Envolve `inner` com um cache de até `quota_bytes`.
     #[must_use]
     pub fn new(inner: IO, quota_bytes: usize) -> Self {
-        Self {
-            inner,
-            cache: BlockCache::with_quota(quota_bytes),
-        }
+        Self::with_cache(inner, BlockCache::with_quota(quota_bytes))
+    }
+}
+
+impl<IO: BlockIo, S: Slots> CachedIo<IO, S> {
+    /// Envolve `inner` com um cache já montado (slots do chamador).
+    #[must_use]
+    pub fn with_cache(inner: IO, cache: BlockCache<S>) -> Self {
+        Self { inner, cache }
     }
 
     /// O cache, para ver contadores ou aplicar pressão (`trim`).
-    pub fn cache_mut(&mut self) -> &mut BlockCache {
+    pub fn cache_mut(&mut self) -> &mut BlockCache<S> {
         &mut self.cache
     }
 
@@ -43,14 +50,13 @@ impl<IO: BlockIo> CachedIo<IO> {
     }
 }
 
-impl<IO: BlockIo> BlockIo for CachedIo<IO> {
+impl<IO: BlockIo, S: Slots> BlockIo for CachedIo<IO, S> {
     fn blocks(&self) -> u64 {
         self.inner.blocks()
     }
 
     fn read(&mut self, block: u64, buf: &mut [u8; BLOCK_SIZE]) -> Result<(), IoError> {
-        if let Some(b) = self.cache.get(block) {
-            buf.copy_from_slice(b);
+        if self.cache.read(block, buf) {
             return Ok(());
         }
         self.inner.read(block, buf)?;

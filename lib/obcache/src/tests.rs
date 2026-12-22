@@ -102,3 +102,89 @@ fn estresse_contra_um_modelo() {
     }
     assert!(c.stats().hits > 1000 && c.stats().evictions > 1000);
 }
+
+/// Slots voláteis de mentira: o teste "leva" páginas como o `memd`.
+struct Volatile {
+    pages: Vec<[u8; BLOCK_SIZE]>,
+    released: usize,
+}
+
+impl Volatile {
+    fn new(n: usize) -> Self {
+        Self {
+            pages: vec![[0; BLOCK_SIZE]; n],
+            released: 0,
+        }
+    }
+}
+
+impl Slots for Volatile {
+    const VOLATILE: bool = true;
+
+    fn page(&mut self, slot: usize) -> &mut [u8; BLOCK_SIZE] {
+        &mut self.pages[slot]
+    }
+
+    fn release(&mut self, _slot: usize) {
+        self.released += 1;
+    }
+}
+
+fn leva(c: &mut BlockCache<Volatile>, slot: usize) {
+    // Só o teste mexe nos slots por fora.
+    c.slots.pages[slot] = [0; BLOCK_SIZE];
+}
+
+#[test]
+fn slot_levado_vira_falha_e_nunca_dado_errado() {
+    let mut c = BlockCache::with_slots(Volatile::new(4), 4);
+    for a in 0..4 {
+        c.insert(a, &blk(a + 1));
+    }
+    let mut out = [0u8; BLOCK_SIZE];
+    assert!(c.read(2, &mut out) && out == blk(3));
+    leva(&mut c, 1);
+    assert!(!c.read(1, &mut out), "página zerada não bate com a soma");
+    assert_eq!((c.stats().dropped, c.stats().misses, c.len()), (1, 1, 3));
+    assert_eq!(c.slots().released, 1);
+    // O slot liberado é reaproveitado.
+    c.insert(9, &blk(9));
+    assert_eq!(c.len(), 4);
+    assert!(c.read(9, &mut out) && out == blk(9));
+}
+
+#[test]
+fn slot_levado_no_meio_da_escrita_nao_passa() {
+    let mut c = BlockCache::with_slots(Volatile::new(2), 2);
+    c.insert(5, &blk(5));
+    // O `memd` levou a página e o cache gravou só a segunda metade depois.
+    let mut meio = [0u8; BLOCK_SIZE];
+    meio[BLOCK_SIZE / 2..].copy_from_slice(&blk(5)[BLOCK_SIZE / 2..]);
+    c.slots.pages[0] = meio;
+    let mut out = [0u8; BLOCK_SIZE];
+    assert!(!c.read(5, &mut out));
+    assert_eq!(c.stats().dropped, 1);
+}
+
+#[test]
+fn bloco_de_zeros_tambem_confere_e_slots_estaveis_nao_conferem() {
+    let mut c = BlockCache::with_slots(Volatile::new(1), 1);
+    c.insert(1, &[0; BLOCK_SIZE]);
+    let mut out = [1u8; BLOCK_SIZE];
+    assert!(c.read(1, &mut out) && out == [0; BLOCK_SIZE]);
+    // `HeapSlots` não é volátil: `read` copia sem conferir.
+    let mut h = BlockCache::with_capacity(1);
+    h.insert(1, &blk(1));
+    assert!(h.read(1, &mut out) && out == blk(1));
+    assert_eq!(h.stats().dropped, 0);
+}
+
+#[test]
+fn trim_libera_os_slots() {
+    let mut c = BlockCache::with_slots(Volatile::new(8), 8);
+    for a in 0..8 {
+        c.insert(a, &blk(a));
+    }
+    assert_eq!(c.trim(2), 6);
+    assert_eq!(c.slots().released, 6);
+}
