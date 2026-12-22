@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
+mod asm_policy;
 mod bench;
 mod bench_io;
 mod bench_net;
@@ -3879,7 +3880,8 @@ fn check() -> Result {
     }
     check_trust()?;
     check_fonts()?;
-    check_unsafe()
+    check_unsafe()?;
+    asm_policy::check()
 }
 
 /// Âncoras do `tlsd` (ADR 0071, item 5): `data/trust/roots.der` tem de bater

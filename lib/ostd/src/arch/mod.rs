@@ -1,6 +1,7 @@
 //! Código de máquina do `ostd`: a instrução `syscall`, a entrada `_start`,
-//! o acesso à memória que o processo mapeou e as portas de E/S. Único lugar da crate com
-//! assembly (seção 17.1); o outro módulo com `unsafe` é [`crate::alloc`].
+//! o acesso à memória que o processo mapeou, as portas de E/S, o CPUID e o
+//! estado SIMD da thread (ADR 0078). Único lugar da crate com assembly
+//! (seção 17.1); o outro módulo com `unsafe` é [`crate::alloc`].
 //!
 //! # Unsafe
 //!
@@ -20,11 +21,21 @@
 //!   empréstimo do `Mapping` impede um acesso mutável concorrente.
 //! - **`port`:** `in` e `out` não tocam a memória; numa porta que a thread
 //!   não ligou, a CPU dá `#GP` e o kernel encerra a thread (ADR 0049).
+//! - **`cpu`:** `XGETBV` só depois de o CPUID confirmar o CR4.OSXSAVE (e a
+//!   folha 0xd, para o XINUSE).
+//! - **`simd`:** cada bloco declara como destruídos todos os XMM que
+//!   escreve; o `XRSTOR` só roda com XSAVE ligado e lê uma área estática
+//!   válida (ADR 0078, itens 3 e 6).
 
 #![allow(unsafe_code)]
 
+pub mod cpu;
 pub(crate) mod mem;
 pub(crate) mod port;
+mod simd;
 mod x86_64;
 
+pub use simd::simd_reset;
+#[doc(hidden)]
+pub use simd::{xmm_read, xmm_write};
 pub use x86_64::{entry, ipc, syscall, thread_pointer};
