@@ -512,4 +512,4 @@ impl<T> Drop for SpinGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
