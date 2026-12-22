@@ -1,13 +1,19 @@
 // DisplayDevice (T-514; ADR 0047, item 1): o `virtio-gpu` serve este contrato
 // ao `displayd`. Esta parte cobre modos, troca de modo e apresentação de um
-// retângulo do buffer do driver; `create_buffer` (buffers compartilhados) e
-// `events` vêm na parte seguinte.
+// retângulo do buffer do driver. T-710 (ADR 0075, item 2): `create_buffer`
+// entrega o `MemoryObject` do quadro (criado pelo driver, mapeado pelo
+// `displayd` com MAP|READ|WRITE) e `events` entrega a `Notification` que o
+// driver sinaliza (bit 0) quando há evento; `poll_event` lê o próximo.
 package optimus.display @1.0;
 
 enum DisplayError : u8 { BadMode, BadRect, Io }
 
 // `XRGB8888` (ADR 0047, item 2): 32 bits por pixel.
 struct Mode { id: u16, width: u16, height: u16 }
+
+// `kind`: 0 nenhum, 1 troca de modo (`mode` é o novo id), 2 dispositivo
+// perdido.
+struct DisplayEvent { kind: u8, mode: u16 }
 
 interface DisplayDevice {
     // Quantos modos o dispositivo tem e o modo de `index` (a lista inteira
@@ -17,5 +23,10 @@ interface DisplayDevice {
     set_mode(id: u16) -> result<(), DisplayError>;
     // Copia o retângulo do buffer do driver ao dispositivo e o mostra
     // (`TRANSFER_TO_HOST_2D` e `RESOURCE_FLUSH`).
+    // O quadro do modo atual: `XRGB8888`, `stride` = largura * 4.
+    create_buffer(width: u16, height: u16) -> result<handle<MemoryObject>, DisplayError>;
+    // A `Notification` de eventos (só `WAIT`).
+    events() -> result<handle<Notification>, DisplayError>;
+    poll_event() -> result<DisplayEvent, DisplayError>;
     present(x: u16, y: u16, width: u16, height: u16) -> result<(), DisplayError>;
 }

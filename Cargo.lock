@@ -78,6 +78,7 @@ dependencies = [
 name = "drvcli"
 version = "0.1.0"
 dependencies = [
+ "gpu-hal",
  "oidl-rt",
  "optcrypt",
  "optfs",

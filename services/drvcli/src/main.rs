@@ -116,6 +116,72 @@ fn console(s: &mut Session) {
     }
 }
 
+/// O `DisplayDevice` do driver visto como `gpu_hal::Device` (T-710).
+struct DisplayHal<'a> {
+    cli: DisplayDeviceCliente,
+    buf: &'a mut ostd::ipc::Buffer,
+}
+
+impl gpu_hal::Device for DisplayHal<'_> {
+    fn mode_count(&mut self) -> Result<u16, gpu_hal::Error> {
+        match self.cli.mode_count(self.buf) {
+            Ok(Ok(n)) => Ok(n),
+            _ => Err(gpu_hal::Error::Io),
+        }
+    }
+
+    fn mode(&mut self, index: u16) -> Result<gpu_hal::Mode, gpu_hal::Error> {
+        match self.cli.mode(self.buf, index) {
+            Ok(Ok(m)) => Ok(gpu_hal::Mode {
+                id: m.id,
+                width: m.width,
+                height: m.height,
+            }),
+            Ok(Err(_)) => Err(gpu_hal::Error::BadMode),
+            Err(_) => Err(gpu_hal::Error::Io),
+        }
+    }
+
+    fn set_mode(&mut self, id: u16) -> Result<(), gpu_hal::Error> {
+        match self.cli.set_mode(self.buf, id) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(gpu_hal::Error::BadMode),
+            Err(_) => Err(gpu_hal::Error::Io),
+        }
+    }
+
+    fn present(&mut self, r: gpu_hal::Rect) -> Result<(), gpu_hal::Error> {
+        let f = |v: u32| u16::try_from(v).map_err(|_| gpu_hal::Error::BadRect);
+        match self
+            .cli
+            .present(self.buf, f(r.x)?, f(r.y)?, f(r.w)?, f(r.h)?)
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(gpu_hal::Error::BadRect),
+            Err(_) => Err(gpu_hal::Error::Io),
+        }
+    }
+
+    fn poll_event(&mut self) -> Option<gpu_hal::Event> {
+        let Ok(Ok(e)) = self.cli.poll_event(self.buf) else {
+            return None;
+        };
+        match e.kind {
+            1 => Some(gpu_hal::Event::ModeChanged(gpu_hal::Mode {
+                id: e.mode,
+                width: 64,
+                height: 64,
+            })),
+            2 => Some(gpu_hal::Event::Lost),
+            _ => None,
+        }
+    }
+}
+
+const FB_VA: u64 = 0x30_0400_0000;
+/// Cor sólida que o `drvcli` pinta pelo `gpu-hal` (R, G, B).
+const HAL_COLOR: u32 = 0x00c0_4020;
+
 fn display(s: &mut Session) {
     let Some(ep) = connect(s, b"optimus.display.DisplayDevice") else {
         ostd::debug::print("drvcli: display: sem driver");
@@ -128,12 +194,64 @@ fn display(s: &mut Session) {
         && matches!(cli.mode(buf, 1), Ok(Err(e)) if e == display_cliente::DisplayError::BadMode)
         && matches!(cli.set_mode(buf, 0), Ok(Ok(())))
         && matches!(cli.present(buf, 0, 0, 64, 64), Ok(Ok(())))
-        && matches!(cli.present(buf, 60, 0, 8, 8), Ok(Err(e)) if e == display_cliente::DisplayError::BadRect);
+        && matches!(cli.present(buf, 60, 0, 8, 8), Ok(Err(e)) if e == display_cliente::DisplayError::BadRect)
+        && matches!(cli.create_buffer(buf, 32, 32), Ok(Err(e)) if e == display_cliente::DisplayError::BadMode);
+    let ok = ok && { matches!(cli.events(buf), Ok(Ok(_))) };
     if ok {
         ostd::debug::print("drvcli: display ok");
     } else {
         ostd::debug::print("drvcli: display: falhou");
     }
+    if hal(&cli, buf) {
+        ostd::debug::print("drvcli: gpu-hal: quadro de cor sólida ok");
+    } else {
+        ostd::debug::print("drvcli: gpu-hal: falhou");
+    }
+}
+
+/// T-710: mapeia o quadro do driver, pinta de `HAL_COLOR` pela fila do
+/// `gpu-hal` e confere pixels e o evento de troca de modo.
+fn hal(cli: &DisplayDeviceCliente, buf: &mut ostd::ipc::Buffer) -> bool {
+    let Ok(Ok(obj)) = cli.create_buffer(buf, 64, 64) else {
+        return false;
+    };
+    let Ok(mut map) = Mapping::new(SELF, obj, FB_VA, 64 * 64 * 4, ostd::kabi::vm::WRITE) else {
+        return false;
+    };
+    let Some(pixels) = map.bytes_mut() else {
+        return false;
+    };
+    let Ok(frame) = gpu_hal::Buffer::new(pixels, 64, 64, 256) else {
+        return false;
+    };
+    let mut q = gpu_hal::Queue::new(
+        DisplayHal {
+            cli: DisplayDeviceCliente::new(cli.ep),
+            buf,
+        },
+        frame,
+    );
+    let all = gpu_hal::Rect::new(0, 0, 64, 64);
+    let Ok(f) = q.submit(&[
+        gpu_hal::Command::Fill {
+            rect: all,
+            color: HAL_COLOR,
+        },
+        gpu_hal::Command::Present(all),
+    ]) else {
+        return false;
+    };
+    let pintado =
+        (0..64).all(|y| (0..64).all(|x| q.frame().pixel(x, y) == Some(0xff00_0000 | HAL_COLOR)));
+    // `set_mode` gera o evento de troca de modo.
+    let modo = gpu_hal::Device::set_mode(q.device(), 0).is_ok()
+        && matches!(q.drain_events(), Some(m) if m.width == 64);
+    pintado
+        && q.is_signaled(f)
+        && modo
+        && !q.is_lost()
+        && q.submit(&[gpu_hal::Command::Present(gpu_hal::Rect::new(60, 0, 8, 8))])
+            == Err(gpu_hal::Error::BadRect)
 }
 
 /// Onde os anéis e a área do `BlockStore` ficam mapeados.

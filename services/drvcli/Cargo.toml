@@ -15,6 +15,7 @@ ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }
+gpu-hal = { path = "../../lib/gpu-hal" }
 optfs = { path = "../../lib/optfs" }
 optfs-format = { path = "../../lib/optfs-format" }
 
