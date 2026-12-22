@@ -2073,6 +2073,9 @@ fn displayd_composition(opts: &Options) -> Result {
     let plain = Options {
         devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
         bootfs: Bootfs::Display,
+        // O `virtio-gpu` e os clientes sobem depois da partida: sem o
+        // `drvcli`, nada mais segura o `svcmgr` até o quadro sair.
+        window: Some(20_000),
         ..opts.clone()
     };
     build_test(&plain)?;
