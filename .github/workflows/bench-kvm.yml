@@ -55,6 +55,13 @@ jobs:
             addr2line -f -i -C -e target/x86_64-unknown-none/debug/okernel \
               "$(printf '%x' $((0x$a - slide)))" | paste -sd' '
           done
+      # Só em KVM o XINUSE vale: o TCG diz "tudo em uso" (ADR 0078, item 7).
+      - name: Testes de usuário em KVM
+        if: always()
+        run: |
+          set -o pipefail
+          cargo xtask test user 2>&1 | tee target/utest.log
+          ! grep -q 'XINUSE não rastreado' target/utest.log
       - name: Suíte de SMP com 4 CPUs em KVM
         if: always()
         run: cargo xtask test smp --smp 4

@@ -4,6 +4,7 @@
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use okernel::time::{MAX_TSC_WARP_NS, NS_PER_SEC};
+use okernel::tlb::{Flush, KERNEL_ROOT};
 
 use crate::arch::x86_64::apic;
 use crate::ktest::{Outcome, Test};
@@ -42,6 +43,10 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "smp.ipi_ida_e_volta_entre_todos_os_pares",
         run: ipi_todos_os_pares,
+    },
+    Test {
+        name: "smp.shootdown_atende_antes_de_conferir",
+        run: shootdown_atende,
     },
     Test {
         name: "smp.escalonador_por_cpu",
@@ -179,6 +184,75 @@ fn ipi_todos_os_pares() -> Outcome {
         n * (n - 1),
         total / (n as u64 - 1)
     );
+    Ok(())
+}
+
+/// Rodadas de [`shootdown_atende`].
+const CRUZADOS: u64 = 200;
+/// Rodada que a cpu1 deve fazer, e a última que ela terminou.
+static CRUZADO_PEDIDO: AtomicU64 = AtomicU64::new(0);
+static CRUZADO_FEITO: AtomicU64 = AtomicU64::new(0);
+
+/// Shootdown de uma página do kernel em todas as CPUs. Nada muda no mapa: só
+/// interessa o protocolo.
+fn cruzado_flush() {
+    super::tlb::flush(KERNEL_ROOT, Flush::range(crate::kheap::window_base(), 1));
+}
+
+/// A cpu1 faz um shootdown por rodada, atendendo a caixa entre elas; os
+/// outros APs voltam ao ocioso.
+fn cruzado_job() {
+    if crate::arch::x86_64::percpu::cpu_id() != 1 {
+        return;
+    }
+    let end = ktime::now_ns() + 30 * NS_PER_SEC;
+    for rodada in 1..=CRUZADOS {
+        while CRUZADO_PEDIDO.load(Ordering::Acquire) < rodada {
+            if ktime::now_ns() > end {
+                return;
+            }
+            super::ipi::poll();
+            core::hint::spin_loop();
+        }
+        cruzado_flush();
+        CRUZADO_FEITO.store(rodada, Ordering::Release);
+    }
+}
+
+/// Um shootdown atende o pedido que já está na caixa desta CPU, mesmo que o
+/// alvo confirme antes da primeira conferência. Sem isso, uma CPU que faz um
+/// shootdown atrás do outro com IF=0 deixa a outra esperando até o prazo.
+///
+/// A cada rodada a cpu1 pede e fica girando (então confirma na hora) e só
+/// depois o BSP faz o dele: ao voltar, a caixa do BSP tem de estar vazia.
+fn shootdown_atende() -> Outcome {
+    if super::start::online_count() < 2 {
+        info!("ktest: · só uma CPU; nada a comparar");
+        return Ok(());
+    }
+    CRUZADO_PEDIDO.store(0, Ordering::Release);
+    CRUZADO_FEITO.store(0, Ordering::Release);
+    super::start::post_ap_job(cruzado_job);
+    let mailbox = crate::arch::x86_64::percpu::mailbox();
+    let end = ktime::now_ns() + 30 * NS_PER_SEC;
+    let mut parados = 0;
+    for rodada in 1..=CRUZADOS {
+        CRUZADO_PEDIDO.store(rodada, Ordering::Release);
+        // Sem atender: o pedido da cpu1 tem de estar parado na caixa.
+        while !mailbox.tlb_pending() {
+            ensure!(ktime::now_ns() < end);
+            core::hint::spin_loop();
+        }
+        cruzado_flush();
+        parados += u64::from(mailbox.tlb_pending());
+        while CRUZADO_FEITO.load(Ordering::Acquire) < rodada {
+            ensure!(ktime::now_ns() < end);
+            super::ipi::poll();
+            core::hint::spin_loop();
+        }
+    }
+    info!("ktest: · {CRUZADOS} shootdowns cruzados, {parados} com o pedido da cpu1 sem atender");
+    ensure!(parados == 0);
     Ok(())
 }
 

@@ -154,7 +154,12 @@ impl Suite {
     pub fn available(self) -> bool {
         match self {
             Self::Chacha20Poly1305Sha256 => true,
-            Self::Aes256GcmSha384 => optcrypt::aes_gcm::available(),
+            // Até o registro da imagem ligar o AES (parte da T-734 no
+            // `otls`), só onde `record::Cipher::Aes` existe.
+            Self::Aes256GcmSha384 => {
+                cfg!(all(target_arch = "x86_64", target_feature = "sse2"))
+                    && optcrypt::aes_gcm::available()
+            }
         }
     }
 }
