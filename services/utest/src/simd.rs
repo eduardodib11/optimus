@@ -167,34 +167,54 @@ pub fn child(start: &Start) -> ! {
     ostd::thread::exit()
 }
 
+/// Bit do SSE no XINUSE desta thread; `None` se a CPU não o informa.
+fn sse_in_use() -> Option<bool> {
+    cpu::xinuse().map(|x| x & 0b10 != 0)
+}
+
+/// O XINUSE do SSE vale nesta CPU: o `XRSTOR` do `simd_reset` o zera. No
+/// QEMU TCG ele fica ligado sempre.
+fn tracks_sse() -> bool {
+    simd_reset();
+    sse_in_use() == Some(false)
+}
+
 /// `simd_reset` zera os XMM; com XINUSE de verdade (não no TCG), também
 /// zera o bit do SSE, e ele continua zerado depois de uma troca.
 pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
-    // Esta thread nunca escreveu nos XMM: o bit do SSE ligado aqui quer
-    // dizer que a CPU não rastreia o XINUSE (QEMU TCG).
-    let tracked = cpu::xinuse().is_some_and(|x| x & 0b10 == 0);
+    let start = cpu::xinuse();
+    let tracked = tracks_sse();
+    let reset = cpu::xinuse();
     xmm_write(&pattern(0x3c));
-    if tracked && cpu::xinuse().is_some_and(|x| x & 0b10 == 0) {
-        return Err("XINUSE do SSE zerado com os XMM sujos");
-    }
+    let dirty = cpu::xinuse();
     simd_reset();
+    let again = cpu::xinuse();
     let mut got = [[0xffu8; 16]; 16];
     xmm_read(&mut got);
+    ostd::thread::yield_now();
+    let switched = cpu::xinuse();
+    let fresh = ostd::thread::spawn(cpu::xinuse).join().unwrap_or(None);
+    ostd::debug::print_fmt(format_args!(
+        "utest: simd: XINUSE {:x?}",
+        [start, reset, dirty, again, switched, fresh].map(|v| v.unwrap_or(u64::MAX))
+    ));
     if got != [[0u8; 16]; 16] {
         return Err("simd_reset não zerou os XMM");
     }
-    if tracked {
-        if cpu::xinuse().is_some_and(|x| x & 0b10 != 0) {
-            return Err("XINUSE do SSE ligado depois do simd_reset");
-        }
-        ostd::thread::yield_now();
-        if cpu::xinuse().is_some_and(|x| x & 0b10 != 0) {
-            return Err("XINUSE do SSE ligado depois de uma troca");
-        }
-    } else {
+    if !tracked {
         ostd::debug::print_fmt(format_args!(
             "utest: simd: XINUSE não rastreado nesta CPU, só os XMM conferidos"
         ));
+        return Ok(());
+    }
+    if dirty.is_some_and(|x| x & 0b10 == 0) {
+        return Err("XINUSE do SSE zerado com os XMM sujos");
+    }
+    if again.is_some_and(|x| x & 0b10 != 0) {
+        return Err("XINUSE do SSE ligado depois do simd_reset");
+    }
+    if switched.is_some_and(|x| x & 0b10 != 0) {
+        return Err("XINUSE do SSE ligado depois de uma troca");
     }
     Ok(())
 }
@@ -220,8 +240,8 @@ pub fn aes_gcm_na_imagem(_: &Ctx) -> Outcome {
         ));
         return Ok(());
     }
-    let tracked = cpu::xinuse().is_some_and(|x| x & 0b10 == 0);
-    let sse_init = || !tracked || cpu::xinuse().is_some_and(|x| x & 0b10 == 0);
+    let tracked = tracks_sse();
+    let sse_init = || !tracked || sse_in_use() == Some(false);
     let mut key = [0u8; 32];
     key.copy_from_slice(&hex(
         "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
