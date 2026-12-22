@@ -181,7 +181,16 @@ fn tracks_sse() -> bool {
 
 /// `simd_reset` zera os XMM; com XINUSE de verdade (não no TCG), também
 /// zera o bit do SSE, e ele continua zerado depois de uma troca.
+///
+/// A thread principal nunca escreveu nos XMM, então eles têm de estar
+/// zerados no começo. O bit do SSE pode já estar ligado ali (visto em KVM
+/// aninhado): é só o rastreio, sem dado de ninguém.
 pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
+    let mut got = [[0xffu8; 16]; 16];
+    xmm_read(&mut got);
+    if got != [[0u8; 16]; 16] {
+        return Err("a thread principal começou com dado nos XMM");
+    }
     let start = cpu::xinuse();
     let tracked = tracks_sse();
     let reset = cpu::xinuse();
@@ -189,7 +198,7 @@ pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
     let dirty = cpu::xinuse();
     simd_reset();
     let again = cpu::xinuse();
-    let mut got = [[0xffu8; 16]; 16];
+    got = [[0xff; 16]; 16];
     xmm_read(&mut got);
     ostd::thread::yield_now();
     let switched = cpu::xinuse();
