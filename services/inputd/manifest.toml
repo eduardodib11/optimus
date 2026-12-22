@@ -8,7 +8,7 @@ restart = "on-failure"
 
 [capabilities]
 needs = ["mem:quota:512KiB", "kernel:debug"]
-provides = ["optimus.input.Sink@1.0"]
+provides = ["optimus.input.Sink@1.1"]
 
 [limits]
 max_threads = 1

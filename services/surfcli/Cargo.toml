@@ -18,6 +18,7 @@ test = false
 bench = false
 
 [dependencies]
+oinput = { path = "../../lib/oinput" }
 ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }

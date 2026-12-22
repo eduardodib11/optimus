@@ -1910,6 +1910,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         if opts.bootfs == Bootfs::Display {
             shoot_display(&monitor, &raw, &mut gpu_shot);
+            type_display(&monitor, &raw, &mut last_key.0);
         } else {
             shoot_gpu(&monitor, &raw, &mut gpu_shot);
         }
@@ -2025,6 +2026,31 @@ fn check_gpu_frame(monitor: &Path) -> Result {
 const APP_DONE: &str = "surfcli: app composto";
 const SHELL_DONE: &str = "surfcli: cockpit composto";
 
+/// As teclas do cenário (T-715): injeta `a` quando os dois clientes ouvem,
+/// `b` depois de o foco passar ao app e Super+Esc depois de o app receber;
+/// cada uma é reenviada até a linha que a confirma.
+fn type_display(monitor: &Path, raw: &[u8], last: &mut Option<Instant>) {
+    let text = String::from_utf8_lossy(raw);
+    let has = |m: &str| text.contains(m);
+    let key = if has("surfcli: app recebeu b") {
+        (!has("displayd: sequência de atenção")).then_some("meta_l-esc")
+    } else if has("surfcli: foco no app") {
+        Some("b")
+    } else {
+        (has(KEY_READY)
+            && has("surfcli: app ouvindo")
+            && has("surfcli: cockpit ouvindo")
+            && !has("surfcli: cockpit recebeu a"))
+        .then_some("a")
+    };
+    if let Some(key) = key
+        && last.is_none_or(|t| t.elapsed() > 4 * KEY_RETRY)
+    {
+        monitor_command(monitor, &format!("sendkey {key}"));
+        *last = Some(Instant::now());
+    }
+}
+
 /// Captura o quadro (uma vez) quando os dois clientes viram os seus quadros.
 fn shoot_display(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
     let text = String::from_utf8_lossy(raw);
@@ -2073,7 +2099,8 @@ fn check_display_frame(monitor: &Path) -> Result {
     Err(format!("o quadro do displayd não confere ({last})"))
 }
 
-/// T-713: o `displayd` compõe dois clientes de teste no `virtio-gpu`, e um
+/// T-713 e T-715: o `displayd` compõe dois clientes de teste no `virtio-gpu`,
+/// entrega a tecla só ao que tem o foco, e um
 /// terceiro, sem a capability, nem o endpoint recebe.
 fn displayd_composition(opts: &Options) -> Result {
     let plain = Options {
@@ -2081,7 +2108,7 @@ fn displayd_composition(opts: &Options) -> Result {
         bootfs: Bootfs::Display,
         // O `virtio-gpu` e os clientes sobem depois da partida: sem o
         // `drvcli`, nada mais segura o `svcmgr` até o quadro sair.
-        window: Some(20_000),
+        window: Some(40_000),
         ..opts.clone()
     };
     build_test(&plain)?;
@@ -2092,6 +2119,9 @@ fn displayd_composition(opts: &Options) -> Result {
             "surfcli: recusas do displayd ok",
             APP_DONE,
             SHELL_DONE,
+            "surfcli: app só com a tecla dele",
+            "surfcli: cockpit sem a tecla do app",
+            "displayd: sequência de atenção",
         ],
         forbidden: &[
             "okernel: FALTA",
