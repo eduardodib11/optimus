@@ -47,6 +47,7 @@ use ostd::rt::{Env, Start};
 mod anel;
 mod paginador;
 mod portas;
+mod simd;
 mod tempo;
 mod timer;
 mod vida;
@@ -293,6 +294,14 @@ const TESTS: &[Test] = &[
     Test {
         name: "utf8.bordas_e_decodificador",
         run: utf8_bordas,
+    },
+    Test {
+        name: "simd.reset_volta_ao_inicial",
+        run: simd::reset_volta_ao_inicial,
+    },
+    Test {
+        name: "simd.isolados_entre_threads",
+        run: simd::isolados_entre_threads,
     },
     #[cfg(utest_falha)]
     Test {

@@ -623,7 +623,7 @@ fn check_roots(
 }
 
 /// Os `.rs` sob `dir` (relativo à raiz do repositório), com o conteúdo.
-fn collect(dir: &str, out: &mut BTreeMap<String, String>) -> Result {
+pub(crate) fn collect(dir: &str, out: &mut BTreeMap<String, String>) -> Result {
     let base = root();
     let mut stack = vec![base.join(dir)];
     while let Some(path) = stack.pop() {
