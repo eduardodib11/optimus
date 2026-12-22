@@ -1,6 +1,6 @@
 # ADR 0078: SSE em processos de usuário por `asm!` no `arch/`
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-734 (AES-256-GCM na imagem); pendência da ADR 0025 (processos de usuário soft-float) e da ADR 0075, item 5 (SIMD do `forge`)
 - Relaciona-se com: ADR 0002 (assembly só em `arch/`), 0021 (SIMD do `oie`), 0025 (alvos no Rust estável), 0053 (AES-NI na `optcrypt`, T-534), 0058 (troca de FPU sem trabalho redundante), 0070 (`tlsd`), 0075 (`forge`)
