@@ -1,0 +1,17 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "timeline",
+   "eventos": [
+    {
+     "hora": -1,
+     "texto": "x"
+    }
+   ]
+  }
+ ]
+}

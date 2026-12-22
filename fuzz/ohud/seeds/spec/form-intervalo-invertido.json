@@ -1,0 +1,22 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "form",
+   "id": "f",
+   "campos": [
+    {
+     "nome": "a",
+     "rotulo": "A",
+     "tipo": "numero",
+     "min": 5,
+     "max": 1
+    }
+   ],
+   "enviar": "Ok"
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "chart",
+   "grafico": "barras",
+   "rotulos": [
+    "a"
+   ],
+   "series": [
+    {
+     "nome": "a",
+     "pontos": [
+      1,
+      2
+     ]
+    }
+   ]
+  }
+ ]
+}

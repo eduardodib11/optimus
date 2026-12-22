@@ -21,6 +21,13 @@
 //! aviso ao `svcmgr` ao negar uma falta (T-353) e a pressão global de
 //! memória.
 //!
+//! Região `Cache` (T-733; ADR 0056, item 7): memória só de cache limpo, que o
+//! dono sabe refazer (o cache de blocos do `optfs`). Sob pressão
+//! ([`Pager::shed`]) o `memd` não comprime: tira a página (`DECOMMIT`) e ela
+//! volta zerada na próxima falta; quem usa confere o conteúdo
+//! (`obcache::BlockCache`). Se o `COMMIT` de uma falta estoura a cota do
+//! objeto, o `memd` solta páginas frias da mesma região e tenta de novo.
+//!
 //! Com [`Pager::enable_compression`], a região ganha memória comprimida
 //! ([`compress`], T-364): quando o `COMMIT` dá `QuotaExceeded`, o `memd`
 //! despeja a página mais fria do mesmo processo e tenta de novo
@@ -31,6 +38,7 @@
 
 extern crate alloc;
 
+pub mod cache;
 pub mod compress;
 
 use alloc::vec::Vec;
@@ -38,6 +46,7 @@ use alloc::vec::Vec;
 use ostd::cap;
 use ostd::ipc::{self, Message};
 use ostd::kabi::fault::{PAGE_FAULT, REPLY_RESUME, WORD_ADDR, WORD_ERROR};
+use ostd::kabi::mem::{AGE, AGE_MAX_PAGES, DECOMMIT};
 use ostd::kabi::vm::PAGE_SIZE;
 use ostd::kabi::{Badge, Error, Handle, ObjectType, Rights};
 use ostd::mem;
@@ -66,7 +75,23 @@ pub enum Kind {
     Stack,
     /// Memória anônima.
     Anon,
+    /// Cache descartável: o `memd` a esvazia sob pressão sem guardar nada.
+    Cache,
 }
+
+/// Nível de pressão de memória (as duas linhas do kernel, ADR 0038, item 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressure {
+    /// Quadros livres abaixo de 1/8: solta o que está frio.
+    Low,
+    /// Abaixo de 1/32: solta tudo que é descartável.
+    Critical,
+}
+
+/// Páginas que uma pressão [`Pressure::Low`] pede por região.
+pub const LOW_BUDGET: u64 = 256;
+/// Páginas que uma falta sem cota solta de uma região `Cache`.
+const QUOTA_BUDGET: u64 = 16;
 
 /// Erros de [`Pager::manage`] e [`Pager::unmanage`] (`optimus.mem.MemError`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +149,56 @@ struct Region {
     len: u64,
     kind: Kind,
     store: Option<compress::Store>,
+    /// Próxima página (índice) que [`Pager::shed`] examina numa `Cache`.
+    cursor: u64,
+}
+
+impl Region {
+    /// Solta páginas de uma região `Cache`: com `Low`, as frias, até
+    /// `budget` (a partir de onde a passada anterior parou); com `Critical`,
+    /// todas. Devolve quantas pediu ao kernel.
+    fn shed(&mut self, level: Pressure, budget: u64) -> Result<u64, Error> {
+        let pages = self.len / PAGE_SIZE;
+        let want = if level == Pressure::Critical {
+            pages
+        } else {
+            budget.min(pages)
+        };
+        let (mut done, mut run) = (0, None::<(u64, u64)>);
+        let flush = |run: &mut Option<(u64, u64)>| -> Result<(), Error> {
+            if let Some((first, n)) = run.take() {
+                mem::op(self.object, DECOMMIT, first * PAGE_SIZE, n * PAGE_SIZE, 0)?;
+            }
+            Ok(())
+        };
+        let mut seen = 0;
+        while seen < pages && done < want {
+            let first = self.cursor % pages;
+            let count = (pages - first).min(AGE_MAX_PAGES).min(pages - seen);
+            let used = if level == Pressure::Critical {
+                0
+            } else {
+                mem::op(self.object, AGE, first * PAGE_SIZE, count * PAGE_SIZE, 0)?
+            };
+            for bit in 0..count {
+                let page = first + bit;
+                if used >> bit & 1 != 0 {
+                    flush(&mut run)?;
+                } else if let Some((_, n)) = run.as_mut().filter(|(f, n)| f + *n == page) {
+                    *n += 1;
+                    done += 1;
+                } else {
+                    flush(&mut run)?;
+                    run = Some((page, 1));
+                    done += 1;
+                }
+            }
+            flush(&mut run)?;
+            seen += count;
+            self.cursor = (first + count) % pages;
+        }
+        Ok(done)
+    }
 }
 
 /// Tabela de regiões gerenciadas e contadores.
@@ -137,6 +212,8 @@ pub struct Pager {
     pub denied: u64,
     /// Última negação, para relatório.
     pub last_denial: Option<(u32, u64, Denial)>,
+    /// Páginas de regiões `Cache` pedidas ao kernel para soltar (T-733).
+    pub shed_pages: u64,
 }
 
 /// Processo dono de uma falta: os 32 bits baixos do badge.
@@ -155,6 +232,7 @@ impl Pager {
             served: 0,
             denied: 0,
             last_denial: None,
+            shed_pages: 0,
         }
     }
 
@@ -203,6 +281,7 @@ impl Pager {
             len,
             kind,
             store: None,
+            cursor: 0,
         });
         Ok(id)
     }
@@ -284,7 +363,8 @@ impl Pager {
         Err(Error::QuotaExceeded)
     }
 
-    /// Despeja uma página de alguma região comprimida de `owner`.
+    /// Despeja uma página de alguma região comprimida de `owner` ou, não
+    /// havendo, solta páginas frias de uma região `Cache` dele.
     fn evict_from(&mut self, owner: u32) -> Result<bool, Error> {
         for r in self.regions.iter_mut().filter(|r| r.owner == owner) {
             if let Some(s) = r.store.as_mut()
@@ -293,7 +373,40 @@ impl Pager {
                 return Ok(true);
             }
         }
+        for r in self
+            .regions
+            .iter_mut()
+            .filter(|r| r.owner == owner && r.kind == Kind::Cache)
+        {
+            // A primeira passada só limpa os bits de acesso (as páginas
+            // acabaram de ser usadas); a segunda acha as frias.
+            for _ in 0..2 {
+                let n = r.shed(Pressure::Low, QUOTA_BUDGET)?;
+                self.shed_pages += n;
+                if n > 0 {
+                    return Ok(true);
+                }
+            }
+        }
         Ok(false)
+    }
+
+    /// Pressão de memória: esvazia as regiões `Cache` de todos os processos
+    /// (T-733). `Low` solta, por região, até `budget` páginas que ninguém
+    /// tocou desde a última passada (`AGE`, relógio); `Critical` solta tudo.
+    /// Devolve as páginas pedidas ao kernel (as que já estavam ausentes
+    /// contam também).
+    ///
+    /// # Errors
+    ///
+    /// Os de `mem_op`.
+    pub fn shed(&mut self, level: Pressure, budget: u64) -> Result<u64, Error> {
+        let mut total = 0;
+        for r in self.regions.iter_mut().filter(|r| r.kind == Kind::Cache) {
+            total += r.shed(level, budget)?;
+        }
+        self.shed_pages += total;
+        Ok(total)
     }
 
     /// Esquece todas as regiões de `owner` (processo encerrado).

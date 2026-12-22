@@ -109,6 +109,9 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 [[package]]
 name = "forge"
 version = "0.1.0"
+dependencies = [
+ "ofont",
+]
 
 [[package]]
 name = "hashbrown"
@@ -195,6 +198,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "memd"
 version = "0.1.0"
 dependencies = [
+ "obcache",
  "olz4",
  "optcrypt",
  "ostd",
@@ -305,6 +309,13 @@ name = "ogpt"
 version = "0.1.0"
 
 [[package]]
+name = "ohud"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+]
+
+[[package]]
 name = "oidl-rt"
 version = "0.1.0"
 
@@ -322,6 +333,10 @@ version = "0.1.0"
 dependencies = [
  "optcrypt",
 ]
+
+[[package]]
+name = "ojson"
+version = "0.1.0"
 
 [[package]]
 name = "okernel"
@@ -641,6 +656,7 @@ name = "utest"
 version = "0.1.0"
 dependencies = [
  "memd",
+ "obcache",
  "obfs",
  "ostd",
  "timed",

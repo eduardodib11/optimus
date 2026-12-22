@@ -1,0 +1,18 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "text",
+   "texto": "a",
+   "id": "x"
+  },
+  {
+   "tipo": "text",
+   "texto": "b",
+   "id": "x"
+  }
+ ]
+}

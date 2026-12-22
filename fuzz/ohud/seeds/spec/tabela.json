@@ -1,0 +1,38 @@
+{
+ "hud": 1,
+ "id": "demo",
+ "titulo": "Demonstração",
+ "layout": "coluna",
+ "paineis": [
+  {
+   "tipo": "table",
+   "id": "t1",
+   "colunas": [
+    "Serviço",
+    "Memória (MiB)",
+    "Estado"
+   ],
+   "linhas": [
+    [
+     "netd",
+     12.5,
+     "ativo"
+    ],
+    [
+     "tlsd",
+     8,
+     null
+    ],
+    [
+     "logd",
+     3,
+     "ativo"
+    ]
+   ]
+  },
+  {
+   "tipo": "table",
+   "fonte": "tab_servicos"
+  }
+ ]
+}

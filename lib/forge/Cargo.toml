@@ -1,6 +1,6 @@
 [package]
 name = "forge"
-description = "Rasterizador 2D em ponto fixo do Optimus: retângulos, caminhos, antialiasing, recorte e gradientes (T-711, ADR 0075)."
+description = "Rasterizador 2D em ponto fixo do Optimus: retângulos, caminhos, antialiasing, recorte e gradientes (T-711, ADR 0075) e texto (T-712b)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,9 @@ license.workspace = true
 [lib]
 doctest = false
 bench = false
+
+[dependencies]
+ofont = { path = "../ofont" }
 
 [lints]
 workspace = true
