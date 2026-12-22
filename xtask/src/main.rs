@@ -85,6 +85,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
+    ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
@@ -119,6 +120,7 @@ const HOST_TESTED: &[&str] = &[
     "oinput",
     "onet",
     "odot",
+    "ofont",
     "forge",
 ];
 
@@ -3702,6 +3704,7 @@ fn check() -> Result {
         ]))?;
     }
     check_trust()?;
+    check_fonts()?;
     check_unsafe()
 }
 
@@ -3731,6 +3734,73 @@ fn check_trust() -> Result {
         "xtask: âncoras ok: {} raízes, SHA-256 {got}",
         anchors.iter().count()
     );
+    Ok(())
+}
+
+/// Descarta os contornos: a conferência só quer saber se todo glifo se lê.
+struct NoOutline;
+
+impl ofont::Sink for NoOutline {
+    fn move_to(&mut self, _: i32, _: i32) {}
+    fn line_to(&mut self, _: i32, _: i32) {}
+    fn quad_to(&mut self, _: i32, _: i32, _: i32, _: i32) {}
+    fn close(&mut self) {}
+}
+
+/// Fontes da interface (ADR 0075, item 8): cada `.ttf` de `data/fonts` tem de
+/// estar em `data/fonts/fontes.sha256` com o SHA-256 certo, a lista não pode
+/// ter arquivo ausente, e o `ofont` tem de ler a fonte inteira (todo glifo).
+/// Trocar uma fonte é uma mudança visível dos dois arquivos e pede ADR.
+fn check_fonts() -> Result {
+    let dir = root().join("data/fonts");
+    let list = fs::read_to_string(dir.join("fontes.sha256"))
+        .map_err(|e| format!("data/fonts/fontes.sha256: {e}"))?;
+    let mut listed = Vec::new();
+    for line in list.lines().filter(|l| !l.trim().is_empty()) {
+        let (want, name) = line
+            .split_once(char::is_whitespace)
+            .ok_or_else(|| format!("data/fonts/fontes.sha256: linha inválida `{line}`"))?;
+        let name = name.trim().trim_start_matches('*');
+        let data = fs::read(dir.join(name)).map_err(|e| format!("data/fonts/{name}: {e}"))?;
+        let got = optcrypt::sha256::hash(&data)
+            .iter()
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        if want != got {
+            return Err(format!(
+                "data/fonts/{name}: SHA-256 {got} difere de data/fonts/fontes.sha256"
+            ));
+        }
+        let font = ofont::Font::parse(&data)
+            .map_err(|e| format!("data/fonts/{name} recusada pelo ofont: {e:?}"))?;
+        for gid in 0..font.num_glyphs() {
+            font.outline(gid, &mut NoOutline)
+                .map_err(|e| format!("data/fonts/{name}: glifo {gid}: {e:?}"))?;
+        }
+        println!(
+            "xtask: fonte ok: {name}, {} glifos, SHA-256 {got}",
+            font.num_glyphs()
+        );
+        listed.push(name.to_string());
+    }
+    for entry in fs::read_dir(&dir).map_err(|e| format!("data/fonts: {e}"))? {
+        let path = entry.map_err(|e| format!("data/fonts: {e}"))?.path();
+        if path.extension().is_some_and(|e| e == "ttf" || e == "otf") {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if !listed.contains(&name) {
+                return Err(format!(
+                    "data/fonts/{name}: fora de data/fonts/fontes.sha256"
+                ));
+            }
+        }
+    }
+    if listed.is_empty() {
+        return Err("data/fonts/fontes.sha256 sem nenhuma fonte".into());
+    }
     Ok(())
 }
 
