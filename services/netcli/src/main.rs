@@ -668,6 +668,10 @@ fn tls_get(ctx: &mut Ctx) -> Result<(), &'static str> {
     if !has(reply, b"kx=X25519MLKEM768") {
         return Err("troca de chaves não foi a híbrida");
     }
+    // T-734: com AES-NI na CPU do QEMU, a suíte preferida é a AES (ADR 0070).
+    if !has(reply, b"suite=TLS13_AES_256_GCM_SHA384") {
+        return Err("a suíte não foi AES-256-GCM");
+    }
     let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
     ostd::debug::print("netcli: tls: GET ao servidor do host");
     Ok(())

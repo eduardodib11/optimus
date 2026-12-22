@@ -33,6 +33,19 @@ pub enum Algo {
     Aes256Gcm,
 }
 
+impl Algo {
+    /// Algoritmo de um volume novo: AES-256-GCM se a CPU tem AES-NI e
+    /// PCLMULQDQ, senão ChaCha20-Poly1305 (ADR 0053, item 1).
+    #[must_use]
+    pub fn preferred() -> Self {
+        if crate::aes_gcm::available() {
+            Self::Aes256Gcm
+        } else {
+            Self::ChaCha20Poly1305
+        }
+    }
+}
+
 #[allow(
     clippy::large_enum_variant,
     reason = "sem alloc na imagem; a chave AES expandida mora na pilha"

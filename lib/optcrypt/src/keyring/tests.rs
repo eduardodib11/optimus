@@ -14,6 +14,7 @@ fn mestra() -> Secret<KEY_LEN> {
 fn slot_senha(pwd: &[u8], index: u8) -> Slot {
     let mut s = Slot {
         kind: KIND_PASSWORD,
+        algo: Algo::ChaCha20Poly1305,
         m_kib: 64,
         t: 1,
         salt: [3; SALT_LEN],
@@ -24,6 +25,7 @@ fn slot_senha(pwd: &[u8], index: u8) -> Slot {
     let mut work = vec![[0u64; 128]; s.work_blocks()];
     let kek = kek_password(pwd, &s, &mut work).unwrap();
     s = wrap(
+        Algo::ChaCha20Poly1305,
         &mestra(),
         &kek,
         &UUID,
@@ -133,6 +135,7 @@ fn recuperacao_abre_o_slot() {
     let salt = [5; SALT_LEN];
     let kek = kek_recovery(&rec, &salt);
     let s = wrap(
+        Algo::ChaCha20Poly1305,
         &mestra(),
         &kek,
         &UUID,
@@ -296,4 +299,39 @@ fn hexadecimal_de_ida_e_volta_e_recusas() {
     assert_eq!(from_hex(b"0", &mut b), Err(Error::BadEncoding));
     assert_eq!(from_hex(b"0g", &mut b), Err(Error::BadEncoding));
     assert_eq!(from_hex(b"0000000000", &mut b), Err(Error::BadEncoding));
+}
+
+/// Volume AES-256-GCM (T-734): o slot grava o AEAD, abre com a mesma KEK e
+/// não abre se alguém trocar o bit do algoritmo.
+#[test]
+fn slot_aes_grava_o_algoritmo_e_nao_aceita_troca() {
+    if !crate::aes_gcm::available() {
+        return;
+    }
+    let salt = [4; SALT_LEN];
+    let mut rec = [0x11u8; KEY_LEN];
+    let rec = Secret::take(&mut rec);
+    let kek = kek_recovery(&rec, &salt);
+    let s = wrap(
+        Algo::Aes256Gcm,
+        &mestra(),
+        &kek,
+        &UUID,
+        0,
+        KIND_RECOVERY,
+        0,
+        0,
+        salt,
+        [9; NONCE_LEN],
+    )
+    .unwrap();
+    let b = s.to_bytes();
+    assert_eq!(b[0], KIND_RECOVERY | 0x80);
+    let lido = Slot::from_bytes(&b).unwrap();
+    assert_eq!(lido, s);
+    assert!(unwrap(&lido, &kek, &UUID, 0).unwrap().ct_eq(&mestra()));
+    let mut trocado = b;
+    trocado[0] = KIND_RECOVERY;
+    let trocado = Slot::from_bytes(&trocado).unwrap();
+    assert_eq!(unwrap(&trocado, &kek, &UUID, 0).err(), Some(Error::Auth));
 }
