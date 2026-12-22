@@ -11,6 +11,9 @@
 //!   (`*.exemplo.com`, só os subdomínios); `portas` é `80`, `1-1024` ou `*`.
 //! - `listen=tcp:<portas>`: portas em que o cliente pode escutar (SDD 10.2:
 //!   entrada só para serviço aprovado).
+//! - `dns=upstream`: só o `tlsd` (T-730; ADR 0076, item 2). Permite o enlace
+//!   do DNS seguro (`attach_dns`) e a conexão TCP ao servidor DoT que o
+//!   `netd.dns` configura, e nada mais.
 //! - `conns=N`: sockets abertos ao mesmo tempo (padrão [`DEFAULT_CONNS`]).
 //! - `rate=N`: novas conexões por segundo (padrão [`DEFAULT_RATE`]).
 //!
@@ -248,6 +251,7 @@ pub struct Policy {
     n_listen: usize,
     conns: u16,
     rate: u16,
+    dns: bool,
 }
 
 impl Policy {
@@ -263,6 +267,7 @@ impl Policy {
         n_listen: 0,
         conns: 0,
         rate: 0,
+        dns: false,
     };
 
     /// Lê o texto da necessidade `net:access:` (sem o prefixo).
@@ -292,10 +297,17 @@ impl Policy {
                 }
                 "conns" => p.conns = number(value, MAX_CONNS)?,
                 "rate" => p.rate = number(value, MAX_RATE)?,
+                "dns" if value == "upstream" => p.dns = true,
                 _ => return Err(ParseError::Syntax),
             }
         }
         Ok(p)
+    }
+
+    /// A regra `dns=upstream`: o enlace do DNS seguro e o servidor DoT.
+    #[must_use]
+    pub const fn dns_upstream(&self) -> bool {
+        self.dns
     }
 
     /// Sockets abertos ao mesmo tempo.
@@ -470,5 +482,20 @@ mod tests {
     fn faixa_de_zero_bits_vale_para_todos() {
         let p = Policy::parse("connect=udp:0.0.0.0/0:53").unwrap();
         assert!(p.allows_ip(Proto::Udp, [1, 2, 3, 4], 53));
+    }
+
+    #[test]
+    fn dns_upstream_so_vale_com_a_regra() {
+        assert!(!Policy::DENY.dns_upstream());
+        assert!(
+            !Policy::parse("connect=tcp:10.0.2.2:80")
+                .unwrap()
+                .dns_upstream()
+        );
+        let p = Policy::parse("dns=upstream").unwrap();
+        assert!(p.dns_upstream());
+        // A regra não abre nenhum destino por si.
+        assert!(!p.allows_ip(Proto::Tcp, GW, 853));
+        assert_eq!(Policy::parse("dns=outro"), Err(ParseError::Syntax));
     }
 }

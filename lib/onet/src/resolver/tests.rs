@@ -333,3 +333,148 @@ fn cancelar_solta_a_consulta() {
     assert_eq!(n.r.pending(), 0);
     assert!(done(&mut n).is_empty());
 }
+
+// ---- DNS seguro (T-730; ADR 0076) -----------------------------------------
+
+/// Resolvedor com o DNS seguro ligado, sem rede: o DoT não usa a pilha.
+fn secure(plain: bool) -> (Net, u64) {
+    let mut n = Net::new();
+    n.r.set_secure(plain);
+    let now = n.now;
+    (n, now)
+}
+
+fn dot_query(n: &mut Net) -> Vec<u8> {
+    let q = n.r.dot_out_peek().expect("consulta na fila").to_vec();
+    n.r.dot_out_pop();
+    q
+}
+
+#[test]
+fn dot_resolve_pelo_enlace_e_guarda_no_cache() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("dot.optimus.test", 4, (0x2222, 0x3333)).unwrap();
+    let q = dot_query(&mut n);
+    assert_eq!(u16::from_be_bytes([q[0], q[1]]), 0x2222);
+    // Nada saiu em UDP.
+    assert!(n.srv.got.is_empty());
+    n.r.dot_message(&answer_to(&q, 0x8180, 60, &[[10, 9, 9, 9]]));
+    n.run(5);
+    let d = done(&mut n);
+    let [(4, Answer::Addrs { addrs, n: 1 })] = d[..] else {
+        panic!("{d:?}");
+    };
+    assert_eq!(addrs[0], [10, 9, 9, 9]);
+    assert!(n.r.lookup(&name("dot.optimus.test"), n.now).is_some());
+    assert_eq!(n.r.pending(), 0);
+}
+
+#[test]
+fn dot_recusa_resposta_com_id_trocado_e_segue_esperando() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("falso.optimus.test", 1, (0x4444, 0)).unwrap();
+    let q = dot_query(&mut n);
+    let mut falsa = answer_to(&q, 0x8180, 60, &[[6, 6, 6, 6]]);
+    falsa[0] = !falsa[0];
+    falsa[1] = !falsa[1];
+    n.r.dot_message(&falsa);
+    // Pergunta de outro nome com o ID certo também não vale.
+    n.r.dot_message(&answer_to(&q, 0x8180, 60, &[[6, 6, 6, 6]])[..8]);
+    n.run(5);
+    assert!(done(&mut n).is_empty());
+    assert_eq!(n.r.pending(), 1);
+    assert!(n.r.lookup(&name("falso.optimus.test"), n.now).is_none());
+    // A verdadeira ainda vale.
+    n.r.dot_message(&answer_to(&q, 0x8180, 60, &[[1, 2, 3, 4]]));
+    n.run(5);
+    assert!(matches!(done(&mut n)[..], [(1, Answer::Addrs { .. })]));
+}
+
+#[test]
+fn dot_repete_a_consulta_e_desiste_sem_cair_para_o_claro() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("mudo.optimus.test", 2, (0x5555, 0)).unwrap();
+    let mut vezes = 0;
+    for _ in 0..40 {
+        n.run(100);
+        while n.r.dot_out_peek().is_some() {
+            let q = dot_query(&mut n);
+            assert_eq!(u16::from_be_bytes([q[0], q[1]]), 0x5555);
+            vezes += 1;
+        }
+    }
+    // Três envios (1 s entre eles) e então o argumento 7: nada em UDP.
+    assert_eq!(vezes, usize::from(MAX_TRIES));
+    assert_eq!(done(&mut n), [(2, Answer::Unavailable)]);
+    assert!(n.srv.got.is_empty());
+}
+
+#[test]
+fn claro_nega_sem_enlace_falha_na_hora_e_sem_trafego() {
+    let (mut n, _) = secure(false);
+    n.start("exemplo.com", 9, (0x6666, 0x7777)).unwrap();
+    n.run(5);
+    assert_eq!(done(&mut n), [(9, Answer::Unavailable)]);
+    assert!(n.srv.got.is_empty() && n.r.dot_out_peek().is_none());
+    assert_eq!(n.r.pending(), 0);
+}
+
+#[test]
+fn claro_permite_sem_enlace_volta_ao_udp() {
+    let (mut n, _) = secure(true);
+    n.start("exemplo.com", 9, (0x6666, 0x7777)).unwrap();
+    n.run(20);
+    let (port, q) = n.query();
+    n.reply_from(port, DNS_PORT, &answer_to(&q, 0x8180, 60, &[[9, 9, 9, 9]]));
+    n.run(20);
+    assert!(matches!(done(&mut n)[..], [(9, Answer::Addrs { .. })]));
+}
+
+#[test]
+fn claro_permite_cai_para_o_udp_quando_o_enlace_nao_responde() {
+    let (mut n, now) = secure(true);
+    n.r.dot_link(true, now);
+    n.start("exemplo.com", 5, (0x8888, 0x9999)).unwrap();
+    n.run(3_100);
+    // O enlace calou: três envios, e então o UDP.
+    assert!(n.r.dot_out_peek().is_some());
+    let (port, q) = n.query();
+    n.reply_from(port, DNS_PORT, &answer_to(&q, 0x8180, 60, &[[7, 7, 7, 7]]));
+    n.run(20);
+    assert!(matches!(done(&mut n)[..], [(5, Answer::Addrs { .. })]));
+}
+
+#[test]
+fn enlace_novo_recebe_de_novo_as_consultas_pendentes() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("exemplo.com", 8, (0xAAAA, 0)).unwrap();
+    let primeira = dot_query(&mut n);
+    // O enlace cai e outro sobe: a consulta volta à fila, com o mesmo ID.
+    n.r.dot_link(false, n.now);
+    assert!(n.r.dot_out_peek().is_none());
+    n.r.dot_link(true, n.now);
+    n.run(5);
+    assert_eq!(dot_query(&mut n), primeira);
+    n.r.dot_message(&answer_to(&primeira, 0x8180, 60, &[[1, 1, 1, 1]]));
+    n.run(5);
+    assert!(matches!(done(&mut n)[..], [(8, Answer::Addrs { .. })]));
+}
+
+#[test]
+fn dot_nxdomain_vira_cache_negativo() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("nao.existe.optimus.test", 3, (0xBBBB, 0)).unwrap();
+    let q = dot_query(&mut n);
+    n.r.dot_message(&answer_to(&q, 0x8183, 0, &[]));
+    n.run(5);
+    assert_eq!(done(&mut n), [(3, Answer::NxDomain)]);
+    assert_eq!(
+        n.r.lookup(&name("nao.existe.optimus.test"), n.now),
+        Some(Answer::NxDomain)
+    );
+}

@@ -185,6 +185,11 @@ debug = 0
 [profile.dev.package.onet]
 debug = 0
 
+# O `odot` entra no `netd` (T-730): a cota do `root` paga a informação de
+# depuração de cada binário do bootfs.
+[profile.dev.package.odot]
+debug = 0
+
 # O `tlsd` e o que ele linka entram no bootfs (T-654): sem informação de
 # depuração o binário passa de 3,8 MiB para uns 1 MiB, que a cota do `root`
 # paga.

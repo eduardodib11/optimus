@@ -13,6 +13,11 @@
 //! - nome fora da política negado sem consulta, e o `connect_name` do nome
 //!   que a política lista passa pelo resolvedor do `netd`.
 //!
+//! O DNS seguro (T-730; ADR 0076): com o enlace `DoT` no ar, `connect_name`
+//! resolve `eco.optimus.test` pelo servidor `DoT` do host e conecta ao eco; uma
+//! resposta com o ID trocado é recusada e o cliente recebe o evento 3 com o
+//! argumento 7 ("DNS seguro indisponível").
+//!
 //! E, pelo `tlsd` (`tls.oidl`; T-654):
 //!
 //! 4. GET HTTPS ao servidor TLS do host (10.0.2.2:47109), no modo `pin`;
@@ -33,9 +38,12 @@ use ostd::ring::{Consumer, Producer};
 use ostd::rt::Start;
 use ostd::svc::Session;
 
+#[allow(unused_imports, reason = "código gerado")]
+mod netconfig_cliente;
 mod socket_cliente;
 mod tls_cliente;
 
+use netconfig_cliente::ConfigCliente;
 use socket_cliente::{SocketCliente, SocketError};
 use tls_cliente::TlsCliente;
 
@@ -89,6 +97,10 @@ const EV_INCOMING: u8 = 4;
 const EV_ERROR: u8 = 3;
 const EV_ERR_NAME: u8 = 5;
 const EV_ERR_REBIND: u8 = 6;
+const EV_ERR_DNS_SECURE: u8 = 7;
+/// Quanto esperar o enlace do DNS seguro subir (o `tlsd` faz um handshake
+/// sob TCG) e a consulta do nome com resposta falsa esgotar as tentativas.
+const DNS_LINK_NS: u64 = 120_000_000_000;
 /// Quanto esperar o DNS (o resolvedor desiste em uns 3 s).
 const DNS_WAIT_NS: u64 = 8_000_000_000;
 /// A porta que o `netcli` escuta (a política deixa só ela) e que o `xtask`
@@ -355,10 +367,13 @@ fn dns(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
                 let _ = cli.close(&mut s.buffer, sock.id);
                 return Ok(());
             }
-            Ok(Some((KIND_EVENT, 2))) if b[0] == EV_ERROR && b[1] == EV_ERR_NAME => {
-                // O DNS do anfitrião não respondeu (ambiente sem rede): a
-                // consulta terminou sem travar, mas a resolução não ficou
-                // provada aqui.
+            Ok(Some((KIND_EVENT, 2)))
+                if b[0] == EV_ERROR && (b[1] == EV_ERR_NAME || b[1] == EV_ERR_DNS_SECURE) =>
+            {
+                // O DNS não respondeu (ambiente sem rede), o servidor `DoT`
+                // não conhece `localhost` ou não há enlace seguro: a consulta
+                // terminou sem travar, mas a resolução não ficou provada
+                // aqui.
                 ostd::debug::print("netcli: dns: sem resposta do DNS do ambiente de teste");
                 ostd::debug::print("netcli: dns: consulta concluída");
                 let _ = cli.close(&mut s.buffer, sock.id);
@@ -370,6 +385,80 @@ fn dns(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
         }
     }
     Err("a consulta não terminou")
+}
+
+/// Espera o `netd` anunciar o enlace seguro (`dns_mode` 0). `Ok(true)` se
+/// subiu; `Ok(false)` se a imagem não o tem (sem servidor `DoT` no
+/// `netd.dns`, ou com `claro=permite`) ou se ele não subiu a tempo.
+fn dns_link_up(cfg: &ConfigCliente, s: &mut Session) -> Result<bool, &'static str> {
+    let until = ostd::time::now_ns().saturating_add(DNS_LINK_NS);
+    loop {
+        match cfg.dns_mode(&mut s.buffer) {
+            Ok(Ok(0)) => return Ok(true),
+            // Servidor configurado, enlace ainda subindo.
+            Ok(Ok(1)) if ostd::time::now_ns() < until => pause(250_000_000),
+            Ok(Ok(_)) => return Ok(false),
+            _ => return Err("dns_mode"),
+        }
+    }
+}
+
+/// Espera o evento do `connect_name` de `sock` e o devolve.
+fn dns_event(sock: &mut Sock, until: u64) -> Result<(u8, u8), &'static str> {
+    let mut b = [0u8; 16];
+    while ostd::time::now_ns() < until {
+        match sock.rx.pop(&mut b) {
+            Ok(Some((KIND_EVENT, 2))) => return Ok((b[0], b[1])),
+            Ok(Some(_)) => return Err("registro inesperado"),
+            Ok(None) => pause(1_000_000),
+            Err(_) => return Err("anel de recepção"),
+        }
+    }
+    Err("a consulta não terminou")
+}
+
+/// T-730 (ADR 0076): o DNS seguro. Com o enlace `DoT` no ar, o `netd` resolve
+/// `eco.optimus.test` pelo servidor do host (10.0.2.2, o eco) e conecta; o
+/// servidor responde `falso.optimus.test` com o ID trocado, o `netd` ignora a
+/// resposta, repete a consulta e por fim avisa "DNS seguro indisponível"
+/// (argumento 7), sem cair para o DNS em claro.
+fn dns_seguro(
+    cli: &SocketCliente,
+    cfg: &ConfigCliente,
+    s: &mut Session,
+    quota: Handle,
+) -> Result<(), &'static str> {
+    if !dns_link_up(cfg, s)? {
+        ostd::debug::print("netcli: dns: sem enlace seguro nesta imagem, prova do DoT pulada");
+        return Ok(());
+    }
+    let mut sock = open(cli, s, quota, 1, 20)?;
+    if !matches!(
+        cli.connect_name(&mut s.buffer, sock.id, "eco.optimus.test", TCP_ECHO_PORT),
+        Ok(Ok(()))
+    ) {
+        return Err("connect_name por DoT");
+    }
+    let until = ostd::time::now_ns().saturating_add(DNS_WAIT_NS);
+    if dns_event(&mut sock, until)? != (EV_CONNECTED, 0) {
+        return Err("o nome não resolveu pelo DoT");
+    }
+    ostd::debug::print("netcli: dns: nome resolvido por DoT e conectado");
+    let _ = cli.close(&mut s.buffer, sock.id);
+    let mut sock = open(cli, s, quota, 1, 21)?;
+    if !matches!(
+        cli.connect_name(&mut s.buffer, sock.id, "falso.optimus.test", TCP_ECHO_PORT),
+        Ok(Ok(()))
+    ) {
+        return Err("connect_name com resposta falsa");
+    }
+    let until = ostd::time::now_ns().saturating_add(DNS_WAIT_NS);
+    if dns_event(&mut sock, until)? != (EV_ERROR, EV_ERR_DNS_SECURE) {
+        return Err("a resposta com ID trocado foi aceita");
+    }
+    ostd::debug::print("netcli: dns: resposta falsa recusada, DNS seguro indisponível");
+    let _ = cli.close(&mut s.buffer, sock.id);
+    Ok(())
 }
 
 /// T-638: `listen` só na porta da política, conexão de entrada aceita e
@@ -845,6 +934,11 @@ fn main(start: Start) -> ! {
         None => ostd::debug::print("netcli: tls: sem serviço"),
     }
     if let Err(e) = dns(&cli, &mut s, quota) {
+        ostd::debug::print_fmt(format_args!("netcli: dns: falhou ({e})"));
+    }
+    // O DNS seguro vem depois do TLS: o `tlsd` já fez o handshake dele com o
+    // servidor `DoT` e o enlace costuma estar no ar.
+    if let Err(e) = dns_seguro(&cli, &ConfigCliente::new(ep), &mut s, quota) {
         ostd::debug::print_fmt(format_args!("netcli: dns: falhou ({e})"));
     }
     if let Err(e) = firewall(&cli, &mut s, quota) {

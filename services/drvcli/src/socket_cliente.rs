@@ -58,6 +58,23 @@ impl SocketError {
     }
 }
 
+/// Struct `DnsUpstream`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DnsUpstream {
+    /// Campo `ip`.
+    pub ip: u32,
+    /// Campo `port`.
+    pub port: u16,
+}
+
+fn enc_dns_upstream(w: &mut Writer<'_>, v: &DnsUpstream, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u32(v.ip)?;
+    w.seek(base + 4);
+    w.u16(v.port)?;
+    Ok(())
+}
+
 /// Cliente da interface `Socket` (T-345).
 pub struct SocketCliente {
     /// Endpoint para onde as chamadas vão.
@@ -84,7 +101,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0xEA972EB300000000,
+            0xEA972EB300010000,
             &pedido[..n],
             &[rx, wake],
             &mut saida,
@@ -109,7 +126,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000001,
+            0xEA972EB300010001,
             &pedido[..n],
             &mut saida,
             0,
@@ -137,7 +154,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000002,
+            0xEA972EB300010002,
             &pedido[..n],
             &mut saida,
             0,
@@ -167,7 +184,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000003,
+            0xEA972EB300010003,
             &pedido[..n],
             &mut saida,
             0,
@@ -191,7 +208,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000004,
+            0xEA972EB300010004,
             &pedido[..n],
             &mut saida,
             0,
@@ -216,7 +233,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000005,
+            0xEA972EB300010005,
             &pedido[..n],
             &mut saida,
             0,
@@ -242,7 +259,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000006,
+            0xEA972EB300010006,
             &pedido[..n],
             &mut saida,
             0,
@@ -267,7 +284,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300000007,
+            0xEA972EB300010007,
             &pedido[..n],
             &mut saida,
             0,
@@ -276,6 +293,165 @@ impl SocketCliente {
             Ok(Ok(decodifica_ok_socket_7(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(decodifica_err_socket_7(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `attach_dns` (ordinal 8).
+    pub fn attach_dns(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        queries: ostd::kabi::Handle,
+        wake: ostd::kabi::Handle,
+    ) -> Result<Result<u32, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_socket_8(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo_caps(
+            self.ep,
+            buf,
+            0xEA972EB300010008,
+            &pedido[..n],
+            &[queries, wake],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_8(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_socket_8(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `dns_ring` (ordinal 9).
+    pub fn dns_ring(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        link: u32,
+    ) -> Result<Result<ostd::kabi::Handle, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_socket_9(&mut pedido, &link).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB300010009,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
+        } else {
+            Ok(Err(decodifica_err_socket_9(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `dns_signal` (ordinal 10).
+    pub fn dns_signal(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        link: u32,
+    ) -> Result<Result<ostd::kabi::Handle, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_socket_10(&mut pedido, &link).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB30001000A,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
+        } else {
+            Ok(Err(
+                decodifica_err_socket_10(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `dns_upstream` (ordinal 11).
+    pub fn dns_upstream(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<DnsUpstream, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_socket_11(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB30001000B,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_11(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_socket_11(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `dns_name` (ordinal 12).
+    pub fn dns_name(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<oidl_rt::Bytes<63>, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_socket_12(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 72];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB30001000C,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_12(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_socket_12(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `dns_pin` (ordinal 13).
+    pub fn dns_pin(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<oidl_rt::Bytes<32>, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_socket_13(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 40];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xEA972EB30001000D,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_13(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_socket_13(&saida[..m]).map_err(erro_oidl)?
+            ))
         }
     }
 }
@@ -459,6 +635,127 @@ fn decodifica_ok_socket_7(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_socket_7(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_8(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_8(corpo: &[u8]) -> Result<u32, Error> {
+    let mut r = Reader::new(corpo, 4)?;
+    let v = r.u32()?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_socket_8(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_9(saida: &mut [u8], link: &u32) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 4)?;
+    w.seek(0);
+    w.u32((*link))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_9(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_socket_9(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_10(saida: &mut [u8], link: &u32) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 4)?;
+    w.seek(0);
+    w.u32((*link))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_10(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_socket_10(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_11(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_11(corpo: &[u8]) -> Result<DnsUpstream, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = DnsUpstream {
+        ip: r.u32()?,
+        port: r.u16()?,
+    };
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_socket_11(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_12(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_12(corpo: &[u8]) -> Result<oidl_rt::Bytes<63>, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = oidl_rt::Bytes::<63>::from_slice(r.bytes(63)?)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_socket_12(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_13(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_13(corpo: &[u8]) -> Result<oidl_rt::Bytes<32>, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = oidl_rt::Bytes::<32>::from_slice(r.bytes(32)?)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_socket_13(corpo: &[u8]) -> Result<SocketError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

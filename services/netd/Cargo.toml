@@ -15,6 +15,7 @@ ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 onet = { path = "../../lib/onet" }
+odot = { path = "../../lib/odot" }
 optcrypt = { path = "../../lib/optcrypt" }
 
 [lints]

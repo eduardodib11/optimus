@@ -62,6 +62,9 @@ pub const EV_ERR_NAME: u8 = 5;
 /// Argumento de [`EV_ERROR`]: o nome resolveu só para endereços internos
 /// (*DNS rebinding*), que a política não lista.
 pub const EV_ERR_REBIND: u8 = 6;
+/// Argumento de [`EV_ERROR`]: DNS seguro indisponível (T-730; ADR 0076,
+/// item 6): sem enlace DoT e sem `claro=permite`, ou o enlace não respondeu.
+pub const EV_ERR_DNS_SECURE: u8 = 7;
 
 /// Por que uma operação de socket não vale (o `SocketError` do contrato).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +191,9 @@ pub struct Table<R: Rings> {
     resolver: Resolver,
     /// Respostas do cache do DNS, entregues na próxima volta.
     cached: Vec<(u32, Answer)>,
+    /// O servidor DoT configurado (`netd.dns`): o único destino que a regra
+    /// `dns=upstream` da política abre.
+    upstream: Option<(Ip4, u16)>,
 }
 
 const fn split(badge: u64) -> (u32, u32) {
@@ -210,7 +216,56 @@ impl<R: Rings> Table<R> {
             udp_ports: Ephemeral::new(),
             resolver: Resolver::new(),
             cached: Vec::new(),
+            upstream: None,
         }
+    }
+
+    /// Liga o DNS seguro (T-730; ADR 0076): `upstream` é o servidor DoT, e
+    /// `plain` é `claro=permite`.
+    pub const fn set_dns(&mut self, upstream: Option<(Ip4, u16)>, plain: bool) {
+        self.upstream = upstream;
+        self.resolver.set_secure(plain);
+    }
+
+    /// O cliente do `badge` tem a regra `dns=upstream` (o enlace do DNS
+    /// seguro é só do `tlsd`).
+    #[must_use]
+    pub fn dns_link_allowed(&mut self, badge: u64) -> bool {
+        self.client_mut(badge)
+            .is_some_and(|c| c.policy.dns_upstream())
+    }
+
+    /// O servidor DoT configurado.
+    #[must_use]
+    pub const fn upstream(&self) -> Option<(Ip4, u16)> {
+        self.upstream
+    }
+
+    /// O enlace DoT está no ar.
+    #[must_use]
+    pub const fn dot_up(&self) -> bool {
+        self.resolver.dot_up()
+    }
+
+    /// O enlace DoT subiu (`up`) ou caiu.
+    pub fn dot_link(&mut self, up: bool, now: u64) {
+        self.resolver.dot_link(up, now);
+    }
+
+    /// A próxima consulta DNS (sem o prefixo de tamanho) para o enlace.
+    #[must_use]
+    pub fn dot_out_peek(&self) -> Option<&[u8]> {
+        self.resolver.dot_out_peek()
+    }
+
+    /// Tira a consulta que [`Table::dot_out_peek`] mostrou.
+    pub fn dot_out_pop(&mut self) {
+        self.resolver.dot_out_pop();
+    }
+
+    /// Uma mensagem DNS inteira que voltou do enlace.
+    pub fn dot_message(&mut self, msg: &[u8]) {
+        self.resolver.dot_message(msg);
     }
 
     /// O cliente do `badge` (serviço e geração) tem política registrada.
@@ -358,7 +413,9 @@ impl<R: Rings> Table<R> {
             audit.decision(id, proto, ip, port, false, "destino inválido");
             return Err(Error::BadRequest);
         }
-        if !policy.allows_ip(proto, ip, port) {
+        // `dns=upstream` abre só o servidor DoT do `netd.dns` (ADR 0076).
+        let dot = policy.dns_upstream() && proto == Proto::Tcp && self.upstream == Some((ip, port));
+        if !dot && !policy.allows_ip(proto, ip, port) {
             audit.decision(id, proto, ip, port, false, "fora da política");
             return Err(Error::Denied);
         }
@@ -366,7 +423,14 @@ impl<R: Rings> Table<R> {
             audit.decision(id, proto, ip, port, false, "taxa de conexões");
             return Err(Error::Limit);
         }
-        audit.decision(id, proto, ip, port, true, "política");
+        audit.decision(
+            id,
+            proto,
+            ip,
+            port,
+            true,
+            if dot { "enlace DoT" } else { "política" },
+        );
         let slot = usize::try_from(sock).map_err(|_| Error::BadRequest)?;
         self.begin(stack, slot, ip, port, now, random)
     }
@@ -535,7 +599,12 @@ impl<R: Rings> Table<R> {
             }
         };
         let Answer::Addrs { addrs, n } = answer else {
-            fail(self, EV_ERR_NAME);
+            let why = if answer == Answer::Unavailable {
+                EV_ERR_DNS_SECURE
+            } else {
+                EV_ERR_NAME
+            };
+            fail(self, why);
             return;
         };
         let pick = addrs[..n.min(MAX_ADDRS)]

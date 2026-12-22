@@ -12,6 +12,8 @@ use otls::client::OcspPolicy;
 use otls::session::{Params, Session, parse_pin};
 use ox509::verify::{Anchors, ServerName};
 
+mod dot;
+
 use crate::conn::{AppSide, Conn, Held, NetSide, RING_BYTES, WAKE_BIT};
 use crate::socket_cliente::{SocketCliente, SocketError};
 use crate::tls_servidor::{Contexto, Entrada, ID_TLS, Tls as TlsApi, TlsError, despacha_tls};
@@ -51,6 +53,8 @@ pub struct Tls<'a> {
     anchors: Anchors<'static>,
     conns: Vec<Conn>,
     next_id: u32,
+    /// O enlace do DNS seguro com o `netd` (T-730; ADR 0076).
+    dot: dot::Dot,
 }
 
 const fn wire(e: SocketError) -> TlsError {
@@ -95,6 +99,7 @@ impl<'a> Tls<'a> {
             anchors,
             conns: Vec::new(),
             next_id: 1,
+            dot: dot::Dot::new(),
         })
     }
 
@@ -109,7 +114,7 @@ impl<'a> Tls<'a> {
     pub fn run(&mut self) -> Error {
         loop {
             let busy = self.turn();
-            let wait = if busy || !self.conns.is_empty() {
+            let wait = if busy || !self.conns.is_empty() || self.dot.active() {
                 BUSY_NS
             } else {
                 IDLE_NS
@@ -126,7 +131,7 @@ impl<'a> Tls<'a> {
     /// Anda todas as sessões; solta as que acabaram.
     fn turn(&mut self) -> bool {
         let now = ostd::time::now_ns();
-        let mut busy = false;
+        let mut busy = self.dot_step(now);
         let mut i = 0;
         while i < self.conns.len() {
             let c = &mut self.conns[i];

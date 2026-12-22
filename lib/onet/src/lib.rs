@@ -23,6 +23,7 @@ extern crate alloc;
 pub mod arp;
 pub mod dhcp;
 pub mod dns;
+pub mod dnscfg;
 pub mod eth;
 pub mod frag;
 pub mod icmp;
