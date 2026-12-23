@@ -261,6 +261,8 @@ Verificação: suíte de red team de prompt injection (e-mail, web, arquivos,
 |     |    |                                          | `displayd`; Super+Esc leva à tela real    |                |
 | U2  | I  | Compositor lê memória de cliente         | Só buffers em `MemoryObject` com fences   | §11.1          |
 | U3  | E  | Fonte OpenType hostil                    | Parser próprio; fuzzing de parsers        | §11.1, §18     |
+| U4  | D  | Cliente entrega `MemoryObject` `LAZY`    | `vm_map` recusa `LAZY` sem consentimento; | 0079           |
+|     |    | sem páginas e derruba quem o mapeia      | vale para todo servidor que mapeia        |                |
 
 ### 6.8 Apps Wasm (owr, pkgd)
 

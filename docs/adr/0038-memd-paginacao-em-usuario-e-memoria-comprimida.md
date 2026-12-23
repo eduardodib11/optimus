@@ -315,3 +315,9 @@ Mudanças em relação à proposta:
 - A lista de regiões do objeto segue a ordem de travas (objeto antes do
   `AddressSpace`) em `vm_unmap` e no `Drop` do espaço.
 - Sai a frase "seu orçamento de CPU limita o despejo" (decisão 8).
+
+## Emenda de 2026-12-22 (ADR 0079)
+
+O `vm_map` de um objeto `LAZY` passa a exigir a flag `kabi::vm::LAZY` ou
+`RAW` (item 1); sem elas, dá `NotSupported`. Quem mapeia declara que aceita
+páginas ausentes.

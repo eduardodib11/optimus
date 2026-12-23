@@ -10,7 +10,7 @@ use memd::{Decision, Denial, Kind, MemError, NULL_LIMIT, Pager, Pressure};
 use ostd::cap::{create, delete, mint};
 use ostd::kabi::exit::CAUSE_FAULTED;
 use ostd::kabi::fault::PAGE_FAULT;
-use ostd::kabi::vm::{PAGE_SIZE, WRITE};
+use ostd::kabi::vm::{LAZY, PAGE_SIZE, WRITE};
 use ostd::kabi::{ObjectType, Rights};
 use ostd::mem;
 use ostd::thread::Builder;
@@ -63,7 +63,7 @@ pub fn heap_esparso(ctx: &Ctx) -> Outcome {
 }
 
 fn heap_com(ctx: &Ctx, obj: ostd::kabi::Handle) -> Outcome {
-    let mut map = Mapping::new(SELF, obj, VA, HEAP, WRITE).map_err(|_| "vm_map")?;
+    let mut map = Mapping::new(SELF, obj, VA, HEAP, WRITE | LAZY).map_err(|_| "vm_map")?;
     let wire = Wire::new(ctx)?;
     let mut pager = Pager::new();
     let owner = memd::owner_of(OWNER);
@@ -121,7 +121,7 @@ pub fn acesso_invalido_encerra(ctx: &Ctx) -> Outcome {
 
 fn invalido_com(ctx: &Ctx, obj: ostd::kabi::Handle) -> Outcome {
     let mut map =
-        Mapping::new(SELF, obj, VA_INVALID, 2 * PAGE_SIZE, WRITE).map_err(|_| "vm_map")?;
+        Mapping::new(SELF, obj, VA_INVALID, 2 * PAGE_SIZE, WRITE | LAZY).map_err(|_| "vm_map")?;
     let wire = Wire::new(ctx)?;
     let mut pager = Pager::new();
     let owner = memd::owner_of(OWNER);
@@ -195,7 +195,7 @@ pub fn comprimida_1_5x(ctx: &Ctx) -> Outcome {
 fn comprimida_com(ctx: &Ctx, obj: ostd::kabi::Handle, len: u64) -> Outcome {
     use alloc::sync::Arc;
     use core::sync::atomic::{AtomicBool, Ordering};
-    let mut map = Mapping::new(SELF, obj, VA_PACKED, len, WRITE).map_err(|_| "vm_map")?;
+    let mut map = Mapping::new(SELF, obj, VA_PACKED, len, WRITE | LAZY).map_err(|_| "vm_map")?;
     let wire = Wire::new(ctx)?;
     let mut pager = Pager::new();
     let owner = memd::owner_of(OWNER);

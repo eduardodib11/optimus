@@ -54,7 +54,7 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - `shell` e `overlay` são só do serviço `cockpit` (nome conferido no `svcmgr`). `shell` e `app` ficam no canto superior esquerdo da área dos clientes e `overlay` no canto inferior direito.
 - O vídeo só é ligado no primeiro pedido de um cliente. O `virtio-gpu` tem um modo só, de 640x480 (era 64x64 até a T-714 precisar de texto na Faixa); a lista de páginas do `ATTACH_BACKING` vai em descritores à parte.
 - Pendência do item 10: o `displayd` só percebe a morte de um cliente quando o mesmo serviço volta com geração nova (o modelo da ADR 0072). Soltar na volta seguinte do laço espera um mecanismo do `svcmgr` ou do kernel (o mesmo da T-736).
-- Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
+- Corrigido na T-737 (ADR 0079): um cliente podia entregar um `MemoryObject` `LAZY` sem páginas só com `MAP|READ`, e a leitura derrubava o `displayd`. O `vm_map` agora recusa esse objeto e o cliente recebe `BadBuffer`; vale também para os outros servidores que mapeiam memória de cliente.
 - A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
 
 ## Notas de implementação (T-714, 2026-12-22)

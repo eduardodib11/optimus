@@ -58,6 +58,14 @@ fn refusals(c: &mut Client) -> Option<()> {
             return None;
         }
     }
+    // Objeto `LAZY` sem páginas (ADR 0079): derrubava o `displayd`.
+    let lazy = c.lazy_buffer(4096)?;
+    let r = c
+        .display
+        .create_surface(&mut c.session.buffer, lazy, 8, 8, 32, Role::App);
+    if !matches!(r, Ok(Err(SurfaceError::BadBuffer))) {
+        return None;
+    }
     let focus = c.display.focus(&mut c.session.buffer, Role::App).ok();
     if !denied(focus.map(|r| r.map(|()| 0))) {
         return None;

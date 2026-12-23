@@ -2,7 +2,7 @@
 //! superfície de cor sólida, apresentá-la e esperar o quadro.
 
 use oinput::client::{self, Input};
-use ostd::kabi::{Handle, ObjectType, Rights};
+use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::Consumer;
 use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
@@ -44,14 +44,23 @@ impl Client {
 
     /// Endpoint do `displayd` com uma `Notification` nova registrada.
     fn attach(session: &mut Session, quota: Handle) -> Result<(SurfaceCliente, Handle), bool> {
-        let ep = sessao::connect(session, b"optimus.display.Surface@1")?;
-        let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
-        let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
-        let display = SurfaceCliente::new(ep);
-        if !matches!(display.set_notify(&mut session.buffer, signal), Ok(Ok(()))) {
-            return Err(false);
+        let until = ostd::time::now_ns().saturating_add(WAIT_NS);
+        loop {
+            let ep = sessao::connect(session, b"optimus.display.Surface@1")?;
+            let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
+            let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
+            let display = SurfaceCliente::new(ep);
+            match display.set_notify(&mut session.buffer, signal) {
+                Ok(Ok(())) => return Ok((display, ntfy)),
+                // O cliente pode notar a queda antes do `svcmgr`, que ainda
+                // entrega o endpoint da instância morta: pede outro.
+                Err(Error::PeerClosed | Error::InvalidHandle) if ostd::time::now_ns() < until => {
+                    let _ = (ostd::cap::delete(ep), ostd::cap::delete(ntfy));
+                    sessao::pause();
+                }
+                _ => return Err(false),
+            }
         }
-        Ok((display, ntfy))
     }
 
     /// Depois de `PeerClosed`: volta ao `displayd` novo pelo `svcmgr` (ADR
@@ -84,6 +93,12 @@ impl Client {
         // volta quando o `displayd` larga a superfície (ou morre).
         let _ = ostd::cap::delete(obj);
         Some((read, map))
+    }
+
+    /// Uma cópia só de leitura de um objeto `LAZY` sem nenhuma página.
+    pub fn lazy_buffer(&mut self, bytes: u64) -> Option<Handle> {
+        let obj = ostd::mem::create_lazy(self.quota, bytes).ok()?;
+        ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).ok()
     }
 
     /// `create_surface` de cor sólida.

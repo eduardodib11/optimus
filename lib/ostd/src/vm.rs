@@ -15,11 +15,14 @@ pub const SELF: Handle = Handle::from_raw(0);
 const _: () = assert!(kabi::vm::SELF == 0);
 
 /// `vm_map`: mapeia `len` bytes de `object` a partir de `offset` em `va`
-/// do espaço `aspace`, com `flags` (`kabi::vm::WRITE` ou `EXEC`).
+/// do espaço `aspace`, com `flags` (`kabi::vm::WRITE` ou `EXEC`). Objeto
+/// `LAZY` só com `kabi::vm::LAZY` (ADR 0079): nunca passe a flag para
+/// memória que veio de outro processo, que pode tirar as páginas.
 ///
 /// # Errors
 ///
-/// Os do kernel (`AccessDenied` sem `MAP`, `InvalidArgument` para faixa
+/// Os do kernel (`AccessDenied` sem `MAP`, `NotSupported` para objeto
+/// `LAZY` sem a flag, `InvalidArgument` para faixa
 /// desalinhada ou ocupada...).
 pub fn map(
     aspace: Handle,

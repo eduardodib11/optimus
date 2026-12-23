@@ -1,6 +1,7 @@
 //! Testes no host do `MemoryObject` `LAZY` (T-360; ADR 0038, itens 1 e 2).
 
 use super::*;
+use crate::cap::{Cap, Object};
 use crate::sync::SpinLock;
 use crate::vm::AddressSpace;
 
@@ -198,4 +199,50 @@ fn age_le_e_limpa_o_bit_de_acesso() {
     let eager = MemoryObject::new(&quota, P, p).unwrap();
     assert_eq!(eager.age(0, 1), Err(Error::NotSupported));
     assert_eq!(eager.hide(0, 1), Err(Error::NotSupported));
+}
+
+/// ADR 0079: sem `LAZY` (nem `RAW`) nas flags, `vm_map` recusa o objeto
+/// `LAZY` com quaisquer direitos, sem cobrar nada.
+#[test]
+fn vm_map_so_aceita_lazy_com_consentimento() {
+    use kabi::vm::{LAZY, RAW, WRITE};
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let a = Cap {
+        object: Object::AddressSpace(space(&quota, p)),
+        rights: Rights::MAP | Rights::UNMAP,
+        badge: 0,
+    };
+    let lazy = Cap {
+        object: Object::MemoryObject(Arc::new(MemoryObject::new_lazy(&quota, 2 * P, p).unwrap())),
+        rights: Rights::MAP | Rights::READ | Rights::WRITE | Rights::EVICT,
+        badge: 0,
+    };
+    // A cópia que um cliente entrega a um servidor: sem `EVICT`.
+    let read = Cap {
+        rights: Rights::MAP | Rights::READ,
+        ..lazy.clone()
+    };
+    let used = quota.used();
+    assert_eq!(vm_map(&a, &read, U, 0, P, 0), Err(Error::NotSupported));
+    assert_eq!(vm_map(&a, &lazy, U, 0, P, WRITE), Err(Error::NotSupported));
+    // Com páginas presentes também: o dono pode tirá-las depois.
+    lazy.object
+        .as_memory_object()
+        .unwrap()
+        .commit(0, 1, true)
+        .unwrap();
+    assert_eq!(vm_map(&a, &read, U, 0, P, 0), Err(Error::NotSupported));
+    assert_eq!(quota.used(), used + P, "só o `COMMIT` cobrou");
+    // Com o consentimento, como antes; `RAW` já é um.
+    vm_map(&a, &read, U, 0, P, LAZY).unwrap();
+    vm_map(&a, &lazy, U + 8 * P, 0, P, WRITE | RAW).unwrap();
+    // `vm_protect` não troca o consentimento.
+    assert_eq!(vm_protect(&a, U, P, LAZY), Err(Error::InvalidArgument));
+    // Num objeto comum a flag não muda nada.
+    let eager = Cap {
+        object: Object::MemoryObject(Arc::new(MemoryObject::new(&quota, P, p).unwrap())),
+        ..read
+    };
+    vm_map(&a, &eager, U + 16 * P, 0, P, LAZY).unwrap();
 }
