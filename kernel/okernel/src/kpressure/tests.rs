@@ -5,16 +5,39 @@ use alloc::sync::Arc;
 use kabi::Error;
 use okernel::notify::Notification;
 
-use super::{create, freeze, note, signal};
+use super::{create, deliver_all, freeze, note, signal};
 use crate::kcap::root_quota;
 use crate::kmem;
 use crate::ktest::{Outcome, Test};
+use crate::ktime;
 
 /// Testes de kernel da pressão de memória.
 pub const TESTS: &[Test] = &[Test {
     name: "pressao.limiar_dispara_a_notificacao",
     run: limiar,
 }];
+
+/// Gira até `done`, com prazo largo: outra CPU pode estar no meio de uma
+/// entrega e, sob TCG, a vCPU dela pode demorar a rodar de novo.
+fn wait_until(done: impl Fn() -> bool) -> bool {
+    let deadline = ktime::now_ns() + 5_000_000_000;
+    while !done() {
+        if ktime::now_ns() > deadline {
+            return false;
+        }
+        okernel::sync::relax();
+    }
+    true
+}
+
+/// Entrega a mudança, espera o bit `want` e devolve a palavra: o
+/// [`poll`](super::poll) de outra CPU pode ter consumido a mudança antes
+/// deste [`signal`] e ainda estar a caminho da notificação.
+fn signal_and_take(ntfy: &Notification, want: u64) -> u64 {
+    signal();
+    wait_until(|| ntfy.pending() & want != 0);
+    ntfy.poll()
+}
 
 /// Aceite da T-360: cruzar o limiar baixo dispara o bit ligado à linha
 /// baixa, e só ele; o `ack` com o nível ainda afirmado dispara de novo; o
@@ -36,17 +59,18 @@ fn limiar() -> Outcome {
     let first = ntfy.poll();
     // Baixo: < 1/8.
     note(TOTAL / 8 - 1, TOTAL);
-    signal();
-    let low_only = ntfy.poll();
+    let low_only = signal_and_take(&ntfy, 0b01);
     // O `ack` com o nível afirmado dispara de novo.
     let again = low.ack().is_some();
     // Crítico: < 1/32.
     note(TOTAL / 32 - 1, TOTAL);
-    signal();
-    let both = ntfy.poll();
-    // Acima de 1/8 + 1/16: tudo desafirmado; o `ack` não dispara mais.
+    let both = signal_and_take(&ntfy, 0b10);
+    // Acima de 1/8 + 1/16: tudo desafirmado; o `ack` não dispara mais. Sem
+    // bit para esperar, as linhas recebem o nível daqui, e não de outra CPU
+    // que tenha consumido a mudança.
     note(TOTAL / 8 + TOTAL / 16 + 1, TOTAL);
     signal();
+    deliver_all();
     let quiet = ntfy.poll();
     let after_ack = low.ack().is_some() || critical.ack().is_some();
     // O estado real volta antes de qualquer `ensure!`.
@@ -62,10 +86,11 @@ fn limiar() -> Outcome {
     ensure!(both == 0b10);
     ensure!(quiet == 0 && !after_ack);
     drop((low, critical, ntfy));
-    ensure!(quota.used() == used0);
+    // Outra CPU no meio de uma entrega ainda segura uma referência.
+    ensure!(wait_until(|| quota.used() == used0));
     // Sem as linhas, a criação volta a valer.
     let lines = create(&quota).map_err(|_| "create de novo")?;
     drop(lines);
-    ensure!(quota.used() == used0);
+    ensure!(wait_until(|| quota.used() == used0));
     Ok(())
 }
