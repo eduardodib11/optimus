@@ -267,6 +267,16 @@ fn read_echo(sock: &mut Sock, want: usize) -> bool {
 
 fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let mut sock = open(cli, s, quota, 1, 0)?;
+    let r = tcp_eco(cli, s, &mut sock);
+    // Fecha também na falha: socket que sobra conta como órfão na `caos-tlsd`.
+    let _ = cli.close(&mut s.buffer, sock.id);
+    if r.is_ok() {
+        ostd::debug::print("netcli: tcp: eco do host");
+    }
+    r
+}
+
+fn tcp_eco(cli: &SocketCliente, s: &mut Session, sock: &mut Sock) -> Result<(), &'static str> {
     // Fora da política: negado na hora, e o socket continua utilizável.
     match cli.connect(&mut s.buffer, sock.id, HOST, TCP_ECHO_PORT + 100) {
         Ok(Err(e)) if e == socket_cliente::SocketError::Denied => {
@@ -280,7 +290,7 @@ fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
     ) {
         return Err("connect");
     }
-    if !wait_event(&mut sock, EV_CONNECTED) {
+    if !wait_event(sock, EV_CONNECTED) {
         return Err("conexão não abriu");
     }
     let mut payload = [0u8; 4000];
@@ -290,11 +300,9 @@ fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
     for chunk in payload.chunks(1000) {
         sock.tx.push(1, chunk).map_err(|_| "anel de transmissão")?;
     }
-    if !read_echo(&mut sock, payload.len()) {
+    if !read_echo(sock, payload.len()) {
         return Err("eco com dado errado");
     }
-    let _ = cli.close(&mut s.buffer, sock.id);
-    ostd::debug::print("netcli: tcp: eco do host");
     Ok(())
 }
 
