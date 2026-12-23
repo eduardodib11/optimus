@@ -307,11 +307,15 @@ impl<'a> Tls<'a> {
         let nrx_rw = grant(nrx_obj, RW)?;
         let nwake = grant(self.ntfy, Rights::SIGNAL)?;
         let cli = SocketCliente::new(net);
-        let sock = match cli.open(
+        // O socket é do cliente; o `netd` o solta se este `tlsd` morrer
+        // (ADR 0080).
+        let holder = self.s.badge().map_err(|_| TlsError::Busy)?;
+        let sock = match cli.open_for(
             &mut self.s.buffer,
             PROTO_TCP,
             Handle::from_raw(u32::try_from(nrx_rw).unwrap_or(0)),
             Handle::from_raw(u32::try_from(nwake).unwrap_or(0)),
+            holder,
         ) {
             Ok(Ok(id)) => id,
             Ok(Err(e)) => return Err(wire(e)),

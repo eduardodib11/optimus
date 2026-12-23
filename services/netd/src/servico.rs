@@ -27,8 +27,8 @@ use crate::socket_servidor::{DnsUpstream, ID_SOCKET, Socket, SocketError, despac
 use crate::{FRAME_KIND, LIVE_EVERY_NS, Nic, TxLink};
 
 /// Versão menor que o `netd` serve em `Socket@1` e `Config@1` (T-730; ADR
-/// 0076): o servidor gerado recusa o método de uma versão acima desta.
-const MINOR_SOCKET: u16 = 1;
+/// 0076; `Socket@1.2`, ADR 0080): o servidor gerado recusa o método de uma versão acima desta.
+const MINOR_SOCKET: u16 = 2;
 const MINOR_CONFIG: u16 = 1;
 
 /// Prazo de cada volta: curto com socket aberto e movimento, mais longo
@@ -265,22 +265,51 @@ impl<'a> Net<'a> {
         self.sweep_at = now.saturating_add(SWEEP_NS);
         let holders: Vec<u64> = self.table.holders().collect();
         for badge in holders {
-            let (id, generation) = (badge & 0xFFFF_FFFF, badge >> 32);
-            let Ok(id) = u32::try_from(id) else { continue };
-            let until = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
-            match self.s.instance_until(id, until) {
-                Ok(live) if u64::from(live) != generation => {
-                    let n = self.table.forget(&mut self.stack, id, now);
+            match self.dead(badge) {
+                Ok(true) => {
+                    let id = badge & 0xFFFF_FFFF;
+                    let n = self
+                        .table
+                        .forget(&mut self.stack, u32::try_from(id).unwrap_or(0), now);
                     self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
                     ostd::debug::print_fmt(format_args!(
                         "netd: cliente {id} morto: {n} socket(s) fechado(s)"
                     ));
                 }
-                Ok(_) => {}
+                Ok(false) => {}
                 // O `svcmgr` não respondeu: os demais ficariam na fila.
-                Err(_) => break,
+                Err(_) => return,
             }
         }
+        // Quem usa o socket em nome do dono (ADR 0080).
+        let mut others: Vec<u64> = self.table.intermediaries().collect();
+        others.sort_unstable();
+        others.dedup();
+        for badge in others {
+            match self.dead(badge) {
+                Ok(true) => {
+                    let id = badge & 0xFFFF_FFFF;
+                    let n = self.table.drop_holder(&mut self.stack, badge, now);
+                    self.stack.flush_tcp(&mut TxLink(&mut self.nic.tx), now);
+                    ostd::debug::print_fmt(format_args!(
+                        "netd: intermediario {id} morto: {n} socket(s)"
+                    ));
+                }
+                Ok(false) => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// A instância do `badge` já não é a viva, segundo o `svcmgr`.
+    fn dead(&mut self, badge: u64) -> Result<bool, Error> {
+        let (id, generation) = (badge & 0xFFFF_FFFF, badge >> 32);
+        let Ok(id) = u32::try_from(id) else {
+            return Ok(false);
+        };
+        let until = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
+        let live = self.s.instance_until(id, until)?;
+        Ok(u64::from(live) != generation)
     }
 
     /// Roda até um erro do kernel ou do anel da placa.
@@ -630,6 +659,21 @@ impl Socket for Net<'_> {
         self.dns_allowed(ctx.badge)?;
         self.dns.config().dot.ok_or(SocketError::NoRoute)?;
         Ok(self.dns.pin_bytes())
+    }
+
+    fn open_for(
+        &mut self,
+        ctx: &crate::socket_servidor::Contexto,
+        proto: u8,
+        rx: u64,
+        wake: u64,
+        holder: u64,
+    ) -> Result<u32, SocketError> {
+        let sock = self.open(ctx, proto, rx, wake)?;
+        self.table
+            .set_holder(ctx.badge, sock, holder)
+            .map_err(wire)?;
+        Ok(sock)
     }
 
     fn listen(

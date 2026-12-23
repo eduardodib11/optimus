@@ -77,6 +77,27 @@ pub fn deviation_ppm(measured: u64, reference: u64) -> u64 {
     u64::try_from(diff.checked_div(u128::from(reference)).unwrap_or(u128::MAX)).unwrap_or(u64::MAX)
 }
 
+/// Leituras cercadas que [`tightest`] tenta.
+pub const PAIR_ATTEMPTS: u32 = 16;
+
+/// Pareia a leitura de um contador lento (HPET) com um instante do TSC.
+///
+/// `sample` devolve `(antes, valor, depois)`: o TSC antes e depois de ler
+/// `valor`. Entre as tentativas vale a de menor janela, e o instante é o
+/// meio dela. Uma parada no meio da leitura (o hipervisor preemptando a
+/// CPU, ou uma SMI) alarga a janela; sem o cerco, ela entraria inteira no
+/// pareamento e erraria a calibragem.
+pub fn tightest<T>(mut sample: impl FnMut() -> (u64, T, u64)) -> (u64, T) {
+    let (mut before, mut value, mut after) = sample();
+    for _ in 1..PAIR_ATTEMPTS {
+        let (b, v, a) = sample();
+        if a.wrapping_sub(b) < after.wrapping_sub(before) {
+            (before, value, after) = (b, v, a);
+        }
+    }
+    (before + after.wrapping_sub(before) / 2, value)
+}
+
 /// Relógio monotônico sobre um contador que só cresce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock {
@@ -186,6 +207,24 @@ mod tests {
         assert_eq!(deviation_ppm(1_001_000, 1_000_000), 1000);
         assert_eq!(deviation_ppm(999_000, 1_000_000), 1000);
         assert_eq!(deviation_ppm(5, 0), u64::MAX);
+    }
+
+    #[test]
+    fn pareamento_ignora_a_parada_no_meio_da_leitura() {
+        // TSC de 2,6 GHz e HPET de 100 MHz: 26 ciclos por contagem. A
+        // primeira leitura para 2,2 ms entre o HPET e o TSC (a falha da CI:
+        // 45 000 ppm numa calibragem de 50 ms).
+        let mut now = 1_000_000_u64;
+        let mut calls = 0;
+        let (tsc, hpet) = tightest(|| {
+            let before = now;
+            let hpet = (before + 1_000) / 26;
+            calls += 1;
+            now += if calls == 1 { 5_720_000 } else { 2_000 };
+            (before, hpet, now)
+        });
+        assert_eq!(calls, PAIR_ATTEMPTS);
+        assert!((tsc / 26).abs_diff(hpet) <= 1, "{tsc} {hpet}");
     }
 
     #[test]

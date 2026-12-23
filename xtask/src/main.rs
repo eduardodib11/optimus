@@ -3237,8 +3237,7 @@ fn caos_net(opts: &Options) -> Result {
 /// servidor de caos lê o `ClientHello` e não responde). O `netcli` recebe
 /// `PeerClosed`, o `svcmgr` reinicia o `tlsd` (`restart = "on-failure"`), um
 /// handshake completo passa no `tlsd` novo e o enlace do DNS seguro volta. O
-/// socket TCP do handshake perdido fica no `netd` (limite conhecido) e o
-/// cliente o fecha. As chaves do morto ficam na
+/// `netd` solta sozinho o socket TCP do handshake perdido (ADR 0080). As chaves do morto ficam na
 /// memória dele, que o kernel só reusa zerada. `OPTIMUS_CAOS_TLS_MS` fixa o
 /// instante da queda.
 fn caos_tlsd(opts: &Options) -> Result {
@@ -3261,7 +3260,8 @@ fn caos_tlsd(opts: &Options) -> Result {
             "svcmgr: mata: tlsd voltou",
             "netcli: caos-tls: queda vista",
             "netcli: caos-tls: tlsd de volta, GET ok",
-            "orfao(s) fechado(s)",
+            "netd: intermediario ",
+            "netcli: caos-tls: 0 orfao(s) fechado(s)",
             "netcli: dns: nome resolvido por DoT e conectado",
             "netcli: firewall: limite de sockets contido",
         ],

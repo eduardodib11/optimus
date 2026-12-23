@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::boot::BootInfo;
 use okernel::acpi::{self, PhysRead};
-use okernel::time::{Clock, Scale, hpet_ticks_to_ns, hz_from};
+use okernel::time::{Clock, Scale, hpet_ticks_to_ns, hz_from, tightest};
 
 use crate::arch::x86_64::{apic, cpu, hpet, percpu};
 use crate::kmem;
@@ -119,6 +119,16 @@ pub fn timer_fired() {
     percpu::with(|p| p.timer_armed().store(0, Ordering::Relaxed));
 }
 
+/// Contagens do HPET e do timer do APIC, e o instante do TSC em que foram
+/// lidas ([`tightest`]).
+fn paired_counters() -> (u64, (u64, u32)) {
+    tightest(|| {
+        let before = cpu::rdtsc_ordered();
+        let counters = (hpet::counter(), apic::countdown());
+        (before, counters, cpu::rdtsc_ordered())
+    })
+}
+
 /// Acha o HPET, liga o APIC e calibra o TSC e o timer.
 pub fn init(info: &BootInfo) {
     if let Err(e) = kmem::mmio(apic::xapic_phys()) {
@@ -141,11 +151,11 @@ pub fn init(info: &BootInfo) {
         }
     };
     apic::start_countdown();
-    let (h0, t0, c0) = (hpet::counter(), cpu::rdtsc(), apic::countdown());
+    let (t0, (h0, c0)) = paired_counters();
     while hpet_ns_since(h0) < CALIBRATION_MS * 1_000_000 {
         core::hint::spin_loop();
     }
-    let (h1, t1, c1) = (hpet::counter(), cpu::rdtsc(), apic::countdown());
+    let (t1, (h1, c1)) = paired_counters();
     let ns = hpet_ticks_to_ns(h1 - h0, period);
     let tsc = hz_from(t1 - t0, ns).unwrap_or(0);
     let timer = hz_from(u64::from(c0 - c1), ns).unwrap_or(0);
