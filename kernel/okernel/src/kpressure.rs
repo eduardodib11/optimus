@@ -8,6 +8,11 @@
 //! uma linha de nível: afirmada, dispara e fica mascarada até `irq_ack`, e
 //! um `ack` com ela ainda afirmada dispara de novo.
 //!
+//! Várias CPUs passam por [`poll`] ao mesmo tempo. O recálculo é serializado
+//! por [`FROZEN`], para uma contagem velha dos livres não valer por último; a
+//! entrega não é, mas cada linha lê o nível atual com a trava dela na mão
+//! ([`Interrupt::sync_level`]), então a última entrega traz o nível mais novo.
+//!
 //! O kernel cria as linhas ([`create`]); elas chegam ao `root` pela tabela
 //! de handles de partida (ADR 0036, item 5; T-355), que as passa a quem tem
 //! `kernel:mem-pressure` no manifesto.
@@ -31,8 +36,9 @@ static STATE: Pressure = Pressure::new();
 /// O buddy mudou desde o último recálculo.
 static DIRTY: AtomicBool = AtomicBool::new(true);
 
-/// Os testes simulam os quadros livres: sem recálculo pelo buddy.
-static FROZEN: AtomicBool = AtomicBool::new(false);
+/// Trava do recálculo (da contagem dos livres à troca dos níveis). Com
+/// `true`, os testes simulam os quadros livres: sem recálculo pelo buddy.
+static FROZEN: SpinLock<bool> = SpinLock::with_class(LockClass::Object, false);
 
 static LINES: SpinLock<[Option<Weak<Interrupt>>; 2]> =
     SpinLock::with_class(LockClass::Object, [None, None]);
@@ -56,8 +62,8 @@ pub fn create(quota: &Arc<MemoryQuota>) -> Result<[Arc<Interrupt>; 2], Error> {
     *lines = made.each_ref().map(|i| Some(Arc::downgrade(i)));
     drop(lines);
     // O estado atual vale para as linhas novas.
-    for (irq, asserted) in made.iter().zip(asserted()) {
-        deliver(irq, asserted);
+    for (level, irq) in made.iter().enumerate() {
+        deliver(irq, level);
     }
     Ok(made)
 }
@@ -72,18 +78,14 @@ pub fn note(free: usize, total: usize) {
     STATE.update(free, total);
 }
 
-/// Liga ou desliga o recálculo pelo buddy (testes); devolve o anterior.
+/// Liga ou desliga o recálculo pelo buddy (testes); devolve o anterior. Na
+/// volta, nenhum recálculo de outra CPU está no meio.
 pub fn freeze(on: bool) -> bool {
-    FROZEN.swap(on, Ordering::AcqRel)
+    core::mem::replace(&mut *FROZEN.lock(), on)
 }
 
-/// Os níveis baixo e crítico agora.
-fn asserted() -> [bool; 2] {
-    STATE.peek()
-}
-
-fn deliver(irq: &Interrupt, asserted: bool) {
-    if let Some((ntfy, bits)) = irq.set_level(asserted)
+fn deliver(irq: &Interrupt, level: usize) {
+    if let Some((ntfy, bits)) = irq.sync_level(|| STATE.asserted(level))
         && let Some((thread, word)) = ntfy.signal(bits)
     {
         kthread::wake(thread, word);
@@ -93,25 +95,29 @@ fn deliver(irq: &Interrupt, asserted: bool) {
 /// Ponto sem travas: recalcula os níveis se o buddy mudou e entrega às
 /// linhas a mudança, se houver. Sem nada novo, custa duas leituras.
 pub fn poll() {
-    if DIRTY.load(Ordering::Relaxed)
-        && !FROZEN.load(Ordering::Relaxed)
-        && DIRTY.swap(false, Ordering::AcqRel)
-    {
-        let (free, total) = crate::kmem::frame_stats();
-        note(free, total);
+    if DIRTY.load(Ordering::Relaxed) {
+        let frozen = FROZEN.lock();
+        if !*frozen && DIRTY.swap(false, Ordering::AcqRel) {
+            let (free, total) = crate::kmem::frame_stats();
+            note(free, total);
+        }
     }
     signal();
 }
 
-/// Entrega às linhas a mudança de nível, se houver.
+/// Entrega às linhas a mudança de nível, se houver. Volta sem esperar uma
+/// entrega que outra CPU já começou.
 pub fn signal() {
-    let Some(levels) = STATE.take() else {
-        return;
-    };
+    if STATE.take() {
+        deliver_all();
+    }
+}
+
+fn deliver_all() {
     let lines = LINES.lock().clone();
-    for (line, asserted) in lines.iter().zip(levels) {
+    for (level, line) in lines.iter().enumerate() {
         if let Some(irq) = line.as_ref().and_then(Weak::upgrade) {
-            deliver(&irq, asserted);
+            deliver(&irq, level);
         }
     }
 }
