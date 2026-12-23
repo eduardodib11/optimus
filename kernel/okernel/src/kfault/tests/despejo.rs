@@ -85,7 +85,15 @@ pub fn despejo() -> Outcome {
         .obj_create_with(faulty.quota, ObjectType::MemoryObject, PAGE_SIZE, LAZY)
         .map_err(|_| "obj_create(LAZY)")?;
     let mo = faulty.cspace.lock().get(h).map_err(|_| "handle")?.clone();
-    vm_map(&faulty.aspace, &mo, base, 0, PAGE_SIZE, WRITE).map_err(|_| "vm_map")?;
+    vm_map(
+        &faulty.aspace,
+        &mo,
+        base,
+        0,
+        PAGE_SIZE,
+        WRITE | kabi::vm::LAZY,
+    )
+    .map_err(|_| "vm_map")?;
     let evict = Rights::READ | Rights::WRITE | Rights::MAP | Rights::EVICT;
     let m_mo = give(&memd, &mo.object, evict, 0)?;
     let raw_cap = Cap {

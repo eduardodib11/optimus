@@ -4,7 +4,7 @@
 //! pressão (`DECOMMIT`). Página tirada volta zerada na próxima falta; o
 //! `obcache::BlockCache` nota pela soma e relê o bloco do disco.
 
-use ostd::kabi::vm::{PAGE_SIZE, WRITE};
+use ostd::kabi::vm::{LAZY, PAGE_SIZE, WRITE};
 use ostd::kabi::{Error, Handle};
 use ostd::mem;
 use ostd::vm::{Mapping, SELF};
@@ -30,7 +30,7 @@ impl LazySlots {
     pub fn new(quota: Handle, va: u64, slots: usize) -> Result<Self, Error> {
         let len = (slots * BLOCK_SIZE) as u64;
         let object = mem::create_lazy(quota, len)?;
-        let map = Mapping::new(SELF, object, va, len, WRITE)?;
+        let map = Mapping::new(SELF, object, va, len, WRITE | LAZY)?;
         Ok(Self { object, map })
     }
 

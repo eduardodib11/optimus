@@ -234,8 +234,13 @@ pub mod vm {
     /// `LAZY`, que mostra também as páginas ocultas. Exige `EVICT` no objeto
     /// e nunca vai junto com [`EXEC`]; `vm_protect` a recusa.
     pub const RAW: u64 = 1 << 2;
+    /// Flag de `vm_map` (ADR 0079): quem mapeia aceita que páginas da região
+    /// estejam ausentes ou sumam. Sem ela (nem [`RAW`]), um `MemoryObject`
+    /// `LAZY` dá `NotSupported`; nos outros objetos não tem efeito.
+    /// `vm_protect` a recusa.
+    pub const LAZY: u64 = 1 << 3;
     /// Flags definidas; as demais são recusadas com `InvalidArgument`.
-    pub const ALL_FLAGS: u64 = WRITE | EXEC | RAW;
+    pub const ALL_FLAGS: u64 = WRITE | EXEC | RAW | LAZY;
     /// `aspace = SELF` (0) em `vm_map` e `vm_unmap`: o espaço da thread
     /// que chama, sem capability (ADR 0039, item 2).
     pub const SELF: u64 = 0;

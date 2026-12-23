@@ -551,10 +551,14 @@ impl Drop for AddressSpace {
 /// Exige `MAP` no espaço e `MAP` e `READ` no objeto, mais `WRITE` ou `EXEC`
 /// conforme as flags. W^X vale sempre.
 ///
+/// Um objeto `LAZY` só entra com [`kabi::vm::LAZY`] ou [`kabi::vm::RAW`]
+/// (ADR 0079): a página ausente falta em quem lê, e o dono pode tirar
+/// páginas a qualquer momento, então quem mapeia tem de aceitar isso.
+///
 /// # Errors
 ///
-/// [`Error::WrongType`], [`Error::AccessDenied`] e os de
-/// [`AddressSpace::map`].
+/// [`Error::WrongType`], [`Error::AccessDenied`], [`Error::NotSupported`]
+/// para objeto `LAZY` sem consentimento e os de [`AddressSpace::map`].
 pub fn vm_map(
     aspace: &Cap,
     object: &Cap,
@@ -568,6 +572,9 @@ pub fn vm_map(
     let perms = Perms::from_flags(flags)?;
     if !aspace.rights.contains(Rights::MAP) || !object.rights.contains(perms.rights()) {
         return Err(Error::AccessDenied);
+    }
+    if memory.is_lazy() && flags & (kabi::vm::LAZY | kabi::vm::RAW) == 0 {
+        return Err(Error::NotSupported);
     }
     let max = Perms::allowed_by(object.rights);
     memory.map_into(space, start, offset, len, perms, max)
@@ -596,8 +603,8 @@ pub fn vm_unmap(aspace: &Cap, start: u64, len: u64) -> Result<(), Error> {
 /// [`AddressSpace::protect`].
 pub fn vm_protect(aspace: &Cap, start: u64, len: u64, flags: u64) -> Result<(), Error> {
     let space = aspace.object.as_address_space()?;
-    if flags & kabi::vm::RAW != 0 {
-        // A visão crua é fixa da região, dada no `vm_map`.
+    if flags & (kabi::vm::RAW | kabi::vm::LAZY) != 0 {
+        // A visão crua e o consentimento são da região, dados no `vm_map`.
         return Err(Error::InvalidArgument);
     }
     let perms = Perms::from_flags(flags)?;

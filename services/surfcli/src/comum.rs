@@ -95,6 +95,12 @@ impl Client {
         Some((read, map))
     }
 
+    /// Uma cópia só de leitura de um objeto `LAZY` sem nenhuma página.
+    pub fn lazy_buffer(&mut self, bytes: u64) -> Option<Handle> {
+        let obj = ostd::mem::create_lazy(self.quota, bytes).ok()?;
+        ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).ok()
+    }
+
     /// `create_surface` de cor sólida.
     pub fn create(
         &mut self,
