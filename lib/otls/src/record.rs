@@ -69,7 +69,7 @@ pub fn parse_header(h: &[u8; HEADER_LEN]) -> Result<(u8, usize), RecordError> {
 #[allow(clippy::large_enum_variant)]
 enum Cipher {
     Chacha(Secret<32>),
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    #[cfg(target_arch = "x86_64")]
     Aes(optcrypt::aes_gcm::AesGcm),
 }
 
@@ -88,9 +88,9 @@ impl RecordKeys {
         let key = Secret::take(key);
         let cipher = match suite {
             Suite::Chacha20Poly1305Sha256 => Cipher::Chacha(key),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Suite::Aes256GcmSha384 => Cipher::Aes(optcrypt::aes_gcm::AesGcm::new(&key)?),
-            #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+            #[cfg(not(target_arch = "x86_64"))]
             Suite::Aes256GcmSha384 => return None,
         };
         Some(Self { cipher, iv, seq: 0 })
@@ -138,7 +138,7 @@ impl RecordKeys {
         let (data, rest) = body.split_at_mut(inner);
         let tag = match &self.cipher {
             Cipher::Chacha(k) => aead::seal(k, &nonce, header, data),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Cipher::Aes(a) => a.seal(&nonce, header, data),
         };
         rest[..TAG_LEN].copy_from_slice(&tag);
@@ -167,7 +167,7 @@ impl RecordKeys {
         t.copy_from_slice(tag);
         let ok = match &self.cipher {
             Cipher::Chacha(k) => aead::open(k, &nonce, header, data, &t),
-            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            #[cfg(target_arch = "x86_64")]
             Cipher::Aes(a) => a.open(&nonce, header, data, &t),
         };
         if ok.is_err() {

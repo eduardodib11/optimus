@@ -67,7 +67,15 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - A senha é digitada em ABNT2 e aceita só ASCII imprimível, até 64 caracteres, até haver escolha de teclado.
 - Em repouso, a hora é UTC, lida do RTC no boot; o fuso e a hora sincronizada esperam uma fonte local. "Nuvem desligada" é texto fixo enquanto não houver nuvem.
 - A escala da interface (item 5) ainda é 1.
-- A entrada chega à faixa pela T-715: o `displayd::faixa` já trata teclas e cliques, testados no host. O cenário `cargo xtask test display` confere a faixa pixel a pixel, com um app em tela cheia por baixo.
+- Com pedido aberto, o `displayd` sonda o `inputd` mesmo sem anel de cliente e entrega tudo à faixa. O que foi digitado antes de a sondagem começar é descartado, e a hora de cada evento é a última em que a fila estava vazia: um `displayd` atrasado não faz valer uma tecla dada antes de o pedido aparecer. Sem cursor desenhado (T-715), a resposta prática é pelo teclado. O cenário `cargo xtask test display` confere a faixa pixel a pixel, com um app em tela cheia por baixo, e confirma o pedido com Enter.
+
+## Notas de implementação (T-715, 2026-12-22)
+
+- `Surface@1.1`: `attach_input(ring, signal)` entrega o anel que o cliente consome (registros em `oinput::client`, bit 2 na `Notification`) e `focus(role)`, só do `cockpit`, dá o foco à superfície visível mais alta da camada. O clique também muda o foco; sem escolha, ele é da camada `shell`.
+- O ponteiro chega ao cliente em pixels da superfície; o aperto que começa nela leva o arrasto e a soltura mesmo fora. O `displayd` ainda não desenha cursor.
+- O `inputd` (`Sink@1.1`) só atende `poll` do serviço `displayd` (nome conferido no `svcmgr`). Super+Esc vai a ele como marca própria, na frente da fila; o Esc some, e as teclas Super nunca vão a cliente. Por ora o `displayd` só registra a sequência: a tela de bloqueio e o pedido de confirmação ficam com a Faixa.
+- Ao ligar no `inputd`, o `displayd` descarta o que foi digitado antes de haver anel.
+- A captura pela Faixa é `Router::set_capture`, que devolve o evento como `Routed::Strip`.
 
 ## Notas de implementação (T-741, 2026-12-22)
 

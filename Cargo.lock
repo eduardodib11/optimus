@@ -82,6 +82,7 @@ dependencies = [
  "gpu-hal",
  "ofont",
  "oidl-rt",
+ "oinput",
  "optcrypt",
  "ostd",
  "osvc",
@@ -590,6 +591,7 @@ name = "surfcli"
 version = "0.1.0"
 dependencies = [
  "oidl-rt",
+ "oinput",
  "optcrypt",
  "ostd",
  "osvc",

@@ -6,6 +6,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
+#[allow(dead_code, reason = "este cliente não usa a entrada")]
 mod comum;
 mod sessao;
 mod surface_cliente;

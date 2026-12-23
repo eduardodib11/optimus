@@ -750,6 +750,7 @@ mod queda_de_energia {
 mod cifra {
     use super::*;
     use crate::{Fs, Tx, VolumeCipher};
+    use optcrypt::block::Algo;
     use optcrypt::secret::Secret;
 
     fn key(b: u8) -> Secret<32> {
@@ -757,7 +758,11 @@ mod cifra {
     }
 
     fn cipher(epoch: u32, salt: u8) -> VolumeCipher {
-        VolumeCipher::new([1; 16], 0, key(10), key(20), epoch, &[salt; 32])
+        cipher_de(Algo::ChaCha20Poly1305, epoch, salt)
+    }
+
+    fn cipher_de(algo: Algo, epoch: u32, salt: u8) -> VolumeCipher {
+        VolumeCipher::new(algo, [1; 16], 0, key(10), key(20), epoch, &[salt; 32]).unwrap()
     }
 
     fn disk() -> (Sim, Superblock) {
@@ -850,12 +855,30 @@ mod cifra {
         let root = gravado(&mut d, &s1, &mut c);
         d.crash();
         // Chave de dados trocada.
-        let mut errada = VolumeCipher::new([1; 16], 0, key(10), key(21), 1, &[9; 32]);
+        let mut errada = VolumeCipher::new(
+            Algo::ChaCha20Poly1305,
+            [1; 16],
+            0,
+            key(10),
+            key(21),
+            1,
+            &[9; 32],
+        )
+        .unwrap();
         assert!(!tenta(&mut d, root, &mut errada));
         // Mesmo número de época com outro sal (restauração de cópia antiga).
         assert!(!tenta(&mut d, root, &mut cipher(1, 8)));
         // Volume de outro UUID.
-        let mut outro = VolumeCipher::new([2; 16], 0, key(10), key(20), 1, &[9; 32]);
+        let mut outro = VolumeCipher::new(
+            Algo::ChaCha20Poly1305,
+            [2; 16],
+            0,
+            key(10),
+            key(20),
+            1,
+            &[9; 32],
+        )
+        .unwrap();
         assert!(!tenta(&mut d, root, &mut outro));
         // Dois blocos trocados de lugar: o AAD leva o endereço.
         let usados: Vec<usize> = (16..64)
@@ -876,7 +899,7 @@ mod cifra {
         // Montagem seguinte: época 2 corrente, a 1 registrada pelo sal.
         let mut c2 = cipher(2, 33);
         assert!(!tenta(&mut d, root, &mut c2));
-        c2.add_epoch(1, &[9; 32]);
+        c2.add_epoch(1, &[9; 32]).unwrap();
         assert!(tenta(&mut d, root, &mut c2));
     }
 
@@ -895,6 +918,24 @@ mod cifra {
         tx.commit(&s1, new).unwrap();
         let root = fs.root;
         d.crash();
+        assert!(!tenta(&mut d, root, &mut cipher(1, 9)));
+    }
+
+    /// Volume AES-256-GCM (T-734): relê o que gravou, inclusive de uma época
+    /// anterior, e o mesmo disco não abre como ChaCha20-Poly1305.
+    #[test]
+    fn volume_aes_rele_o_que_gravou() {
+        if !optcrypt::aes_gcm::available() {
+            return;
+        }
+        let (mut d, s1) = disk();
+        let mut c = cipher_de(Algo::Aes256Gcm, 1, 9);
+        let root = gravado(&mut d, &s1, &mut c);
+        d.crash();
+        assert!(tenta(&mut d, root, &mut cipher_de(Algo::Aes256Gcm, 1, 9)));
+        let mut depois = cipher_de(Algo::Aes256Gcm, 2, 33);
+        depois.add_epoch(1, &[9; 32]).unwrap();
+        assert!(tenta(&mut d, root, &mut depois));
         assert!(!tenta(&mut d, root, &mut cipher(1, 9)));
     }
 }

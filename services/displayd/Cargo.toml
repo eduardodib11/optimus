@@ -18,6 +18,7 @@ bench = false
 forge = { path = "../../lib/forge" }
 gpu-hal = { path = "../../lib/gpu-hal" }
 ofont = { path = "../../lib/ofont" }
+oinput = { path = "../../lib/oinput" }
 ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }

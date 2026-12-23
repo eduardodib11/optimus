@@ -1,7 +1,9 @@
 //! O que os dois clientes de teste fazem: conectar ao `displayd`, criar uma
 //! superfície de cor sólida, apresentá-la e esperar o quadro.
 
+use oinput::client::{self, Input};
 use ostd::kabi::{Handle, ObjectType, Rights};
+use ostd::ring::Consumer;
 use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
 
@@ -11,6 +13,8 @@ use crate::surface_cliente::{Role, SurfaceCliente, SurfaceError};
 /// Onde as superfícies ficam mapeadas.
 const SURFACE_VA: u64 = 0x30_0000_0000;
 const VA_STEP: u64 = 0x10_0000;
+/// Onde o anel de entrada fica mapeado.
+const INPUT_VA: u64 = 0x31_0000_0000;
 
 /// Um cliente ligado ao `displayd`.
 pub struct Client {
@@ -148,6 +152,27 @@ impl Client {
         true
     }
 
+    /// Cria o anel de entrada e o entrega ao `displayd`.
+    pub fn attach_input(&mut self) -> Option<Consumer> {
+        let bytes = ostd::ring::object_bytes(client::RING_BYTES);
+        let obj = ostd::cap::create(self.quota, ObjectType::MemoryObject, bytes).ok()?;
+        let ring = Consumer::create(
+            obj,
+            INPUT_VA,
+            client::RING_BYTES,
+            client::RING_KIND,
+            self.notify,
+        )
+        .ok()?;
+        let rw = ostd::cap::mint(obj, Rights::MAP | Rights::READ | Rights::WRITE, 0, None).ok()?;
+        let signal = ostd::cap::mint(self.notify, Rights::SIGNAL, 0, None).ok()?;
+        self.display
+            .attach_input(&mut self.session.buffer, rw, signal)
+            .ok()?
+            .ok()?;
+        Some(ring)
+    }
+
     /// Cria, apresenta e espera o quadro.
     pub fn show(&mut self, width: u16, height: u16, role: Role, argb: u32) -> bool {
         self.show_id(width, height, role, argb).is_some()
@@ -162,4 +187,25 @@ impl Client {
             _ => None,
         }
     }
+}
+
+/// A próxima tecla do anel (código e aperto) antes de `until`.
+pub fn next_key(ring: &mut Consumer, until: u64) -> Option<(u16, bool)> {
+    let mut rec = [0u8; 8];
+    loop {
+        match ring.pop(&mut rec) {
+            Ok(Some((kind, n))) => {
+                if let Some(Input::Key { code, pressed }) = client::decode(kind, &rec[..n]) {
+                    return Some((code, pressed));
+                }
+            }
+            Ok(None) if ostd::time::now_ns() < until => sessao::pause(),
+            _ => return None,
+        }
+    }
+}
+
+/// Prazo de `ns` a partir de agora.
+pub fn after(ns: u64) -> u64 {
+    ostd::time::now_ns().saturating_add(ns)
 }

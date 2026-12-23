@@ -10,7 +10,8 @@ package optimus.keyd @1.1;
 enum KeydError : u8 {
     // Sem driver de console para pedir a senha.
     NoConsole,
-    // Slots malformados, acima dos limites ou de tipo desconhecido.
+    // Slots malformados, acima dos limites, de tipo desconhecido ou de um
+    // AEAD que esta CPU não tem.
     BadSlot,
     // Senha ou chave de recuperação erradas, ou slot adulterado.
     WrongPassword,

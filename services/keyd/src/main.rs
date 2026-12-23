@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 use optcrypt::argon2::Block;
+use optcrypt::block::Algo;
 use optcrypt::drbg::Drbg;
 use optcrypt::keyring::{self, KEY_LEN, Slot, VolumeKeys};
 use optcrypt::secret::{Secret, wipe};
@@ -276,9 +277,12 @@ impl Keyring for Keyd<'_> {
         let mut recovery = Secret::<KEY_LEN>::take(&mut self.random::<KEY_LEN>()?);
         let (salt_pw, nonce_pw) = (self.random()?, self.random()?);
         let (salt_rc, nonce_rc) = (self.random()?, self.random()?);
+        // O AEAD do volume é escolhido aqui e fica nos slots (ADR 0053).
+        let algo = Algo::preferred();
         // Slot de senha: a KEK sai do Argon2id com os parâmetros do slot.
         let shell = Slot {
             kind: keyring::KIND_PASSWORD,
+            algo,
             m_kib: PW_M_KIB,
             t: PW_T,
             salt: salt_pw,
@@ -288,6 +292,7 @@ impl Keyring for Keyd<'_> {
         };
         let kek = kek_password(a.text(), &shell)?;
         let s0 = keyring::wrap(
+            algo,
             &master,
             &kek,
             &uuid,
@@ -301,6 +306,7 @@ impl Keyring for Keyd<'_> {
         .map_err(|_| KeydError::BadSlot)?;
         let kek = keyring::kek_recovery(&recovery, &salt_rc);
         let s1 = keyring::wrap(
+            algo,
             &master,
             &kek,
             &uuid,
@@ -411,8 +417,11 @@ fn open_any(
             },
             _ => continue,
         };
-        if let Ok(master) = keyring::unwrap(slot, &kek, uuid, index) {
-            return Ok(Some(master));
+        match keyring::unwrap(slot, &kek, uuid, index) {
+            Ok(master) => return Ok(Some(master)),
+            // Volume AES-256-GCM numa CPU sem AES-NI: a senha não é o problema.
+            Err(keyring::Error::Unsupported) => return Err(KeydError::BadSlot),
+            Err(_) => {}
         }
     }
     Ok(None)

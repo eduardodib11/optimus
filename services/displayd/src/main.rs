@@ -6,6 +6,8 @@
 //! mapeamentos e o dispositivo. Os pedidos à Faixa de Confiança chegam por
 //! `optimus.display.Trusted@1` (T-714), em [`trusted_io`] e `displayd::faixa`.
 //!
+//! A entrada do `inputd` vai ao cliente com foco (`entrada_io`, T-715).
+//!
 //! O vídeo só é ligado no primeiro pedido de um cliente: sem cliente, o
 //! serviço fica parado no `recv` e não toca no quadro.
 
@@ -15,6 +17,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 mod display_cliente;
+mod entrada_io;
 #[allow(
     clippy::similar_names,
     clippy::type_complexity,
@@ -27,6 +30,7 @@ mod trusted_servidor;
 use display_cliente::DisplayDeviceCliente;
 use displayd::compositor::{self, Compositor, MAX_CLIENTS, MAX_DAMAGE, STRIP_HEIGHT, Spec};
 use displayd::faixa::Strip;
+use entrada_io::Inputs;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
@@ -58,6 +62,8 @@ const SIGNALS: u64 = 0b11;
 const ANSWERED: u64 = 1;
 /// Serviço que pode usar as camadas `shell` e `overlay`.
 const SHELL_SERVICE: &[u8] = b"cockpit";
+/// Versão menor servida de `Surface@1`.
+const MINOR: u16 = 1;
 /// Corpo do maior pedido (`confirm`: o resumo de 640 bytes) com folga.
 const BODY: usize = 704;
 /// Corpo da maior resposta (`password`).
@@ -211,6 +217,7 @@ struct Server<'a> {
     session: &'a mut Session,
     comp: &'a mut Compositor<Pixels>,
     notify: &'a mut Notify,
+    input: &'a mut Inputs,
     output: Output,
     /// Há dispositivo de vídeo? Sem ele, `Io`.
     video: bool,
@@ -343,6 +350,36 @@ impl Surface for Server<'_> {
     fn destroy_surface(&mut self, ctx: &Contexto, surface: u32) -> Result<(), SurfaceError> {
         self.comp.destroy(ctx.badge, surface).map_err(wire)
     }
+
+    fn attach_input(&mut self, ctx: &Contexto, ring: u64, signal: u64) -> Result<(), SurfaceError> {
+        if !self.video {
+            return Err(SurfaceError::Io);
+        }
+        if !self
+            .input
+            .attach(self.session, ctx.badge, handle(ring), handle(signal))
+        {
+            return Err(SurfaceError::BadBuffer);
+        }
+        self.kept = signal;
+        Ok(())
+    }
+
+    fn focus(&mut self, ctx: &Contexto, role: Role) -> Result<(), SurfaceError> {
+        if !self.is_shell(ctx.badge) {
+            return Err(SurfaceError::Denied);
+        }
+        let role = match role {
+            Role::Shell => compositor::Role::Shell,
+            Role::App => compositor::Role::App,
+            _ => compositor::Role::Overlay,
+        };
+        if self.input.router.focus_role(self.comp, role) {
+            Ok(())
+        } else {
+            Err(SurfaceError::BadSurface)
+        }
+    }
 }
 
 /// Um pedido copiado para fora do buffer de IPC, que as chamadas feitas para
@@ -439,6 +476,7 @@ struct State {
     /// `Notification`s dos clientes de superfície e dos pedintes da faixa.
     clients: Notify,
     askers: Notify,
+    input: Inputs,
 }
 
 impl State {
@@ -466,6 +504,7 @@ impl State {
         let (done, kept) = match contract {
             Contract::Surface => {
                 reap_notify(req.badge, &mut self.clients);
+                self.input.reap(req.badge);
                 let gone = self.comp.reap(req.badge);
                 if gone > 0 {
                     ostd::debug::print_fmt(format_args!(
@@ -477,6 +516,7 @@ impl State {
                     session: &mut *s,
                     comp: &mut self.comp,
                     notify: &mut self.clients,
+                    input: &mut self.input,
                     output: Output {
                         width: width as u16,
                         height: height as u16,
@@ -492,7 +532,7 @@ impl State {
                         corpo,
                         caps,
                     };
-                    surface_servidor::despacha_surface(&mut server, 0, &call, &mut out, &mut [])
+                    surface_servidor::despacha_surface(&mut server, MINOR, &call, &mut out, &mut [])
                         .map(|d| (d.rotulo, d.corpo))
                 });
                 (done, server.kept)
@@ -560,12 +600,16 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
         strip: Strip::new(width, height),
         clients: [None; MAX_CLIENTS],
         askers: [None; MAX_CLIENTS],
+        input: Inputs::new(width, height),
     };
     let boot = ostd::time::boot_wall().ok().flatten();
     let mut next_frame = 0u64;
     loop {
         if let Some((contract, req)) = pending.take() {
             st.answer(s, reply, contract, &req)?;
+        }
+        if st.input.active(&st.strip) {
+            st.input.pump(s, &st.comp, &mut st.strip, &st.askers);
         }
         let now = ostd::time::now_ns();
         st.strip.set_minute(minute(boot, now));
@@ -582,11 +626,14 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
             continue;
         }
         // Sem dano, acorda para a hora da faixa.
-        let deadline = if waiting {
+        let mut deadline = if waiting {
             next_frame
         } else {
             now.saturating_add(MINUTE_NS as u64 / 60)
         };
+        if st.input.active(&st.strip) {
+            deadline = deadline.min(now.saturating_add(entrada_io::POLL_NS));
+        }
         pending = next(surface, trusted, reply, deadline, &mut s.buffer)?;
     }
 }
