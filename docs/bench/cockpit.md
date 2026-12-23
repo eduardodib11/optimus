@@ -1,6 +1,6 @@
 # Benchmarks do Cockpit (2026-12-23)
 
-- Commit: `50a4cd8-sujo`
+- Commit: `4d0f69d`
 - Comando: `cargo xtask bench-cockpit`
 - CPU do host: Intel(R) Xeon(R) Processor @ 2.10GHz
 - QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
@@ -34,24 +34,23 @@ Do cenário `cockpit: modos` (build de teste, depuração). Em TCG não valem pa
 
 | Modo | Desenho | Entrega |
 |---|---:|---:|
-| repouso | 200519 µs | 330496 µs |
-| repouso | 148813 µs | 790396 µs |
-| repouso | 149807 µs | 727997 µs |
-| repouso | 119395 µs | 565352 µs |
-| repouso | 135518 µs | 575102 µs |
-| repouso | 166337 µs | 703018 µs |
-| tarefa | 131859 µs | 304426 µs |
-| tarefa | 42419 µs | 320195 µs |
-| repouso | 56254 µs | 289410 µs |
-| conversa | 18490 µs | 411212 µs |
-| conversa | 4661 µs | 391633 µs |
-| conversa | 24802 µs | 450354 µs |
-| tarefa | 106313 µs | 716267 µs |
-| foco | 20518 µs | 314760 µs |
-| foco | 8425 µs | 710121 µs |
-| alerta | 33419 µs | 364260 µs |
-| resgate | 55557 µs | 494143 µs |
-| repouso | 136379 µs | 575412 µs |
+| repouso | 136451 µs | 237462 µs |
+| repouso | 56951 µs | 263322 µs |
+| repouso | 49025 µs | 244103 µs |
+| repouso | 87643 µs | 257672 µs |
+| repouso | 132886 µs | 571283 µs |
+| tarefa | 63038 µs | 249957 µs |
+| repouso | 56296 µs | 250972 µs |
+| conversa | 17927 µs | 261465 µs |
+| conversa | 3307 µs | 246088 µs |
+| conversa | 11755 µs | 246349 µs |
+| tarefa | 35812 µs | 281088 µs |
+| foco | 13202 µs | 265870 µs |
+| foco | 2061 µs | 319036 µs |
+| alerta | 21065 µs | 267310 µs |
+| resgate | 25190 µs | 382700 µs |
+| repouso | 55662 µs | 245635 µs |
+| repouso | 52058 µs | 224344 µs |
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 6 MiB, `displayd` 2 MiB.
 
