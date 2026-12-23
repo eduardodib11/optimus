@@ -2,7 +2,7 @@
 //! superfície de cor sólida, apresentá-la e esperar o quadro.
 
 use oinput::client::{self, Input};
-use ostd::kabi::{Handle, ObjectType, Rights};
+use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::Consumer;
 use ostd::rt::Start;
 use ostd::svc::{Session, SvcError};
@@ -78,22 +78,30 @@ impl Client {
     fn attach(session: &mut Session, quota: Handle) -> Result<(SurfaceCliente, Handle), bool> {
         let iid = hash(b"optimus.display.Surface@1");
         let until = ostd::time::now_ns().saturating_add(WAIT_NS);
-        let ep = loop {
-            let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
-            match session.connect_svc_until(iid, 0, call_until) {
-                Ok(Ok(h)) => break h,
-                Ok(Err(SvcError::NotInManifest)) => return Err(true),
-                _ if ostd::time::now_ns() < until => pause(),
+        loop {
+            let ep = loop {
+                let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
+                match session.connect_svc_until(iid, 0, call_until) {
+                    Ok(Ok(h)) => break h,
+                    Ok(Err(SvcError::NotInManifest)) => return Err(true),
+                    _ if ostd::time::now_ns() < until => pause(),
+                    _ => return Err(false),
+                }
+            };
+            let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
+            let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
+            let display = SurfaceCliente::new(ep);
+            match display.set_notify(&mut session.buffer, signal) {
+                Ok(Ok(())) => return Ok((display, ntfy)),
+                // O cliente pode notar a queda antes do `svcmgr`, que ainda
+                // entrega o endpoint da instância morta: pede outro.
+                Err(Error::PeerClosed | Error::InvalidHandle) if ostd::time::now_ns() < until => {
+                    let _ = (ostd::cap::delete(ep), ostd::cap::delete(ntfy));
+                    pause();
+                }
                 _ => return Err(false),
             }
-        };
-        let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
-        let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
-        let display = SurfaceCliente::new(ep);
-        if !matches!(display.set_notify(&mut session.buffer, signal), Ok(Ok(()))) {
-            return Err(false);
         }
-        Ok((display, ntfy))
     }
 
     /// Depois de `PeerClosed`: volta ao `displayd` novo pelo `svcmgr` (ADR
