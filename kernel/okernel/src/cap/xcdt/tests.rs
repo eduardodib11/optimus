@@ -7,7 +7,8 @@ use kabi::{Error, Handle, ObjectType, Rights};
 use super::{delete, mint, revoke, transfer};
 use crate::cap::space::Revoke;
 use crate::cap::{Cap, CapSpace, MemoryQuota, Object, SharedCapSpace, obj_create};
-use crate::sync::SpinLock;
+use crate::sync::tests::checked;
+use crate::sync::{LockClass, SpinLock};
 
 fn quota() -> Arc<MemoryQuota> {
     MemoryQuota::root(64 << 20)
@@ -15,7 +16,10 @@ fn quota() -> Arc<MemoryQuota> {
 
 /// Tabela nova, já com a primeira folha (para a conta da cota fechar).
 fn table(cota: &Arc<MemoryQuota>) -> Arc<SharedCapSpace> {
-    let s = Arc::new(SpinLock::new(CapSpace::new(cota).unwrap()));
+    let s = Arc::new(SpinLock::with_class(
+        LockClass::CapSpace,
+        CapSpace::new(cota).unwrap(),
+    ));
     let h = s.lock().insert(cap(cota)).unwrap();
     drop(s.lock().delete(h).unwrap());
     s
@@ -196,6 +200,45 @@ fn na_mesma_tabela_a_transferencia_e_um_mint() {
     assert!(obj.same(&a.lock().get(r).unwrap().object));
     revoke_all(&a, r, 64);
     assert!(!alive(&a, copy));
+}
+
+/// Transfere de `a` para `b`, cada uma com a sua cota, deixando `left`
+/// bytes livres na de `a` (`short_from`) ou na de `b`. Se faltar cota,
+/// confere que nada mudou dos dois lados.
+fn transfer_with_left(short_from: bool, left: u64) -> Result<(), Error> {
+    let (qa, qb) = (quota(), quota());
+    let (a, b) = (table(&qa), table(&qb));
+    let r = a.lock().insert(cap(&qa)).unwrap();
+    let short = if short_from { &qa } else { &qb };
+    let _hold = short.charge(short.available() - left).unwrap();
+    let used = (qa.used(), qb.used());
+    let result = checked(|_| transfer(&a, r, &b));
+    check(&[&a, &b]);
+    assert!(alive(&a, r));
+    if result.is_err() {
+        assert_eq!((qa.used(), qb.used()), used, "faltando cota, nada muda");
+        assert_eq!(b.lock().len(), 0);
+        let index = a.lock().index(r).unwrap();
+        assert!(!a.lock().has_xlinks(index));
+    }
+    result.map(drop)
+}
+
+/// Sem cota para o elo, a transferência desfaz a cópia com uma tabela
+/// travada por vez: `to` com `from` na mão viola a ordem de travas.
+#[test]
+fn transferencia_sem_cota_para_os_elos_falha_sem_deixar_rastro() {
+    for short_from in [true, false] {
+        let failures = (0..)
+            .step_by(8)
+            .map(|left| transfer_with_left(short_from, left))
+            .take_while(|r| *r == Err(Error::QuotaExceeded))
+            .count();
+        // Do elo (zero livre) à entrada da tabela de elos.
+        assert!(failures > 2, "{failures} falhas (origem: {short_from})");
+        let enough = transfer_with_left(short_from, 8 * failures as u64);
+        assert_eq!(enough, Ok(()));
+    }
 }
 
 /// Modelo de referência: cada capability com o pai lógico (o marcador é

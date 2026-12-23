@@ -147,19 +147,13 @@ impl Suite {
         }
     }
 
-    /// A suíte roda aqui? O AES-256-GCM pede AES-NI e PCLMULQDQ, que a
-    /// imagem soft-float ainda não liga (ADR 0025); o ChaCha20-Poly1305
-    /// roda sempre.
+    /// A suíte roda aqui? O AES-256-GCM pede AES-NI e PCLMULQDQ na CPU
+    /// (ADR 0078); o ChaCha20-Poly1305 roda sempre.
     #[must_use]
     pub fn available(self) -> bool {
         match self {
             Self::Chacha20Poly1305Sha256 => true,
-            // Até o registro da imagem ligar o AES (parte da T-734 no
-            // `otls`), só onde `record::Cipher::Aes` existe.
-            Self::Aes256GcmSha384 => {
-                cfg!(all(target_arch = "x86_64", target_feature = "sse2"))
-                    && optcrypt::aes_gcm::available()
-            }
+            Self::Aes256GcmSha384 => optcrypt::aes_gcm::available(),
         }
     }
 }

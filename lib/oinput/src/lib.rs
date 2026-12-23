@@ -101,6 +101,155 @@ pub fn is_poll(label: u64) -> bool {
     label == poll_label()
 }
 
+/// Scancode da tecla Esc.
+pub const KEY_ESC: u16 = 0x01;
+/// Scancodes das teclas Super (esquerda e direita).
+pub const KEY_SUPER: [u16; 2] = [0x15b, 0x15c];
+
+/// O que o consumidor do `inputd` (só o `displayd`) recebe no `poll`: um
+/// evento de driver ou a sequência de atenção segura, que só o `inputd`
+/// marca ([`Attention`]; ADR 0074, item 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Polled {
+    /// Evento de teclado ou ponteiro.
+    Event(Event),
+    /// Super+Esc.
+    Attention,
+}
+
+/// Reconhece Super+Esc na passagem dos eventos. O Esc da sequência (aperto,
+/// repetições e soltura) não segue adiante.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Attention {
+    /// Bit por tecla Super apertada.
+    held: u8,
+    swallowing: bool,
+}
+
+impl Attention {
+    /// Passa um evento pelo filtro; `None` se ele é engolido.
+    pub fn feed(&mut self, e: Event) -> Option<Polled> {
+        let Event::Key { code, pressed } = e else {
+            return Some(Polled::Event(e));
+        };
+        if let Some(i) = KEY_SUPER.iter().position(|&k| k == code) {
+            let bit = 1u8 << i;
+            self.held = if pressed {
+                self.held | bit
+            } else {
+                self.held & !bit
+            };
+        } else if code == KEY_ESC {
+            if self.swallowing {
+                self.swallowing = pressed;
+                return None;
+            }
+            if pressed && self.held != 0 {
+                self.swallowing = true;
+                return Some(Polled::Attention);
+            }
+        }
+        Some(Polled::Event(e))
+    }
+}
+
+/// Palavras da resposta do `poll` (sem a contagem de perdas).
+#[must_use]
+pub fn encode_polled(p: Polled) -> [u64; EVENT_WORDS] {
+    match p {
+        Polled::Event(e) => encode(e),
+        Polled::Attention => [2, 0, 0, 0],
+    }
+}
+
+/// Inverso de [`encode_polled`]. O pedido `event` de um driver continua em
+/// [`decode`], que recusa a marca de atenção.
+#[must_use]
+pub fn decode_polled(words: &[u64]) -> Option<Polled> {
+    if words == [2, 0, 0, 0] {
+        Some(Polled::Attention)
+    } else {
+        decode(words).map(Polled::Event)
+    }
+}
+
+/// Os registros do anel de eventos de um cliente do `displayd`
+/// (`attach_input`; o cliente consome e, por isso, o cria: ADR 0036). Todo
+/// registro tem 8 bytes.
+pub mod client {
+    /// Bytes de dados do anel.
+    pub const RING_BYTES: u32 = 4096;
+    /// Bit que o `displayd` sinaliza na `Notification` do anel (os bits 0 e
+    /// 1 são os do quadro).
+    pub const SIGNAL: u64 = 0b100;
+    /// `kind` do anel.
+    pub const RING_KIND: u16 = 0x1503;
+
+    const REC_KEY: u16 = 1;
+    const REC_POINTER: u16 = 2;
+
+    /// Entrada como o cliente a vê.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Input {
+        /// Tecla (código do conjunto 1).
+        Key {
+            /// Código da tecla.
+            code: u16,
+            /// Apertada (`true`) ou solta.
+            pressed: bool,
+        },
+        /// Ponteiro, em pixels da superfície.
+        Pointer {
+            /// Coluna.
+            x: u16,
+            /// Linha, de cima para baixo.
+            y: u16,
+            /// Bit 0 esquerdo, bit 1 direito, bit 2 do meio.
+            buttons: u8,
+        },
+    }
+
+    /// O `kind` e a carga do registro.
+    #[must_use]
+    pub fn encode(i: Input) -> (u16, [u8; 8]) {
+        let mut b = [0u8; 8];
+        match i {
+            Input::Key { code, pressed } => {
+                b[..2].copy_from_slice(&code.to_le_bytes());
+                b[2] = u8::from(pressed);
+                (REC_KEY, b)
+            }
+            Input::Pointer { x, y, buttons } => {
+                b[..2].copy_from_slice(&x.to_le_bytes());
+                b[2..4].copy_from_slice(&y.to_le_bytes());
+                b[4] = buttons;
+                (REC_POINTER, b)
+            }
+        }
+    }
+
+    /// Lê um registro; `None` se não é um dos dois.
+    #[must_use]
+    pub fn decode(kind: u16, body: &[u8]) -> Option<Input> {
+        let &[b0, b1, b2, b3, b4, ..] = body else {
+            return None;
+        };
+        let first = u16::from_le_bytes([b0, b1]);
+        match kind {
+            REC_KEY => Some(Input::Key {
+                code: first,
+                pressed: b2 != 0,
+            }),
+            REC_POINTER => Some(Input::Pointer {
+                x: first,
+                y: u16::from_le_bytes([b2, b3]),
+                buttons: b4,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// Fila de eventos com limite (T-517): o produtor (o driver, por meio do
 /// `inputd`) nunca espera o cliente. Cheia, descarta o evento novo e conta a
 /// perda, que o cliente lê no próximo `poll`.
@@ -355,6 +504,52 @@ mod tests {
         assert!(!is_event(label() | 1));
         assert!(!is_event(label() | 1 << 16));
         assert!(!is_event(0));
+    }
+
+    #[test]
+    fn super_esc_vira_atencao_e_o_esc_some() {
+        let key = |code, pressed| Event::Key { code, pressed };
+        let mut a = Attention::default();
+        // Esc sozinho passa.
+        assert_eq!(a.feed(key(1, true)), Some(Polled::Event(key(1, true))));
+        assert_eq!(a.feed(key(1, false)), Some(Polled::Event(key(1, false))));
+        for sup in KEY_SUPER {
+            assert!(a.feed(key(sup, true)).is_some());
+            assert_eq!(a.feed(key(1, true)), Some(Polled::Attention));
+            // Repetição automática e soltura, mesmo depois do Super.
+            assert_eq!(a.feed(key(1, true)), None);
+            assert!(a.feed(key(sup, false)).is_some());
+            assert_eq!(a.feed(key(1, false)), None);
+            assert_eq!(a.feed(key(1, true)), Some(Polled::Event(key(1, true))));
+            assert!(a.feed(key(1, false)).is_some());
+        }
+    }
+
+    #[test]
+    fn so_o_poll_leva_a_atencao() {
+        let words = encode_polled(Polled::Attention);
+        assert_eq!(decode_polled(&words), Some(Polled::Attention));
+        assert_eq!(decode(&words), None);
+    }
+
+    #[test]
+    fn registro_do_cliente_ida_e_volta() {
+        for i in [
+            client::Input::Key {
+                code: 0x15b,
+                pressed: true,
+            },
+            client::Input::Pointer {
+                x: 300,
+                y: 7,
+                buttons: 5,
+            },
+        ] {
+            let (kind, body) = client::encode(i);
+            assert_eq!(client::decode(kind, &body), Some(i));
+        }
+        assert_eq!(client::decode(3, &[0; 8]), None);
+        assert_eq!(client::decode(1, &[0; 4]), None);
     }
 
     #[test]

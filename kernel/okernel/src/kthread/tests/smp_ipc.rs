@@ -16,7 +16,7 @@ use okernel::thread::Thread;
 use super::super::{UserEntry, fast_switches, follows, start_on};
 use super::smp::{LIMIT, MS, gone, notification, option, park_on, parked, wait_for, wait_with};
 use super::sync::read_user;
-use super::{DATA_VA, Process, delete, process, settled, thread, user_symbol};
+use super::{DATA_VA, Process, com_processo_vivo, delete, process, settled, thread, user_symbol};
 use crate::kcap::root_quota;
 use crate::kipc::tests::{BADGE, create, give, user_words};
 use crate::ksmp;
@@ -212,19 +212,22 @@ pub fn mutex_de_usuario_em_4_cpus() -> Outcome {
         let mut handles = Vec::new();
         let mut threads = Vec::new();
         let mut cpus = Vec::new();
-        for i in 0..4usize {
-            let cpu = u32::try_from(i % online).map_err(|_| "cpu")?;
-            let (h, t) = thread(&p)?;
-            let entry = UserEntry {
-                rip: user_symbol(&raw const user_mutex),
-                rsp: DATA_VA + (i as u64 + 2) * PAGE_SIZE,
-                args: [DATA_VA, DATA_VA + 8, rounds],
-            };
-            ensure!(start_on(&t, &entry, cpu).is_ok());
-            handles.push(h);
-            threads.push(t);
-            cpus.push(cpu);
-        }
+        com_processo_vivo(&p, || {
+            for i in 0..4usize {
+                let cpu = u32::try_from(i % online).map_err(|_| "cpu")?;
+                let (h, t) = thread(&p)?;
+                let entry = UserEntry {
+                    rip: user_symbol(&raw const user_mutex),
+                    rsp: DATA_VA + (i as u64 + 2) * PAGE_SIZE,
+                    args: [DATA_VA, DATA_VA + 8, rounds],
+                };
+                ensure!(start_on(&t, &entry, cpu).is_ok());
+                handles.push(h);
+                threads.push(t);
+                cpus.push(cpu);
+            }
+            Ok(())
+        })?;
         let limit = 60_000 * MS + rounds * 4 * 2_000_000;
         // O BSP também roda threads: gira cedendo a vez, sem `hlt`.
         let done = wait_with(limit, false, || threads.iter().all(|t| gone(t)));

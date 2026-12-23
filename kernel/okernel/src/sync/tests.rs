@@ -23,7 +23,7 @@ static HOST_HOOKS: Hooks = Hooks {
 
 /// Liga a verificação de ordem nesta thread enquanto `f` roda (os outros
 /// testes do processo seguem sem verificação).
-fn checked<R>(f: impl FnOnce(&'static HeldLocks) -> R) -> R {
+pub(crate) fn checked<R>(f: impl FnOnce(&'static HeldLocks) -> R) -> R {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| install(&HOST_HOOKS));
     CHECKING.with(|c| c.set(true));
