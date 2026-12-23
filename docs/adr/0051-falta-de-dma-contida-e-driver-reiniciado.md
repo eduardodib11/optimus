@@ -30,3 +30,11 @@ A ADR 0044 (item 4) manda a falta de IOMMU virar registro no log e "um evento ao
 
 - A T-422 sai em PRs pequenos: kernel (ligação e despacho), `svcmgr` (`driver_stop`, versão menor 1.3 do `Supervisor`), `devmgr` (contenção e reinício) e o cenário de teste.
 - Qualquer mudança no que está acima exige ADR nova.
+
+## Notas de implementação (T-750, 2026-12-23)
+
+Nada acima muda; é o lado que faltava do item 4 da ADR 0043 (o `devmgr` liga o bus master só com o domínio já ligado ao BDF).
+
+- **O `devmgr` desliga o bus master antes de o domínio morrer.** No desligamento o `svcmgr` mata os drivers sem que eles resetem os dispositivos, e o domínio morre quando o `devmgr` sai. Um dispositivo ainda ligado (o `virtio-console` com um cliente conectado, o `virtio-net` com um quadro chegando) consultava a fila sem domínio, e a IOMMU registrava `falta de DMA` com motivo 0x2 (sem entrada de contexto). O DMA já era barrado; o defeito era o dispositivo largado em operação. Agora, ao perder o endpoint, o `devmgr` apaga o bus master de cada função que ligou, espera as transações pendentes (`PCIe`, com teto) e só então sai: `devmgr: DMA desligado em N dispositivos`.
+- **Na contenção (item 3) e na partida que falha, o mesmo:** o dispositivo para antes de perder o domínio, e na nova partida não entra ligado no domínio novo.
+- **Limite.** Se o próprio `devmgr` for morto à força (queda, ou mais de 500 ms para sair no desligamento), ninguém apaga o bus master. A IOMMU continua barrando o DMA, com a falta no log.
