@@ -85,6 +85,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("gpu-hal", "lib/gpu-hal/src/lib.rs", KERNEL_TARGET),
     ("displayd", "services/displayd/src/main.rs", USER_TARGET),
     ("surfcli", "services/surfcli/src/app.rs", USER_TARGET),
+    ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
@@ -134,6 +135,7 @@ const HOST_TESTED: &[&str] = &[
     "holo",
     "gpu-hal",
     "displayd",
+    "cockpit",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -235,11 +237,13 @@ enum Bootfs {
     /// Caos do `displayd` (T-741): como o `Display`, com os clientes que
     /// refazem a superfície depois da queda.
     DisplayCaos,
+    /// O `cockpit` de verdade em Repouso (T-718), também sem o `drvcli`.
+    Cockpit,
 }
 
 impl Bootfs {
-    /// Os clientes de teste do `displayd` neste bootfs: os binários e os
-    /// manifestos, em `services/surfcli/`.
+    /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
+    /// de teste, em `services/surfcli/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             Self::Default => (&[], &[]),
@@ -249,6 +253,7 @@ impl Bootfs {
             ),
             Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
             Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
+            Self::Cockpit => (&["cockpit"], &[]),
         }
     }
 }
@@ -506,7 +511,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -583,8 +588,13 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
-    let (_, clients) = bootfs.clients();
-    if !clients.is_empty() {
+    let (binaries, clients) = bootfs.clients();
+    // O `cockpit` só entra no cenário dele até a T-740; nos outros, um
+    // cliente de teste usa o nome dele.
+    if bootfs != Bootfs::Cockpit {
+        inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
+    }
+    if !binaries.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -1935,6 +1945,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 type_display(&monitor, &raw, &mut last_key.0);
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
+            Bootfs::Cockpit => shoot_cockpit(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -1942,7 +1953,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 }
             }
         }
-        let frozen = sc.exit.is_none() && seen_all(&raw);
+        // O cockpit redesenha quando o estado muda: só termina depois de uma
+        // captura conferida.
+        let shot_missing = opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none();
+        let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
             if !frozen {
                 println!("xtask: tempo esgotado em {}; estado das CPUs:", sc.name);
@@ -2294,7 +2308,95 @@ fn expected_strip(
 /// Os cenários do `displayd` no QEMU.
 fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
-    trusted_strip(opts)
+    trusted_strip(opts)?;
+    cockpit_rest(opts)
+}
+
+/// Começo da linha que o `cockpit` registra depois de cada quadro.
+const REST: &str = "cockpit: repouso ";
+
+/// O retrato do último quadro que o `cockpit` disse ter entregue (só linhas
+/// completas).
+fn last_rest(raw: &[u8]) -> Option<cockpit::estado::Estado> {
+    let text = String::from_utf8_lossy(raw);
+    let (whole, _) = text.rsplit_once('\n')?;
+    let line = whole.lines().rev().find_map(|l| l.split_once(REST))?.1;
+    cockpit::estado::Estado::ler(line.trim_end())
+}
+
+/// Captura o quadro do `cockpit` até um conferir: o estado pode mudar entre a
+/// linha do registro e a captura, e aí a volta seguinte usa a linha nova.
+fn shoot_cockpit(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+    if shot.is_none()
+        && let Some(state) = last_rest(raw)
+    {
+        match check_cockpit_frame(monitor, &state) {
+            Ok(()) => *shot = Some(Ok(())),
+            Err(e) => println!("xtask: cockpit: {e}"),
+        }
+    }
+}
+
+/// Confere o Repouso pixel a pixel (T-718): abaixo da faixa, o que a
+/// `cockpit::repouso` desenha no host para o mesmo retrato.
+fn check_cockpit_frame(monitor: &Path, state: &cockpit::estado::Estado) -> Result {
+    const STRIP: usize = 28;
+    let mut screen = cockpit::repouso::Tela::new(640, 452, holo::Scale::default())
+        .ok_or("cockpit: sem tela no host")?;
+    let expected: Vec<u8> = screen
+        .desenhar(state)
+        .ok_or("cockpit: não desenhou no host")?
+        .iter()
+        .flat_map(|p| {
+            let [b, g, r, _] = p.to_le_bytes();
+            [r, g, b]
+        })
+        .collect();
+    let shot = root().join("target/cockpit.ppm");
+    let mut last = String::from("sem captura");
+    for _ in 0..2 {
+        let _ = fs::remove_file(&shot);
+        monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+        thread::sleep(Duration::from_millis(300));
+        let Ok(bytes) = fs::read(&shot) else { continue };
+        let Some((640, 480, pixels)) = parse_ppm(&bytes) else {
+            last = "captura que não é de 640x480".into();
+            continue;
+        };
+        let pairs = pixels[640 * STRIP * 3..].chunks(3).zip(expected.chunks(3));
+        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, 640, 480, None)?;
+        if wrong == 0 {
+            println!("xtask: cockpit: Repouso conferido ({})", state.linha());
+            return Ok(());
+        }
+        last = format!("{wrong} pixels fora do esperado");
+    }
+    Err(format!("o quadro do cockpit não confere ({last})"))
+}
+
+/// T-718: o `cockpit` mostra o Repouso no `virtio-gpu`.
+fn cockpit_rest(opts: &Options) -> Result {
+    let plain = Options {
+        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        bootfs: Bootfs::Cockpit,
+        window: Some(40_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "cockpit: Repouso",
+        markers: &[REST],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "cockpit: falhou",
+            "displayd: falhou",
+            "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
 }
 
 /// T-714: um pedinte abre uma confirmação enquanto um app cobre a tela toda; o
