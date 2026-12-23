@@ -1,4 +1,5 @@
 use super::*;
+use crate::faixa::{ARM_NS, Kind};
 use gpu_hal::{Buffer, Device, Error as HalError, Event, Mode, Queue, Rect};
 
 /// Dispositivo falso: só registra o que foi mostrado.
@@ -59,9 +60,17 @@ fn add(c: &mut Compositor<Vec<u8>>, owner: u64, role: Role, w: u32, h: u32, argb
 
 /// Compõe num quadro 64x64 e devolve o quadro e os retângulos mostrados.
 fn compose(c: &mut Compositor<Vec<u8>>, frame: &mut [u8]) -> (Signals, Vec<Rect>) {
+    compose_with(c, &mut Strip::new(64, 64), frame)
+}
+
+fn compose_with(
+    c: &mut Compositor<Vec<u8>>,
+    strip: &mut Strip,
+    frame: &mut [u8],
+) -> (Signals, Vec<Rect>) {
     let fb = Buffer::new(frame, 64, 64, 256).unwrap();
     let mut q = Queue::new(Fake::default(), fb);
-    let s = c.compose(&mut q).unwrap();
+    let s = c.compose(&mut q, strip).unwrap();
     let shown = core::mem::take(&mut q.device().presented);
     (s, shown)
 }
@@ -101,9 +110,8 @@ fn nenhum_pixel_de_cliente_chega_a_faixa() {
         add(&mut c, A, role, 100, 100, RED);
     }
     compose(&mut c, &mut f);
-    for y in 0..STRIP_HEIGHT as usize {
-        assert!((0..64).all(|x| px(&f, x, y) == STRIP_COLOR), "linha {y}");
-    }
+    let end = STRIP_HEIGHT as usize * 256;
+    assert!(f[..end] == *Strip::new(64, 64).band(0, STRIP_HEIGHT));
     assert_eq!(px(&f, 0, 28), RED);
 }
 
@@ -233,4 +241,71 @@ fn present_sem_area_visivel_tambem_libera_o_buffer() {
     assert!(shown.is_empty());
     assert_eq!(signals.owners(), &[A]);
     assert!(!c.pending());
+}
+
+/// Uma tela de 640x480 em que um cliente cobre tudo de vermelho, com um
+/// pedido aberto na faixa; devolve o quadro.
+fn asked(strip: &mut Strip) -> Vec<u8> {
+    let mut c = Compositor::new(640, 480);
+    for role in [Role::Shell, Role::App, Role::Overlay] {
+        add(&mut c, A, role, 640, 480, RED);
+    }
+    strip
+        .request(B, "ai-exec", Kind::Confirm, "Apagar 3 arquivos")
+        .unwrap();
+    let mut frame = vec![0; 640 * 480 * 4];
+    let fb = Buffer::new(&mut frame, 640, 480, 640 * 4).unwrap();
+    c.compose(&mut Queue::new(Fake::default(), fb), strip)
+        .unwrap();
+    frame
+}
+
+#[test]
+fn pedido_aberto_cobre_e_escurece_os_clientes() {
+    let mut strip = Strip::new(640, 480);
+    let frame = asked(&mut strip);
+    let (row, height) = (640 * 4, strip.height());
+    assert!(height > STRIP_HEIGHT);
+    for y in 0..height {
+        let at = y as usize * row;
+        assert!(frame[at..at + row] == *strip.band(y, 1), "linha {y}");
+    }
+    // Todo o resto é o vermelho do cliente escurecido por igual.
+    let rest: Vec<u32> = frame[height as usize * row..]
+        .chunks(4)
+        .map(|p| u32::from_le_bytes(p.try_into().unwrap()))
+        .collect();
+    assert_eq!(rest[0], 0xff5f_0000);
+    assert!(rest.iter().all(|&p| p == rest[0]));
+}
+
+#[test]
+fn respondido_o_pedido_a_tela_volta() {
+    let mut c = Compositor::new(640, 480);
+    let mut strip = Strip::new(640, 480);
+    let mut frame = vec![0; 640 * 480 * 4];
+    let mut draw = |c: &mut Compositor<Vec<u8>>, strip: &mut Strip| {
+        let fb = Buffer::new(&mut frame, 640, 480, 640 * 4).unwrap();
+        c.compose(&mut Queue::new(Fake::default(), fb), strip)
+            .unwrap();
+        frame.clone()
+    };
+    add(&mut c, A, Role::App, 640, 452, RED);
+    let before = draw(&mut c, &mut strip);
+    strip.request(B, "x", Kind::Alert, "y").unwrap();
+    assert!(draw(&mut c, &mut strip) != before);
+    strip.shown(0);
+    assert_eq!(strip.key(0x1c, true, ARM_NS), Some(B));
+    assert!(draw(&mut c, &mut strip) == before);
+}
+
+#[test]
+fn a_hora_redesenha_so_a_faixa() {
+    let mut c = Compositor::new(64, 64);
+    let mut strip = Strip::new(64, 64);
+    let mut f = vec![0; 64 * 256];
+    compose_with(&mut c, &mut strip, &mut f);
+    strip.set_minute(Some(1));
+    let (_, shown) = compose_with(&mut c, &mut strip, &mut f);
+    assert_eq!(shown, vec![Rect::new(0, 0, 64, STRIP_HEIGHT)]);
 }

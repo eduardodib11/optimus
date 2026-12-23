@@ -1,0 +1,1 @@
+Apagar 3 arquivos de /casa/documentos: relatório.odt, orçamento.ods e fotos.zip. Não dá para desfazer.

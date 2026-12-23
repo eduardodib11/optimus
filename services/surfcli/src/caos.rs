@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 mod comum;
+mod sessao;
 mod surface_cliente;
 
 use comum::Client;
@@ -50,7 +51,7 @@ fn wait_fall(c: &mut Client, surface: u32) -> bool {
     let until = ostd::time::now_ns().saturating_add(FALL_NS);
     while ostd::time::now_ns() < until {
         match c.try_present(surface) {
-            Ok(Ok(())) => comum::pause(),
+            Ok(Ok(())) => sessao::pause(),
             Err(Error::PeerClosed | Error::InvalidHandle) => return true,
             r => {
                 ostd::debug::print_fmt(format_args!("surfcli: caos: present: {r:?}"));
@@ -79,7 +80,7 @@ fn run(c: &mut Client) -> Option<()> {
 }
 
 fn main(start: Start) -> ! {
-    let Some(session) = comum::start(&start) else {
+    let Some(session) = sessao::start(&start) else {
         ostd::thread::exit()
     };
     match Client::connect(session) {

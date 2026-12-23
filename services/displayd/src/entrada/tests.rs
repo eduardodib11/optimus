@@ -144,6 +144,22 @@ fn captura_atencao_e_super_nao_chegam_a_cliente() {
     assert_eq!(r.route(&c, key(30)), to(COCKPIT, 30));
 }
 
+/// O serviço repete o estado da captura a cada evento: só a mudança solta o
+/// arrasto em curso.
+#[test]
+fn repetir_a_captura_nao_solta_o_arrasto() {
+    let (c, mut r) = screen();
+    assert!(matches!(r.route(&c, mouse(0, 0, 1)), Routed::Client { .. }));
+    r.set_capture(false);
+    assert!(matches!(
+        r.route(&c, mouse(0, 100, 1)),
+        Routed::Client { .. }
+    ));
+    r.set_capture(true);
+    r.set_capture(false);
+    assert_eq!(r.route(&c, mouse(0, 0, 1)), Routed::Nothing);
+}
+
 #[test]
 fn foco_destruido_volta_para_a_shell() {
     let (mut c, mut r) = screen();

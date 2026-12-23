@@ -1,6 +1,6 @@
 [package]
 name = "surfcli"
-description = "surfcli: clientes de teste do displayd (T-713)."
+description = "surfcli: clientes de teste do displayd (T-713, T-714)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,18 @@ bench = false
 [[bin]]
 name = "surfcli-c"
 path = "src/caos.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "surfcli-t"
+path = "src/cobre.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "surfcli-p"
+path = "src/pedinte.rs"
 test = false
 bench = false
 

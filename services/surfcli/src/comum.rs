@@ -4,49 +4,17 @@
 use oinput::client::{self, Input};
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::Consumer;
-use ostd::rt::Start;
-use ostd::svc::{Session, SvcError};
+use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
 
+use crate::sessao::{self, WAIT_NS};
 use crate::surface_cliente::{Role, SurfaceCliente, SurfaceError};
 
-/// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
-const KIND_KERNEL: u8 = 5;
 /// Onde as superfícies ficam mapeadas.
 const SURFACE_VA: u64 = 0x30_0000_0000;
 const VA_STEP: u64 = 0x10_0000;
 /// Onde o anel de entrada fica mapeado.
 const INPUT_VA: u64 = 0x31_0000_0000;
-/// Quanto esperar o `displayd` subir e o quadro sair.
-const WAIT_NS: u64 = 10_000_000_000;
-const CALL_NS: u64 = 200_000_000;
-
-fn hash(text: &[u8]) -> u32 {
-    let h = optcrypt::blake3::hash(text);
-    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
-}
-
-pub fn pause() {
-    let until = ostd::time::now_ns().saturating_add(50_000_000);
-    while ostd::time::now_ns() < until {
-        ostd::thread::yield_now();
-    }
-}
-
-/// Sessão com o `svcmgr`, o log ligado e `ready` dado.
-pub fn start(start: &Start) -> Option<Session> {
-    let mut s = Session::start(start.args).ok()?;
-    if let Some(c) = s
-        .boot
-        .caps()
-        .iter()
-        .find(|c| c.kind == KIND_KERNEL && c.name_hash == hash(b"debug"))
-    {
-        ostd::debug::set_log(Handle::from_raw(c.handle));
-    }
-    s.ready().ok()?;
-    Some(s)
-}
 
 /// Um cliente ligado ao `displayd`.
 pub struct Client {
@@ -76,18 +44,9 @@ impl Client {
 
     /// Endpoint do `displayd` com uma `Notification` nova registrada.
     fn attach(session: &mut Session, quota: Handle) -> Result<(SurfaceCliente, Handle), bool> {
-        let iid = hash(b"optimus.display.Surface@1");
         let until = ostd::time::now_ns().saturating_add(WAIT_NS);
         loop {
-            let ep = loop {
-                let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
-                match session.connect_svc_until(iid, 0, call_until) {
-                    Ok(Ok(h)) => break h,
-                    Ok(Err(SvcError::NotInManifest)) => return Err(true),
-                    _ if ostd::time::now_ns() < until => pause(),
-                    _ => return Err(false),
-                }
-            };
+            let ep = sessao::connect(session, b"optimus.display.Surface@1")?;
             let ntfy = ostd::cap::create(quota, ObjectType::Notification, 0).map_err(|_| false)?;
             let signal = ostd::cap::mint(ntfy, Rights::SIGNAL, 0, None).map_err(|_| false)?;
             let display = SurfaceCliente::new(ep);
@@ -97,7 +56,7 @@ impl Client {
                 // entrega o endpoint da instância morta: pede outro.
                 Err(Error::PeerClosed | Error::InvalidHandle) if ostd::time::now_ns() < until => {
                     let _ = (ostd::cap::delete(ep), ostd::cap::delete(ntfy));
-                    pause();
+                    sessao::pause();
                 }
                 _ => return Err(false),
             }
@@ -249,7 +208,7 @@ pub fn next_key(ring: &mut Consumer, until: u64) -> Option<(u16, bool)> {
                     return Some((code, pressed));
                 }
             }
-            Ok(None) if ostd::time::now_ns() < until => pause(),
+            Ok(None) if ostd::time::now_ns() < until => sessao::pause(),
             _ => return None,
         }
     }
