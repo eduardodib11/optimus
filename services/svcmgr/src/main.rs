@@ -215,6 +215,8 @@ const MATA_VOLTA_NS: u64 = 30_000_000_000;
 /// Quanto o desligamento espera um serviço sair sozinho depois de perder o
 /// endpoint, antes de apagá-lo (T-612).
 const SHUTDOWN_GRACE_NS: u64 = 50_000_000;
+/// Espera final, somada para todos, antes de destruir quem não saiu (T-740).
+const STRAGGLER_GRACE_NS: u64 = 500_000_000;
 
 /// Espera entre duas tentativas de reiniciar um serviço que não partiu.
 const RETRY_NS: u64 = 250_000_000;
@@ -252,6 +254,8 @@ struct Svcmgr<'a> {
     /// reaproveita, pois objetos do morto que outro processo ainda segura
     /// (anéis que o cliente ou o `netd` mapeiam) a prendem (T-732).
     kept_quota: Vec<(u32, Handle)>,
+    /// `CapSpace`s de quem não saiu no prazo do desligamento.
+    stragglers: Vec<Handle>,
     /// Recursos que o `devmgr` deu a cada driver, até o `driver_start`.
     pending: Vec<(u32, Vec<(Handle, u32)>)>,
 }
@@ -384,17 +388,17 @@ impl Svcmgr<'_> {
                 }
                 ostd::thread::yield_now();
             }
-            // Quem não saiu no prazo (o `cockpit` dormindo num `Timer` da
-            // própria tabela) morre aqui; só apagar as capabilities
-            // deixaria o processo preso na cota (o ciclo da ADR 0029).
-            if matches!(ostd::cap::death(s.child.cspace), Ok(None)) {
-                let _ = ostd::cap::destroy(s.child.cspace);
-            }
         }
         for &(h, _) in &s.devices {
             let _ = ostd::cap::delete(h);
         }
-        let c = s.child;
+        let mut c = s.child;
+        // Quem não saiu no prazo fica para o fim do desligamento, que ainda
+        // lhe dá tempo antes de o destruir.
+        if grace_ns != 0 && matches!(ostd::cap::death(c.cspace), Ok(None)) {
+            self.stragglers.push(c.cspace);
+            c.cspace = Handle::from_raw(0);
+        }
         for h in [c.thread, c.aspace, c.cspace] {
             if h.raw() != 0 {
                 let _ = ostd::cap::delete(h);
@@ -955,6 +959,24 @@ impl Svcmgr<'_> {
         ));
     }
 
+    /// Espera quem perdeu o endpoint e ainda não saiu (o `logd` escoando o
+    /// log) e destrói o resto: um processo dormindo num `Timer` da própria
+    /// tabela (o `cockpit`) não sai sozinho, e só apagar as capabilities o
+    /// deixaria preso na cota (o ciclo da ADR 0029).
+    fn destroy_stragglers(&mut self) {
+        let until = ostd::time::now_ns().saturating_add(STRAGGLER_GRACE_NS);
+        for cspace in core::mem::take(&mut self.stragglers) {
+            // Dormindo, e não cedendo a vez: quem falta tem prioridade menor.
+            while matches!(ostd::cap::death(cspace), Ok(None)) && ostd::time::now_ns() < until {
+                ostd::time::sleep(ostd::time::Duration::from_nanos(10_000_000));
+            }
+            if matches!(ostd::cap::death(cspace), Ok(None)) {
+                let _ = ostd::cap::destroy(cspace);
+            }
+            let _ = ostd::cap::delete(cspace);
+        }
+    }
+
     /// Desligamento ordenado: encerra os serviços em ordem inversa de
     /// partida, para a cota voltar ao `root`.
     fn shutdown(&mut self) {
@@ -983,6 +1005,7 @@ impl Svcmgr<'_> {
                 self.retire_graceful(id);
             }
         }
+        self.destroy_stragglers();
         ostd::debug::print("svcmgr: serviços encerrados");
     }
 }
@@ -1026,6 +1049,7 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
         escrevendo: false,
         kept: Vec::new(),
         kept_quota: Vec::new(),
+        stragglers: Vec::new(),
         pending: Vec::new(),
     };
     let levels = s.plan.levels.clone();
