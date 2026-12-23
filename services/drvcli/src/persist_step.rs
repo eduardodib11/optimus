@@ -157,7 +157,12 @@ pub fn run(
     if let Some(mac) = old_mac {
         // Cabeçalho adulterado: o volume não monta.
         let body_len = header.body().len();
-        header_verify(&cab, &raw[..body_len], &mac).ok()?;
+        if header_verify(&cab, &raw[..body_len], &mac).is_err() {
+            // O `xtask` exige esta linha no boot do cabeçalho adulterado:
+            // outra falha qualquer não prova a recusa.
+            ostd::debug::print("drvcli: optfs cifrado: cabeçalho recusado");
+            return None;
+        }
     }
     // Época nova a cada boot: sal aleatório gravado antes de qualquer bloco
     // dela (ADR 0053, item 2).
