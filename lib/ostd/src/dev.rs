@@ -121,3 +121,13 @@ pub fn dma_bind(domain: Handle, bdf: u16, attach: bool) -> Result<(), Error> {
 pub fn irq_ack(irq: Handle) -> Result<(), Error> {
     syscall(Syscall::IrqAck, [raw(irq), 0, 0, 0, 0, 0]).map(drop)
 }
+
+/// Há IOMMU isolando o DMA? (`sys_info` com `SYS_INFO_DMA`; ADR 0044, item 5).
+///
+/// # Errors
+///
+/// Os do kernel.
+pub fn dma_isolated() -> Result<bool, Error> {
+    let args = [kabi::sched::SYS_INFO_DMA, 0, 0, 0, 0, 0];
+    crate::sys::syscall(kabi::Syscall::SysInfo, args).map(|[present, ..]| present != 0)
+}

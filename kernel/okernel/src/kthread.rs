@@ -1706,7 +1706,8 @@ fn thread_exit(code: u64, flags: u64) -> Result<Values, Error> {
 /// gerenciados, os livres e os comprometidos de objetos `LAZY`; com [`kabi::sched::SYS_INFO_ENTROPY`] (ADR 0039, item 4),
 /// 24 bytes do DRBG desta CPU, sem capability, com `arg` zero; com
 /// [`kabi::sched::SYS_INFO_WALL`] (ADR 0037, item 1), a hora do RTC lida
-/// no boot e o instante dela.
+/// no boot e o instante dela; com [`kabi::sched::SYS_INFO_DMA`] (ADR 0044,
+/// item 5), se há IOMMU.
 pub(crate) fn sys_info(selector: u64, arg: u64) -> Result<Values, Error> {
     match selector {
         kabi::sched::SYS_INFO_CPUS => Ok([
@@ -1724,6 +1725,7 @@ pub(crate) fn sys_info(selector: u64, arg: u64) -> Result<Values, Error> {
             let (free, total) = kmem::frame_stats();
             Ok([total as u64, free as u64, okernel::vm::lazy_committed()])
         }
+        kabi::sched::SYS_INFO_DMA => Ok([u64::from(okernel::dma::iommu().is_some()), 0, 0]),
         kabi::sched::SYS_INFO_WALL => Ok(crate::bootinfo::get().map_or([0; 3], |b| {
             let valid = if b.wall_unix_ns > 0 {
                 kabi::sched::WALL_VALID
