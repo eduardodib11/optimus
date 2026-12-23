@@ -20,8 +20,9 @@ use ostd::ring::Consumer;
 
 /// Commits depois da recuperação que encerram o cenário.
 const AFTER: u32 = 1;
-/// Sem queda nenhuma até aqui, o cenário encerra: o `svcmgr` mata o alvo até
-/// 9 s depois de pôr os serviços em `Running` e o driver volta em ~100 ms. O
+/// Sem queda nenhuma até este tempo depois do primeiro commit, o cenário
+/// encerra: o `svcmgr` mata o alvo até 3 s depois do aviso desse commit e o
+/// driver volta em ~100 ms. O
 /// driver morto só dá `Reset` a quem tem pedido em voo; quem estava
 /// calculando não vê nada, e o `xtask` confere o disco do mesmo jeito.
 const QUIET_NS: u64 = 16_000_000_000;
@@ -43,7 +44,9 @@ fn attempt(
     blocks: u64,
     confirmed: &mut u64,
     check: bool,
-    deadline: u64,
+    deadline: &mut u64,
+    avisar: &mut dyn FnMut(),
+    avisado: &mut bool,
 ) -> Option<Fim> {
     let h = Sha;
     let mut io = QueueIo::new(f, blocks);
@@ -130,7 +133,14 @@ fn attempt(
         *confirmed = txg;
         k += 1;
         ostd::debug::print_fmt(format_args!("fsstress: commit {k} txg {txg}"));
-        if (check && k >= AFTER) || (!check && ostd::time::now_ns() >= deadline) {
+        if k == 1 && !*avisado {
+            *avisado = true;
+            // Só agora o `svcmgr` começa a contar o atraso da queda, e o
+            // prazo sem queda conta daqui: nada depende da duração do boot.
+            *deadline = ostd::time::now_ns().saturating_add(QUIET_NS);
+            avisar();
+        }
+        if (check && k >= AFTER) || (!check && ostd::time::now_ns() >= *deadline) {
             return Some(Fim::Pronto);
         }
     }
@@ -209,9 +219,10 @@ pub fn run(s: &mut Session, ep: Handle, quota: Handle) -> Option<()> {
     let mut confirmed = 0u64;
     let mut ep = ep;
     let mut dead = false;
+    let mut avisado = false;
     let mut retries = 0u32;
     let mut resets = 0u32;
-    let deadline = ostd::time::now_ns().saturating_add(QUIET_NS);
+    let mut deadline = ostd::time::now_ns().saturating_add(QUIET_NS);
     'outer: loop {
         // Uma queda no meio de `open` ou da abertura da fila também vale.
         let Some((mut q, blocks)) = open_caos(s, ep, quota) else {
@@ -224,7 +235,16 @@ pub fn run(s: &mut Session, ep: Handle, quota: Handle) -> Option<()> {
             continue;
         };
         loop {
-            match attempt(&mut q, blocks, &mut confirmed, dead, deadline)? {
+            let mut avisar = || super::avisar_escrita(s);
+            match attempt(
+                &mut q,
+                blocks,
+                &mut confirmed,
+                dead,
+                &mut deadline,
+                &mut avisar,
+                &mut avisado,
+            )? {
                 Fim::Pronto => return Some(()),
                 Fim::Queda => {
                     // O `BlockStore` morreu e o `svcmgr` revogou a instância:

@@ -280,7 +280,8 @@ struct Options {
     /// Rodadas do teste de caos do `svcmgr` (entrada `svcmgr.caos` do
     /// bootfs, T-366); `None` não liga o caos.
     chaos: Option<u64>,
-    /// Entrada `svcmgr.mata` do bootfs (T-541): `<serviço> <atraso em ms>`.
+    /// Entrada `svcmgr.mata` do bootfs (T-541): `<serviço> <atraso em ms>`
+    /// e, opcional, `escrita` (o atraso conta do primeiro commit).
     kill: Option<String>,
     /// Entrada `svcmgr.janela` do bootfs: ms a mais de supervisão.
     window: Option<u64>,
@@ -2798,6 +2799,7 @@ const CAOS_STORAGED: Caos = Caos {
         "fsstress: perdeu commit",
         "svcmgr: mata: storaged não voltou",
         "svcmgr: mata: storaged não está vivo",
+        "svcmgr: mata: sem aviso de escrita",
         "okernel: FALTA",
         "PÂNICO",
     ],
@@ -2820,6 +2822,7 @@ const CAOS_DRIVER: Caos = Caos {
         "fsstress: perdeu commit",
         "svcmgr: mata: virtio-blk não voltou",
         "svcmgr: mata: virtio-blk não está vivo",
+        "svcmgr: mata: sem aviso de escrita",
         "okernel: FALTA",
         "PÂNICO",
     ],
@@ -2842,6 +2845,7 @@ const CAOS_CLIENTE: Caos = Caos {
         "fsstress: perdeu commit",
         "svcmgr: mata: drvcli não voltou",
         "svcmgr: mata: drvcli não está vivo",
+        "svcmgr: mata: sem aviso de escrita",
         "okernel: FALTA",
         "PÂNICO",
     ],
@@ -2872,8 +2876,10 @@ fn caos_storaged(opts: &Options, caos: &Caos) -> Result {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        // 5 a 9 s depois de o `svcmgr` pôr os serviços em `Running`.
-        let delay = 5000 + seed % 4000;
+        // 0,5 a 3 s depois do primeiro commit do `drvcli`. O tempo de boot
+        // não entra: sob carga ele passava do atraso e o alvo morria antes
+        // de o cliente começar.
+        let delay = 500 + seed % 2500;
         let plain = Options {
             devices: vec![
                 "virtio-blk-pci,drive=vd0,disable-legacy=on",
@@ -2884,7 +2890,11 @@ fn caos_storaged(opts: &Options, caos: &Caos) -> Result {
                 "virtio-net-pci,netdev=vn0,disable-legacy=on",
                 "virtio-gpu-pci,id=vgpu,disable-legacy=on",
             ],
-            kill: Some(format!("{} {delay}", caos.alvo)),
+            kill: Some(format!("{} {delay} escrita", caos.alvo)),
+            // O `svcmgr` só pode desligar depois de o cliente encerrar (até
+            // 16 s depois do primeiro commit, ou a detecção da queda mais a
+            // recuperação). Sobrar não custa: o cenário acaba nos marcadores.
+            window: Some(30_000),
             ..opts.clone()
         };
         build_test(&plain)?;
