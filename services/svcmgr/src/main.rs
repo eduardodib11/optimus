@@ -384,6 +384,12 @@ impl Svcmgr<'_> {
                 }
                 ostd::thread::yield_now();
             }
+            // Quem não saiu no prazo (o `cockpit` dormindo num `Timer` da
+            // própria tabela) morre aqui; só apagar as capabilities
+            // deixaria o processo preso na cota (o ciclo da ADR 0029).
+            if matches!(ostd::cap::death(s.child.cspace), Ok(None)) {
+                let _ = ostd::cap::destroy(s.child.cspace);
+            }
         }
         for &(h, _) in &s.devices {
             let _ = ostd::cap::delete(h);
