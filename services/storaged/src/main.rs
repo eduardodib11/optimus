@@ -57,8 +57,10 @@ const INFO_LABEL: u64 = 0x207C_D811_0000_0000;
 const PROBE_CALL_NS: u64 = 100_000_000;
 /// Espera entre duas tentativas de reconexão ao driver.
 const REATTACH_NS: u64 = 50_000_000;
-/// Espera de uma operação do driver durante a leitura da GPT.
-const BOOT_IO_NS: u64 = 1_000_000_000;
+/// Espera de uma operação do driver durante a leitura da GPT. Só limita um
+/// driver travado: estourar deixa o sistema sem disco até o próximo boot, e
+/// sob TCG carregado uma leitura legítima passa de 1 s.
+const BOOT_IO_NS: u64 = 10_000_000_000;
 
 const PAGE: usize = 4096;
 /// Dados de cada anel (o mesmo que o driver informa).
