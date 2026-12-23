@@ -219,6 +219,16 @@ debug = 0
 debug = 0
 opt-level = 2
 
+# O texto da Faixa de Confiança no `displayd` (T-714): sem depuração, pelo
+# tamanho na cota do `root`, e otimizado, porque desenha sob TCG.
+[profile.dev.package.forge]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.ofont]
+debug = 0
+opt-level = 2
+
 # Clientes de teste do `displayd`, só no bootfs do cenário de composição.
 [profile.dev.package.surfcli]
 debug = 0

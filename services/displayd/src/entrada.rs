@@ -70,8 +70,10 @@ impl Router {
 
     /// Liga ou desliga a captura pela Faixa (há pedido aberto).
     pub fn set_capture(&mut self, on: bool) {
-        self.capture = on;
-        self.grab = false;
+        if self.capture != on {
+            self.capture = on;
+            self.grab = false;
+        }
     }
 
     /// Pedido do `cockpit`: foco na superfície visível mais alta de `role`.

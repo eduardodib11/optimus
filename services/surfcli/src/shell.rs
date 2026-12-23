@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 
 mod comum;
+mod sessao;
 mod surface_cliente;
 
 use comum::{Client, after, next_key};
@@ -58,7 +59,7 @@ fn run(c: &mut Client) -> bool {
 }
 
 fn main(start: Start) -> ! {
-    let Some(session) = comum::start(&start) else {
+    let Some(session) = sessao::start(&start) else {
         ostd::thread::exit()
     };
     match Client::connect(session) {

@@ -1,0 +1,31 @@
+// Pedidos à Faixa de Confiança do `displayd` (T-714; ADR 0074, itens 5 a 7).
+// Só quem tem `svc:optimus.display.Trusted@1` no manifesto recebe o endpoint.
+//
+// `confirm` devolve o número do pedido na hora. O `displayd` mostra o nome do
+// serviço que pediu (pelo badge, não pelo que ele diz) e, abaixo, o `summary`
+// (até 160 caracteres) marcado como texto do pedinte. Quando o usuário
+// responde, o `displayd` sinaliza o bit 0 da `Notification` de `set_notify`, e
+// o pedinte lê com `answer` (o `result(pedido)` da ADR: `result` é palavra
+// reservada do OIDL).
+//
+// `answer` diferente de `Pending` encerra o pedido, menos a senha aceita: essa
+// só sai por `password`, uma vez, e aí o pedido acaba. Um pedido de alerta é
+// `Accepted` quando o usuário o reconhece. Se o `displayd` reinicia, os
+// pedidos em aberto valem como recusados (`BadRequest`).
+//
+// `NoDisplay`: sem vídeo, ou o pedido não cabe inteiro na tela; a faixa nunca
+// mostra um resumo cortado.
+package optimus.display @1.0;
+
+enum TrustedError : u8 { BadRequest, Limit, NoDisplay }
+
+enum Kind : u8 { Confirm, Password, Alert }
+
+enum Answer : u8 { Pending, Accepted, Refused }
+
+interface Trusted {
+    set_notify(notify: handle<Notification>) -> result<(), TrustedError>;
+    confirm(kind: Kind, summary: string<640>) -> result<u32, TrustedError>;
+    answer(request: u32) -> result<Answer, TrustedError>;
+    password(request: u32) -> result<vec<u8, 64>, TrustedError>;
+}
