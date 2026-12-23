@@ -267,6 +267,16 @@ fn read_echo(sock: &mut Sock, want: usize) -> bool {
 
 fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     let mut sock = open(cli, s, quota, 1, 0)?;
+    let r = tcp_eco(cli, s, &mut sock);
+    // Fecha também na falha: socket que sobra conta como órfão na `caos-tlsd`.
+    let _ = cli.close(&mut s.buffer, sock.id);
+    if r.is_ok() {
+        ostd::debug::print("netcli: tcp: eco do host");
+    }
+    r
+}
+
+fn tcp_eco(cli: &SocketCliente, s: &mut Session, sock: &mut Sock) -> Result<(), &'static str> {
     // Fora da política: negado na hora, e o socket continua utilizável.
     match cli.connect(&mut s.buffer, sock.id, HOST, TCP_ECHO_PORT + 100) {
         Ok(Err(e)) if e == socket_cliente::SocketError::Denied => {
@@ -280,7 +290,7 @@ fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
     ) {
         return Err("connect");
     }
-    if !wait_event(&mut sock, EV_CONNECTED) {
+    if !wait_event(sock, EV_CONNECTED) {
         return Err("conexão não abriu");
     }
     let mut payload = [0u8; 4000];
@@ -290,11 +300,9 @@ fn tcp(cli: &SocketCliente, s: &mut Session, quota: Handle) -> Result<(), &'stat
     for chunk in payload.chunks(1000) {
         sock.tx.push(1, chunk).map_err(|_| "anel de transmissão")?;
     }
-    if !read_echo(&mut sock, payload.len()) {
+    if !read_echo(sock, payload.len()) {
         return Err("eco com dado errado");
     }
-    let _ = cli.close(&mut s.buffer, sock.id);
-    ostd::debug::print("netcli: tcp: eco do host");
     Ok(())
 }
 
@@ -892,7 +900,7 @@ fn caos(ep: Handle, s: &mut Session, quota: Handle) -> Handle {
 /// T-732: se o `xtask` subiu o servidor que não responde, deixa um handshake
 /// TLS em curso até o `svcmgr` matar o `tlsd`. A chamada seguinte tem de dar
 /// `PeerClosed`; o `tlsd` novo faz um handshake completo, e os sockets que o
-/// morto deixou abertos em nome deste cliente têm de poder ser fechados.
+/// morto deixou abertos em nome deste cliente têm de ser soltos pelo `netd`.
 /// Devolve o endpoint do `tlsd` novo, ou o mesmo sem caos.
 fn caos_tls(tls: Handle, net_ep: Handle, s: &mut Session, quota: Handle) -> Handle {
     // Sem o servidor do caos (execução normal) a conexão é recusada.
@@ -994,10 +1002,10 @@ fn caos_tls_queda(
     Ok(novo)
 }
 
-/// O `netd` não nota a morte do `tlsd`: o socket do handshake em curso fica
-/// aberto no nome deste cliente (limite conhecido da T-732). Quem o recupera
-/// é o próprio cliente, fechando os números que não abriu; aqui não há outro
-/// socket aberto. Mais de um órfão é falha.
+/// O `netd` solta sozinho o socket do handshake perdido, porque o `tlsd` o
+/// abriu com `open_for` (ADR 0080). Este cliente confere que não sobrou
+/// nenhum: aqui não há socket aberto, então fechar um número com sucesso é
+/// falha.
 fn fechar_orfaos(net_ep: Handle, s: &mut Session) -> Result<(), &'static str> {
     let cli = SocketCliente::new(net_ep);
     let mut orfaos = 0u32;
@@ -1011,8 +1019,8 @@ fn fechar_orfaos(net_ep: Handle, s: &mut Session) -> Result<(), &'static str> {
     ostd::debug::print_fmt(format_args!(
         "netcli: caos-tls: {orfaos} orfao(s) fechado(s)"
     ));
-    if orfaos > 1 {
-        return Err("órfãos demais no netd");
+    if orfaos > 0 {
+        return Err("sobrou órfão no netd");
     }
     Ok(())
 }

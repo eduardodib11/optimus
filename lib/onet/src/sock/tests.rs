@@ -812,3 +812,24 @@ fn cliente_morto_tem_os_sockets_reiniciados() {
     n.run(50);
     drop(r);
 }
+
+#[test]
+fn intermediario_morto_solta_so_os_sockets_dele() {
+    let mut n = Net::new();
+    n.allow("connect=tcp:10.0.2.2:7;conns=2");
+    let (usado, r1) = open(&mut n, Proto::Tcp);
+    let (proprio, r2) = open(&mut n, Proto::Tcp);
+    let tlsd = (3 << 32) | 9;
+    assert_eq!(n.t.set_holder(BADGE, usado, tlsd), Ok(()));
+    assert_eq!(connect(&mut n, usado, 7), Ok(()));
+    n.run(50);
+    assert_eq!(n.t.intermediaries().collect::<Vec<_>>(), [tlsd]);
+    // Outra geração não é este intermediário.
+    assert_eq!(n.t.drop_holder(&mut n.a, (4 << 32) | 9, n.now), 0);
+    assert_eq!(n.t.drop_holder(&mut n.a, tlsd, n.now), 1);
+    assert!(n.t.knows(BADGE));
+    assert_eq!(n.t.intermediaries().count(), 0);
+    assert!(n.t.rings_mut(BADGE, usado).is_err());
+    assert!(n.t.rings_mut(BADGE, proprio).is_ok());
+    drop((r1, r2));
+}

@@ -152,6 +152,8 @@ struct Sock<R> {
     slot: u32,
     /// O nome pedido por `connect_name`.
     name: Option<Name>,
+    /// Badge de quem usa o socket em nome do dono (`open_for`; ADR 0080).
+    holder: Option<u64>,
 }
 
 struct Client {
@@ -303,13 +305,45 @@ impl<R: Rings> Table<R> {
             .map(|c| (u64::from(c.generation) << 32) | u64::from(c.id))
     }
 
+    /// Marca o socket `sock` do cliente `badge` como usado por `holder`, o
+    /// badge do intermediário (ADR 0080). Não dá direito nenhum a ele.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadRequest`].
+    pub fn set_holder(&mut self, badge: u64, sock: u32, holder: u64) -> Result<(), Error> {
+        self.sock_mut(badge, sock).map(|s| s.holder = Some(holder))
+    }
+
+    /// Os badges dos intermediários com socket em uso; pode repetir.
+    pub fn intermediaries(&self) -> impl Iterator<Item = u64> + '_ {
+        self.socks.iter().flatten().filter_map(|s| s.holder)
+    }
+
+    /// O intermediário `holder` morreu: reinicia (RST) só os sockets que ele
+    /// usava. Os donos seguem com a política e os demais (ADR 0080).
+    pub fn drop_holder(&mut self, stack: &mut Stack, holder: u64, now: u64) -> usize {
+        self.abort_where(stack, now, |s| s.holder == Some(holder))
+    }
+
     /// O serviço `id` morreu: reinicia (RST) as conexões dele, solta os
     /// anéis e esquece a política (ADR 0068, item 6). Devolve quantos
     /// sockets fechou.
     pub fn forget(&mut self, stack: &mut Stack, id: u32, now: u64) -> usize {
+        let closed = self.abort_where(stack, now, |s| s.owner == id);
+        self.clients.retain(|c| c.id != id);
+        closed
+    }
+
+    fn abort_where(
+        &mut self,
+        stack: &mut Stack,
+        now: u64,
+        dead: impl Fn(&Sock<R>) -> bool,
+    ) -> usize {
         let mut closed = 0;
         for i in 0..self.socks.len() {
-            if let Some(s) = self.socks[i].take_if(|s| s.owner == id) {
+            if let Some(s) = self.socks[i].take_if(|s| dead(s)) {
                 if let (Proto::Tcp, Some(conn)) = (s.proto, s.conn) {
                     stack.tcp.abort(conn);
                 }
@@ -317,7 +351,6 @@ impl<R: Rings> Table<R> {
                 closed += 1;
             }
         }
-        self.clients.retain(|c| c.id != id);
         closed
     }
 
@@ -385,6 +418,7 @@ impl<R: Rings> Table<R> {
             pending: None,
             slot: u32::try_from(slot).map_err(|_| Error::Limit)?,
             name: None,
+            holder: None,
         });
         u32::try_from(slot).map_err(|_| Error::Limit)
     }
