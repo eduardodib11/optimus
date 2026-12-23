@@ -1918,6 +1918,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         .map_err(|e| format!("falha ao iniciar o QEMU: {e}"))?;
     let mut screen: Option<Result> = None;
     let mut gpu_shot: Option<Result> = None;
+    // O passo da troca de modos do Cockpit (T-719).
+    let mut cockpit_walk = CockpitWalk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_seen, reader) = spawn_reader(stdout, tx);
@@ -1956,7 +1958,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 type_display(&monitor, &raw, &mut last_key.0);
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
-            Bootfs::Cockpit => shoot_cockpit(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2323,40 +2325,119 @@ fn displayd_scenarios(opts: &Options) -> Result {
     cockpit_rest(opts)
 }
 
-/// Começo da linha que o `cockpit` registra depois de cada quadro.
+/// Começo da linha que o `cockpit` registra depois do primeiro Repouso.
 const REST: &str = "cockpit: repouso ";
 
-/// O retrato do último quadro que o `cockpit` disse ter entregue (só linhas
-/// completas).
-fn last_rest(raw: &[u8]) -> Option<cockpit::estado::Estado> {
+/// O modo e o retrato do último quadro que o `cockpit` disse ter entregue (só
+/// linhas completas).
+fn last_frame(raw: &[u8]) -> Option<(&'static str, cockpit::estado::Estado)> {
+    use cockpit::modo::Modo;
     let text = String::from_utf8_lossy(raw);
     let (whole, _) = text.rsplit_once('\n')?;
-    let line = whole.lines().rev().find_map(|l| l.split_once(REST))?.1;
-    cockpit::estado::Estado::ler(line.trim_end())
+    whole.lines().rev().find_map(|l| {
+        let (nome, linha) = l.split_once("cockpit: ")?.1.split_once(' ')?;
+        let nome = [
+            Modo::Repouso,
+            Modo::Conversa,
+            Modo::Tarefa,
+            Modo::Foco,
+            Modo::Alerta,
+            Modo::Resgate,
+        ]
+        .into_iter()
+        .map(Modo::nome)
+        .find(|&n| n == nome)?;
+        Some((nome, cockpit::estado::Estado::ler(linha.trim_end())?))
+    })
 }
 
-/// Captura o quadro do `cockpit` até um conferir: o estado pode mudar entre a
-/// linha do registro e a captura, e aí a volta seguinte usa a linha nova.
-fn shoot_cockpit(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
-    if shot.is_none()
-        && let Some(state) = last_rest(raw)
-    {
-        match check_cockpit_frame(monitor, &state) {
-            Ok(()) => *shot = Some(Ok(())),
-            Err(e) => println!("xtask: cockpit: {e}"),
+/// Os passos da troca de modos (T-719): as teclas do `sendkey` e os códigos
+/// que o `cockpit` recebe por elas. O primeiro é o Repouso da partida.
+const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
+    &[],
+    &[("o", 0x18), ("i", 0x17), ("ret", 0x1c)],
+    &[("f3", 0x3d)],
+    &[("f4", 0x3e)],
+    &[("f4", 0x3e)],
+    &[("f5", 0x3f)],
+    &[("f6", 0x40)],
+    &[("esc", 0x01)],
+];
+
+/// Onde a troca de modos está; `model` é o mesmo `Cockpit` do convidado,
+/// alimentado com as mesmas teclas, e diz o quadro esperado.
+#[derive(Default)]
+struct CockpitWalk {
+    step: usize,
+    model: cockpit::modo::Cockpit,
+}
+
+impl CockpitWalk {
+    /// Captura o quadro do passo até conferir (o estado pode mudar entre a
+    /// linha do registro e a captura, e aí a volta seguinte usa a linha
+    /// nova) e digita as teclas do passo seguinte.
+    fn step(&mut self, monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+        if shot.is_some() {
+            return;
+        }
+        let Some((nome, state)) = last_frame(raw) else {
+            return;
+        };
+        if self.step == 0 {
+            self.model.modo = cockpit::modo::Modo::Repouso;
+        }
+        if nome != self.model.modo.nome() {
+            return;
+        }
+        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state) {
+            println!("xtask: cockpit: {e}");
+            return;
+        }
+        println!("xtask: cockpit: {nome} conferido ({})", state.linha());
+        self.step += 1;
+        let Some(keys) = COCKPIT_STEPS.get(self.step) else {
+            *shot = Some(Ok(()));
+            return;
+        };
+        for &(key, code) in *keys {
+            monitor_command(monitor, &format!("sendkey {key}"));
+            self.model.tecla(code, true);
+            self.model.tecla(code, false);
+            thread::sleep(Duration::from_millis(200));
         }
     }
 }
 
-/// Confere o Repouso pixel a pixel (T-718): abaixo da faixa, o que a
-/// `cockpit::repouso` desenha no host para o mesmo retrato.
-fn check_cockpit_frame(monitor: &Path, state: &cockpit::estado::Estado) -> Result {
+/// Confere o quadro pixel a pixel (T-718, T-719): abaixo da faixa, o que o
+/// `cockpit` desenha no host para o mesmo modo e retrato.
+fn check_cockpit_frame(
+    monitor: &Path,
+    model: &cockpit::modo::Cockpit,
+    state: &cockpit::estado::Estado,
+) -> Result {
     const STRIP: usize = 28;
-    let mut screen = cockpit::repouso::Tela::new(640, 452, holo::Scale::default())
-        .ok_or("cockpit: sem tela no host")?;
-    let expected: Vec<u8> = screen
-        .desenhar(state)
+    let new = |w, h| {
+        cockpit::repouso::Tela::new(w, h, holo::Scale::default()).ok_or("cockpit: sem tela no host")
+    };
+    let mut screen = new(640, 452)?;
+    let mut frame = screen
+        .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
+        .to_vec();
+    if model.modo == cockpit::modo::Modo::Foco {
+        let (long, h, short) = cockpit::modos::MINI;
+        let w = if model.recolhido { short } else { long };
+        let mut screen = new(w, h)?;
+        let mini = screen
+            .mini(state, model.recolhido)
+            .ok_or("cockpit: não desenhou o mini-HUD no host")?;
+        let (w, h) = (usize::from(w), usize::from(h));
+        for (y, line) in mini.chunks(w).enumerate() {
+            let at = (452 - h + y) * 640 + 640 - w;
+            frame[at..at + w].copy_from_slice(line);
+        }
+    }
+    let expected: Vec<u8> = frame
         .iter()
         .flat_map(|p| {
             let [b, g, r, _] = p.to_le_bytes();
@@ -2377,26 +2458,26 @@ fn check_cockpit_frame(monitor: &Path, state: &cockpit::estado::Estado) -> Resul
         let pairs = pixels[640 * STRIP * 3..].chunks(3).zip(expected.chunks(3));
         let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, 640, 480, None)?;
         if wrong == 0 {
-            println!("xtask: cockpit: Repouso conferido ({})", state.linha());
             return Ok(());
         }
-        last = format!("{wrong} pixels fora do esperado");
+        last = format!("{wrong} pixels fora do esperado em {}", model.modo.nome());
     }
     Err(format!("o quadro do cockpit não confere ({last})"))
 }
 
-/// T-718: o `cockpit` mostra o Repouso no `virtio-gpu`.
+/// T-718 e T-719: o `cockpit` mostra o Repouso no `virtio-gpu` e troca de
+/// modo pelo teclado, sem rede.
 fn cockpit_rest(opts: &Options) -> Result {
     let plain = Options {
         devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
         bootfs: Bootfs::Cockpit,
-        window: Some(40_000),
+        window: Some(90_000),
         ..opts.clone()
     };
     build_test(&plain)?;
     let sc = Scenario {
-        name: "cockpit: Repouso",
-        markers: &[REST],
+        name: "cockpit: modos",
+        markers: &["cockpit: boot", REST, "cockpit: resgate "],
         forbidden: &[
             "okernel: FALTA",
             "PÂNICO",

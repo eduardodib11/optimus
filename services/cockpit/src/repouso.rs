@@ -63,12 +63,12 @@ fn arco(centro: Point, raio: Fx, por_cento: u8) -> Path {
 
 /// O que o cockpit precisa para desenhar o Repouso, numa área fixa.
 pub struct Tela {
-    face: Face<'static>,
-    tema: Theme,
-    escala: Scale,
-    largura: u16,
-    altura: u16,
-    pixels: Vec<u32>,
+    pub(crate) face: Face<'static>,
+    pub(crate) tema: Theme,
+    pub(crate) escala: Scale,
+    pub(crate) largura: u16,
+    pub(crate) altura: u16,
+    pub(crate) pixels: Vec<u32>,
 }
 
 impl Tela {
@@ -181,17 +181,8 @@ impl Tela {
     }
 }
 
-/// A esfera e, em volta, um anel por leitura: a trilha inteira e o arco.
-fn aneis(c: &mut Canvas<'_, '_>, t: &Theme, escala: Scale, area: Rect, e: &Estado) {
-    let raio = (area.x1 - area.x0).min(area.y1 - area.y0) / 2 - escala.px(4);
-    if raio <= 0 {
-        return;
-    }
-    let centro = Point::new(
-        from_px(i32::midpoint(area.x0, area.x1)),
-        from_px(i32::midpoint(area.y0, area.y1)),
-    );
-    let r = from_px(raio) / 2;
+/// A esfera de raio `r`: a representação da IA.
+pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: Fx) {
     let luz = Paint::Radial {
         center: Point::new(centro.x - r / 3, centro.y - r / 3),
         radius: r + r / 2,
@@ -208,6 +199,19 @@ fn aneis(c: &mut Canvas<'_, '_>, t: &Theme, escala: Scale, area: Rect, e: &Estad
     };
     let bola = Path::ellipse(centro.x - r, centro.y - r, 2 * r, 2 * r);
     c.fill_path(&bola, forge::FillRule::NonZero, &luz);
+}
+
+/// A esfera e, em volta, um anel por leitura: a trilha inteira e o arco.
+fn aneis(c: &mut Canvas<'_, '_>, t: &Theme, escala: Scale, area: Rect, e: &Estado) {
+    let raio = (area.x1 - area.x0).min(area.y1 - area.y0) / 2 - escala.px(4);
+    if raio <= 0 {
+        return;
+    }
+    let centro = Point::new(
+        from_px(i32::midpoint(area.x0, area.x1)),
+        from_px(i32::midpoint(area.y0, area.y1)),
+    );
+    esfera(c, t, centro, from_px(raio) / 2);
     let rede = match e.rede {
         Rede::Segura => (100, t.ok),
         Rede::Desconectada => (0, t.text_dim),
