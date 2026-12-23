@@ -7,7 +7,7 @@
 //! é uma saída para o emulador; o limite lá é [`TCG_LIMIT_PPM`] (1%).
 
 use okernel::log::option;
-use okernel::time::{NS_PER_SEC, deviation_ppm, hpet_ticks_to_ns};
+use okernel::time::{NS_PER_SEC, deviation_ppm, hpet_ticks_to_ns, tightest};
 
 use super::{hpet_ns_since, now_ns, set_timer_at, tsc_hz};
 use crate::arch::x86_64::{apic, cpu, hpet};
@@ -65,26 +65,14 @@ fn monotonico() -> Outcome {
     Ok(())
 }
 
-/// Janela máxima entre as duas leituras do relógio que cercam uma leitura
-/// do HPET em [`paired`].
-const PAIR_WINDOW_NS: u64 = 100_000;
-
-/// Contagem do HPET e o instante do relógio no meio de duas leituras que a
-/// cercam. Repete enquanto a janela passar de [`PAIR_WINDOW_NS`] (uma
-/// preempção do QEMU pelo host entre as leituras, no TCG), e na última
-/// tentativa aceita o que vier.
-fn paired() -> (u64, u64) {
-    let mut sample = (0, 0);
-    for _ in 0..16 {
-        let before = now_ns();
+/// Contagem do HPET e o instante do relógio em que foi lida ([`tightest`]).
+fn paired() -> Option<(u64, u64)> {
+    let (tsc, hpet) = tightest(|| {
+        let before = cpu::rdtsc_ordered();
         let h = hpet::counter();
-        let after = now_ns();
-        sample = (h, before + (after - before) / 2);
-        if after - before <= PAIR_WINDOW_NS {
-            break;
-        }
-    }
-    sample
+        (before, h, cpu::rdtsc_ordered())
+    });
+    Some((hpet, super::clock()?.ns(tsc)))
 }
 
 fn desvio() -> Outcome {
@@ -92,12 +80,12 @@ fn desvio() -> Outcome {
         .and_then(|i| option(i.cmdline()?, "ktime_s")?.parse::<u64>().ok())
         .unwrap_or(1)
         .clamp(1, 60);
-    let (h0, n0) = paired();
+    let (h0, n0) = paired().ok_or("sem relógio")?;
     while hpet_ns_since(h0) < seconds * NS_PER_SEC {
         crate::ksmp::ipi::poll();
         core::hint::spin_loop();
     }
-    let (h1, n1) = paired();
+    let (h1, n1) = paired().ok_or("sem relógio")?;
     let reference = hpet_ticks_to_ns(h1.wrapping_sub(h0), hpet::period_fs());
     let measured = n1 - n0;
     let ppm = deviation_ppm(measured, reference);
