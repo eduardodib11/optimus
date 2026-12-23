@@ -65,3 +65,7 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - Ao ligar no `inputd`, o `displayd` descarta o que foi digitado antes de haver anel.
 - A captura pela Faixa é `Router::set_capture`, que devolve o evento como `Routed::Strip`.
 
+## Notas de implementação (T-741, 2026-12-22)
+
+- `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
+- Sobre o item 10: só o pedido em voo na hora da queda volta com `PeerClosed`. O pedido seguinte volta com `InvalidHandle`, porque o `svcmgr` revoga as cópias do endpoint da instância morta. O cliente trata os dois como queda.
