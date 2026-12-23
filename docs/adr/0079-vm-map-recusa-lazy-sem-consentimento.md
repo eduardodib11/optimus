@@ -1,6 +1,6 @@
 # ADR 0079: `vm_map` só aceita objeto `LAZY` com consentimento de quem mapeia
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: pendência de segurança da ADR 0074 (T-713); backlog do M7, T-737
 - Relaciona-se com: ADR 0036 (anéis SPSC), 0038 (`MemoryObject` `LAZY`, `mem_op`, `RAW`), 0044 (`dma_map`, que já recusa `LAZY`), 0056 (`storaged`), 0070 (`tlsd`), 0074 (`displayd`)
@@ -54,7 +54,7 @@ A verificação basta no `vm_map` porque ser `LAZY` é fixo desde a criação do
 - Aplicações que quiserem dividir memória gerenciada com outro processo precisam que ele aceite com a flag.
 - **Não cobre** o `memd` lendo pela visão `RAW` um objeto que o cliente esvazia ao mesmo tempo com `DECOMMIT`. Hoje isso não é alcançável, porque o `manage` remoto ainda não existe (`services/memd/src/main.rs`). A tarefa que o criar precisa resolver essa corrida.
 
-## Implementação (T-737, depois da aprovação)
+## Implementação (T-737)
 
 Um PR, Opus/high: `kabi`, `okernel` (`vm.rs`, `vm/aspace.rs`), `ostd::vm`, `memd::cache`, e os testes:
 
@@ -62,6 +62,6 @@ Um PR, Opus/high: `kabi`, `okernel` (`vm.rs`, `vm/aspace.rs`), `ostd::vm`, `memd
 - `utest`: `ring::Producer::open` num objeto `LAZY` devolve erro e o processo segue vivo;
 - `cargo xtask test display`: o `surfcli-a` entrega o objeto `LAZY` da reprodução, recebe `BadBuffer`, e a composição dos dois clientes sai como antes.
 
-## Decisão pedida ao Eduardo
+## Decisão aprovada
 
-1. Aceitar a flag `vm::LAZY` (bit 3) e a recusa por padrão no `vm_map`.
+1. A flag `vm::LAZY` (bit 3) e a recusa por padrão no `vm_map`.
