@@ -20,7 +20,7 @@ use displayd::compositor::{Compositor, Role, Spec};
 use displayd::faixa::Strip;
 
 use super::bench::{GATE_PCT, Meta, meta, metrics_comment, parse_metrics};
-use super::{HUD_SPEC, Options, Result, cockpit_rest, root};
+use super::{HUD_SPEC, Options, Result, cockpit_rest, kvm_usable, root};
 
 /// Orçamento do perfil Lite para o compositor mais o Cockpit.
 const TETO: u64 = 24 << 20;
@@ -184,13 +184,18 @@ fn pioras(base: &[(String, u64)], agora: &[(String, u64)]) -> Vec<String> {
 
 /// Do registro do QEMU: os tempos de cada `cockpit: quadro` e o maior número
 /// de segmentos de heap de cada serviço.
-fn medidas_do_qemu(serial: &str) -> String {
-    let mut md = String::from(
+fn medidas_do_qemu(serial: &str, kvm: bool, release: bool) -> String {
+    let (acelerador, aviso) = if kvm {
+        ("KVM", "")
+    } else {
+        ("TCG", " Não valem para a meta de 30 quadros por segundo.")
+    };
+    let perfil = if release { "release" } else { "depuração" };
+    let mut md = format!(
         "\n## Tempos no QEMU (informativo)\n\n\
-         Do cenário `cockpit: modos` (build de teste, depuração). Em TCG não \
-         valem para a meta de 30 quadros por segundo. A entrega vai do \
-         `present` ao aviso de próximo quadro.\n\n\
-         | Modo | Desenho | Entrega |\n|---|---:|---:|\n",
+         Do cenário `cockpit: modos` ({acelerador}, build de teste em {perfil}).{aviso} \
+         A entrega vai do `present` ao aviso de próximo quadro.\n\n\
+         | Modo | Desenho | Entrega |\n|---|---:|---:|\n"
     );
     let (mut heap_cockpit, mut heap_displayd) = (0, 0);
     for l in serial.lines() {
@@ -255,7 +260,11 @@ pub fn bench_cockpit(opts: &Options) -> Result {
         }
     }
     let serial = cockpit_rest(opts)?;
-    let md = relatorio(&m, &meta(), &medidas_do_qemu(&serial));
+    let md = relatorio(
+        &m,
+        &meta(),
+        &medidas_do_qemu(&serial, kvm_usable(), opts.release),
+    );
     fs::write(&arquivo, &md).map_err(|e| format!("gravando {RELATORIO}: {e}"))?;
     println!("{md}");
     Ok(())
@@ -284,7 +293,11 @@ mod tests {
 
     #[test]
     fn linhas_do_qemu() {
-        let md = medidas_do_qemu("cockpit: quadro alerta 12 34 2\ndisplayd: heap 2\n");
+        let md = medidas_do_qemu(
+            "cockpit: quadro alerta 12 34 2\ndisplayd: heap 2\n",
+            true,
+            true,
+        );
         assert!(md.contains("| alerta | 12 µs | 34 µs |"));
         assert!(md.contains("`cockpit` 4 MiB, `displayd` 4 MiB"));
     }
