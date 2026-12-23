@@ -968,7 +968,7 @@ impl Svcmgr<'_> {
         for cspace in core::mem::take(&mut self.stragglers) {
             // Dormindo, e não cedendo a vez: quem falta tem prioridade menor.
             while matches!(ostd::cap::death(cspace), Ok(None)) && ostd::time::now_ns() < until {
-                ostd::time::sleep(ostd::time::Duration::from_nanos(10_000_000));
+                ostd::time::sleep(ostd::time::Duration::from_millis(10));
             }
             if matches!(ostd::cap::death(cspace), Ok(None)) {
                 let _ = ostd::cap::destroy(cspace);
