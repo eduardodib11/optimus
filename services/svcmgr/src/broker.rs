@@ -57,13 +57,16 @@ pub const SURFACE: &str = "optimus.display.Surface";
 /// Os pedidos à Faixa de Confiança do `displayd` (ADR 0074, item 6).
 pub const TRUSTED: &str = "optimus.display.Trusted";
 
+/// A entrega de HUD Spec ao `cockpit` (ADR 0077).
+pub const HUD: &str = "optimus.hud.Hud";
+
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
 /// Clientes do `netd` e do `tlsd` também levam `GRANT`: abrir um socket ou uma
 /// conexão entrega os anéis de dados, a `Notification` e, no `tlsd`, o
 /// endpoint do `netd` (ADR 0068, item 3; ADR 0070, item 1). Os do `displayd`
 /// também: entregam a superfície e a `Notification` (ADR 0074, também na
-/// Faixa de Confiança).
+/// Faixa de Confiança), e os do `cockpit` entregam a spec (ADR 0077).
 pub const NET_CLIENT_RIGHTS: Rights = Rights::SEND.union(Rights::GRANT);
 
 /// Os direitos de um cliente de `p`.
@@ -72,6 +75,7 @@ fn client_rights(p: &Entry) -> Rights {
         || p.provide_ids.contains(&interface_id(TLS, 1))
         || p.provide_ids.contains(&interface_id(SURFACE, 1))
         || p.provide_ids.contains(&interface_id(TRUSTED, 1))
+        || p.provide_ids.contains(&interface_id(HUD, 1))
     {
         NET_CLIENT_RIGHTS
     } else {

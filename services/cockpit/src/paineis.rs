@@ -1,0 +1,300 @@
+//! A HUD Spec na tela (T-719; ADR 0077): cada painel vira um cartão do
+//! `holo`. O validador (`ohud`) já recusou o que não cabe no esquema; aqui
+//! só se corta o que não cabe na tela.
+//!
+//! Esta versão não tem tokens de leitura: painel com `fonte` mostra que o
+//! dado não veio (ADR 0077, item 6). Os três tipos de gráfico saem em
+//! barras, e o formulário aparece sem edição (as ações esperam o `ai-exec`).
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use forge::Color;
+use holo::{Align, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
+use ohud::{Body, Cell, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel};
+
+/// Caracteres por linha num cartão da largura da tela.
+const COLUNAS: usize = 72;
+/// Linhas de texto por cartão.
+const LINHAS: usize = 6;
+/// Barras de um gráfico (os últimos pontos).
+const BARRAS: usize = 32;
+/// Largura da barra de progresso e altura do gráfico, em px lógicos.
+const PROGRESSO: i32 = 240;
+const GRAFICO: i32 = 48;
+const SEM_DADOS: &str = "Sem dados: token não entregue";
+
+/// `12.5` como `12,5`.
+fn numero(n: Number) -> String {
+    let casas = usize::from(n.scale);
+    let sinal = if n.mantissa < 0 { "-" } else { "" };
+    let digitos = format!("{:0>w$}", n.mantissa.unsigned_abs(), w = casas + 1);
+    let (inteiro, fracao) = digitos.split_at(digitos.len() - casas);
+    if fracao.is_empty() {
+        format!("{sinal}{inteiro}")
+    } else {
+        format!("{sinal}{inteiro},{fracao}")
+    }
+}
+
+/// `n` em milionésimos (basta para proporções na tela).
+fn milionesimos(n: Number) -> i64 {
+    let v = i128::from(n.mantissa) * 1_000_000 / 10i128.pow(u32::from(n.scale));
+    i64::try_from(v.clamp(-1 << 60, 1 << 60)).unwrap_or(0)
+}
+
+fn corta(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return String::from(s);
+    }
+    let mut c: String = s.chars().take(max.saturating_sub(1)).collect();
+    c.push('…');
+    c
+}
+
+fn celula(c: &Cell) -> String {
+    match c {
+        Cell::Empty => String::from("-"),
+        Cell::Text(t) => t.clone(),
+        Cell::Number(n) => numero(*n),
+    }
+}
+
+/// O cartão de um painel em construção.
+struct Cartao<'a> {
+    arvore: &'a mut Tree,
+    no: NodeId,
+    tema: &'a Theme,
+    colunas: usize,
+    linhas: usize,
+}
+
+impl Cartao<'_> {
+    fn linha(&mut self, texto: &str, tamanho: i32, cor: Color) -> Option<()> {
+        for t in texto.split('\n') {
+            if self.linhas > LINHAS {
+                return Some(());
+            }
+            let t = if self.linhas == LINHAS { "…" } else { t };
+            self.linhas += 1;
+            let kind = Kind::Text {
+                text: corta(t, self.colunas),
+                size: tamanho,
+                color: cor,
+            };
+            self.arvore.add(self.no, kind, Style::default()).ok()?;
+        }
+        Some(())
+    }
+
+    fn cor(&self, e: Emphasis) -> Color {
+        match e {
+            Emphasis::Normal => self.tema.text,
+            Emphasis::Success => self.tema.ok,
+            Emphasis::Warning => self.tema.accent_2,
+            Emphasis::Danger => self.tema.alert,
+        }
+    }
+
+    fn barra(&mut self, pai: NodeId, largura: i32, altura: i32, cor: Color) -> Option<NodeId> {
+        let estilo = Style {
+            width: Dim::Px(largura),
+            height: Dim::Px(altura),
+            background: Some(cor),
+            ..Style::default()
+        };
+        self.arvore.add(pai, Kind::Box, estilo).ok()
+    }
+
+    fn grafico(&mut self, pontos: &[Number]) -> Option<()> {
+        let pontos = &pontos[pontos.len().saturating_sub(BARRAS)..];
+        let maior = pontos.iter().map(|&p| milionesimos(p)).max().unwrap_or(0);
+        let estilo = Style {
+            align: Align::End,
+            height: Dim::Px(GRAFICO),
+            gap: 2,
+            ..Style::default()
+        };
+        let linha = self.arvore.add(self.no, Kind::Box, estilo).ok()?;
+        for &p in pontos {
+            let parte = i128::from(milionesimos(p).max(0)) * i128::from(GRAFICO);
+            let h = i32::try_from(parte / i128::from(maior.max(1))).unwrap_or(0);
+            self.barra(linha, 6, h.max(1), self.tema.accent)?;
+        }
+        Some(())
+    }
+
+    fn corpo(&mut self, p: &Panel) -> Option<()> {
+        let (texto, fraco) = (self.tema.text, self.tema.text_dim);
+        match &p.body {
+            Body::Text {
+                text,
+                level,
+                emphasis,
+            } => {
+                let tamanho = match level {
+                    TextLevel::Title => 20,
+                    TextLevel::Subtitle => 16,
+                    TextLevel::Body => 13,
+                    TextLevel::Caption => 11,
+                };
+                let cor = self.cor(*emphasis);
+                self.linha(text, tamanho, cor)?;
+            }
+            Body::Markdown(m) => self.linha(m, 13, texto)?,
+            Body::Table(Data::Inline(t)) => {
+                self.linha(&t.columns.join(" | "), 12, fraco)?;
+                for r in &t.rows {
+                    let r: Vec<String> = r.iter().map(celula).collect();
+                    self.linha(&r.join(" | "), 13, texto)?;
+                }
+            }
+            Body::List { items, ordered } => {
+                for (i, item) in (1..).zip(items) {
+                    let marca = if *ordered {
+                        format!("{i}.")
+                    } else {
+                        String::from("•")
+                    };
+                    self.linha(&format!("{marca} {item}"), 13, texto)?;
+                }
+            }
+            Body::Metric {
+                label,
+                unit,
+                emphasis,
+                value: Data::Inline(v),
+            } => {
+                let cor = self.cor(*emphasis);
+                let unidade = unit.as_deref().unwrap_or("");
+                self.linha(label, 12, fraco)?;
+                self.linha(&format!("{} {unidade}", numero(v.value)), 24, cor)?;
+                if let Some(d) = v.change {
+                    self.linha(&format!("variação {}", numero(d)), 11, fraco)?;
+                }
+            }
+            Body::Progress {
+                label,
+                emphasis,
+                value,
+            } => {
+                if let Some(l) = label {
+                    self.linha(l, 12, fraco)?;
+                }
+                match value {
+                    ProgressValue::Fraction(f) => {
+                        let cor = self.cor(*emphasis);
+                        let parte = milionesimos(*f).clamp(0, 1_000_000);
+                        let w = i32::try_from(parte * i64::from(PROGRESSO) / 1_000_000).ok()?;
+                        let trilho = self.barra(self.no, PROGRESSO, 8, self.tema.border)?;
+                        self.barra(trilho, w, 8, cor)?;
+                    }
+                    ProgressValue::Indeterminate => self.linha("Em andamento", 13, texto)?,
+                    ProgressValue::Token(_) => self.linha(SEM_DADOS, 12, fraco)?,
+                }
+            }
+            Body::Chart {
+                data: Data::Inline(d),
+                ..
+            } => {
+                for s in &d.series {
+                    self.linha(&s.name, 12, fraco)?;
+                    self.grafico(&s.points)?;
+                }
+            }
+            Body::Timeline(eventos) => {
+                for e in eventos {
+                    let minuto = e.time.div_euclid(60).rem_euclid(24 * 60);
+                    let cor = self.cor(e.emphasis);
+                    let t = format!("{:02}:{:02} {}", minuto / 60, minuto % 60, e.text);
+                    self.linha(&t, 13, cor)?;
+                }
+            }
+            Body::Form { fields, submit } => {
+                for f in fields {
+                    self.linha(&format!("{}: ____", f.label), 13, texto)?;
+                }
+                self.linha(&format!("[{submit}] (sem IA ligada)"), 12, fraco)?;
+            }
+            Body::Image { alt, .. } | Body::Media { alt, .. } => {
+                self.linha(alt, 13, texto)?;
+                self.linha(SEM_DADOS, 12, fraco)?;
+            }
+            Body::Table(_) | Body::Metric { .. } | Body::Chart { .. } | Body::FileGrid { .. } => {
+                self.linha(SEM_DADOS, 12, fraco)?;
+            }
+        }
+        Some(())
+    }
+}
+
+/// Põe o título da spec e um cartão por painel dentro de `pai`, que tem
+/// `largura` px lógicos.
+pub(crate) fn montar(
+    a: &mut Tree,
+    pai: NodeId,
+    tema: &Theme,
+    spec: &Spec,
+    largura: i32,
+) -> Option<()> {
+    let titulo = Kind::Text {
+        text: corta(&spec.title, COLUNAS / 2),
+        size: 20,
+        color: tema.accent,
+    };
+    a.add(pai, titulo, Style::default()).ok()?;
+    let por_linha = match spec.layout {
+        Layout::Column => 1,
+        Layout::Row => spec.panels.len().min(4),
+        Layout::Grid => 2,
+    };
+    let n = i32::try_from(por_linha.max(1)).ok()?;
+    let cartao = (largura - 6 * (n - 1)) / n;
+    for grupo in spec.panels.chunks(por_linha.max(1)) {
+        let linha = Style {
+            gap: 6,
+            ..Style::default()
+        };
+        let linha = a.add(pai, Kind::Box, linha).ok()?;
+        for p in grupo {
+            let estilo = Style {
+                direction: Direction::Column,
+                width: Dim::Px(cartao),
+                padding: holo::Edges::all(6),
+                gap: 2,
+                background: Some(tema.surface),
+                radius: tema.radius,
+                clip: true,
+                ..Style::default()
+            };
+            let no = a.add(linha, Kind::Box, estilo).ok()?;
+            let mut c = Cartao {
+                arvore: a,
+                no,
+                tema,
+                colunas: COLUNAS / por_linha.max(1),
+                linhas: 0,
+            };
+            if let Some(t) = &p.title {
+                c.linha(t, 14, tema.accent_2)?;
+                c.linhas = 0;
+            }
+            c.corpo(p)?;
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numero_com_virgula() {
+        for (mantissa, scale, texto) in [(125, 1, "12,5"), (-5, 2, "-0,05"), (7, 0, "7")] {
+            assert_eq!(numero(Number { mantissa, scale }), texto);
+        }
+        assert_eq!(corta("abcdef", 4), "abc…");
+    }
+}

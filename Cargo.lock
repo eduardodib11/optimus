@@ -54,6 +54,7 @@ dependencies = [
  "forge",
  "holo",
  "ofont",
+ "ohud",
  "oidl-rt",
  "oinput",
  "optcrypt",
@@ -166,6 +167,16 @@ version = "0.1.0"
 dependencies = [
  "forge",
  "ofont",
+]
+
+[[package]]
+name = "hudcli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]
@@ -815,6 +826,7 @@ dependencies = [
  "displayd",
  "holo",
  "ofont",
+ "ohud",
  "optcrypt",
  "optfs",
  "optfs-format",

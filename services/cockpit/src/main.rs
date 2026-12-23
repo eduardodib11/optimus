@@ -8,6 +8,8 @@
 
 extern crate alloc;
 
+mod hud;
+mod hud_servidor;
 // Stubs do `oidlc` que já existem nos clientes dos dois contratos.
 #[path = "../../netcli/src/netconfig_cliente.rs"]
 mod netconfig_cliente;
@@ -39,7 +41,7 @@ const WAIT_NS: u64 = 10_000_000_000;
 const CALL_NS: u64 = 200_000_000;
 const PERIODO_NS: u64 = 1_000_000_000;
 /// De quanto em quanto o teclado é lido.
-const TECLADO: Duration = Duration::from_millis(30);
+const TECLADO_NS: u64 = 30_000_000;
 const MINUTO_NS: i64 = 60_000_000_000;
 
 ostd::entry!(main);
@@ -263,6 +265,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let rede = connect(s, b"optimus.net.Socket@1").map(ConfigCliente::new);
     let boot = ostd::time::boot_wall().ok().flatten();
     let mut cockpit = Cockpit::default();
+    let mut hud = hud::Servidor::new(s, quota)?;
     let tamanho = (largura, altura, Role::Shell);
     for passo in 1..=PASSOS_BOOT {
         cockpit.passo = passo;
@@ -275,8 +278,9 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
 
     let mut proxima = 0;
     let mut estado = None;
+    let mut mudou_hud = false;
     loop {
-        let mut mudou = teclas(&mut teclado, &mut cockpit);
+        let mut mudou = teclas(&mut teclado, &mut cockpit) || mudou_hud;
         if now_ns() >= proxima {
             let e = ler(s, rede.as_ref(), boot);
             mudou |= estado != Some(e);
@@ -303,7 +307,8 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             let nome = cockpit.modo.nome();
             ostd::debug::print_fmt(format_args!("cockpit: {nome} {}", e.linha()));
         }
-        ostd::time::sleep(TECLADO);
+        // Espera o próximo pedido de spec, no máximo até a volta do teclado.
+        mudou_hud = hud.atender(s, &mut cockpit, now_ns().saturating_add(TECLADO_NS))?;
     }
 }
 

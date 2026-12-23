@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 displayd = { path = "../services/displayd" }
 cockpit = { path = "../services/cockpit" }
+ohud = { path = "../lib/ohud" }
 holo = { path = "../lib/holo" }
 optfs = { path = "../lib/optfs" }
 optfs-format = { path = "../lib/optfs-format" }
