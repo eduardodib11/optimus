@@ -1,5 +1,5 @@
 //! `virtio-gpu` (T-416; ADR 0042, 0046 e 0047): driver de vídeo virtio 2D em
-//! processo de usuário. Cria um recurso 2D `XRGB8888` de 64x64, liga a
+//! processo de usuário. Cria um recurso 2D `XRGB8888` de 640x480, liga a
 //! memória de apoio (uma página por entrada, que serve com e sem IOMMU),
 //! pinta de cor sólida, e o põe no scanout 0 com `SET_SCANOUT`,
 //! `TRANSFER_TO_HOST_2D` e `RESOURCE_FLUSH`. Depois serve o `DisplayDevice` gerado do
@@ -35,10 +35,12 @@ const CFG_VA: u64 = 0x20_0000_0000;
 const BAR_VA: u64 = 0x20_0010_0000;
 const QUEUE_VA: u64 = 0x20_0020_0000;
 const CMD_VA: u64 = 0x20_0021_0000;
+const ENTRIES_VA: u64 = 0x20_0022_0000;
 const FB_VA: u64 = 0x20_0030_0000;
 const QUEUE_IOVA: u64 = 0x10_0000;
 const CMD_IOVA: u64 = 0x10_1000;
-const FB_IOVA: u64 = 0x10_2000;
+const ENTRIES_IOVA: u64 = 0x10_2000;
+const FB_IOVA: u64 = ENTRIES_IOVA + ENTRY_PAGES as u64 * 4096;
 const QUEUE_SIZE: usize = 8;
 const WAIT_NS: u64 = 1_000_000_000;
 /// Intervalo do laço de serviço (não há nada a fazer entre pedidos).
@@ -47,9 +49,14 @@ const POLL_NS: u64 = 100_000_000;
 const RESP_AT: usize = 512;
 /// Recurso e scanout.
 const RESOURCE_ID: u32 = 1;
-const WIDTH: u32 = 64;
-const HEIGHT: u32 = 64;
-const PAGES: usize = (WIDTH * HEIGHT * 4 / 4096) as usize;
+/// O modo único: nele o texto da Faixa de Confiança cabe (ADR 0074).
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const PAGES: usize = (WIDTH * HEIGHT * 4).div_ceil(4096) as usize;
+/// Bytes de uma entrada do `ATTACH_BACKING` (addr, len, padding) e as páginas
+/// que a lista delas ocupa: não cabe na página de comandos.
+const ENTRY: usize = 16;
+const ENTRY_PAGES: usize = (PAGES * ENTRY).div_ceil(4096);
 /// `B8G8R8X8_UNORM`: o `XRGB8888` do `DisplayDevice` (ADR 0047).
 const FORMAT_XRGB8888: u32 = 2;
 /// A cor sólida (R, G, B) que o aceite procura no quadro.
@@ -78,27 +85,35 @@ struct Gpu<'a> {
 }
 
 impl Gpu<'_> {
-    /// Manda `words` (u32 após o cabeçalho de 24 bytes) e confere `OK_NODATA`.
+    /// Manda `body` (após o cabeçalho de 24 bytes) e confere `OK_NODATA`.
     fn command(&mut self, kind: u32, body: &[u8]) -> Result<(), &'static str> {
+        self.command_with(kind, body, &[])
+    }
+
+    /// Como [`Self::command`], com `extra` (só leitura) depois do corpo.
+    fn command_with(&mut self, kind: u32, body: &[u8], extra: &[Seg]) -> Result<(), &'static str> {
         let len = HDR + body.len();
         let buf = self.cmd.bytes_mut().ok_or("buffer só de leitura")?;
         buf[..len].fill(0);
         buf[..4].copy_from_slice(&kind.to_le_bytes());
         buf[HDR..len].copy_from_slice(body);
         buf[RESP_AT..RESP_AT + HDR].fill(0);
-        let segs = [
-            Seg {
-                addr: self.cmd_iova,
-                len: len as u32,
-                write: false,
-            },
-            Seg {
-                addr: self.cmd_iova + RESP_AT as u64,
-                len: HDR as u32,
-                write: true,
-            },
-        ];
-        self.queue.push(&segs).map_err(|_| "push na fila")?;
+        let request = Seg {
+            addr: self.cmd_iova,
+            len: len as u32,
+            write: false,
+        };
+        let response = Seg {
+            addr: self.cmd_iova + RESP_AT as u64,
+            len: HDR as u32,
+            write: true,
+        };
+        let mut segs = [response; QUEUE_SIZE];
+        let count = extra.len() + 2;
+        let chain = segs.get_mut(..count).ok_or("cadeia longa demais")?;
+        chain[0] = request;
+        chain[1..count - 1].copy_from_slice(extra);
+        self.queue.push(chain).map_err(|_| "push na fila")?;
         self.notify.write16(self.notify_at, 0);
         self.irq.wait(WAIT_NS)?;
         match self.queue.pop() {
@@ -265,11 +280,13 @@ fn le(fields: &[u32]) -> [u8; 32] {
 }
 
 /// O quadro: um `MemoryObject` só (o `displayd` o mapeia por `create_buffer`),
-/// pintado de `COLOR`; o dispositivo o enxerga uma página por entrada.
+/// pintado de `COLOR`. O dispositivo o enxerga uma página por entrada, escrita
+/// em `entries` no formato do `ATTACH_BACKING`.
 fn make_frame(
     quota: Handle,
     domain: Handle,
-) -> Result<(Handle, Mapping, [u64; PAGES]), &'static str> {
+    entries: &mut Mapping,
+) -> Result<(Handle, Mapping), &'static str> {
     let fb_obj = ostd::cap::create(quota, ObjectType::MemoryObject, PAGES as u64 * 4096)
         .map_err(|_| "memória do quadro")?;
     let mut fb_map = Mapping::new(
@@ -287,13 +304,16 @@ fn make_frame(
     {
         px.copy_from_slice(&[COLOR[2], COLOR[1], COLOR[0], 0xff]);
     }
-    let mut fb_at = [0u64; PAGES];
-    for (i, at) in fb_at.iter_mut().enumerate() {
+    let list = entries.bytes_mut().ok_or("entradas só de leitura")?;
+    for (i, e) in list.chunks_exact_mut(ENTRY).take(PAGES).enumerate() {
         let off = i as u64 * 4096;
-        *at = ostd::dev::dma_map(domain, fb_obj, FB_IOVA + off, off, 4096, false)
+        let at = ostd::dev::dma_map(domain, fb_obj, FB_IOVA + off, off, 4096, false)
             .map_err(|_| "dma_map do quadro")?;
+        e.fill(0);
+        e[..8].copy_from_slice(&at.to_le_bytes());
+        e[8..12].copy_from_slice(&4096u32.to_le_bytes());
     }
-    Ok((fb_obj, fb_map, fb_at))
+    Ok((fb_obj, fb_map))
 }
 
 fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
@@ -315,7 +335,30 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
     };
     let queue_at = dma(queue_obj, QUEUE_IOVA, true)?;
     let cmd_at = dma(cmd_obj, CMD_IOVA, true)?;
-    let (fb_obj, _fb_map, fb_at) = make_frame(quota, domain)?;
+    let entries_obj =
+        mem(ENTRY_PAGES as u64 * 4096).map_err(|_| "páginas das entradas do quadro")?;
+    let mut entries = Mapping::new(
+        SELF,
+        entries_obj,
+        ENTRIES_VA,
+        ENTRY_PAGES as u64 * 4096,
+        ostd::kabi::vm::WRITE,
+    )
+    .map_err(|_| "mapear as entradas")?;
+    let mut entry_segs = [Seg {
+        addr: 0,
+        len: 4096,
+        write: false,
+    }; ENTRY_PAGES];
+    for (i, seg) in entry_segs.iter_mut().enumerate() {
+        let off = i as u64 * 4096;
+        seg.addr = ostd::dev::dma_map(domain, entries_obj, ENTRIES_IOVA + off, off, 4096, false)
+            .map_err(|_| "dma_map das entradas")?;
+    }
+    if let Some(last) = entry_segs.last_mut() {
+        last.len = (PAGES * ENTRY - (ENTRY_PAGES - 1) * 4096) as u32;
+    }
+    let (fb_obj, _fb_map) = make_frame(quota, domain, &mut entries)?;
     let ev_ntfy = ostd::cap::create(quota, ObjectType::Notification, 0)
         .map_err(|_| "notificação de eventos")?;
     // Com IOMMU o `dma_map` devolve a IOVA; o dispositivo precisa de
@@ -352,16 +395,13 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         CMD_CREATE_2D,
         &le(&[RESOURCE_ID, FORMAT_XRGB8888, WIDTH, HEIGHT])[..16],
     )?;
-    // ATTACH_BACKING: `resource_id`, `nr_entries` e as entradas (addr, len).
-    let mut attach = [0u8; 8 + PAGES * 16];
-    attach[..4].copy_from_slice(&RESOURCE_ID.to_le_bytes());
-    attach[4..8].copy_from_slice(&(PAGES as u32).to_le_bytes());
-    for (i, at) in fb_at.iter().enumerate() {
-        let e = 8 + i * 16;
-        attach[e..e + 8].copy_from_slice(&at.to_le_bytes());
-        attach[e + 8..e + 12].copy_from_slice(&4096u32.to_le_bytes());
-    }
-    gpu.command(CMD_ATTACH, &attach)?;
+    // ATTACH_BACKING: `resource_id`, `nr_entries` e, em descritores à parte,
+    // as entradas (addr, len).
+    gpu.command_with(
+        CMD_ATTACH,
+        &le(&[RESOURCE_ID, PAGES as u32])[..8],
+        &entry_segs,
+    )?;
     // SET_SCANOUT: retângulo, `scanout_id` 0 e o recurso.
     gpu.command(
         CMD_SET_SCANOUT,
