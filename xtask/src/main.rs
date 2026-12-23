@@ -173,7 +173,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: pcid em Running",
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
-    "svcmgr: 10 serviços em Running",
+    "svcmgr: cockpit em Running",
+    "svcmgr: 11 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -228,8 +229,11 @@ type Result<T = ()> = std::result::Result<T, String>;
 /// Que serviços vão no bootfs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bootfs {
-    /// Os de todo boot.
+    /// Os de todo boot, com o `cockpit` (T-740).
     Default,
+    /// Os cenários de drivers com `virtio-gpu`: o `drvcli` pinta o quadro
+    /// (T-416, T-710) e o `cockpit` fica de fora, para não disputar a tela.
+    Drivers,
     /// Composição do `displayd` (T-713): entram os clientes de teste, a
     /// captura confere o quadro e o `drvcli` fica de fora.
     Display,
@@ -239,7 +243,8 @@ enum Bootfs {
     /// Caos do `displayd` (T-741): como o `Display`, com os clientes que
     /// refazem a superfície depois da queda.
     DisplayCaos,
-    /// O `cockpit` de verdade em Repouso (T-718), também sem o `drvcli`.
+    /// A imagem de sempre com `virtio-gpu`: a captura confere o Repouso
+    /// (T-718, T-740).
     Cockpit,
 }
 
@@ -248,14 +253,16 @@ impl Bootfs {
     /// de teste, em `services/surfcli/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
-            Self::Default => (&[], &[]),
+            Self::Default => (&["cockpit"], &[]),
+            // O `hudcli` entra por `manifests`: a imagem é a de sempre.
+            Self::Cockpit => (&["cockpit", "hudcli"], &[]),
+            Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
                 &["app.toml", "shell.toml", "negado.toml"],
             ),
             Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
             Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
-            Self::Cockpit => (&["cockpit", "hudcli"], &["../hudcli/teste.toml"]),
         }
     }
 }
@@ -590,13 +597,19 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
-    let (binaries, clients) = bootfs.clients();
-    // O `cockpit` só entra no cenário dele até a T-740; nos outros, um
-    // cliente de teste usa o nome dele.
-    if bootfs != Bootfs::Cockpit {
+    let (_, clients) = bootfs.clients();
+    // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
+    // um cliente de teste usa o nome dele.
+    if !matches!(bootfs, Bootfs::Default | Bootfs::Cockpit) {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
-    if !binaries.is_empty() {
+    // Só nos cenários de drivers o `drvcli` pede o vídeo; na imagem de
+    // sempre a tela é do `displayd`.
+    if bootfs == Bootfs::Drivers {
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        inputs.push(root().join("services/drvcli/video.toml"));
+    }
+    if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -604,15 +617,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.extend(clients.iter().map(|m| dir.join(m)));
     }
     if bootfs == Bootfs::Cockpit {
-        // Sem a rede: o `netd` sem placa não fica pronto, e o `svcmgr` não
-        // parte os níveis seguintes (o do `hudcli`). O `cockpit` só a pede
-        // como opcional.
-        let rede = ["netd", "netcli", "tlsd"];
-        inputs.retain(|p| {
-            !rede
-                .iter()
-                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
+        inputs.push(root().join("services/hudcli/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1954,7 +1959,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             inject_key(&monitor, key, &raw, &mut last_key);
         }
         match opts.bootfs {
-            Bootfs::Default => shoot_gpu(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2932,6 +2937,7 @@ fn crash(opts: &Options) -> Result {
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
             "virtio-gpu-pci,id=vgpu,disable-legacy=on",
         ],
+        bootfs: Bootfs::Drivers,
         ..opts.clone()
     };
     build_test(&plain)?;
@@ -3101,6 +3107,7 @@ fn caos_storaged(opts: &Options, caos: &Caos) -> Result {
                 "virtio-net-pci,netdev=vn0,disable-legacy=on",
                 "virtio-gpu-pci,id=vgpu,disable-legacy=on",
             ],
+            bootfs: Bootfs::Drivers,
             kill: Some(format!("{} {delay} escrita", caos.alvo)),
             // O `svcmgr` só pode desligar depois de o cliente encerrar (até
             // 16 s depois do primeiro commit, ou a detecção da queda mais a
@@ -3183,6 +3190,7 @@ fn persist(opts: &Options) -> Result {
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
             "virtio-gpu-pci,id=vgpu,disable-legacy=on",
         ],
+        bootfs: Bootfs::Drivers,
         window: Some(300_000),
         ..opts.clone()
     };
@@ -3469,6 +3477,7 @@ fn net_options(opts: &Options) -> Options {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
+        bootfs: Bootfs::Drivers,
         dns: Some(TEST_NETD_DNS.into()),
         ..opts.clone()
     }
@@ -3560,6 +3569,7 @@ fn virtio_iommu(opts: &Options) -> Result {
             "virtio-net-pci,netdev=vn0,disable-legacy=on,iommu_platform=on",
             "virtio-gpu-pci,id=vgpu,disable-legacy=on,iommu_platform=on",
         ],
+        bootfs: Bootfs::Drivers,
         // O `netcli` e as provas do `netd` com o eco do host levam alguns
         // segundos a mais sob TCG.
         window: Some(300_000),
@@ -4765,7 +4775,8 @@ mod tests {
                   info  [7376636d] svcmgr: pcid em Running\r\n\
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
-                  info  [7376636d] svcmgr: 10 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: cockpit em Running\r\n\
+                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

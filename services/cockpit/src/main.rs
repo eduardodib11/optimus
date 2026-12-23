@@ -28,7 +28,7 @@ use ostd::rt::Start;
 use ostd::svc::{Session, SvcError};
 use ostd::time::{Duration, now_ns};
 use ostd::vm::{Mapping, SELF};
-use surface_cliente::{Role, SurfaceCliente};
+use surface_cliente::{Role, SurfaceCliente, SurfaceError};
 
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
@@ -247,7 +247,17 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let notify = ostd::cap::create(quota, ObjectType::Notification, 0).ok()?;
     let signal = ostd::cap::mint(notify, Rights::SIGNAL, 0, None).ok()?;
     cliente.set_notify(&mut s.buffer, signal).ok()?.ok()?;
-    let saida = cliente.output(&mut s.buffer).ok()?.ok()?;
+    let saida = match cliente.output(&mut s.buffer).ok()? {
+        Ok(saida) => saida,
+        // Máquina sem dispositivo de vídeo: fica parado, sem reinício em laço.
+        Err(SurfaceError::Io) => {
+            ostd::debug::print("cockpit: sem vídeo");
+            loop {
+                ostd::time::sleep(core::time::Duration::from_secs(1));
+            }
+        }
+        Err(_) => return None,
+    };
     let display = Display {
         cliente,
         notify,

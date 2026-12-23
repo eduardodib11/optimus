@@ -8,6 +8,7 @@ use cockpit::modo::Cockpit;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::svc::Session;
+use ostd::time::{Duration, now_ns};
 use ostd::vm::{Mapping, SELF};
 
 use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_HUD};
@@ -85,7 +86,14 @@ impl Servidor {
     pub fn atender(&mut self, s: &mut Session, cockpit: &mut Cockpit, prazo: u64) -> Option<bool> {
         let rec = match ipc::recv(self.endpoint, self.reply, prazo) {
             Ok(rec) => rec,
-            Err(Error::TimedOut | Error::PeerClosed) => return Some(false),
+            Err(Error::TimedOut) => return Some(false),
+            // Sem ninguém do outro lado (o desligamento): dorme o resto do
+            // prazo, porque o `cockpit` tem prioridade alta e não pode girar.
+            Err(Error::PeerClosed) => {
+                let resta = prazo.saturating_sub(now_ns());
+                ostd::time::sleep(Duration::from_nanos(resta));
+                return Some(false);
+            }
             Err(_) => return None,
         };
         let mut caps = [0u64; 4];
