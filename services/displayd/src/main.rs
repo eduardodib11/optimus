@@ -3,7 +3,10 @@
 //! da superfície (só `MAP|READ`), e o `displayd` compõe as camadas abaixo da
 //! Faixa de Confiança pelo `gpu-hal`, a 30 quadros por segundo e só onde há
 //! dano. A composição está em `displayd::compositor`; aqui ficam o IPC, os
-//! mapeamentos e o dispositivo.
+//! mapeamentos e o dispositivo. Os pedidos à Faixa de Confiança chegam por
+//! `optimus.display.Trusted@1` (T-714), em [`trusted_io`] e `displayd::faixa`.
+//!
+//! A entrada do `inputd` vai ao cliente com foco (`entrada_io`, T-715).
 //!
 //! O vídeo só é ligado no primeiro pedido de um cliente: sem cliente, o
 //! serviço fica parado no `recv` e não toca no quadro.
@@ -14,21 +17,27 @@
 #![allow(clippy::cast_possible_truncation)]
 
 mod display_cliente;
+mod entrada_io;
 #[allow(
     clippy::similar_names,
     clippy::type_complexity,
     reason = "gerado: a tupla dos 16 campos de dano"
 )]
 mod surface_servidor;
+mod trusted_io;
+mod trusted_servidor;
 
 use display_cliente::DisplayDeviceCliente;
 use displayd::compositor::{self, Compositor, MAX_CLIENTS, MAX_DAMAGE, STRIP_HEIGHT, Spec};
+use displayd::faixa::Strip;
+use entrada_io::Inputs;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
 use surface_servidor::{Contexto, ID_SURFACE, Output, Role, Surface, SurfaceError};
+use trusted_servidor::ID_TRUSTED;
 
 ostd::entry!(main);
 
@@ -49,10 +58,20 @@ const CALL_NS: u64 = 200_000_000;
 /// Bits sinalizados ao cliente depois de um quadro: buffer livre e próximo
 /// quadro.
 const SIGNALS: u64 = 0b11;
+/// Bit sinalizado ao pedinte da faixa quando há resposta para ler.
+const ANSWERED: u64 = 1;
 /// Serviço que pode usar as camadas `shell` e `overlay`.
 const SHELL_SERVICE: &[u8] = b"cockpit";
-/// Corpo do maior pedido (`present`: 8 bytes mais 16 retângulos) com folga.
-const BODY: usize = 256;
+/// Versão menor servida de `Surface@1`.
+const MINOR: u16 = 1;
+/// Corpo do maior pedido (`confirm`: o resumo de 640 bytes) com folga.
+const BODY: usize = 704;
+/// Corpo da maior resposta (`password`).
+const ANSWER: usize = 72;
+const MINUTE_NS: i64 = 60_000_000_000;
+
+/// A `Notification` de cada cliente, pelo badge.
+type Notify = [Option<(u64, Handle)>; MAX_CLIENTS];
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -167,7 +186,8 @@ fn attach(s: &mut Session) -> Option<Screen> {
 fn compose(
     screen: &mut Screen,
     comp: &mut Compositor<Pixels>,
-    notify: &[Option<(u64, Handle)>; MAX_CLIENTS],
+    strip: &mut Strip,
+    notify: &Notify,
     buf: &mut ipc::Buffer,
 ) -> bool {
     let (width, height) = (screen.width, screen.height);
@@ -180,9 +200,10 @@ fn compose(
     };
     let cli = DisplayDeviceCliente::new(screen.cli.ep);
     let mut queue = gpu_hal::Queue::new(Hal { cli, buf }, frame);
-    let Ok(signals) = comp.compose(&mut queue) else {
+    let Ok(signals) = comp.compose(&mut queue, strip) else {
         return false;
     };
+    strip.shown(ostd::time::now_ns());
     for owner in signals.owners() {
         if let Some((_, ntfy)) = notify.iter().flatten().find(|(b, _)| b == owner) {
             let _ = ostd::cap::ntfy_signal(*ntfy, SIGNALS);
@@ -195,7 +216,8 @@ fn compose(
 struct Server<'a> {
     session: &'a mut Session,
     comp: &'a mut Compositor<Pixels>,
-    notify: &'a mut [Option<(u64, Handle)>; MAX_CLIENTS],
+    notify: &'a mut Notify,
+    input: &'a mut Inputs,
     output: Output,
     /// Há dispositivo de vídeo? Sem ele, `Io`.
     video: bool,
@@ -215,6 +237,20 @@ fn handle(raw: u64) -> Handle {
     Handle::from_raw(u32::try_from(raw).unwrap_or(0))
 }
 
+/// Guarda a `Notification` de `badge` no lugar da anterior dele; `false` sem
+/// vaga.
+fn register(notify: &mut Notify, badge: u64, ntfy: u64) -> bool {
+    let slot = notify
+        .iter()
+        .position(|n| n.is_some_and(|(b, _)| b == badge))
+        .or_else(|| notify.iter().position(Option::is_none));
+    let Some(slot) = slot else { return false };
+    if let Some((_, old)) = notify[slot].replace((badge, handle(ntfy))) {
+        let _ = ostd::cap::delete(old);
+    }
+    true
+}
+
 impl Server<'_> {
     /// As camadas do `cockpit` são só do serviço com esse nome no manifesto.
     fn is_shell(&mut self, badge: u64) -> bool {
@@ -231,14 +267,8 @@ impl Surface for Server<'_> {
     }
 
     fn set_notify(&mut self, ctx: &Contexto, notify: u64) -> Result<(), SurfaceError> {
-        let slot = self
-            .notify
-            .iter()
-            .position(|n| n.is_some_and(|(b, _)| b == ctx.badge))
-            .or_else(|| self.notify.iter().position(Option::is_none))
-            .ok_or(SurfaceError::Limit)?;
-        if let Some((_, old)) = self.notify[slot].replace((ctx.badge, handle(notify))) {
-            let _ = ostd::cap::delete(old);
+        if !register(self.notify, ctx.badge, notify) {
+            return Err(SurfaceError::Limit);
         }
         self.kept = notify;
         Ok(())
@@ -320,6 +350,36 @@ impl Surface for Server<'_> {
     fn destroy_surface(&mut self, ctx: &Contexto, surface: u32) -> Result<(), SurfaceError> {
         self.comp.destroy(ctx.badge, surface).map_err(wire)
     }
+
+    fn attach_input(&mut self, ctx: &Contexto, ring: u64, signal: u64) -> Result<(), SurfaceError> {
+        if !self.video {
+            return Err(SurfaceError::Io);
+        }
+        if !self
+            .input
+            .attach(self.session, ctx.badge, handle(ring), handle(signal))
+        {
+            return Err(SurfaceError::BadBuffer);
+        }
+        self.kept = signal;
+        Ok(())
+    }
+
+    fn focus(&mut self, ctx: &Contexto, role: Role) -> Result<(), SurfaceError> {
+        if !self.is_shell(ctx.badge) {
+            return Err(SurfaceError::Denied);
+        }
+        let role = match role {
+            Role::Shell => compositor::Role::Shell,
+            Role::App => compositor::Role::App,
+            _ => compositor::Role::Overlay,
+        };
+        if self.input.router.focus_role(self.comp, role) {
+            Ok(())
+        } else {
+            Err(SurfaceError::BadSurface)
+        }
+    }
 }
 
 /// Um pedido copiado para fora do buffer de IPC, que as chamadas feitas para
@@ -351,14 +411,9 @@ fn take(buf: &mut ipc::Buffer, rec: &ipc::Received) -> Request {
     }
 }
 
-/// Os clientes mortos (mesmo serviço, geração antiga) perdem as superfícies
-/// e a `Notification`.
-fn reap(
-    badge: u64,
-    comp: &mut Compositor<Pixels>,
-    notify: &mut [Option<(u64, Handle)>; MAX_CLIENTS],
-) {
-    let gone = comp.reap(badge);
+/// As `Notification`s das gerações antigas do serviço de `badge` (um cliente
+/// morto) saem.
+fn reap_notify(badge: u64, notify: &mut Notify) {
     for slot in notify {
         if let Some((b, ntfy)) = *slot
             && b != badge
@@ -368,90 +423,218 @@ fn reap(
             *slot = None;
         }
     }
-    if gone > 0 {
-        ostd::debug::print_fmt(format_args!(
-            "displayd: cliente reiniciado; {gone} superfície(s) antiga(s) liberada(s)"
-        ));
+}
+
+/// Os contratos que o `displayd` serve, cada um no seu endpoint.
+#[derive(Clone, Copy)]
+enum Contract {
+    Surface,
+    Trusted,
+}
+
+/// O próximo pedido, ou `None` no prazo `deadline` (0 é sem prazo). Uma thread
+/// espera num endpoint só: o laço bloqueia no `Surface` até um quadro por vez
+/// (o modelo da ADR 0060) e sonda o `Trusted` antes, para um cliente que não
+/// para de chamar não atrasar um pedido à faixa.
+fn next(
+    surface: Handle,
+    trusted: Handle,
+    reply: Handle,
+    deadline: u64,
+    buf: &mut ipc::Buffer,
+) -> Result<Option<(Contract, Request)>, Error> {
+    loop {
+        // Prazo vencido: só pega o que já está na fila.
+        match ipc::recv(trusted, reply, 1) {
+            Ok(rec) => return Ok(Some((Contract::Trusted, take(buf, &rec)))),
+            Err(Error::TimedOut | Error::PeerClosed) => {}
+            Err(e) => return Err(e),
+        }
+        let now = ostd::time::now_ns();
+        if deadline != 0 && now >= deadline {
+            return Ok(None);
+        }
+        let until = now.saturating_add(FRAME_NS);
+        let until = if deadline == 0 {
+            until
+        } else {
+            until.min(deadline)
+        };
+        match ipc::recv(surface, reply, until) {
+            Ok(rec) => return Ok(Some((Contract::Surface, take(buf, &rec)))),
+            Err(Error::TimedOut | Error::PeerClosed) => {}
+            Err(e) => return Err(e),
+        }
     }
 }
 
-fn serve(s: &mut Session, ep: Handle, quota: Handle) -> Result<(), Error> {
+/// O serviço em funcionamento.
+struct State {
+    screen: Option<Screen>,
+    comp: Compositor<Pixels>,
+    strip: Strip,
+    /// `Notification`s dos clientes de superfície e dos pedintes da faixa.
+    clients: Notify,
+    askers: Notify,
+    input: Inputs,
+}
+
+impl State {
+    /// O vídeo morreu: ninguém vê a faixa, então os pedidos em aberto valem
+    /// como recusados (`BadRequest` ao ler) e os novos dão `NoDisplay`.
+    fn lose_screen(&mut self) {
+        self.screen = None;
+        self.strip = Strip::new(0, 0);
+        for (_, ntfy) in self.askers.iter().flatten() {
+            let _ = ostd::cap::ntfy_signal(*ntfy, ANSWERED);
+        }
+    }
+
+    /// Atende um pedido e responde.
+    fn answer(
+        &mut self,
+        s: &mut Session,
+        reply: Handle,
+        contract: Contract,
+        req: &Request,
+    ) -> Result<(), Error> {
+        let mut out = [0u8; ANSWER];
+        let body = req.len.map(|n| &req.body[..n]);
+        let caps = &req.caps[..req.ncaps];
+        let (done, kept) = match contract {
+            Contract::Surface => {
+                reap_notify(req.badge, &mut self.clients);
+                self.input.reap(req.badge);
+                let gone = self.comp.reap(req.badge);
+                if gone > 0 {
+                    ostd::debug::print_fmt(format_args!(
+                        "displayd: cliente reiniciado; {gone} superfície(s) antiga(s) liberada(s)"
+                    ));
+                }
+                let (width, height) = self.screen.as_ref().map_or((0, 0), |s| (s.width, s.height));
+                let mut server = Server {
+                    session: &mut *s,
+                    comp: &mut self.comp,
+                    notify: &mut self.clients,
+                    input: &mut self.input,
+                    output: Output {
+                        width: width as u16,
+                        height: height as u16,
+                        top: STRIP_HEIGHT as u16,
+                    },
+                    video: self.screen.is_some(),
+                    kept: 0,
+                };
+                let done = body.and_then(|corpo| {
+                    let call = surface_servidor::Entrada {
+                        rotulo: req.label,
+                        badge: req.badge,
+                        corpo,
+                        caps,
+                    };
+                    surface_servidor::despacha_surface(&mut server, MINOR, &call, &mut out, &mut [])
+                        .map(|d| (d.rotulo, d.corpo))
+                });
+                (done, server.kept)
+            }
+            Contract::Trusted => {
+                reap_notify(req.badge, &mut self.askers);
+                self.strip.reap(req.badge);
+                let mut server = trusted_io::Server {
+                    session: &mut *s,
+                    strip: &mut self.strip,
+                    notify: &mut self.askers,
+                    kept: 0,
+                    secret: None,
+                };
+                let done = body.and_then(|corpo| {
+                    let call = trusted_servidor::Entrada {
+                        rotulo: req.label,
+                        badge: req.badge,
+                        corpo,
+                        caps,
+                    };
+                    trusted_servidor::despacha_trusted(&mut server, 0, &call, &mut out, &mut [])
+                        .map(|d| (d.rotulo, d.corpo))
+                });
+                (done, server.kept)
+            }
+        };
+        for &c in caps.iter().filter(|&&c| c != kept) {
+            let _ = ostd::cap::delete(handle(c));
+        }
+        let answer = match done {
+            Some((label, len)) => ipc::monta(&mut s.buffer, label, &out[..len])?,
+            None => Message::new(osvc::REPLY_BAD_MESSAGE, &[]),
+        };
+        let _ = ipc::send(reply, &answer, 0);
+        if matches!(contract, Contract::Trusted) {
+            // A resposta pode ter levado uma senha.
+            out.fill(0);
+            core::hint::black_box(&mut out);
+            let _ = ipc::monta(&mut s.buffer, 0, &out);
+        }
+        Ok(())
+    }
+}
+
+/// O minuto do dia, em UTC, pela hora lida no boot.
+fn minute(boot: Option<(i64, u64)>, now: u64) -> Option<u16> {
+    let (wall, at) = boot?;
+    let wall = wall.checked_add(i64::try_from(now.checked_sub(at)?).ok()?)?;
+    u16::try_from(wall.div_euclid(MINUTE_NS).rem_euclid(24 * 60)).ok()
+}
+
+fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Result<(), Error> {
     let reply = ostd::cap::create(quota, ObjectType::Reply, 0)?;
     // O primeiro pedido liga o vídeo.
-    let first = loop {
-        match ipc::recv(ep, reply, 0) {
-            Err(Error::TimedOut | Error::PeerClosed) => {}
-            r => break r?,
-        }
-    };
-    let mut pending = Some(take(&mut s.buffer, &first));
-    let mut screen = attach(s);
+    let mut pending = next(surface, trusted, reply, 0, &mut s.buffer)?;
+    let screen = attach(s);
     if screen.is_none() {
         ostd::debug::print("displayd: sem dispositivo de vídeo");
     }
     let (width, height) = screen.as_ref().map_or((0, 0), |s| (s.width, s.height));
-    let mut comp = Compositor::<Pixels>::new(width, height);
-    let mut notify: [Option<(u64, Handle)>; MAX_CLIENTS] = [None; MAX_CLIENTS];
+    let mut st = State {
+        screen,
+        comp: Compositor::new(width, height),
+        strip: Strip::new(width, height),
+        clients: [None; MAX_CLIENTS],
+        askers: [None; MAX_CLIENTS],
+        input: Inputs::new(width, height),
+    };
+    let boot = ostd::time::boot_wall().ok().flatten();
     let mut next_frame = 0u64;
     loop {
-        if let Some(req) = pending.take() {
-            reap(req.badge, &mut comp, &mut notify);
-            let mut server = Server {
-                session: &mut *s,
-                comp: &mut comp,
-                notify: &mut notify,
-                output: Output {
-                    width: width as u16,
-                    height: height as u16,
-                    top: STRIP_HEIGHT as u16,
-                },
-                video: screen.is_some(),
-                kept: 0,
-            };
-            let mut out = [0u8; 64];
-            let done = match req.len {
-                Some(n) => surface_servidor::despacha_surface(
-                    &mut server,
-                    0,
-                    &surface_servidor::Entrada {
-                        rotulo: req.label,
-                        badge: req.badge,
-                        corpo: &req.body[..n],
-                        caps: &req.caps[..req.ncaps],
-                    },
-                    &mut out,
-                    &mut [],
-                ),
-                _ => None,
-            };
-            let kept = server.kept;
-            for &c in req.caps[..req.ncaps].iter().filter(|&&c| c != kept) {
-                let _ = ostd::cap::delete(handle(c));
-            }
-            let answer = match done {
-                Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &out[..d.corpo])?,
-                None => Message::new(osvc::REPLY_BAD_MESSAGE, &[]),
-            };
-            let _ = ipc::send(reply, &answer, 0);
+        if let Some((contract, req)) = pending.take() {
+            st.answer(s, reply, contract, &req)?;
         }
-        let waiting = screen.is_some() && comp.pending();
-        if waiting && ostd::time::now_ns() >= next_frame {
-            let ok = screen
-                .as_mut()
-                .is_some_and(|sc| compose(sc, &mut comp, &notify, &mut s.buffer));
+        if st.input.active(&st.strip) {
+            st.input.pump(s, &st.comp, &mut st.strip, &st.askers);
+        }
+        let now = ostd::time::now_ns();
+        st.strip.set_minute(minute(boot, now));
+        let waiting = st.screen.is_some() && (st.comp.pending() || st.strip.changed());
+        if waiting && now >= next_frame {
+            let ok = st.screen.as_mut().is_some_and(|sc| {
+                compose(sc, &mut st.comp, &mut st.strip, &st.clients, &mut s.buffer)
+            });
             if !ok {
                 ostd::debug::print("displayd: falhou: o dispositivo de vídeo sumiu");
-                screen = None;
+                st.lose_screen();
             }
             next_frame = ostd::time::now_ns().saturating_add(FRAME_NS);
             continue;
         }
-        let deadline = if waiting { next_frame } else { 0 };
-        match ipc::recv(ep, reply, deadline) {
-            Ok(rec) => pending = Some(take(&mut s.buffer, &rec)),
-            Err(Error::TimedOut | Error::PeerClosed) => {}
-            Err(e) => return Err(e),
+        // Sem dano, acorda para a hora da faixa.
+        let mut deadline = if waiting {
+            next_frame
+        } else {
+            now.saturating_add(MINUTE_NS as u64 / 60)
+        };
+        if st.input.active(&st.strip) {
+            deadline = deadline.min(now.saturating_add(entrada_io::POLL_NS));
         }
+        pending = next(surface, trusted, reply, deadline, &mut s.buffer)?;
     }
 }
 
@@ -468,12 +651,13 @@ fn main(start: Start) -> ! {
         ostd::debug::set_log(Handle::from_raw(c.handle));
     }
     let quota = Handle::from_raw(s.boot.quota().unwrap_or(0));
-    let Some(ep) = s.boot.provided(ID_SURFACE).map(Handle::from_raw) else {
-        ostd::debug::print("displayd: falhou: descritor sem o endpoint do Surface");
+    let provided = |id| s.boot.provided(id).map(Handle::from_raw);
+    let (Some(surface), Some(trusted)) = (provided(ID_SURFACE), provided(ID_TRUSTED)) else {
+        ostd::debug::print("displayd: falhou: descritor sem os endpoints");
         ostd::thread::exit()
     };
     if s.ready().is_ok()
-        && let Err(e) = serve(&mut s, ep, quota)
+        && let Err(e) = serve(&mut s, surface, trusted, quota)
     {
         ostd::debug::print_fmt(format_args!("displayd: encerrado ({e:?})"));
     }

@@ -78,8 +78,11 @@ dependencies = [
 name = "displayd"
 version = "0.1.0"
 dependencies = [
+ "forge",
  "gpu-hal",
+ "ofont",
  "oidl-rt",
+ "oinput",
  "optcrypt",
  "ostd",
  "osvc",
@@ -588,6 +591,7 @@ name = "surfcli"
 version = "0.1.0"
 dependencies = [
  "oidl-rt",
+ "oinput",
  "optcrypt",
  "ostd",
  "osvc",
@@ -793,6 +797,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "displayd",
  "ofont",
  "optcrypt",
  "optfs",

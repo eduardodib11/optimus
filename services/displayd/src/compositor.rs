@@ -3,12 +3,18 @@
 //! faixa, e toda superfície é recortada nela antes da cópia: nenhum pixel de
 //! cliente chega à faixa.
 
+use crate::faixa::{BAND, Change, Strip};
 use gpu_hal::{Command, Device, Error as HalError, Queue, Rect, Source};
 
 /// Altura da Faixa de Confiança, em pixels (escala 1).
 pub const STRIP_HEIGHT: u32 = 28;
-/// Cor da faixa enquanto a T-714 não a desenha (`0xAARRGGBB`).
+/// Fundo da faixa (`0xAARRGGBB`).
 pub const STRIP_COLOR: u32 = 0xff20_2830;
+/// Preto com alfa, em ladrilhos: escurece os clientes enquanto a faixa espera
+/// uma resposta.
+const SHADE_SIDE: u32 = 64;
+static SHADE: [[u8; 4]; (SHADE_SIDE * SHADE_SIDE) as usize] =
+    [[0, 0, 0, 0xa0]; (SHADE_SIDE * SHADE_SIDE) as usize];
 /// Fundo da área dos clientes onde não há superfície.
 pub const BACKGROUND: u32 = 0xff10_1014;
 /// Clientes com superfície ao mesmo tempo.
@@ -57,6 +63,19 @@ pub enum Error {
     BadSurface,
     /// Passou de um limite (clientes, superfícies ou retângulos).
     Limit,
+}
+
+/// Uma superfície na tela, para o roteamento da entrada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visible {
+    /// Id da superfície.
+    pub id: u32,
+    /// Badge do dono.
+    pub owner: u64,
+    /// Camada.
+    pub role: Role,
+    /// A parte visível, em pixels da tela (o canto é o da superfície).
+    pub area: Rect,
 }
 
 /// Os donos de superfícies apresentadas num quadro composto.
@@ -118,6 +137,54 @@ fn union(a: Rect, b: Rect) -> Rect {
     let right = (a.x + a.w).max(b.x + b.w);
     let bottom = (a.y + a.h).max(b.y + b.h);
     Rect::new(x, y, right - x, bottom - y)
+}
+
+/// Escurece `area` do quadro.
+fn shade<D: Device>(queue: &mut Queue<'_, D>, area: Rect) -> Result<(), HalError> {
+    let step = SHADE_SIDE as usize;
+    for y in (0..area.h).step_by(step) {
+        for x in (0..area.w).step_by(step) {
+            let (w, h) = (SHADE_SIDE.min(area.w - x), SHADE_SIDE.min(area.h - y));
+            queue.submit(&[Command::Blend {
+                src: Source {
+                    pixels: SHADE.as_flattened(),
+                    width: SHADE_SIDE,
+                    height: SHADE_SIDE,
+                    stride: SHADE_SIDE * 4,
+                },
+                src_rect: Rect::new(0, 0, w, h),
+                dx: area.x + x,
+                dy: area.y + y,
+            }])?;
+        }
+    }
+    Ok(())
+}
+
+/// Copia a parte `rect` da faixa, tira a tira, sem mistura com o que está
+/// embaixo.
+fn paint_strip<D: Device>(
+    queue: &mut Queue<'_, D>,
+    strip: &mut Strip,
+    width: u32,
+    rect: Rect,
+) -> Result<(), HalError> {
+    let end = rect.y + rect.h;
+    for y in (rect.y..end).step_by(BAND as usize) {
+        let rows = BAND.min(end - y);
+        queue.submit(&[Command::Copy {
+            src: Source {
+                pixels: strip.band(y, rows),
+                width,
+                height: rows,
+                stride: width * 4,
+            },
+            src_rect: Rect::new(rect.x, 0, rect.w, rows),
+            dx: rect.x,
+            dy: y,
+        }])?;
+    }
+    Ok(())
 }
 
 impl<P: AsRef<[u8]>> Compositor<P> {
@@ -247,6 +314,18 @@ impl<P: AsRef<[u8]>> Compositor<P> {
         gone
     }
 
+    /// As superfícies já apresentadas e com parte na tela.
+    pub fn visible(&self) -> impl Iterator<Item = Visible> + '_ {
+        self.iter().filter(|s| s.visible).filter_map(|s| {
+            Some(Visible {
+                id: s.id,
+                owner: s.owner,
+                role: s.spec.role,
+                area: self.placement(&s.spec)?,
+            })
+        })
+    }
+
     /// Marca a tela inteira para redesenho.
     pub fn invalidate(&mut self) {
         let all = Rect::new(0, 0, self.width, self.height);
@@ -259,14 +338,24 @@ impl<P: AsRef<[u8]>> Compositor<P> {
         self.damaged > 0 || self.iter().any(|s| s.presented)
     }
 
-    /// Compõe só os retângulos com dano e os mostra pelo dispositivo.
-    /// Devolve os clientes cujos `present` entraram no quadro (o buffer
-    /// deles está livre).
+    /// Compõe só os retângulos com dano e os mostra pelo dispositivo, com a
+    /// faixa por último, sobre todas as camadas. Devolve os clientes cujos
+    /// `present` entraram no quadro (o buffer deles está livre).
     ///
     /// # Errors
     /// Os da fila; o dano continua pendente.
-    pub fn compose<D: Device>(&mut self, queue: &mut Queue<'_, D>) -> Result<Signals, HalError> {
+    pub fn compose<D: Device>(
+        &mut self,
+        queue: &mut Queue<'_, D>,
+        strip: &mut Strip,
+    ) -> Result<Signals, HalError> {
         let mut signals = Signals::default();
+        let trusted = Rect::new(0, 0, self.width, strip.height());
+        match strip.take_change() {
+            Change::None => {}
+            Change::Strip => self.damage_screen(Some(trusted)),
+            Change::Screen => self.invalidate(),
+        }
         if !self.pending() {
             return Ok(signals);
         }
@@ -274,13 +363,6 @@ impl<P: AsRef<[u8]>> Compositor<P> {
         order.sort_unstable_by_key(|&i| self.slots[i].as_ref().map(|s| (s.spec.role, s.id)));
         let screen = Rect::new(0, 0, self.width, self.height);
         for d in &self.damage[..self.damaged] {
-            let strip = Rect::new(0, 0, self.width, STRIP_HEIGHT);
-            if let Some(rect) = intersect(*d, strip) {
-                queue.submit(&[Command::Fill {
-                    rect,
-                    color: STRIP_COLOR,
-                }])?;
-            }
             if let Some(area) = intersect(*d, self.client_area()) {
                 queue.submit(&[Command::Fill {
                     rect: area,
@@ -307,6 +389,12 @@ impl<P: AsRef<[u8]>> Compositor<P> {
                         dy: rect.y,
                     }])?;
                 }
+                if strip.capturing() {
+                    shade(queue, area)?;
+                }
+            }
+            if let Some(rect) = intersect(*d, trusted).and_then(|r| intersect(r, screen)) {
+                paint_strip(queue, strip, self.width, rect)?;
             }
             if let Some(rect) = intersect(*d, screen) {
                 queue.submit(&[Command::Present(rect)])?;
@@ -388,4 +476,8 @@ impl<P: AsRef<[u8]>> Compositor<P> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::manual_assert_eq,
+    reason = "comparar quadros inteiros: o assert_eq imprimiria os pixels"
+)]
 mod tests;

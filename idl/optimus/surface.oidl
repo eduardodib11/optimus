@@ -13,7 +13,15 @@
 // `oidlc` ainda não aceita `vec` em parâmetro; o fio é o de um vetor fixo. Depois de
 // compor, o `displayd` sinaliza na `Notification` de `set_notify` o bit 0
 // (buffer liberado) e o bit 1 (próximo quadro).
-package optimus.display @1.0;
+//
+// Surface@1.1 (T-715; ADR 0074, item 8): a entrada.
+//
+// - `attach_input`: o cliente cria o anel de eventos que consome
+//   (`ostd::ring`, `oinput::client`) e o entrega com a `Notification` em que
+//   o `displayd` sinaliza o bit 2. Só o dono da superfície com foco recebe.
+// - `focus`: só do `cockpit`. Dá o foco à superfície visível mais alta da
+//   camada; sem nenhuma, `BadSurface`. O clique do usuário também muda o foco.
+package optimus.display @1.1;
 
 enum SurfaceError : u8 { BadSurface, BadBuffer, Denied, Limit, Io }
 
@@ -28,4 +36,6 @@ interface Surface {
     create_surface(buffer: handle<MemoryObject>, width: u16, height: u16, stride: u32, role: Role) -> result<u32, SurfaceError>;
     present(surface: u32, count: u8, r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64, r6: u64, r7: u64, r8: u64, r9: u64, r10: u64, r11: u64, r12: u64, r13: u64, r14: u64, r15: u64) -> result<(), SurfaceError>;
     destroy_surface(surface: u32) -> result<(), SurfaceError>;
+    attach_input(ring: handle<MemoryObject>, signal: handle<Notification>) -> result<(), SurfaceError>;
+    focus(role: Role) -> result<(), SurfaceError>;
 }

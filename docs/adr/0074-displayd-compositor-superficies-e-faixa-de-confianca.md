@@ -52,7 +52,32 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 
 - Contrato em `idl/optimus/surface.oidl`. `present` leva a contagem e 16 campos de dano soltos porque o `oidlc` ainda não aceita `vec` em parâmetro. `attach_input` entra com a T-715.
 - `shell` e `overlay` são só do serviço `cockpit` (nome conferido no `svcmgr`). `shell` e `app` ficam no canto superior esquerdo da área dos clientes e `overlay` no canto inferior direito.
-- O vídeo só é ligado no primeiro pedido de um cliente. O `virtio-gpu` tem hoje um modo só, de 64x64; a Faixa com texto (T-714) precisa de um modo maior.
+- O vídeo só é ligado no primeiro pedido de um cliente. O `virtio-gpu` tem um modo só, de 640x480 (era 64x64 até a T-714 precisar de texto na Faixa); a lista de páginas do `ATTACH_BACKING` vai em descritores à parte.
 - Pendência do item 10: o `displayd` só percebe a morte de um cliente quando o mesmo serviço volta com geração nova (o modelo da ADR 0072). Soltar na volta seguinte do laço espera um mecanismo do `svcmgr` ou do kernel (o mesmo da T-736).
 - Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
 - A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
+
+## Notas de implementação (T-714, 2026-12-22)
+
+- Contrato em `idl/optimus/trusted.oidl`. O `result(pedido)` do item 6 chama-se `answer`, porque `result` é palavra reservada do OIDL, e a senha sai por um método próprio, `password`, uma vez só. A `Notification` do pedinte leva o bit 0 quando há resposta.
+- O nome do pedinte vem do `svcmgr`. O resumo aparece numa caixa, sob o aviso de que o texto é do serviço; caracteres de controle e invisíveis (inclusive os de direção) viram um sinal visível. Pedido que não cabe inteiro na tela é recusado (`NoDisplay`): a faixa nunca mostra um resumo cortado.
+- Uma resposta só vale por tecla ou clique novos, dados pelo menos 700 ms depois de o quadro com aquele pedido sair. Enter ou Esc de quem já digitava, repetição de tecla presa e botão do mouse preso não respondem.
+- Pedidos são mostrados um por vez, na ordem de chegada: até 8 no total e 2 por serviço.
+- Uma thread não espera em dois endpoints. O laço bloqueia no `Surface` por até um quadro e sonda o `Trusted` antes de cada espera, o modelo da ADR 0060.
+- A senha é digitada em ABNT2 e aceita só ASCII imprimível, até 64 caracteres, até haver escolha de teclado.
+- Em repouso, a hora é UTC, lida do RTC no boot; o fuso e a hora sincronizada esperam uma fonte local. "Nuvem desligada" é texto fixo enquanto não houver nuvem.
+- A escala da interface (item 5) ainda é 1.
+- Com pedido aberto, o `displayd` sonda o `inputd` mesmo sem anel de cliente e entrega tudo à faixa. O que foi digitado antes de a sondagem começar é descartado, e a hora de cada evento é a última em que a fila estava vazia: um `displayd` atrasado não faz valer uma tecla dada antes de o pedido aparecer. Sem cursor desenhado (T-715), a resposta prática é pelo teclado. O cenário `cargo xtask test display` confere a faixa pixel a pixel, com um app em tela cheia por baixo, e confirma o pedido com Enter.
+
+## Notas de implementação (T-715, 2026-12-22)
+
+- `Surface@1.1`: `attach_input(ring, signal)` entrega o anel que o cliente consome (registros em `oinput::client`, bit 2 na `Notification`) e `focus(role)`, só do `cockpit`, dá o foco à superfície visível mais alta da camada. O clique também muda o foco; sem escolha, ele é da camada `shell`.
+- O ponteiro chega ao cliente em pixels da superfície; o aperto que começa nela leva o arrasto e a soltura mesmo fora. O `displayd` ainda não desenha cursor.
+- O `inputd` (`Sink@1.1`) só atende `poll` do serviço `displayd` (nome conferido no `svcmgr`). Super+Esc vai a ele como marca própria, na frente da fila; o Esc some, e as teclas Super nunca vão a cliente. Por ora o `displayd` só registra a sequência: a tela de bloqueio e o pedido de confirmação ficam com a Faixa.
+- Ao ligar no `inputd`, o `displayd` descarta o que foi digitado antes de haver anel.
+- A captura pela Faixa é `Router::set_capture`, que devolve o evento como `Routed::Strip`.
+
+## Notas de implementação (T-741, 2026-12-22)
+
+- `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
+- Sobre o item 10: só o pedido em voo na hora da queda volta com `PeerClosed`. O pedido seguinte volta com `InvalidHandle`, porque o `svcmgr` revoga as cópias do endpoint da instância morta. O cliente trata os dois como queda.
