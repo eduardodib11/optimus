@@ -1,0 +1,245 @@
+//! Os modos do Cockpit (ADR 0041, item 3; SDD 11.3) e o que troca de um para
+//! o outro. Tudo é local: teclas do usuário e o estado lido da máquina. Sem
+//! IA (M8), a Conversa só guarda o que foi digitado.
+//!
+//! - digitar no Repouso abre a Conversa; F1 ou Esc voltam ao Repouso;
+//! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
+//!   F5 Alerta, F6 Resgate;
+//! - o Alerta também abre sozinho quando a segurança piora.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::estado::{Estado, Rede};
+use crate::teclas;
+
+/// F1; F2 a F6 vêm em seguida.
+const F1: u16 = 0x3b;
+/// Quadros da animação do Boot.
+pub const PASSOS_BOOT: u8 = 3;
+/// Linhas da Conversa que ficam na tela.
+pub const MAX_LINHAS: usize = 8;
+/// Caracteres de uma linha digitada.
+pub const MAX_DIGITADO: usize = 48;
+
+/// O modo na tela.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Modo {
+    /// Inicialização.
+    #[default]
+    Boot,
+    /// Sem tarefa ativa.
+    Repouso,
+    /// O usuário fala ou digita.
+    Conversa,
+    /// Plano em execução.
+    Tarefa,
+    /// App em tela cheia, com o mini-HUD.
+    Foco,
+    /// Evento de segurança.
+    Alerta,
+    /// Terminal textual, só leitura.
+    Resgate,
+}
+
+impl Modo {
+    /// Na ordem das teclas F1 a F6 (o Boot não tem tecla).
+    const TECLAS: [Self; 6] = [
+        Self::Repouso,
+        Self::Conversa,
+        Self::Tarefa,
+        Self::Foco,
+        Self::Alerta,
+        Self::Resgate,
+    ];
+
+    /// O nome no registro.
+    #[must_use]
+    pub const fn nome(self) -> &'static str {
+        match self {
+            Self::Boot => "boot",
+            Self::Repouso => "repouso",
+            Self::Conversa => "conversa",
+            Self::Tarefa => "tarefa",
+            Self::Foco => "foco",
+            Self::Alerta => "alerta",
+            Self::Resgate => "resgate",
+        }
+    }
+}
+
+/// O modo de agora e o que ele precisa lembrar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cockpit {
+    /// O modo na tela.
+    pub modo: Modo,
+    /// As últimas linhas enviadas na Conversa.
+    pub linhas: Vec<String>,
+    /// A linha sendo digitada.
+    pub digitado: String,
+    /// O mini-HUD do Foco está recolhido.
+    pub recolhido: bool,
+    /// Passo da animação do Boot (0 a [`PASSOS_BOOT`]).
+    pub passo: u8,
+    shift: [bool; 2],
+    visto: Option<Estado>,
+}
+
+impl Cockpit {
+    /// Um estado novo da máquina: encerra o Boot e abre o Alerta se a
+    /// segurança piorou desde o anterior.
+    pub fn estado(&mut self, e: &Estado) {
+        if self.modo == Modo::Boot {
+            self.modo = Modo::Repouso;
+        }
+        if let Some(antes) = self.visto.replace(*e) {
+            let dma = antes.dma_isolado && !e.dma_isolado;
+            let dns = antes.rede != Rede::EmClaro && e.rede == Rede::EmClaro;
+            if dma || dns {
+                self.modo = Modo::Alerta;
+            }
+        }
+    }
+
+    /// Uma tecla (código do conjunto 1). `true` se a tela pode ter mudado.
+    pub fn tecla(&mut self, codigo: u16, aperto: bool) -> bool {
+        if let Some(i) = teclas::SHIFTS.iter().position(|&s| s == codigo) {
+            self.shift[i] = aperto;
+            return false;
+        }
+        if !aperto || self.modo == Modo::Boot {
+            return false;
+        }
+        let f = codigo
+            .checked_sub(F1)
+            .and_then(|i| Modo::TECLAS.get(usize::from(i)));
+        if let Some(&modo) = f {
+            self.recolhido = modo == Modo::Foco && self.modo == modo && !self.recolhido;
+            self.modo = modo;
+            return true;
+        }
+        if codigo == teclas::ESC {
+            self.modo = Modo::Repouso;
+            self.digitado.clear();
+            return true;
+        }
+        if !matches!(self.modo, Modo::Repouso | Modo::Conversa) {
+            return false;
+        }
+        if teclas::ENTERS.contains(&codigo) {
+            if self.digitado.trim().is_empty() {
+                return false;
+            }
+            if self.linhas.len() == MAX_LINHAS {
+                self.linhas.remove(0);
+            }
+            self.linhas.push(core::mem::take(&mut self.digitado));
+        } else if codigo == teclas::BACKSPACE {
+            return self.digitado.pop().is_some();
+        } else {
+            let shift = self.shift.contains(&true);
+            let Some(c) = teclas::ascii(codigo, shift) else {
+                return false;
+            };
+            if self.digitado.len() >= MAX_DIGITADO {
+                return false;
+            }
+            self.digitado.push(char::from(c));
+        }
+        self.modo = Modo::Conversa;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const E: Estado = Estado {
+        cpus: 1,
+        ram: 25,
+        rede: Rede::Segura,
+        dma_isolado: true,
+        minuto: None,
+    };
+
+    fn ligado() -> Cockpit {
+        let mut c = Cockpit::default();
+        c.estado(&E);
+        c
+    }
+
+    #[test]
+    fn boot_vira_repouso_e_ignora_teclas() {
+        let mut c = Cockpit::default();
+        assert!(!c.tecla(F1 + 5, true));
+        assert_eq!(c.modo, Modo::Boot);
+        c.estado(&E);
+        assert_eq!(c.modo, Modo::Repouso);
+    }
+
+    #[test]
+    fn teclas_de_funcao_trocam_o_modo() {
+        let mut c = ligado();
+        for (i, modo) in (0..).zip(Modo::TECLAS) {
+            assert!(c.tecla(F1 + i, true));
+            assert_eq!(c.modo, modo);
+        }
+        c.tecla(teclas::ESC, true);
+        assert_eq!(c.modo, Modo::Repouso);
+        c.tecla(F1 + 3, true);
+        assert!(!c.recolhido);
+        c.tecla(F1 + 3, true);
+        assert!(c.recolhido);
+        c.tecla(F1, true);
+        assert!(!c.recolhido);
+    }
+
+    #[test]
+    fn digitar_abre_a_conversa() {
+        let mut c = ligado();
+        // Shift+o, i, apagar, i, Enter.
+        for (codigo, aperto) in [(0x2a, true), (0x18, true), (0x2a, false), (0x17, true)] {
+            c.tecla(codigo, aperto);
+        }
+        assert_eq!((c.modo, c.digitado.as_str()), (Modo::Conversa, "Oi"));
+        c.tecla(teclas::BACKSPACE, true);
+        c.tecla(0x17, true);
+        c.tecla(0x1c, true);
+        assert_eq!(c.linhas, ["Oi"]);
+        assert!(c.digitado.is_empty());
+        assert!(!c.tecla(0x1c, true), "linha vazia não entra");
+    }
+
+    #[test]
+    fn conversa_tem_limite_e_resgate_nao_digita() {
+        let mut c = ligado();
+        for _ in 0..MAX_LINHAS + 2 {
+            for _ in 0..MAX_DIGITADO + 5 {
+                c.tecla(0x1e, true);
+            }
+            assert_eq!(c.digitado.len(), MAX_DIGITADO);
+            c.tecla(0x1c, true);
+        }
+        assert_eq!(c.linhas.len(), MAX_LINHAS);
+        c.tecla(F1 + 5, true);
+        assert!(!c.tecla(0x1e, true));
+        assert_eq!(c.modo, Modo::Resgate);
+    }
+
+    #[test]
+    fn seguranca_piorando_abre_o_alerta() {
+        let mut c = ligado();
+        c.estado(&Estado {
+            rede: Rede::EmClaro,
+            ..E
+        });
+        assert_eq!(c.modo, Modo::Alerta);
+        c.tecla(teclas::ESC, true);
+        c.estado(&Estado {
+            rede: Rede::EmClaro,
+            ..E
+        });
+        assert_eq!(c.modo, Modo::Repouso, "o mesmo estado não reabre");
+    }
+}

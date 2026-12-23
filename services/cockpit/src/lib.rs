@@ -9,4 +9,9 @@
 extern crate alloc;
 
 pub mod estado;
+pub mod modo;
+pub mod modos;
 pub mod repouso;
+// O teclado ABNT2 da Faixa: o mesmo mapa, sem levar o `displayd` junto.
+#[path = "../../displayd/src/faixa/teclas.rs"]
+mod teclas;

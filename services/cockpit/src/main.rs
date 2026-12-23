@@ -1,5 +1,6 @@
-//! `cockpit` (T-718): lê o estado local a cada segundo e, quando ele muda,
-//! desenha o Repouso e o entrega ao `displayd` na camada `shell`.
+//! `cockpit` (T-718, T-719): lê o teclado e, a cada segundo, o estado local;
+//! quando algo muda, desenha o modo na camada `shell` do `displayd` (e o
+//! mini-HUD do Foco na `overlay`).
 
 #![no_std]
 #![no_main]
@@ -14,9 +15,13 @@ mod netconfig_cliente;
 mod surface_cliente;
 
 use cockpit::estado::{Estado, Rede};
+use cockpit::modo::{Cockpit, Modo, PASSOS_BOOT};
+use cockpit::modos::MINI;
 use cockpit::repouso::Tela;
 use netconfig_cliente::ConfigCliente;
+use oinput::client::{self, Input};
 use ostd::kabi::{Handle, ObjectType, Rights};
+use ostd::ring::Consumer;
 use ostd::rt::Start;
 use ostd::svc::{Session, SvcError};
 use ostd::time::{Duration, now_ns};
@@ -25,12 +30,16 @@ use surface_cliente::{Role, SurfaceCliente};
 
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
-/// Onde a superfície fica mapeada.
-const SURFACE_VA: u64 = 0x30_0000_0000;
+/// Onde ficam mapeadas a superfície, a do mini-HUD e o anel de entrada.
+const SHELL_VA: u64 = 0x30_0000_0000;
+const MINI_VA: u64 = 0x31_0000_0000;
+const INPUT_VA: u64 = 0x32_0000_0000;
 /// Quanto esperar um provedor subir ou um quadro sair.
 const WAIT_NS: u64 = 10_000_000_000;
 const CALL_NS: u64 = 200_000_000;
-const PERIODO: Duration = Duration::from_secs(1);
+const PERIODO_NS: u64 = 1_000_000_000;
+/// De quanto em quanto o teclado é lido.
+const TECLADO: Duration = Duration::from_millis(30);
 const MINUTO_NS: i64 = 60_000_000_000;
 
 ostd::entry!(main);
@@ -126,54 +135,175 @@ fn present(display: &SurfaceCliente, s: &mut Session, id: u32) -> Option<()> {
         .ok()
 }
 
+/// A ligação com o `displayd`.
+struct Display {
+    cliente: SurfaceCliente,
+    notify: Handle,
+    quota: Handle,
+}
+
+/// Uma superfície: o buffer mapeado e, enquanto está na tela, o id dela.
+struct Camada {
+    obj: Handle,
+    map: Mapping,
+    id: Option<u32>,
+}
+
+impl Display {
+    /// Um buffer de `largura` por `altura` em `va`, ainda fora da tela.
+    fn camada(&self, va: u64, largura: u16, altura: u16) -> Option<Camada> {
+        let bytes = (u64::from(passo(largura)) * u64::from(altura)).next_multiple_of(4096);
+        let obj = ostd::cap::create(self.quota, ObjectType::MemoryObject, bytes).ok()?;
+        let map = Mapping::new(SELF, obj, va, bytes, ostd::kabi::vm::WRITE).ok()?;
+        Some(Camada { obj, map, id: None })
+    }
+
+    /// Copia o quadro para a camada, apresenta e espera o `displayd`.
+    fn mostrar(
+        &self,
+        s: &mut Session,
+        camada: &mut Camada,
+        (largura, altura, papel): (u16, u16, Role),
+        pixels: &[u32],
+    ) -> Option<()> {
+        let stride = passo(largura);
+        let linhas = camada.map.bytes_mut()?.chunks_exact_mut(stride as usize);
+        for (destino, linha) in linhas.zip(pixels.chunks_exact(usize::from(largura))) {
+            for (d, p) in destino.chunks_exact_mut(4).zip(linha) {
+                d.copy_from_slice(&p.to_le_bytes());
+            }
+        }
+        let id = if let Some(id) = camada.id {
+            id
+        } else {
+            let read = ostd::cap::mint(camada.obj, Rights::MAP | Rights::READ, 0, None).ok()?;
+            let id = self
+                .cliente
+                .create_surface(&mut s.buffer, read, largura, altura, stride, papel)
+                .ok()?
+                .ok()?;
+            let _ = ostd::cap::delete(read);
+            camada.id = Some(id);
+            id
+        };
+        present(&self.cliente, s, id)?;
+        quadro(self.notify).then_some(())
+    }
+
+    /// Tira a camada da tela.
+    fn esconder(&self, s: &mut Session, camada: &mut Camada) -> Option<()> {
+        if let Some(id) = camada.id.take() {
+            self.cliente.destroy_surface(&mut s.buffer, id).ok()?.ok()?;
+        }
+        Some(())
+    }
+
+    /// Cria o anel de teclado e o entrega ao `displayd`.
+    fn teclado(&self, s: &mut Session) -> Option<Consumer> {
+        let bytes = ostd::ring::object_bytes(client::RING_BYTES);
+        let obj = ostd::cap::create(self.quota, ObjectType::MemoryObject, bytes).ok()?;
+        let ring = Consumer::create(
+            obj,
+            INPUT_VA,
+            client::RING_BYTES,
+            client::RING_KIND,
+            self.notify,
+        )
+        .ok()?;
+        let rw = ostd::cap::mint(obj, Rights::MAP | Rights::READ | Rights::WRITE, 0, None).ok()?;
+        let signal = ostd::cap::mint(self.notify, Rights::SIGNAL, 0, None).ok()?;
+        self.cliente
+            .attach_input(&mut s.buffer, rw, signal)
+            .ok()?
+            .ok()?;
+        Some(ring)
+    }
+}
+
+/// Bytes de uma linha de `largura` pixels.
+fn passo(largura: u16) -> u32 {
+    (u32::from(largura) * 4).next_multiple_of(16)
+}
+
+/// Aplica as teclas que chegaram. `true` se a tela pode ter mudado.
+fn teclas(ring: &mut Consumer, cockpit: &mut Cockpit) -> bool {
+    let mut mudou = false;
+    let mut rec = [0u8; 8];
+    while let Ok(Some((kind, n))) = ring.pop(&mut rec) {
+        if let Some(Input::Key { code, pressed }) = client::decode(kind, &rec[..n]) {
+            mudou |= cockpit.tecla(code, pressed);
+        }
+    }
+    mudou
+}
+
 /// Liga a superfície `shell` e a mantém em dia; só volta em erro. `mostrou`
 /// diz se algum quadro chegou à tela.
 fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let quota = Handle::from_raw(s.boot.quota()?);
-    let display = SurfaceCliente::new(connect(s, b"optimus.display.Surface@1")?);
+    let cliente = SurfaceCliente::new(connect(s, b"optimus.display.Surface@1")?);
     let notify = ostd::cap::create(quota, ObjectType::Notification, 0).ok()?;
     let signal = ostd::cap::mint(notify, Rights::SIGNAL, 0, None).ok()?;
-    display.set_notify(&mut s.buffer, signal).ok()?.ok()?;
-    let tela_do_displayd = display.output(&mut s.buffer).ok()?.ok()?;
-    let largura = tela_do_displayd.width;
-    let altura = tela_do_displayd.height.checked_sub(tela_do_displayd.top)?;
+    cliente.set_notify(&mut s.buffer, signal).ok()?.ok()?;
+    let saida = cliente.output(&mut s.buffer).ok()?.ok()?;
+    let display = Display {
+        cliente,
+        notify,
+        quota,
+    };
+    let (largura, altura) = (saida.width, saida.height.checked_sub(saida.top)?);
     let mut tela = Tela::new(largura, altura, holo::Scale::default())?;
-
-    let stride = u32::from(largura) * 4;
-    let stride = stride.next_multiple_of(16);
-    let bytes = (u64::from(stride) * u64::from(altura)).next_multiple_of(4096);
-    let obj = ostd::cap::create(quota, ObjectType::MemoryObject, bytes).ok()?;
-    let mut map = Mapping::new(SELF, obj, SURFACE_VA, bytes, ostd::kabi::vm::WRITE).ok()?;
-    let read = ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).ok()?;
-    let id = display
-        .create_surface(&mut s.buffer, read, largura, altura, stride, Role::Shell)
-        .ok()?
-        .ok()?;
-    let _ = ostd::cap::delete(read);
-    let _ = ostd::cap::delete(obj);
+    let mut shell = display.camada(SHELL_VA, largura, altura)?;
+    let (mini_l, mini_a, mini_curto) = MINI;
+    let mut mini = Tela::new(mini_l, mini_a, holo::Scale::default())?;
+    let mut curto = Tela::new(mini_curto, mini_a, holo::Scale::default())?;
+    let mut overlay = display.camada(MINI_VA, mini_l, mini_a)?;
+    let mut teclado = display.teclado(s)?;
 
     let rede = connect(s, b"optimus.net.Socket@1").map(ConfigCliente::new);
     let boot = ostd::time::boot_wall().ok().flatten();
-    let mut anterior = None;
+    let mut cockpit = Cockpit::default();
+    let tamanho = (largura, altura, Role::Shell);
+    for passo in 1..=PASSOS_BOOT {
+        cockpit.passo = passo;
+        let e = ler(s, rede.as_ref(), boot);
+        let pixels = tela.desenhar_modo(&cockpit, &e)?;
+        display.mostrar(s, &mut shell, tamanho, pixels)?;
+        *mostrou = true;
+    }
+    ostd::debug::print("cockpit: boot");
+
+    let mut proxima = 0;
+    let mut estado = None;
     loop {
-        let estado = ler(s, rede.as_ref(), boot);
-        if anterior != Some(estado) {
-            let pixels = tela.desenhar(&estado)?;
-            let linhas = map.bytes_mut()?.chunks_exact_mut(stride as usize);
-            for (destino, linha) in linhas.zip(pixels.chunks_exact(usize::from(largura))) {
-                for (d, p) in destino.chunks_exact_mut(4).zip(linha) {
-                    d.copy_from_slice(&p.to_le_bytes());
-                }
-            }
-            present(&display, s, id)?;
-            if !quadro(notify) {
-                return None;
-            }
-            ostd::debug::print_fmt(format_args!("cockpit: repouso {}", estado.linha()));
-            anterior = Some(estado);
-            *mostrou = true;
+        let mut mudou = teclas(&mut teclado, &mut cockpit);
+        if now_ns() >= proxima {
+            let e = ler(s, rede.as_ref(), boot);
+            mudou |= estado != Some(e);
+            estado = Some(e);
+            let antes = cockpit.modo;
+            cockpit.estado(&e);
+            mudou |= antes != cockpit.modo;
+            proxima = now_ns().saturating_add(PERIODO_NS);
         }
-        ostd::time::sleep(PERIODO);
+        if let Some(e) = estado.filter(|_| mudou) {
+            let pixels = tela.desenhar_modo(&cockpit, &e)?;
+            display.mostrar(s, &mut shell, tamanho, pixels)?;
+            // O tamanho do mini-HUD muda ao recolher: a superfície é refeita.
+            display.esconder(s, &mut overlay)?;
+            if cockpit.modo == Modo::Foco {
+                let (tela, w) = if cockpit.recolhido {
+                    (&mut curto, mini_curto)
+                } else {
+                    (&mut mini, mini_l)
+                };
+                let pixels = tela.mini(&e, cockpit.recolhido)?;
+                display.mostrar(s, &mut overlay, (w, mini_a, Role::Overlay), pixels)?;
+            }
+            let nome = cockpit.modo.nome();
+            ostd::debug::print_fmt(format_args!("cockpit: {nome} {}", e.linha()));
+        }
+        ostd::time::sleep(TECLADO);
     }
 }
 

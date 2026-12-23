@@ -55,6 +55,7 @@ dependencies = [
  "holo",
  "ofont",
  "oidl-rt",
+ "oinput",
  "optcrypt",
  "ostd",
  "osvc",
