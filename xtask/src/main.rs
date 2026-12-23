@@ -2811,7 +2811,11 @@ fn persist(opts: &Options) -> Result {
             &plain,
             &scenario(
                 "volume cifrado: criação e gravação",
-                &["drvcli: optfs cifrado: gravado"],
+                // T-734: a CPU do QEMU tem AES-NI, então o volume nasce AES.
+                &[
+                    "drvcli: optfs cifrado: volume AES-256-GCM",
+                    "drvcli: optfs cifrado: gravado",
+                ],
             ),
         )?;
         DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
@@ -2822,6 +2826,7 @@ fn persist(opts: &Options) -> Result {
             &scenario(
                 "volume cifrado: reinício e leitura",
                 &[
+                    "drvcli: optfs cifrado: volume AES-256-GCM",
                     "drvcli: optfs cifrado: relido igual",
                     "drvcli: optfs cifrado: duas épocas lidas",
                 ],
