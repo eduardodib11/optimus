@@ -9,6 +9,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use ohud::Spec;
 
 use crate::estado::{Estado, Rede};
 use crate::teclas;
@@ -21,6 +22,8 @@ pub const PASSOS_BOOT: u8 = 3;
 pub const MAX_LINHAS: usize = 8;
 /// Caracteres de uma linha digitada.
 pub const MAX_DIGITADO: usize = 48;
+/// Specs vivas (ADR 0077, item 9).
+pub const MAX_SPECS: usize = 8;
 
 /// O modo na tela.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,7 +72,7 @@ impl Modo {
 }
 
 /// O modo de agora e o que ele precisa lembrar.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cockpit {
     /// O modo na tela.
     pub modo: Modo,
@@ -81,11 +84,37 @@ pub struct Cockpit {
     pub recolhido: bool,
     /// Passo da animação do Boot (0 a [`PASSOS_BOOT`]).
     pub passo: u8,
+    /// As specs vivas, da mais antiga para a mais nova.
+    pub specs: Vec<Spec>,
     shift: [bool; 2],
     visto: Option<Estado>,
 }
 
 impl Cockpit {
+    /// Uma spec nova: substitui a de mesmo `id` (ou a mais antiga, se já há
+    /// [`MAX_SPECS`]). No Boot ou no Repouso, abre o modo Tarefa.
+    pub fn mostrar(&mut self, spec: Spec) {
+        self.specs.retain(|s| s.id != spec.id);
+        if self.specs.len() == MAX_SPECS {
+            self.specs.remove(0);
+        }
+        self.specs.push(spec);
+        if matches!(self.modo, Modo::Boot | Modo::Repouso) {
+            self.modo = Modo::Tarefa;
+        }
+    }
+
+    /// Remove a spec `id`; sem nenhuma, a Tarefa volta ao Repouso. `false`
+    /// se não havia essa.
+    pub fn fechar(&mut self, id: &str) -> bool {
+        let antes = self.specs.len();
+        self.specs.retain(|s| s.id != id);
+        if self.specs.is_empty() && self.modo == Modo::Tarefa {
+            self.modo = Modo::Repouso;
+        }
+        antes != self.specs.len()
+    }
+
     /// Um estado novo da máquina: encerra o Boot e abre o Alerta se a
     /// segurança piorou desde o anterior.
     pub fn estado(&mut self, e: &Estado) {
@@ -225,6 +254,28 @@ mod tests {
         c.tecla(F1 + 5, true);
         assert!(!c.tecla(0x1e, true));
         assert_eq!(c.modo, Modo::Resgate);
+    }
+
+    #[test]
+    fn spec_abre_a_tarefa_e_fechar_volta() {
+        let spec = |id: &str| {
+            let json = alloc::format!(
+                r#"{{"hud":1,"id":"{id}","titulo":"t","layout":"coluna","paineis":[{{"tipo":"text","texto":"a"}}]}}"#
+            );
+            ohud::validate(json.as_bytes()).unwrap()
+        };
+        let mut c = ligado();
+        for i in 0..=MAX_SPECS {
+            c.mostrar(spec(&alloc::format!("s{i}")));
+        }
+        c.mostrar(spec("s1"));
+        assert_eq!((c.modo, c.specs.len()), (Modo::Tarefa, MAX_SPECS));
+        assert_eq!(c.specs.last().unwrap().id, "s1");
+        assert!(!c.fechar("s0"), "a mais antiga saiu");
+        for i in 1..=MAX_SPECS {
+            assert!(c.fechar(&alloc::format!("s{i}")));
+        }
+        assert_eq!(c.modo, Modo::Repouso);
     }
 
     #[test]

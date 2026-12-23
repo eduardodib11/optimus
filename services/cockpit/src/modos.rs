@@ -7,9 +7,11 @@ use alloc::vec::Vec;
 
 use forge::{Canvas, Color, Point, Target, from_px};
 use holo::{Align, Dim, Direction, Kind, Style, Tree};
+use ohud::Spec;
 
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
+use crate::paineis;
 use crate::repouso::{Tela, esfera};
 
 /// Largura, altura e largura recolhida do mini-HUD do Foco.
@@ -96,8 +98,13 @@ impl Tela {
         } else {
             Align::Center
         };
+        // Na Tarefa, a spec mais nova toma a tela.
+        if let (Modo::Tarefa, Some(spec)) = (c.modo, c.specs.last()) {
+            self.coluna(Vec::new(), Align::Stretch, 8, Some(spec))?;
+            return Some(&self.pixels);
+        }
         let linhas = self.linhas(c, e);
-        self.coluna(linhas, align, 16)?;
+        self.coluna(linhas, align, 16, None)?;
         // A esfera fica embaixo; na Conversa, cresce com o que se digita.
         let raio = match c.modo {
             Modo::Boot => Some(16 + 12 * i32::from(c.passo)),
@@ -133,12 +140,18 @@ impl Tela {
             format!("{} UTC  RAM {}%  Esc volta", hora(e), e.ram)
         };
         let linhas = alloc::vec![(texto, 13, cor)];
-        self.coluna(linhas, Align::Center, 6)?;
+        self.coluna(linhas, Align::Center, 6, None)?;
         Some(&self.pixels)
     }
 
-    /// Fundo e uma coluna de textos.
-    fn coluna(&mut self, linhas: Vec<Linha>, align: Align, margem: i32) -> Option<()> {
+    /// Fundo e uma coluna de textos ou os cartões de `spec`.
+    fn coluna(
+        &mut self,
+        linhas: Vec<Linha>,
+        align: Align,
+        margem: i32,
+        spec: Option<&Spec>,
+    ) -> Option<()> {
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
         let estilo = Style {
             direction: Direction::Column,
@@ -154,6 +167,10 @@ impl Tela {
         for (text, size, color) in linhas {
             let texto = Kind::Text { text, size, color };
             arvore.add(raiz, texto, Style::default()).ok()?;
+        }
+        if let Some(spec) = spec {
+            let largura = logico(self.largura) - 2 * margem;
+            paineis::montar(&mut arvore, raiz, &self.tema, spec, largura)?;
         }
         let mut arvore = arvore.scaled(self.escala);
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));

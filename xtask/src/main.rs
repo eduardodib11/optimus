@@ -86,6 +86,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("displayd", "services/displayd/src/main.rs", USER_TARGET),
     ("surfcli", "services/surfcli/src/app.rs", USER_TARGET),
     ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
+    ("hudcli", "services/hudcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
@@ -136,6 +137,7 @@ const HOST_TESTED: &[&str] = &[
     "gpu-hal",
     "displayd",
     "cockpit",
+    "hudcli",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -251,7 +253,9 @@ impl Bootfs {
     /// de teste, em `services/surfcli/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
-            Self::Default | Self::Cockpit => (&["cockpit"], &[]),
+            Self::Default => (&["cockpit"], &[]),
+            // O `hudcli` entra por `manifests`: a imagem é a de sempre.
+            Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -516,7 +520,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -611,6 +615,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         let dir = root().join("services/surfcli");
         inputs.extend(clients.iter().map(|m| dir.join(m)));
+    }
+    if bootfs == Bootfs::Cockpit {
+        inputs.push(root().join("services/hudcli/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2351,10 +2358,15 @@ fn last_frame(raw: &[u8]) -> Option<(&'static str, cockpit::estado::Estado)> {
     })
 }
 
+/// A spec que o `hudcli` manda na partida.
+const HUD_SPEC: &[u8] = include_bytes!("../../services/hudcli/spec.json");
+
 /// Os passos da troca de modos (T-719): as teclas do `sendkey` e os códigos
-/// que o `cockpit` recebe por elas. O primeiro é o Repouso da partida.
+/// que o `cockpit` recebe por elas. O primeiro é a Tarefa que a spec do
+/// `hudcli` abre.
 const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[],
+    &[("esc", 0x01)],
     &[("o", 0x18), ("i", 0x17), ("ret", 0x1c)],
     &[("f3", 0x3d)],
     &[("f4", 0x3e)],
@@ -2383,8 +2395,11 @@ impl CockpitWalk {
         let Some((nome, state)) = last_frame(raw) else {
             return;
         };
-        if self.step == 0 {
-            self.model.modo = cockpit::modo::Modo::Repouso;
+        if self.step == 0 && self.model.specs.is_empty() {
+            match ohud::validate(HUD_SPEC) {
+                Ok(spec) => self.model.mostrar(spec),
+                Err(e) => *shot = Some(Err(format!("spec de teste inválida: {e:?}"))),
+            }
         }
         if nome != self.model.modo.nome() {
             return;
@@ -2477,11 +2492,18 @@ fn cockpit_rest(opts: &Options) -> Result {
     build_test(&plain)?;
     let sc = Scenario {
         name: "cockpit: modos",
-        markers: &["cockpit: boot", REST, "cockpit: resgate "],
+        markers: &[
+            "cockpit: boot",
+            "cockpit: spec recusada",
+            "hudcli: spec entregue",
+            REST,
+            "cockpit: resgate ",
+        ],
         forbidden: &[
             "okernel: FALTA",
             "PÂNICO",
             "cockpit: falhou",
+            "hudcli: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
         ],

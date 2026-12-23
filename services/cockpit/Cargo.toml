@@ -19,6 +19,7 @@ forge = { path = "../../lib/forge" }
 holo = { path = "../../lib/holo" }
 ofont = { path = "../../lib/ofont" }
 oinput = { path = "../../lib/oinput" }
+ohud = { path = "../../lib/ohud" }
 ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }

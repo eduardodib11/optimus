@@ -13,7 +13,7 @@ restart = "always"
 
 [capabilities]
 needs = ["mem:quota:12MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.net.Socket@1?"]
-provides = []
+provides = ["optimus.hud.Hud@1"]
 
 [limits]
 max_threads = 1

@@ -1,0 +1,17 @@
+# Serviço de teste de HUD Spec (T-719; ADR 0077, item 1): faz o papel do
+# `ai-exec`. Só entra no bootfs do cenário do Cockpit do `xtask`. A
+# dependência é opcional para ele partir sem esperar o `cockpit`: sob TCG o
+# `cockpit` pode passar do prazo do nível no `svcmgr`, que então não parte os
+# níveis seguintes.
+[service]
+name = "hudcli"
+binary = "hudcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.hud.Hud@1?"]
+provides = []
+
+[limits]
+max_threads = 1
