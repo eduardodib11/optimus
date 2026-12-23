@@ -101,7 +101,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0xEA972EB300010000,
+            0xEA972EB300020000,
             &pedido[..n],
             &[rx, wake],
             &mut saida,
@@ -126,7 +126,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010001,
+            0xEA972EB300020001,
             &pedido[..n],
             &mut saida,
             0,
@@ -154,7 +154,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010002,
+            0xEA972EB300020002,
             &pedido[..n],
             &mut saida,
             0,
@@ -184,7 +184,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010003,
+            0xEA972EB300020003,
             &pedido[..n],
             &mut saida,
             0,
@@ -208,7 +208,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010004,
+            0xEA972EB300020004,
             &pedido[..n],
             &mut saida,
             0,
@@ -233,7 +233,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010005,
+            0xEA972EB300020005,
             &pedido[..n],
             &mut saida,
             0,
@@ -259,7 +259,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010006,
+            0xEA972EB300020006,
             &pedido[..n],
             &mut saida,
             0,
@@ -284,7 +284,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010007,
+            0xEA972EB300020007,
             &pedido[..n],
             &mut saida,
             0,
@@ -309,7 +309,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0xEA972EB300010008,
+            0xEA972EB300020008,
             &pedido[..n],
             &[queries, wake],
             &mut saida,
@@ -334,7 +334,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB300010009,
+            0xEA972EB300020009,
             &pedido[..n],
             &mut saida,
             0,
@@ -362,7 +362,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB30001000A,
+            0xEA972EB30002000A,
             &pedido[..n],
             &mut saida,
             0,
@@ -391,7 +391,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB30001000B,
+            0xEA972EB30002000B,
             &pedido[..n],
             &mut saida,
             0,
@@ -416,7 +416,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB30001000C,
+            0xEA972EB30002000C,
             &pedido[..n],
             &mut saida,
             0,
@@ -441,7 +441,7 @@ impl SocketCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xEA972EB30001000D,
+            0xEA972EB30002000D,
             &pedido[..n],
             &mut saida,
             0,
@@ -451,6 +451,36 @@ impl SocketCliente {
         } else {
             Ok(Err(
                 decodifica_err_socket_13(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `open_for` (ordinal 14).
+    pub fn open_for(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        proto: u8,
+        rx: ostd::kabi::Handle,
+        wake: ostd::kabi::Handle,
+        holder: u64,
+    ) -> Result<Result<u32, SocketError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 16];
+        let n = codifica_socket_14(&mut pedido, &proto, &holder).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo_caps(
+            self.ep,
+            buf,
+            0xEA972EB30002000E,
+            &pedido[..n],
+            &[rx, wake],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_socket_14(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_socket_14(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -756,6 +786,29 @@ fn decodifica_ok_socket_13(corpo: &[u8]) -> Result<oidl_rt::Bytes<32>, Error> {
 }
 
 fn decodifica_err_socket_13(corpo: &[u8]) -> Result<SocketError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_socket_14(saida: &mut [u8], proto: &u8, holder: &u64) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 16)?;
+    w.seek(0);
+    w.u8((*proto))?;
+    w.seek(8);
+    w.u64((*holder))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_socket_14(corpo: &[u8]) -> Result<u32, Error> {
+    let mut r = Reader::new(corpo, 4)?;
+    let v = r.u32()?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_socket_14(corpo: &[u8]) -> Result<SocketError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = SocketError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

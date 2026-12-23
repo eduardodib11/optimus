@@ -1,6 +1,6 @@
 # ADR 0080: o `netd` solta o socket quando o intermediário que o abriu morre
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: pendência da T-732 (PR #287)
 - Relaciona-se com: ADR 0068 (`netd` e `NetAccess`, item 6 e nota da T-736), 0070 (`tlsd`)
@@ -35,3 +35,7 @@ O `netd` não tem como deduzir o intermediário sozinho. Ele não tem o `CapSpac
 - `socket.oidl` ganha um método; `open` segue igual e clientes antigos não mudam.
 - O `netd` faz no máximo uma pergunta a mais ao `svcmgr` por intermediário a cada 500 ms. O `svcmgr` não muda.
 - O prazo para soltar o socket é o da varredura: até cerca de meio segundo depois da queda.
+
+## Notas de implementação
+
+- O `holder` vem de `cap_info` no canal de controle do `tlsd` com o `svcmgr`, que leva o mesmo badge (ADR 0034). Assim não depende do endpoint do `netd` que o `tlsd` pede para o DoT, e o caso do item 6 não acontece.

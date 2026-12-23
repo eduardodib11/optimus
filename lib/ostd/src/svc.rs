@@ -232,6 +232,16 @@ impl Session {
         Ok(text.len())
     }
 
+    /// O badge desta instância (geração e id), o do canal de controle: é o
+    /// que o `netd` recebe de quem chama (ADR 0080).
+    ///
+    /// # Errors
+    ///
+    /// Os de [`crate::cap::info`].
+    pub fn badge(&self) -> Result<u64, Error> {
+        crate::cap::info(self.control).map(|i| i.badge)
+    }
+
     /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
     /// 0 se não há nenhuma (morreu e não voltou). Com prazo, para quem
     /// pergunta em laço (o `netd`). Só quem provê `optimus.net.Socket`

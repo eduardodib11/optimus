@@ -48,7 +48,10 @@
 // (`odot::Reader`); o `tlsd` só move bytes. No de respostas há também eventos
 // de tipo 2 (`código`, `argumento`) do `tlsd`: 1 a sessão subiu, 2 fechou, 3
 // falhou. Um `attach_dns` novo substitui o enlace anterior.
-package optimus.net @1.1;
+// Socket@1.2 (ADR 0080): `open_for` é o `open` de um intermediário (o `tlsd`,
+// que abre pelo endpoint do cliente). `holder` é o badge dele; se essa
+// instância morrer, o `netd` reinicia o socket. O dono continua o cliente.
+package optimus.net @1.2;
 
 enum SocketError : u8 { Denied, Limit, Quota, BadRequest, NoRoute, Busy }
 
@@ -91,4 +94,5 @@ interface Socket {
     dns_upstream() -> result<DnsUpstream, SocketError>;
     dns_name() -> result<vec<u8, 63>, SocketError>;
     dns_pin() -> result<vec<u8, 32>, SocketError>;
+    open_for(proto: u8, rx: handle<MemoryObject>, wake: handle<Notification>, holder: u64) -> result<u32, SocketError>;
 }
