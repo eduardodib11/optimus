@@ -126,8 +126,9 @@ fn present(display: &SurfaceCliente, s: &mut Session, id: u32) -> Option<()> {
         .ok()
 }
 
-/// Liga a superfície `shell` e a mantém em dia; só volta em erro.
-fn run(s: &mut Session) -> Option<()> {
+/// Liga a superfície `shell` e a mantém em dia; só volta em erro. `mostrou`
+/// diz se algum quadro chegou à tela.
+fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let quota = Handle::from_raw(s.boot.quota()?);
     let display = SurfaceCliente::new(connect(s, b"optimus.display.Surface@1")?);
     let notify = ostd::cap::create(quota, ObjectType::Notification, 0).ok()?;
@@ -170,6 +171,7 @@ fn run(s: &mut Session) -> Option<()> {
             }
             ostd::debug::print_fmt(format_args!("cockpit: repouso {}", estado.linha()));
             anterior = Some(estado);
+            *mostrou = true;
         }
         ostd::time::sleep(PERIODO);
     }
@@ -188,8 +190,14 @@ fn main(start: Start) -> ! {
         ostd::debug::set_log(Handle::from_raw(c.handle));
     }
     // Sem o `displayd` ou na queda dele, sai: o `svcmgr` o parte de novo.
-    if s.ready().is_ok() && run(&mut s).is_none() {
-        ostd::debug::print("cockpit: falhou: displayd indisponível");
+    let mut mostrou = false;
+    if s.ready().is_ok() && run(&mut s, &mut mostrou).is_none() {
+        // Depois de um quadro, é o desligamento ou a queda do `displayd`.
+        ostd::debug::print(if mostrou {
+            "cockpit: encerrado: sem o displayd"
+        } else {
+            "cockpit: falhou: displayd indisponível"
+        });
     }
     ostd::thread::exit()
 }
