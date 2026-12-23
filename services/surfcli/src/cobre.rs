@@ -1,4 +1,4 @@
-//! `surfcli-c` (T-714): um app que tenta tomar o lugar da Faixa de Confiança.
+//! `surfcli-t` (T-714): um app que tenta tomar o lugar da Faixa de Confiança.
 //! Sem a capability no manifesto, não recebe o endpoint de `Trusted`; e a
 //! superfície dele, do tamanho da tela inteira, fica fora da faixa.
 

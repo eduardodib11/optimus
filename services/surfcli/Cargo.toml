@@ -19,6 +19,12 @@ bench = false
 
 [[bin]]
 name = "surfcli-c"
+path = "src/caos.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "surfcli-t"
 path = "src/cobre.rs"
 test = false
 bench = false

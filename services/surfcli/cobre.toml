@@ -3,7 +3,7 @@
 # tamanho da tela.
 [service]
 name = "surfcli-cobre"
-binary = "surfcli-c"
+binary = "surfcli-t"
 priority = 100
 restart = "never"
 

@@ -15,7 +15,7 @@ fn hash(text: &[u8]) -> u32 {
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
-fn pause() {
+pub fn pause() {
     let until = ostd::time::now_ns().saturating_add(50_000_000);
     while ostd::time::now_ns() < until {
         ostd::thread::yield_now();

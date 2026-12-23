@@ -232,6 +232,9 @@ enum Bootfs {
     /// Faixa de Confiança (T-714): entram o pedinte e o app que tenta cobrir
     /// a faixa, também sem o `drvcli`.
     Trusted,
+    /// Caos do `displayd` (T-741): como o `Display`, com os clientes que
+    /// refazem a superfície depois da queda.
+    DisplayCaos,
 }
 
 impl Bootfs {
@@ -244,7 +247,8 @@ impl Bootfs {
                 &["surfcli-a", "surfcli-b"],
                 &["app.toml", "shell.toml", "negado.toml"],
             ),
-            Self::Trusted => (&["surfcli-c", "surfcli-p"], &["cobre.toml", "pedinte.toml"]),
+            Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
+            Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
         }
     }
 }
@@ -374,7 +378,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
-            | "net-isolamento" | "caos-net" | "caos-tlsd" | "display" | "all" => {
+            | "net-isolamento" | "caos-net" | "caos-tlsd" | "display" | "caos-display" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -1924,9 +1928,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             inject_key(&monitor, key, &raw, &mut last_key);
         }
         match opts.bootfs {
-            Bootfs::Display => shoot_display(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Trusted => shoot_trusted(&monitor, &raw, &mut gpu_shot),
             Bootfs::Default => shoot_gpu(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Display => shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot),
+            Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
+            Bootfs::Trusted => shoot_trusted(&monitor, &raw, &mut gpu_shot),
         }
         let frozen = sc.exit.is_none() && seen_all(&raw);
         if frozen || start.elapsed() > sc.timeout {
@@ -2040,21 +2045,46 @@ fn check_gpu_frame(monitor: &Path) -> Result {
 const APP_DONE: &str = "surfcli: app composto";
 const SHELL_DONE: &str = "surfcli: cockpit composto";
 
+/// O quadro esperado dos dois clientes: as linhas que dizem que os quadros
+/// saíram e as cores do app, do `shell` e da `overlay`.
+struct DisplayFrame {
+    done: [&'static str; 2],
+    app: [u8; 3],
+    shell: [u8; 3],
+    overlay: [u8; 3],
+}
+
+const DISPLAY_FRAME: DisplayFrame = DisplayFrame {
+    done: [APP_DONE, SHELL_DONE],
+    app: [0xff, 0, 0],
+    shell: [0, 0, 0xff],
+    overlay: [0, 0xff, 0],
+};
+
+/// Depois da queda os clientes trocam de cor (`surfcli-c`): o último quadro
+/// do `displayd` morto, que fica na tela, não passa por este.
+const CAOS_FRAME: DisplayFrame = DisplayFrame {
+    done: [
+        "surfcli: caos: app refeito",
+        "surfcli: caos: cockpit refeito",
+    ],
+    app: [0xff, 0xff, 0],
+    shell: [0, 0xff, 0xff],
+    overlay: [0xff, 0, 0xff],
+};
+
 /// Captura o quadro (uma vez) quando os dois clientes viram os seus quadros.
-fn shoot_display(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+fn shoot_display(monitor: &Path, raw: &[u8], frame: &DisplayFrame, shot: &mut Option<Result>) {
     let text = String::from_utf8_lossy(raw);
-    if shot.is_none() && text.contains(APP_DONE) && text.contains(SHELL_DONE) {
-        *shot = Some(check_display_frame(monitor));
+    if shot.is_none() && frame.done.iter().all(|m| text.contains(m)) {
+        *shot = Some(check_display_frame(monitor, frame));
     }
 }
 
 /// Confere a composição dos dois clientes (T-713): a faixa de 28 linhas sem
-/// pixel de cliente, o app vermelho sobre o `shell` azul e a `overlay` verde
-/// no canto inferior direito.
-fn check_display_frame(monitor: &Path) -> Result {
-    const APP: [u8; 3] = [0xff, 0, 0];
-    const SHELL: [u8; 3] = [0, 0, 0xff];
-    const OVERLAY: [u8; 3] = [0, 0xff, 0];
+/// pixel de cliente, o app sobre o `shell` e a `overlay` no canto inferior
+/// direito.
+fn check_display_frame(monitor: &Path, frame: &DisplayFrame) -> Result {
     // O modo do `virtio-gpu`.
     const WIDTH: usize = 640;
     const HEIGHT: usize = 480;
@@ -2070,9 +2100,9 @@ fn check_display_frame(monitor: &Path) -> Result {
             continue;
         };
         let expected = |x: usize, y: usize| match (x, y) {
-            (0..32, 28..44) => APP,
-            (624.., 472..) => OVERLAY,
-            _ => SHELL,
+            (0..32, 28..44) => frame.app,
+            (624.., 472..) => frame.overlay,
+            _ => frame.shell,
         };
         let clients = pixels.chunks(3).enumerate().skip(WIDTH * 28);
         let wrong = clients
@@ -2235,6 +2265,48 @@ fn trusted_strip(opts: &Options) -> Result {
             "pedinte: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
+/// dois veem `PeerClosed`, voltam ao `displayd` novo, refazem as superfícies
+/// e o quadro novo confere. `OPTIMUS_CAOS_DISPLAY_MS` fixa o instante da
+/// queda.
+fn caos_display(opts: &Options) -> Result {
+    let delay: u64 = env::var("OPTIMUS_CAOS_DISPLAY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    let plain = Options {
+        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        bootfs: Bootfs::DisplayCaos,
+        window: Some(20_000),
+        kill: Some(format!("displayd {delay}")),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "queda do displayd com dois clientes",
+        markers: &[
+            "surfcli: caos: app no ar",
+            "surfcli: caos: cockpit no ar",
+            "svcmgr: mata: displayd voltou",
+            "surfcli: caos: queda vista",
+            "surfcli: caos: app refeito",
+            "surfcli: caos: cockpit refeito",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "surfcli: falhou",
+            "displayd: falhou",
+            "virtio-gpu: falhou",
+            "svcmgr: mata: displayd não voltou",
+            "svcmgr: mata: displayd não está vivo",
         ],
         key: None,
         ..VIRTIO_SCENARIO
@@ -3277,6 +3349,9 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "display" {
         displayd_scenarios(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "caos-display" | "all") {
+        caos_display(opts)?;
     }
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;

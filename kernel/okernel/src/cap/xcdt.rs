@@ -316,7 +316,10 @@ pub fn mint_into(
         }
         (h, XRef::new(to, child, h.generation()))
     };
-    if let Err(e) = from.lock().add_xchild(index, child) {
+    // Num `if let`, a guarda de `from` viveria até o fim do corpo, que trava
+    // `to`: ela sai aqui.
+    let linked = from.lock().add_xchild(index, child);
+    if let Err(e) = linked {
         let cap = {
             let mut t = to.lock();
             let index = t.index(h)?;

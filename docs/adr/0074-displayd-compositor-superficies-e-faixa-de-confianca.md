@@ -68,3 +68,8 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - Em repouso, a hora é UTC, lida do RTC no boot; o fuso e a hora sincronizada esperam uma fonte local. "Nuvem desligada" é texto fixo enquanto não houver nuvem.
 - A escala da interface (item 5) ainda é 1.
 - A entrada chega à faixa pela T-715: o `displayd::faixa` já trata teclas e cliques, testados no host. O cenário `cargo xtask test display` confere a faixa pixel a pixel, com um app em tela cheia por baixo.
+
+## Notas de implementação (T-741, 2026-12-22)
+
+- `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
+- Sobre o item 10: só o pedido em voo na hora da queda volta com `PeerClosed`. O pedido seguinte volta com `InvalidHandle`, porque o `svcmgr` revoga as cópias do endpoint da instância morta. O cliente trata os dois como queda.

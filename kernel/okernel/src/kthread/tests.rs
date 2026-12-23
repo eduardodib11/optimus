@@ -12,7 +12,7 @@ use okernel::sched::Params;
 use okernel::thread::{RunState, Thread};
 use okernel::vm::vm_map;
 
-use super::{UserEntry, start, take_debug_log, yield_now};
+use super::{KernelEnv, UserEntry, start, take_debug_log, yield_now};
 use crate::arch::x86_64::{apic, cpu, probe};
 use crate::kcap::{root_cap_space, root_quota};
 use crate::ktest::{Outcome, Test};
@@ -213,6 +213,21 @@ pub fn process(data_pages: u64) -> Result<Process, &'static str> {
 pub fn thread(p: &Process) -> Result<(Handle, Arc<Thread>), &'static str> {
     let params = Params::new(1_000_000, 1_000_000, 100).map_err(|_| "params")?;
     thread_with(p, params)
+}
+
+/// Roda `f`, que dá partida em várias threads de `p`, com `p` seguro vivo por
+/// uma thread que conta nele e nunca roda. Sem isso, se as que já partiram
+/// terminam noutra CPU antes da próxima partida (o host pode parar o BSP
+/// entre as duas), o processo morre com a última e a partida dá `PeerClosed`
+/// (ADR 0035).
+pub fn com_processo_vivo(p: &Process, f: impl FnOnce() -> Outcome) -> Outcome {
+    let (h, guarda) = bare_thread(p)?;
+    ensure!(okernel::process::on_start(&p.cspace, &guarda).is_ok());
+    let r = f();
+    okernel::process::undo_start(&p.cspace, &guarda, &mut KernelEnv);
+    drop(guarda);
+    delete(p, &[h])?;
+    r
 }
 
 /// Como [`thread`], com o `SchedContext` configurado com `params`.
