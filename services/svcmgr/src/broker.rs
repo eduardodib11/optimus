@@ -54,13 +54,16 @@ pub const SOCKET: &str = "optimus.net.Socket";
 pub const TLS: &str = "optimus.net.Tls";
 /// A interface de superfícies do `displayd` (ADR 0074).
 pub const SURFACE: &str = "optimus.display.Surface";
+/// Os pedidos à Faixa de Confiança do `displayd` (ADR 0074, item 6).
+pub const TRUSTED: &str = "optimus.display.Trusted";
 
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
 /// Clientes do `netd` e do `tlsd` também levam `GRANT`: abrir um socket ou uma
 /// conexão entrega os anéis de dados, a `Notification` e, no `tlsd`, o
 /// endpoint do `netd` (ADR 0068, item 3; ADR 0070, item 1). Os do `displayd`
-/// também: entregam a superfície e a `Notification` (ADR 0074).
+/// também: entregam a superfície e a `Notification` (ADR 0074, também na
+/// Faixa de Confiança).
 pub const NET_CLIENT_RIGHTS: Rights = Rights::SEND.union(Rights::GRANT);
 
 /// Os direitos de um cliente de `p`.
@@ -68,6 +71,7 @@ fn client_rights(p: &Entry) -> Rights {
     if p.provide_ids.contains(&interface_id(SOCKET, 1))
         || p.provide_ids.contains(&interface_id(TLS, 1))
         || p.provide_ids.contains(&interface_id(SURFACE, 1))
+        || p.provide_ids.contains(&interface_id(TRUSTED, 1))
     {
         NET_CLIENT_RIGHTS
     } else {
