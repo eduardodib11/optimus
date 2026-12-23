@@ -4,6 +4,7 @@
 //! blocos novos; nenhum pedido pendente depois do commit).
 
 use super::{Fila, PAGE, completion, submit};
+use core::sync::atomic::{AtomicU64, Ordering};
 use optfs::{Allocator, BlockIo, Fs, IoError, Tx, mount};
 use optfs_format::{BLOCK_SIZE, BlockPtr, Integrity, SUPERBLOCKS, Sha256, Superblock};
 use ostd::vec::Vec;
@@ -18,6 +19,9 @@ impl Sha256 for Sha {
 
 /// `BlockIo` sobre uma fila do `BlockStore`, um bloco por pedido, com a
 /// conferência da ordem de escrita.
+/// Próximo número de pedido das filas do `OptFS`.
+static PROXIMO_ID: AtomicU64 = AtomicU64::new(100);
+
 pub(super) struct QueueIo<'a> {
     f: &'a mut Fila,
     blocks: u64,
@@ -26,6 +30,9 @@ pub(super) struct QueueIo<'a> {
     dirty: u32,
     /// Falso se um superbloco foi escrito com escritas ainda sem `flush`.
     ordem_ok: bool,
+    /// Um pedido falhou: os seguintes falham já, sem esperar outro prazo
+    /// (com o `storaged` morto, cada espera atrasava a recuperação).
+    falhou: bool,
 }
 
 impl<'a> QueueIo<'a> {
@@ -33,22 +40,25 @@ impl<'a> QueueIo<'a> {
         Self {
             f,
             blocks,
-            id: 100,
+            id: 0,
             dirty: 0,
             ordem_ok: true,
+            falhou: false,
         }
     }
 
     fn run(&mut self, op: u8, flags: u8, block: u64) -> Result<(), IoError> {
-        self.id += 1;
+        // Único no processo: uma resposta atrasada não casa com outro pedido.
+        self.id = PROXIMO_ID.fetch_add(1, Ordering::Relaxed);
         let count = u16::from(op != 2);
-        if !submit(&mut self.f.ring, self.id, op, flags, count, 0, block) {
+        if self.falhou || !submit(&mut self.f.ring, self.id, op, flags, count, 0, block) {
             return Err(IoError::Io);
         }
-        match completion(&mut self.f.done, self.id) {
-            Some(0) => Ok(()),
-            _ => Err(IoError::Io),
+        if completion(&mut self.f.done, self.id) != Some(0) {
+            self.falhou = true;
+            return Err(IoError::Io);
         }
+        Ok(())
     }
 }
 

@@ -68,7 +68,7 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// (o heap passa a 70 MiB) e
 /// 43 MiB com a Faixa de Confiança no `displayd` (T-714, 6 MiB: a fonte e o
 /// heap; o heap do kernel passa a 78 MiB).
-const SVCMGR_QUOTA: u64 = 43 << 20;
+const SVCMGR_QUOTA: u64 = 52 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.

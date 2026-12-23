@@ -1,0 +1,17 @@
+# `cockpit` (T-718; ADR 0041 e 0074): a interface do sistema. Fala com o
+# `displayd` (camada `shell`, só dele) e lê o estado da rede do `netd`, só
+# leitura (ADR 0041, item 9). Não entra no boot de sempre até a T-740: só no
+# cenário do Cockpit do `xtask`. A cota cobre a superfície e o quadro de
+# trás (1,2 MiB cada), a fonte e o heap.
+[service]
+name = "cockpit"
+binary = "cockpit"
+priority = 100
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:12MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.net.Socket@1?"]
+provides = []
+
+[limits]
+max_threads = 1

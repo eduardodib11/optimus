@@ -296,6 +296,10 @@ const TESTS: &[Test] = &[
         run: anel::par_que_mente,
     },
     Test {
+        name: "ring.objeto_lazy_recusado",
+        run: anel::objeto_lazy_recusado,
+    },
+    Test {
         name: "ring.dois_processos",
         run: anel::dois_processos,
     },

@@ -48,6 +48,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cockpit"
+version = "0.1.0"
+dependencies = [
+ "forge",
+ "holo",
+ "ofont",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -797,7 +810,9 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "cockpit",
  "displayd",
+ "holo",
  "ofont",
  "optcrypt",
  "optfs",

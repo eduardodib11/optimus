@@ -3,15 +3,16 @@
 //! 1/32; cada um só desafirma ao passar de 1/8 + 1/16 (ou 1/32 + 1/64), a
 //! histerese.
 //!
-//! Só há atômicos: [`Pressure::update`] pode correr em várias CPUs (cada
-//! nível muda por troca atômica), e a sinalização (os `Interrupt`s
-//! sintéticos) roda num ponto sem travas, a partir de [`Pressure::take`].
+//! Só há atômicos: a sinalização (os `Interrupt`s sintéticos) roda num ponto
+//! sem travas, a partir de [`Pressure::take`], enquanto outra CPU recalcula
+//! os níveis. Quem chama [`Pressure::update`] serializa a contagem dos livres
+//! com o recálculo, para uma contagem velha não valer por último.
 
 #![forbid(unsafe_code)]
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// Nível baixo (índice em [`Pressure::take`]).
+/// Nível baixo (argumento de [`Pressure::asserted`]).
 pub const LOW: usize = 0;
 /// Nível crítico.
 pub const CRITICAL: usize = 1;
@@ -69,18 +70,17 @@ impl Pressure {
         }
     }
 
-    /// Os níveis afirmados agora (baixo, crítico).
-    pub fn peek(&self) -> [bool; 2] {
-        self.asserted.each_ref().map(|f| f.load(Ordering::Relaxed))
+    /// O nível `level` está afirmado agora?
+    pub fn asserted(&self, level: usize) -> bool {
+        self.asserted[level].load(Ordering::Relaxed)
     }
 
-    /// Os níveis afirmados, se mudaram desde a última chamada; custa uma
-    /// leitura quando nada mudou.
-    pub fn take(&self) -> Option<[bool; 2]> {
-        if !self.changed.load(Ordering::Relaxed) || !self.changed.swap(false, Ordering::Acquire) {
-            return None;
-        }
-        Some(self.peek())
+    /// Algum nível mudou desde a última chamada? Custa uma leitura quando
+    /// nada mudou. Quem recebe `true` entrega os dois níveis, lidos por
+    /// [`asserted`](Self::asserted) na hora da entrega.
+    #[must_use]
+    pub fn take(&self) -> bool {
+        self.changed.load(Ordering::Relaxed) && self.changed.swap(false, Ordering::Acquire)
     }
 }
 
@@ -102,16 +102,17 @@ mod tests {
     #[test]
     fn so_sinaliza_mudanca() {
         let p = Pressure::new();
+        let levels = || [p.asserted(LOW), p.asserted(CRITICAL)];
         p.update(1000, 3200);
-        assert_eq!(p.take(), None);
+        assert!(!p.take());
         p.update(90, 3200);
-        assert_eq!(p.take(), Some([true, true]));
-        assert_eq!(p.take(), None);
+        assert!(p.take() && levels() == [true, true]);
+        assert!(!p.take());
         p.update(500, 3200);
-        assert_eq!(p.take(), Some([true, false]));
+        assert!(p.take() && levels() == [true, false]);
         p.update(500, 3200);
-        assert_eq!(p.take(), None);
+        assert!(!p.take());
         p.update(700, 3200);
-        assert_eq!(p.take(), Some([false, false]));
+        assert!(p.take() && levels() == [false, false]);
     }
 }

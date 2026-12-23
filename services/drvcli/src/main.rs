@@ -64,6 +64,13 @@ fn interface_id(name: &[u8]) -> u32 {
     hash(&full[..name.len() + 2])
 }
 
+/// Avisa o `svcmgr` de que o teste de caos já está gravando (`svcmgr.mata`
+/// com `escrita`): um `connect` numa interface sem provedor, sempre recusado.
+fn avisar_escrita(s: &mut Session) {
+    let until = ostd::time::now_ns().saturating_add(CALL_NS);
+    let _ = s.connect_svc_until(interface_id(b"optimus.test.Escrita"), 0, until);
+}
+
 /// Pausa entre as tentativas: cede a vez até passar `TRY_NS`. Não usa
 /// notificação nem timer: uma thread parada numa notificação da própria
 /// tabela não morre no desligamento do `svcmgr` e prenderia a cota (ADR 0029).
@@ -270,7 +277,10 @@ const RING_BYTES: u32 = 4096;
 const PAGE: usize = 4096;
 /// Blocos da região de dados da fila de teste.
 const DATA_BLOCKS: u16 = 8;
-const WINDOW_NS: u64 = 2_000_000_000;
+/// Prazo de uma conclusão. É também como o teste de caos nota o `storaged`
+/// morto. Sob TCG carregado uma E/S legítima passa de 2 s, e o cliente a
+/// tomava por falha; 15 s ainda cabem antes de o `svcmgr` desligar.
+const WINDOW_NS: u64 = 15_000_000_000;
 /// Blocos da partição `data` do disco de teste (`xtask`: 14303 setores).
 const DATA_PART_BLOCKS: u64 = 1787;
 
@@ -283,6 +293,9 @@ fn completion(done: &mut Consumer, id: u64) -> Option<u8> {
             Ok(Some((_, 16))) if u64::from_le_bytes(rec[..8].try_into().ok()?) == id => {
                 return Some(rec[8]);
             }
+            // Resposta atrasada de um pedido que estourou o prazo: descarta,
+            // senão a fila fica para sempre uma resposta atrás.
+            Ok(Some((_, 16))) => {}
             Ok(Some(_)) | Err(_) => return None,
             Ok(None) => ostd::thread::yield_now(),
         }

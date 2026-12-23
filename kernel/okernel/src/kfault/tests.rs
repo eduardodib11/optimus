@@ -197,8 +197,15 @@ fn demanda_zero() -> Outcome {
         .map_err(|_| "obj_create(LAZY)")?;
     let mo = faulty.cspace.lock().get(h).map_err(|_| "handle")?.clone();
     ensure!(mo.rights.contains(Rights::EVICT));
-    okernel::vm::vm_map(&faulty.aspace, &mo, base, 0, 4 * PAGE_SIZE, kabi::vm::WRITE)
-        .map_err(|_| "vm_map(LAZY)")?;
+    okernel::vm::vm_map(
+        &faulty.aspace,
+        &mo,
+        base,
+        0,
+        4 * PAGE_SIZE,
+        kabi::vm::WRITE | kabi::vm::LAZY,
+    )
+    .map_err(|_| "vm_map(LAZY)")?;
     let memory = mo.object.as_memory_object().map_err(|_| "tipo")?;
     let charged = memory.charged();
     let [total, free, lazy0] =

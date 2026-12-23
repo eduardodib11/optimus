@@ -113,6 +113,11 @@ pub const WALL_VALID: u64 = 1;
 /// entropia no boot, `NotSupported`.
 pub const SYS_INFO_ENTROPY: u64 = 5;
 
+/// Seletor de `sys_info(seletor)`: isolamento de DMA (ADR 0044, item 5).
+/// Devolve em `rdx` 1 com IOMMU ligada pelo kernel e 0 sem ela ("isolamento
+/// de DMA ausente"), sem capability.
+pub const SYS_INFO_DMA: u64 = 6;
+
 /// Bytes de entropia por chamada de [`SYS_INFO_ENTROPY`] (três palavras).
 pub const SYS_INFO_ENTROPY_BYTES: usize = 24;
 

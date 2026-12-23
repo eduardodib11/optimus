@@ -174,6 +174,18 @@ struct Line {
     level: bool,
 }
 
+impl Line {
+    fn fire(&mut self) -> Option<Binding> {
+        let binding = self.binding.clone()?;
+        if self.masked {
+            self.pending = true;
+            return None;
+        }
+        self.masked = true;
+        Some(binding)
+    }
+}
+
 /// Linha de IRQ ligável a um bit de notificação.
 pub struct Interrupt {
     _charge: Charge,
@@ -234,14 +246,7 @@ impl Interrupt {
     /// Um disparo do hardware: se a linha está ligada e livre, mascara-a e
     /// devolve o que sinalizar; mascarada, guarda o disparo para o `ack`.
     pub fn fire(&self) -> Option<Binding> {
-        let mut line = self.line.lock();
-        let binding = line.binding.clone()?;
-        if line.masked {
-            line.pending = true;
-            return None;
-        }
-        line.masked = true;
-        Some(binding)
+        self.line.lock().fire()
     }
 
     /// `irq_ack`: libera a linha; um disparo guardado, ou a linha de nível
@@ -261,15 +266,18 @@ impl Interrupt {
     /// afirmada, dispara como [`fire`](Self::fire), e cada `ack` com ela
     /// ainda afirmada dispara de novo; desafirmada, descarta o disparo
     /// guardado.
-    pub fn set_level(&self, asserted: bool) -> Option<Binding> {
+    ///
+    /// `level` lê o nível atual com a trava da linha na mão: com duas CPUs
+    /// entregando mudanças, a última a passar lê o nível mais novo, e a
+    /// linha nunca fica num nível velho. Não pode tomar travas.
+    pub fn sync_level(&self, level: impl FnOnce() -> bool) -> Option<Binding> {
         let mut line = self.line.lock();
-        line.level = asserted;
-        if !asserted {
+        line.level = level();
+        if !line.level {
             line.pending = false;
             return None;
         }
-        drop(line);
-        self.fire()
+        line.fire()
     }
 }
 

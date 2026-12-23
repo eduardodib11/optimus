@@ -102,3 +102,38 @@ fn notificacao_destruida_acorda_com_peer_closed() {
     assert_eq!(t.take_wake_error(), Some(Error::PeerClosed));
     assert_eq!(t.take_wake_error(), None);
 }
+
+/// Duas CPUs mudam a pressão e entregam a mudança ao mesmo tempo: ao fim, a
+/// linha tem de estar no último nível, e não no que alguém leu antes.
+#[test]
+fn linha_de_nivel_termina_no_ultimo_nivel() {
+    use crate::mm::pressure::{LOW, Pressure};
+
+    const TOTAL: usize = 3200;
+    const ROUNDS: usize = 100_000;
+    let quota = MemoryQuota::root(1 << 20);
+    let n = Arc::new(Notification::new(&quota).unwrap());
+    let irq = Interrupt::new(&quota, 0).unwrap();
+    irq.bind(Arc::clone(&n), 0).unwrap();
+    let pressure = Pressure::new();
+    let barrier = std::sync::Barrier::new(2);
+    let turn = |free: usize| {
+        barrier.wait();
+        pressure.update(free, TOTAL);
+        if pressure.take() {
+            irq.sync_level(|| pressure.asserted(LOW));
+        }
+        barrier.wait();
+    };
+    // Conta em vez de falhar no meio: um pânico deixaria a outra thread
+    // presa na barreira.
+    let mut stale = 0;
+    std::thread::scope(|s| {
+        s.spawn(|| (0..ROUNDS).for_each(|_| turn(TOTAL)));
+        for _ in 0..ROUNDS {
+            turn(0);
+            stale += u32::from(irq.ack().is_some() != pressure.asserted(LOW));
+        }
+    });
+    assert_eq!(stale, 0, "rodadas com a linha num nível velho");
+}

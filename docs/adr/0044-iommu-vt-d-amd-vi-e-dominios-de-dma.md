@@ -28,3 +28,7 @@ A ADR 0013 manda IOMMU obrigatória quando presente. Falta o desenho: quem progr
 
 - A tarefa T-403 pode começar.
 - Qualquer mudança no que está acima exige ADR nova.
+
+## Notas de implementação (T-718, 2026-12-23)
+
+- A marca do item 5 chega ao Cockpit por `sys_info(6)` (`SYS_INFO_DMA`): 1 com IOMMU ligada pelo kernel, 0 sem ela, sem capability, como as classes de CPUs e memória. É um seletor novo de um syscall que já existe; a ABI segue com 34.

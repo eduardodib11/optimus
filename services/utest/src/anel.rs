@@ -190,6 +190,26 @@ pub fn par_que_mente(ctx: &Ctx) -> Outcome {
     Ok(())
 }
 
+/// ADR 0079: um anel entregue num objeto `LAZY` sem páginas é recusado na
+/// abertura, em vez de derrubar quem o abre na leitura do cabeçalho.
+pub fn objeto_lazy_recusado(ctx: &Ctx) -> Outcome {
+    let object = sys(
+        ostd::mem::create_lazy(ctx.quota, object_bytes(DATA_LEN)),
+        "create_lazy",
+    )?;
+    let ntfy = sys(
+        create(ctx.quota, ObjectType::Notification, 0),
+        "create(Notification)",
+    )?;
+    let opened = Producer::open(object, VA_B, DATA_LEN, ntfy, RING_BIT).map(drop);
+    let _ = (delete(object), delete(ntfy));
+    if opened == Err(Error::NotSupported) {
+        Ok(())
+    } else {
+        Err("Producer::open devia recusar o objeto LAZY")
+    }
+}
+
 /// Carrega outro processo com o ELF do próprio `utest`, que está no bootfs.
 pub fn load_self(ctx: &Ctx) -> Result<process::Child, &'static str> {
     let fs_len = {
