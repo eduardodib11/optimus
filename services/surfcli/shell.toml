@@ -7,7 +7,7 @@ priority = 100
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.display.Surface@1"]
+needs = ["mem:quota:2MiB", "kernel:debug", "svc:optimus.display.Surface@1"]
 provides = []
 
 [limits]
