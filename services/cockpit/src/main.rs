@@ -301,8 +301,11 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             proxima = now_ns().saturating_add(PERIODO_NS);
         }
         if let Some(e) = estado.filter(|_| mudou) {
+            let inicio = now_ns();
             let pixels = tela.desenhar_modo(&cockpit, &e)?;
+            let desenhado = now_ns();
             display.mostrar(s, &mut shell, tamanho, pixels)?;
+            let entregue = now_ns();
             // O tamanho do mini-HUD muda ao recolher: a superfície é refeita.
             display.esconder(s, &mut overlay)?;
             if cockpit.modo == Modo::Foco {
@@ -316,6 +319,13 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             }
             let nome = cockpit.modo.nome();
             ostd::debug::print_fmt(format_args!("cockpit: {nome} {}", e.linha()));
+            // Medidas do `cargo xtask bench-cockpit` (T-743).
+            ostd::debug::print_fmt(format_args!(
+                "cockpit: quadro {nome} {} {} {}",
+                desenhado.saturating_sub(inicio) / 1000,
+                entregue.saturating_sub(desenhado) / 1000,
+                ostd::alloc::mapped_segments()
+            ));
         }
         // Espera o próximo pedido de spec, no máximo até a volta do teclado.
         mudou_hud = hud.atender(s, &mut cockpit, now_ns().saturating_add(TECLADO_NS))?;

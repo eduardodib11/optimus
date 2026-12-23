@@ -36,6 +36,11 @@ jobs:
           # Falta tripla com -no-reboot fecha o QEMU: o log guarda o estado.
           OPTIMUS_QEMU_ARGS: -d cpu_reset,guest_errors -D target/qemu-smp4.log
         run: cargo xtask bench --smp 4
+      # Tempos por quadro do Cockpit (T-743), em release, para a meta de 30
+      # quadros por segundo. O relatório sai no log.
+      - name: Quadros do Cockpit em KVM
+        if: always()
+        run: cargo xtask bench-cockpit --release
       - name: Estado das CPUs no reset (só em falha)
         if: failure()
         run: tail -n 200 target/qemu-smp4.log || true

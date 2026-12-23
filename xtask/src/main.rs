@@ -16,6 +16,7 @@ use std::{env, fs, sync::mpsc, thread};
 
 mod asm_policy;
 mod bench;
+mod bench_cockpit;
 mod bench_io;
 mod bench_net;
 mod perfil;
@@ -418,7 +419,9 @@ fn parse(args: &[String]) -> Result<Options> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
-        eprintln!("uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|perfil> [opções]");
+        eprintln!(
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil> [opções]"
+        );
         return ExitCode::FAILURE;
     };
     let result = parse(rest).and_then(|opts| match cmd.as_str() {
@@ -430,6 +433,7 @@ fn main() -> ExitCode {
         "check" => check(),
         "kani" => kani(),
         "bench" => bench::bench(&opts),
+        "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
         "perfil" => perfil::perfil(&opts),
@@ -2329,7 +2333,7 @@ fn expected_strip(
 fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
     trusted_strip(opts)?;
-    cockpit_rest(opts)
+    cockpit_rest(opts).map(drop)
 }
 
 /// Começo da linha que o `cockpit` registra depois do primeiro Repouso.
@@ -2482,7 +2486,7 @@ fn check_cockpit_frame(
 
 /// T-718 e T-719: o `cockpit` mostra o Repouso no `virtio-gpu` e troca de
 /// modo pelo teclado, sem rede.
-fn cockpit_rest(opts: &Options) -> Result {
+fn cockpit_rest(opts: &Options) -> Result<String> {
     let plain = Options {
         devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
         bootfs: Bootfs::Cockpit,
@@ -2510,7 +2514,7 @@ fn cockpit_rest(opts: &Options) -> Result {
         key: None,
         ..VIRTIO_SCENARIO
     };
-    boot_scenario(&plain, &sc).map(drop)
+    boot_scenario(&plain, &sc)
 }
 
 /// T-714: um pedinte abre uma confirmação enquanto um app cobre a tela toda; o

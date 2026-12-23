@@ -7,6 +7,11 @@ use crate::path::{Path, Rect, stroke};
 use crate::raster::Accum;
 use alloc::vec::Vec;
 
+/// Pixels misturados desde o começo do processo: a medida determinística do
+/// trabalho de desenho (T-743).
+#[cfg(feature = "contagem")]
+pub static MISTURADOS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 /// Regra de preenchimento.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {
@@ -181,6 +186,8 @@ impl<'a, 'b> Canvas<'a, 'b> {
     }
 
     fn blend(&mut self, x: i32, y: i32, paint: &Paint, cov: u32) {
+        #[cfg(feature = "contagem")]
+        MISTURADOS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let i = y as usize * self.target.stride + x as usize;
         let src = paint.pixel(x, y);
         self.target.pixels[i] = over(self.target.pixels[i], src, cov);
