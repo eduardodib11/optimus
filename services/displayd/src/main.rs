@@ -159,10 +159,9 @@ fn attach(s: &mut Session) -> Option<Screen> {
             Err(Error::TimedOut) | Ok(Err(_)) if ostd::time::now_ns() < until => {}
             _ => return None,
         }
-        let next = ostd::time::now_ns().saturating_add(TRY_NS);
-        while ostd::time::now_ns() < next {
-            ostd::thread::yield_now();
-        }
+        // Dorme em vez de ceder a CPU: numa máquina sem vídeo a espera dura
+        // o prazo todo, e nesta prioridade deixaria os outros sem rodar.
+        ostd::time::sleep(ostd::time::Duration::from_nanos(TRY_NS));
     };
     let cli = DisplayDeviceCliente::new(ep);
     let mode = cli.mode(&mut s.buffer, 0).ok()?.ok()?;

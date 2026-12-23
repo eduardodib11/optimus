@@ -16,7 +16,6 @@ needs = [
   "mem:quota:3072KiB",
   "kernel:debug",
   "svc:optimus.console.Console@1?",
-  "svc:optimus.display.DisplayDevice@1?",
   "svc:optimus.storage.Storage@1?",
   "svc:optimus.input.InputDevice@1?",
   "svc:optimus.dev.EntropySource@1?",

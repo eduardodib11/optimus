@@ -1,0 +1,28 @@
+# O `drvcli` dos cenários de drivers com `virtio-gpu` (bootfs `Drivers` do
+# `xtask`): o `manifest.toml` mais o `DisplayDevice`, que na imagem de sempre
+# é só do `displayd` (T-740).
+[service]
+name = "drvcli"
+binary = "drvcli"
+priority = 110
+restart = "on-failure"
+
+[capabilities]
+needs = [
+  "mem:quota:3072KiB",
+  "kernel:debug",
+  "svc:optimus.console.Console@1?",
+  "svc:optimus.display.DisplayDevice@1?",
+  "svc:optimus.storage.Storage@1?",
+  "svc:optimus.input.InputDevice@1?",
+  "svc:optimus.dev.EntropySource@1?",
+  "svc:optimus.keyd.Keyring@1?",
+  "svc:optimus.net.Socket@1?",
+]
+provides = []
+
+[match]
+pci = ["8086:29c0"]
+
+[limits]
+max_threads = 1
