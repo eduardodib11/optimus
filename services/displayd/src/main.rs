@@ -611,6 +611,10 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
         if st.input.active(&st.strip) {
             st.input.pump(s, &st.comp, &mut st.strip, &st.askers);
         }
+        // Sem ninguém que receba, o ponteiro não é lido: o cursor some.
+        let pointed = st.input.active(&st.strip);
+        st.comp
+            .set_cursor(st.input.router.cursor().filter(|_| pointed));
         let now = ostd::time::now_ns();
         st.strip.set_minute(minute(boot, now));
         let waiting = st.screen.is_some() && (st.comp.pending() || st.strip.changed());

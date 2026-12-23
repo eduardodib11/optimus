@@ -40,6 +40,8 @@ pub struct Router {
     /// O aperto em curso começou dentro do foco: a soltura vai junto.
     grab: bool,
     capture: bool,
+    /// O ponteiro já se mexeu: há mouse, e o cursor aparece.
+    moved: bool,
 }
 
 fn contains(v: &Visible, x: u32, y: u32) -> bool {
@@ -65,7 +67,14 @@ impl Router {
             focus: None,
             grab: false,
             capture: false,
+            moved: false,
         }
+    }
+
+    /// Onde desenhar o cursor; `None` até o primeiro evento do mouse.
+    #[must_use]
+    pub fn cursor(&self) -> Option<(u32, u32)> {
+        self.moved.then_some((self.x, self.y))
     }
 
     /// Liga ou desliga a captura pela Faixa (há pedido aberto).
@@ -134,6 +143,7 @@ impl Router {
         // No `Sink`, Y positivo é para cima; na tela, para baixo.
         self.y = clamp(i64::from(self.y) - i64::from(dy), self.height);
         let (x, y) = (self.x, self.y);
+        self.moved = true;
         let pressed = self.buttons == 0 && buttons != 0;
         self.buttons = buttons;
         if self.capture {

@@ -169,3 +169,12 @@ fn foco_destruido_volta_para_a_shell() {
     assert_eq!(r.route(&c, key(30)), to(COCKPIT, 30));
     assert!(!Router::new(64, 64).focus_role(&Compositor::<Vec<u8>>::new(64, 64), Role::App));
 }
+
+#[test]
+fn cursor_so_depois_do_primeiro_movimento() {
+    let (c, mut r) = screen();
+    r.route(&c, key(30));
+    assert_eq!(r.cursor(), None);
+    r.route(&c, mouse(10, 5, 0));
+    assert_eq!(r.cursor(), Some((42, 27)));
+}

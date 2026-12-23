@@ -81,3 +81,9 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 
 - `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
 - Sobre o item 10: só o pedido em voo na hora da queda volta com `PeerClosed`. O pedido seguinte volta com `InvalidHandle`, porque o `svcmgr` revoga as cópias do endpoint da instância morta. O cliente trata os dois como queda.
+
+## Notas de implementação (T-745, 2026-12-23)
+
+- O cursor é uma seta de 12x19 (`displayd::cursor`), desenhada pelo compositor sobre as camadas dos clientes e **antes** da Faixa: onde os dois se encontram, a faixa passa por cima. A ordem do item 5 não muda e nenhum pixel do cursor cai nela, em repouso ou com pedido aberto.
+- Como a seta some sobre a faixa, a própria faixa destaca com um aro o botão sob o ponteiro, para o clique do item 7 não ser às cegas.
+- O cursor aparece no primeiro evento do mouse e some quando ninguém recebe a entrada (o `inputd` não é sondado). Clientes não o movem, trocam nem escondem.
