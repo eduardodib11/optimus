@@ -11,8 +11,9 @@
 use super::keyd_cliente::KeyringCliente;
 use super::optfs_step::{QueueIo, Sha};
 use super::{Fila, PAGE};
+use optcrypt::block::Algo;
 use optcrypt::chacha20::KEY_LEN;
-use optcrypt::keyring::{header_mac, header_verify, to_hex};
+use optcrypt::keyring::{SLOT_LEN, Slot, header_mac, header_verify, to_hex};
 use optcrypt::secret::Secret;
 use optfs::{Allocator, BlockIo, Fs, Tx, VolumeCipher, mount};
 use optfs_format::{BlockPtr, Integrity, SUPERBLOCKS, Superblock};
@@ -169,10 +170,18 @@ pub fn run(
     header.epochs.push((epoch, salt));
     io.write(0, &header.encode(&cab)).ok()?;
     io.flush().ok()?;
+    // O AEAD do volume vem do keyslot, gravado na criação (ADR 0053).
+    let algo = Slot::from_bytes(header.slots.first_chunk::<SLOT_LEN>()?)
+        .ok()?
+        .algo;
+    if algo == Algo::Aes256Gcm {
+        ostd::debug::print("drvcli: optfs cifrado: volume AES-256-GCM");
+    }
     let make_cipher = || {
-        let mut c = VolumeCipher::new(UUID, 0, secret(meta_key)?, secret(ds_key)?, epoch, &salt);
+        let (meta, data) = (secret(meta_key)?, secret(ds_key)?);
+        let mut c = VolumeCipher::new(algo, UUID, 0, meta, data, epoch, &salt).ok()?;
         for (e, s) in &header.epochs {
-            c.add_epoch(*e, s);
+            c.add_epoch(*e, s).ok()?;
         }
         Some(c)
     };

@@ -169,8 +169,8 @@ impl gpu_hal::Device for DisplayHal<'_> {
         match e.kind {
             1 => Some(gpu_hal::Event::ModeChanged(gpu_hal::Mode {
                 id: e.mode,
-                width: 64,
-                height: 64,
+                width: MODE.0,
+                height: MODE.1,
             })),
             2 => Some(gpu_hal::Event::Lost),
             _ => None,
@@ -178,6 +178,8 @@ impl gpu_hal::Device for DisplayHal<'_> {
     }
 }
 
+/// O modo único do `virtio-gpu`.
+const MODE: (u16, u16) = (640, 480);
 const FB_VA: u64 = 0x30_0400_0000;
 /// Cor sólida que o `drvcli` pinta pelo `gpu-hal` (R, G, B).
 const HAL_COLOR: u32 = 0x00c0_4020;
@@ -190,11 +192,11 @@ fn display(s: &mut Session) {
     let cli = DisplayDeviceCliente::new(ep);
     let buf = &mut s.buffer;
     let ok = matches!(cli.mode_count(buf), Ok(Ok(1)))
-        && matches!(cli.mode(buf, 0), Ok(Ok(m)) if m.width == 64 && m.height == 64)
+        && matches!(cli.mode(buf, 0), Ok(Ok(m)) if (m.width, m.height) == MODE)
         && matches!(cli.mode(buf, 1), Ok(Err(e)) if e == display_cliente::DisplayError::BadMode)
         && matches!(cli.set_mode(buf, 0), Ok(Ok(())))
-        && matches!(cli.present(buf, 0, 0, 64, 64), Ok(Ok(())))
-        && matches!(cli.present(buf, 60, 0, 8, 8), Ok(Err(e)) if e == display_cliente::DisplayError::BadRect)
+        && matches!(cli.present(buf, 0, 0, MODE.0, MODE.1), Ok(Ok(())))
+        && matches!(cli.present(buf, MODE.0 - 4, 0, 8, 8), Ok(Err(e)) if e == display_cliente::DisplayError::BadRect)
         && matches!(cli.create_buffer(buf, 32, 32), Ok(Err(e)) if e == display_cliente::DisplayError::BadMode);
     let ok = ok && { matches!(cli.events(buf), Ok(Ok(_))) };
     if ok {
@@ -212,16 +214,18 @@ fn display(s: &mut Session) {
 /// T-710: mapeia o quadro do driver, pinta de `HAL_COLOR` pela fila do
 /// `gpu-hal` e confere pixels e o evento de troca de modo.
 fn hal(cli: &DisplayDeviceCliente, buf: &mut ostd::ipc::Buffer) -> bool {
-    let Ok(Ok(obj)) = cli.create_buffer(buf, 64, 64) else {
+    let Ok(Ok(obj)) = cli.create_buffer(buf, MODE.0, MODE.1) else {
         return false;
     };
-    let Ok(mut map) = Mapping::new(SELF, obj, FB_VA, 64 * 64 * 4, ostd::kabi::vm::WRITE) else {
+    let (width, height) = (u32::from(MODE.0), u32::from(MODE.1));
+    let len = u64::from(width * height * 4).next_multiple_of(PAGE as u64);
+    let Ok(mut map) = Mapping::new(SELF, obj, FB_VA, len, ostd::kabi::vm::WRITE) else {
         return false;
     };
     let Some(pixels) = map.bytes_mut() else {
         return false;
     };
-    let Ok(frame) = gpu_hal::Buffer::new(pixels, 64, 64, 256) else {
+    let Ok(frame) = gpu_hal::Buffer::new(pixels, width, height, width * 4) else {
         return false;
     };
     let mut q = gpu_hal::Queue::new(
@@ -231,7 +235,7 @@ fn hal(cli: &DisplayDeviceCliente, buf: &mut ostd::ipc::Buffer) -> bool {
         },
         frame,
     );
-    let all = gpu_hal::Rect::new(0, 0, 64, 64);
+    let all = gpu_hal::Rect::new(0, 0, width, height);
     let Ok(f) = q.submit(&[
         gpu_hal::Command::Fill {
             rect: all,
@@ -241,17 +245,21 @@ fn hal(cli: &DisplayDeviceCliente, buf: &mut ostd::ipc::Buffer) -> bool {
     ]) else {
         return false;
     };
-    let pintado =
-        (0..64).all(|y| (0..64).all(|x| q.frame().pixel(x, y) == Some(0xff00_0000 | HAL_COLOR)));
+    let pintado = (0..height)
+        .all(|y| (0..width).all(|x| q.frame().pixel(x, y) == Some(0xff00_0000 | HAL_COLOR)));
     // `set_mode` gera o evento de troca de modo.
     let modo = gpu_hal::Device::set_mode(q.device(), 0).is_ok()
-        && matches!(q.drain_events(), Some(m) if m.width == 64);
+        && matches!(q.drain_events(), Some(m) if m.width == MODE.0);
     pintado
         && q.is_signaled(f)
         && modo
         && !q.is_lost()
-        && q.submit(&[gpu_hal::Command::Present(gpu_hal::Rect::new(60, 0, 8, 8))])
-            == Err(gpu_hal::Error::BadRect)
+        && q.submit(&[gpu_hal::Command::Present(gpu_hal::Rect::new(
+            width - 4,
+            0,
+            8,
+            8,
+        ))]) == Err(gpu_hal::Error::BadRect)
 }
 
 /// Onde os anéis e a área do `BlockStore` ficam mapeados.

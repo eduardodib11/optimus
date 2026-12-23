@@ -4,7 +4,7 @@
 
 use crate::io::IoError;
 use alloc::vec::Vec;
-use optcrypt::block::{EpochOpener, EpochSealer, SALT_LEN, Sealed};
+use optcrypt::block::{Algo, EpochOpener, EpochSealer, Error, SALT_LEN, Sealed};
 use optcrypt::chacha20::KEY_LEN;
 use optcrypt::secret::Secret;
 use optfs_format::{BLOCK_SIZE, PtrKind};
@@ -44,6 +44,7 @@ pub trait BlockCipher {
 /// Cifra de um volume: sela na época corrente e abre em qualquer época
 /// registrada (a árvore de épocas dá o sal de cada uma).
 pub struct VolumeCipher {
+    algo: Algo,
     uuid: [u8; 16],
     dataset: u64,
     meta: Secret<KEY_LEN>,
@@ -65,24 +66,30 @@ fn aad(uuid: &[u8; 16], addr: u64, birth: u64, dataset: u64, kind: PtrKind) -> [
 
 impl VolumeCipher {
     /// Abre a época `epoch` com o sal `salt` (de `ostd::rand::secure_fill`)
-    /// sobre as chaves `meta` (`K_meta`) e `data` (`K_ds` do dataset).
-    #[must_use]
+    /// sobre as chaves `meta` (`K_meta`) e `data` (`K_ds` do dataset), com o
+    /// AEAD `algo` do volume.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] se o volume é AES-256-GCM e a CPU não tem
+    /// AES-NI.
     pub fn new(
+        algo: Algo,
         uuid: [u8; 16],
         dataset: u64,
         meta: Secret<KEY_LEN>,
         data: Secret<KEY_LEN>,
         epoch: u32,
         salt: &[u8; SALT_LEN],
-    ) -> Self {
-        let meta_seal = EpochSealer::new(&meta, epoch, salt);
-        let data_seal = EpochSealer::new(&data, epoch, salt);
+    ) -> Result<Self, Error> {
+        let meta_seal = EpochSealer::with_algo(algo, &meta, epoch, salt)?;
+        let data_seal = EpochSealer::with_algo(algo, &data, epoch, salt)?;
         let open = alloc::vec![(
             epoch,
-            EpochOpener::new(&meta, epoch, salt),
-            EpochOpener::new(&data, epoch, salt)
+            EpochOpener::with_algo(algo, &meta, epoch, salt)?,
+            EpochOpener::with_algo(algo, &data, epoch, salt)?
         )];
-        Self {
+        Ok(Self {
+            algo,
             uuid,
             dataset,
             meta,
@@ -90,18 +97,22 @@ impl VolumeCipher {
             meta_seal,
             data_seal,
             open,
-        }
+        })
     }
 
     /// Registra uma época anterior, para ler os blocos dela.
-    pub fn add_epoch(&mut self, epoch: u32, salt: &[u8; SALT_LEN]) {
+    ///
+    /// # Errors
+    /// Como em [`VolumeCipher::new`].
+    pub fn add_epoch(&mut self, epoch: u32, salt: &[u8; SALT_LEN]) -> Result<(), Error> {
         if self.open.iter().all(|(e, ..)| *e != epoch) {
             self.open.push((
                 epoch,
-                EpochOpener::new(&self.meta, epoch, salt),
-                EpochOpener::new(&self.data, epoch, salt),
+                EpochOpener::with_algo(self.algo, &self.meta, epoch, salt)?,
+                EpochOpener::with_algo(self.algo, &self.data, epoch, salt)?,
             ));
         }
+        Ok(())
     }
 }
 

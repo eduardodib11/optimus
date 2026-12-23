@@ -5,6 +5,8 @@
 //! dano. A composição está em `displayd::compositor`; aqui ficam o IPC, os
 //! mapeamentos e o dispositivo.
 //!
+//! A entrada do `inputd` vai ao cliente com foco (`entrada_io`, T-715).
+//!
 //! O vídeo só é ligado no primeiro pedido de um cliente: sem cliente, o
 //! serviço fica parado no `recv` e não toca no quadro.
 
@@ -14,6 +16,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 mod display_cliente;
+mod entrada_io;
 #[allow(
     clippy::similar_names,
     clippy::type_complexity,
@@ -23,6 +26,7 @@ mod surface_servidor;
 
 use display_cliente::DisplayDeviceCliente;
 use displayd::compositor::{self, Compositor, MAX_CLIENTS, MAX_DAMAGE, STRIP_HEIGHT, Spec};
+use entrada_io::Inputs;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
@@ -51,6 +55,8 @@ const CALL_NS: u64 = 200_000_000;
 const SIGNALS: u64 = 0b11;
 /// Serviço que pode usar as camadas `shell` e `overlay`.
 const SHELL_SERVICE: &[u8] = b"cockpit";
+/// Versão menor servida de `Surface@1`.
+const MINOR: u16 = 1;
 /// Corpo do maior pedido (`present`: 8 bytes mais 16 retângulos) com folga.
 const BODY: usize = 256;
 
@@ -196,6 +202,7 @@ struct Server<'a> {
     session: &'a mut Session,
     comp: &'a mut Compositor<Pixels>,
     notify: &'a mut [Option<(u64, Handle)>; MAX_CLIENTS],
+    input: &'a mut Inputs,
     output: Output,
     /// Há dispositivo de vídeo? Sem ele, `Io`.
     video: bool,
@@ -320,6 +327,36 @@ impl Surface for Server<'_> {
     fn destroy_surface(&mut self, ctx: &Contexto, surface: u32) -> Result<(), SurfaceError> {
         self.comp.destroy(ctx.badge, surface).map_err(wire)
     }
+
+    fn attach_input(&mut self, ctx: &Contexto, ring: u64, signal: u64) -> Result<(), SurfaceError> {
+        if !self.video {
+            return Err(SurfaceError::Io);
+        }
+        if !self
+            .input
+            .attach(self.session, ctx.badge, handle(ring), handle(signal))
+        {
+            return Err(SurfaceError::BadBuffer);
+        }
+        self.kept = signal;
+        Ok(())
+    }
+
+    fn focus(&mut self, ctx: &Contexto, role: Role) -> Result<(), SurfaceError> {
+        if !self.is_shell(ctx.badge) {
+            return Err(SurfaceError::Denied);
+        }
+        let role = match role {
+            Role::Shell => compositor::Role::Shell,
+            Role::App => compositor::Role::App,
+            _ => compositor::Role::Overlay,
+        };
+        if self.input.router.focus_role(self.comp, role) {
+            Ok(())
+        } else {
+            Err(SurfaceError::BadSurface)
+        }
+    }
 }
 
 /// Um pedido copiado para fora do buffer de IPC, que as chamadas feitas para
@@ -392,14 +429,17 @@ fn serve(s: &mut Session, ep: Handle, quota: Handle) -> Result<(), Error> {
     let (width, height) = screen.as_ref().map_or((0, 0), |s| (s.width, s.height));
     let mut comp = Compositor::<Pixels>::new(width, height);
     let mut notify: [Option<(u64, Handle)>; MAX_CLIENTS] = [None; MAX_CLIENTS];
+    let mut input = Inputs::new(width, height);
     let mut next_frame = 0u64;
     loop {
         if let Some(req) = pending.take() {
             reap(req.badge, &mut comp, &mut notify);
+            input.reap(req.badge);
             let mut server = Server {
                 session: &mut *s,
                 comp: &mut comp,
                 notify: &mut notify,
+                input: &mut input,
                 output: Output {
                     width: width as u16,
                     height: height as u16,
@@ -412,7 +452,7 @@ fn serve(s: &mut Session, ep: Handle, quota: Handle) -> Result<(), Error> {
             let done = match req.len {
                 Some(n) => surface_servidor::despacha_surface(
                     &mut server,
-                    0,
+                    MINOR,
                     &surface_servidor::Entrada {
                         rotulo: req.label,
                         badge: req.badge,
@@ -434,6 +474,9 @@ fn serve(s: &mut Session, ep: Handle, quota: Handle) -> Result<(), Error> {
             };
             let _ = ipc::send(reply, &answer, 0);
         }
+        if input.active() {
+            input.pump(s, &comp);
+        }
         let waiting = screen.is_some() && comp.pending();
         if waiting && ostd::time::now_ns() >= next_frame {
             let ok = screen
@@ -446,7 +489,11 @@ fn serve(s: &mut Session, ep: Handle, quota: Handle) -> Result<(), Error> {
             next_frame = ostd::time::now_ns().saturating_add(FRAME_NS);
             continue;
         }
-        let deadline = if waiting { next_frame } else { 0 };
+        let mut deadline = if waiting { next_frame } else { 0 };
+        if input.active() {
+            let poll = ostd::time::now_ns().saturating_add(entrada_io::POLL_NS);
+            deadline = if waiting { deadline.min(poll) } else { poll };
+        }
         match ipc::recv(ep, reply, deadline) {
             Ok(rec) => pending = Some(take(&mut s.buffer, &rec)),
             Err(Error::TimedOut | Error::PeerClosed) => {}
