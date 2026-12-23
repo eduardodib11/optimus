@@ -824,6 +824,8 @@ version = "0.1.0"
 dependencies = [
  "cockpit",
  "displayd",
+ "forge",
+ "gpu-hal",
  "holo",
  "ofont",
  "ohud",

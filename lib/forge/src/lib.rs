@@ -42,6 +42,8 @@ mod tests;
 mod tests_texto;
 mod text;
 
+#[cfg(feature = "contagem")]
+pub use canvas::MISTURADOS;
 pub use canvas::{Canvas, Command, FillRule, Target, checksum};
 pub use color::Color;
 pub use fixed::{Fx, ONE, from_px, isqrt};

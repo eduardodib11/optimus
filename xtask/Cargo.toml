@@ -11,6 +11,8 @@ displayd = { path = "../services/displayd" }
 cockpit = { path = "../services/cockpit" }
 ohud = { path = "../lib/ohud" }
 holo = { path = "../lib/holo" }
+forge = { path = "../lib/forge", features = ["contagem"] }
+gpu-hal = { path = "../lib/gpu-hal" }
 optfs = { path = "../lib/optfs" }
 optfs-format = { path = "../lib/optfs-format" }
 optcrypt = { path = "../lib/optcrypt" }

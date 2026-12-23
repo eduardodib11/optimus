@@ -9,6 +9,11 @@ license.workspace = true
 doctest = false
 bench = false
 
+[features]
+# Conta os pixels misturados, para os benchmarks do host (T-743). Nunca vai à
+# imagem: só o `xtask` a liga.
+contagem = []
+
 [dependencies]
 ofont = { path = "../ofont" }
 

@@ -603,6 +603,7 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
     };
     let boot = ostd::time::boot_wall().ok().flatten();
     let mut next_frame = 0u64;
+    let mut segmentos = 0;
     loop {
         if let Some((contract, req)) = pending.take() {
             st.answer(s, reply, contract, &req)?;
@@ -622,6 +623,12 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
                 st.lose_screen();
             }
             next_frame = ostd::time::now_ns().saturating_add(FRAME_NS);
+            // Heap para o `cargo xtask bench-cockpit` (T-743).
+            let agora = ostd::alloc::mapped_segments();
+            if agora != segmentos {
+                segmentos = agora;
+                ostd::debug::print_fmt(format_args!("displayd: heap {agora}"));
+            }
             continue;
         }
         // Sem dano, acorda para a hora da faixa.
