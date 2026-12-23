@@ -120,7 +120,7 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700000000,
+            0x117B526700010000,
             &pedido[..n],
             &mut saida,
             0,
@@ -146,7 +146,7 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x117B526700000001,
+            0x117B526700010001,
             &pedido[..n],
             &[notify],
             &mut saida,
@@ -178,7 +178,7 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x117B526700000002,
+            0x117B526700010002,
             &pedido[..n],
             &[buffer],
             &mut saida,
@@ -243,7 +243,7 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700000003,
+            0x117B526700010003,
             &pedido[..n],
             &mut saida,
             0,
@@ -269,7 +269,7 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700000004,
+            0x117B526700010004,
             &pedido[..n],
             &mut saida,
             0,
@@ -279,6 +279,60 @@ impl SurfaceCliente {
         } else {
             Ok(Err(
                 decodifica_err_surface_4(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `attach_input` (ordinal 5).
+    pub fn attach_input(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        ring: ostd::kabi::Handle,
+        signal: ostd::kabi::Handle,
+    ) -> Result<Result<(), SurfaceError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_surface_5(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo_caps(
+            self.ep,
+            buf,
+            0x117B526700010005,
+            &pedido[..n],
+            &[ring, signal],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_surface_5(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_surface_5(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `focus` (ordinal 6).
+    pub fn focus(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        role: Role,
+    ) -> Result<Result<(), SurfaceError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_surface_6(&mut pedido, &role).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x117B526700010006,
+            &pedido[..n],
+            &mut saida,
+            0,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_surface_6(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_surface_6(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -449,6 +503,46 @@ fn decodifica_ok_surface_4(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_surface_4(corpo: &[u8]) -> Result<SurfaceError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SurfaceError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_surface_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_surface_5(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_surface_5(corpo: &[u8]) -> Result<SurfaceError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SurfaceError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_surface_6(saida: &mut [u8], role: &Role) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 1)?;
+    w.seek(0);
+    w.u8((role).0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_surface_6(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_surface_6(corpo: &[u8]) -> Result<SurfaceError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = SurfaceError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

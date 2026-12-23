@@ -16,6 +16,7 @@ bench = false
 
 [dependencies]
 gpu-hal = { path = "../../lib/gpu-hal" }
+oinput = { path = "../../lib/oinput" }
 ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }

@@ -59,6 +59,19 @@ pub enum Error {
     Limit,
 }
 
+/// Uma superfície na tela, para o roteamento da entrada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visible {
+    /// Id da superfície.
+    pub id: u32,
+    /// Badge do dono.
+    pub owner: u64,
+    /// Camada.
+    pub role: Role,
+    /// A parte visível, em pixels da tela (o canto é o da superfície).
+    pub area: Rect,
+}
+
 /// Os donos de superfícies apresentadas num quadro composto.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Signals {
@@ -245,6 +258,18 @@ impl<P: AsRef<[u8]>> Compositor<P> {
             }
         }
         gone
+    }
+
+    /// As superfícies já apresentadas e com parte na tela.
+    pub fn visible(&self) -> impl Iterator<Item = Visible> + '_ {
+        self.iter().filter(|s| s.visible).filter_map(|s| {
+            Some(Visible {
+                id: s.id,
+                owner: s.owner,
+                role: s.spec.role,
+                area: self.placement(&s.spec)?,
+            })
+        })
     }
 
     /// Marca a tela inteira para redesenho.

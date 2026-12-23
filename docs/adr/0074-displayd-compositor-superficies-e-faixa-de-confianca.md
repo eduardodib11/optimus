@@ -57,6 +57,14 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 - Pendência de segurança: um cliente pode entregar um `MemoryObject` `LAZY` sem páginas, e a leitura faltaria dentro do `displayd`. Só com `MAP|READ` não há como distinguir o objeto `LAZY`; a correção é no kernel (por exemplo, `vm_map` que recusa `LAZY`) e vale também para os outros servidores que mapeiam memória de cliente. Achado por leitura do código, não reproduzido.
 - A faixa é uma cor lisa até a T-714. O heap do kernel passou a 68 MiB e a cota do `svcmgr` a 36 MiB para caber o serviço.
 
+## Notas de implementação (T-715, 2026-12-22)
+
+- `Surface@1.1`: `attach_input(ring, signal)` entrega o anel que o cliente consome (registros em `oinput::client`, bit 2 na `Notification`) e `focus(role)`, só do `cockpit`, dá o foco à superfície visível mais alta da camada. O clique também muda o foco; sem escolha, ele é da camada `shell`.
+- O ponteiro chega ao cliente em pixels da superfície; o aperto que começa nela leva o arrasto e a soltura mesmo fora. O `displayd` ainda não desenha cursor.
+- O `inputd` (`Sink@1.1`) só atende `poll` do serviço `displayd` (nome conferido no `svcmgr`). Super+Esc vai a ele como marca própria, na frente da fila; o Esc some, e as teclas Super nunca vão a cliente. Por ora o `displayd` só registra a sequência: a tela de bloqueio e o pedido de confirmação ficam com a Faixa.
+- Ao ligar no `inputd`, o `displayd` descarta o que foi digitado antes de haver anel.
+- A captura pela Faixa é `Router::set_capture`, que devolve o evento como `Routed::Strip`.
+
 ## Notas de implementação (T-741, 2026-12-22)
 
 - `cargo xtask test caos-display` mata o `displayd` com dois clientes compostos (`surfcli-c`), que voltam ao novo e refazem as superfícies em outras cores; a captura confere o quadro novo.
