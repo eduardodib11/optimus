@@ -59,6 +59,8 @@ Cada campo é um objeto `{nome, rotulo, tipo, obrigatorio, ...}`. `nome` (`[a-z]
 
 Enviar o formulário gera um pedido novo ao `ai-exec` com o `id` da spec, o `id` do painel e os valores tipados. O `cockpit` nunca chama outro serviço por causa de um formulário (ADR 0077, item 8).
 
+No modo Tarefa o formulário é editado pelo teclado: Tab (ou as setas para cima e para baixo) move o foco, as setas para os lados e o espaço trocam a opção, o espaço marca a caixa e Enter envia. O envio confere obrigatoriedade, intervalo do número e a data. O digitado fica enquanto uma spec de mesmo `id` mantiver os mesmos campos. Até o `ai-exec` existir (M8), o pedido montado não é entregue a ninguém e o cartão diz isso.
+
 ## Tokens de leitura
 
 `fonte` é o **nome local** de uma capability de leitura que quem manda a spec entrega junto (até 16). O validador só confere a forma do nome; quem resolve é o `cockpit`, e token ausente ou de tipo errado vira um painel de erro, não falha da spec (item 6). Os dois tipos da v1:

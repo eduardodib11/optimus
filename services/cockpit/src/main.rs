@@ -301,6 +301,16 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             mudou |= antes != cockpit.modo;
             proxima = now_ns().saturating_add(PERIODO_NS);
         }
+        // Sem o `ai-exec` (M8), o pedido fica por aqui. Os valores não vão
+        // para o registro.
+        if let Some(p) = cockpit.pedido.take() {
+            ostd::debug::print_fmt(format_args!(
+                "cockpit: formulario {} {} pronto ({} valores)",
+                p.spec,
+                p.formulario,
+                p.valores.len()
+            ));
+        }
         if let Some(e) = estado.filter(|_| mudou) {
             let inicio = now_ns();
             let pixels = tela.desenhar_modo(&cockpit, &e)?;
