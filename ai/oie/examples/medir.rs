@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use oie::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
+use oie::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q6_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
 use oie::{Kernels, Level};
 
 /// Valores por linha: a largura do modelo de 3B arredondada.
@@ -69,6 +69,9 @@ fn main() {
         });
         line("Q5_K", qk.len() * Q5_K_BYTES, &|w, o| {
             k.mul_q5k(w, &qk, o).expect("tamanhos");
+        });
+        line("Q6_K", qk.len() * Q6_K_BYTES, &|w, o| {
+            k.mul_q6k(w, &qk, o).expect("tamanhos");
         });
         line("Q8_0", q80.len() * Q8_0_BYTES, &|w, o| {
             k.mul_q80(w, &q80, o).expect("tamanhos");
