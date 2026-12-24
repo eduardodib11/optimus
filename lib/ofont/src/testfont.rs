@@ -126,6 +126,15 @@ fn pair1() -> Vec<u8> {
     b.0
 }
 
+/// Segunda subtabela do mesmo lookup com o par (1, 2): não vale, porque a
+/// primeira que casa encerra o lookup.
+fn pair1_sombra() -> Vec<u8> {
+    let mut b = pair1();
+    let n = b.len();
+    b[n - 2..].copy_from_slice(&(-7i16).to_be_bytes());
+    b
+}
+
 /// Subtabela de ajuste de pares, formato 2: classe 1 (`B`) seguida da
 /// classe 1 (`A`) desloca -30; os outros pares 0.
 fn pair2() -> Vec<u8> {
@@ -216,12 +225,14 @@ fn layout_table(features: &[u8], lookups: &[u8]) -> Vec<u8> {
 
 fn gpos() -> Vec<u8> {
     let lookups = lookup_list(&[
-        (2, vec![pair1()]),
+        (2, vec![pair1(), pair1_sombra()]),
         (9, vec![extension(2, &pair2())]),
         (4, vec![mark_base()]),
     ]);
+    // Como nas fontes reais, mais de um registro `kern` (um por script)
+    // aponta para os mesmos lookups.
     layout_table(
-        &feature_list(&[(b"kern", &[0, 1]), (b"mark", &[2])]),
+        &feature_list(&[(b"kern", &[0, 1]), (b"kern", &[1, 0]), (b"mark", &[2])]),
         &lookups,
     )
 }

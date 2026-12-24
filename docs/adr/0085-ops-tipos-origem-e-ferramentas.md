@@ -1,0 +1,68 @@
+# ADR 0085: OPS: tipos, propagação de origem e catálogo de ferramentas
+
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
+- Data: 2026-12-24
+- Origem: backlog do M8, T-805 (SDD v1.0, seções 12.2 a 12.5)
+- Relaciona-se com: ADR 0012 e 0033 (OIDL e `@tool`, que esta emenda), 0019, 0020 (OPS), 0077 (HUD Spec), 0083, 0086
+
+## Contexto
+
+A ADR 0020 fixou o que o OPS é: tipado, sem laço livre, com chamadas de ferramenta e `ask_user`. Faltam a gramática concreta, os limites e, o mais importante, as regras de propagação da origem. O SDD diz que "um valor derivado de `EXTERNAL` continua `EXTERNAL`", mas não trata de dois casos em que a origem se perde: uma condição sobre dado externo que decide se um passo roda, e um plano escrito por um modelo que já leu texto externo.
+
+O `@tool` do OIDL hoje só leva `risk` e `desc`.
+
+## Decisão
+
+1. **Linguagem** (gramática completa em `docs/spec/ops.md`, na T-831). Instruções: `let`, `if`/`else`, `for x in lista`, chamada de ferramenta, `ask_user` e `ui.show`. Tipos: `texto`, `numero` (decimal exato, como o da HUD Spec), `logico`, `data`, `lista<T>` e `registro`. Sem ponto flutuante, função, recursão nem reatribuição. O texto aceita o exemplo do SDD 12.4.
+2. **Limites**, conferidos antes de rodar: 16 KiB de plano, 64 instruções, aninhamento 4, listas de até 256 itens, 512 passos executados. Passar de um limite recusa o plano inteiro.
+3. **Checagem antes do primeiro passo.** O `ai-exec` confere tipos, nomes, argumentos e a existência de cada ferramenta. Um plano com erro volta ao planejador com a mensagem e gasta um replanejamento. Nenhum passo roda de um plano inválido.
+4. **Origem é um conjunto de etiquetas por valor.** Um valor derivado leva a união das etiquetas dos operandos. Registro e lista guardam a etiqueta de cada campo ou item; a do todo é a união.
+5. **Fluxo implícito.** Dentro de um `if` cuja condição tem `EXTERNAL`, ou de um `for` sobre uma lista `EXTERNAL`, **todo passo conta como `EXTERNAL`**, mesmo com argumentos limpos. Sem isso, um e-mail poderia decidir se um arquivo vai para a lixeira.
+6. **Etiqueta do contexto do planejador.** Os textos escritos no plano levam `AI` mais a união das etiquetas de tudo o que o planejador leu para escrevê-lo. Com contexto limpo (pedido `USER`, instruções `SYSTEM`, memória e arquivos sem `EXTERNAL`), a política trata o argumento como vindo do usuário. Se o planejador leu qualquer campo `EXTERNAL`, o plano inteiro fica `EXTERNAL`, e todo passo R2 passa a pedir confirmação.
+7. **O planejador vê forma, não conteúdo.** Um valor `EXTERNAL` entra no contexto dele como referência com tipo e tamanho (`$v3: Resumo, urgentes: 2 itens`). Números, datas e lógicos aparecem com valor, e já contaminam o contexto pelo item 6. Texto de leitor só entra se o pedido precisa (por exemplo, "e o que ele diz sobre o prazo?"), com o papel `dado`, até 2 KiB por campo, e contamina. Texto externo cru não entra nunca.
+8. **Leitor.** `reader.extract(fonte, esquema)` devolve um registro de um catálogo fechado de esquemas, seis na v1: resumo, fatos, pessoas e contatos, datas e compromissos, tabela e resposta a uma pergunta. Cada texto tem até 2 KiB. Todo campo sai `EXTERNAL` se a fonte é `EXTERNAL`.
+9. **`@tool` ganha dois campos** (emenda à ADR 0033, itens 1 e 2): `name = "files.list"`, o nome que o plano usa, e `origin`, a etiqueta do retorno (`SYSTEM`, `LOCAL`, `EXTERNAL` ou `stored`, a que está gravada no arquivo ou na memória). O `oidlc` passa a exigir:
+   - `name` único em todo o catálogo e `origin` em toda ferramenta;
+   - nenhum `handle` em parâmetro ou retorno de ferramenta;
+   - em método R2 ou R3, o primeiro parâmetro `auth: u64`, a autorização da ADR 0086, que não aparece no esquema mostrado ao planejador;
+   - R4 recusado: uma ferramenta dessas não pode existir.
+10. **Catálogo do M8:**
+
+    | Ferramenta | Classe | Quem serve | Origem do retorno |
+    |---|---|---|---|
+    | `status.get`, `time.now` | R0 | `statd`, `timed` | `SYSTEM` |
+    | `calc.eval` (decimal exato) | R0 | `ai-exec` | a dos argumentos |
+    | `files.list`, `files.search`, `files.read` | R0 | `optfs` | gravada |
+    | `files.create`, `files.restore` | R1 | `optfs` | `SYSTEM` |
+    | `files.write`, `files.move`, `files.trash` | R2 | `optfs` | `SYSTEM` |
+    | `files.delete_forever`, `files.trust` | R3 | `optfs` | `SYSTEM` |
+    | `memory.search`, `memory.list` | R0 | `ai-memory` | gravada |
+    | `memory.save` | R1 | `ai-memory` | `SYSTEM` |
+    | `memory.forget` | R2 | `ai-memory` | `SYSTEM` |
+    | `web.fetch` | R2 | `fetchd` | `EXTERNAL` |
+    | `ui.mode` | R1 | `cockpit` | `SYSTEM` |
+
+    Nomes de arquivo também são texto que alguém escolheu: `files.list` devolve cada nome com a etiqueta do arquivo. `files.create` nunca sobrescreve.
+11. **Catálogo fixo na imagem.** O `oidlc` gera, no build, o esquema que o planejador vê, o que o `policyd` usa e a ligação que o `ai-exec` chama. Ferramenta instalada em tempo de execução é assunto do M11.
+
+## Alternativas consideradas
+
+- **Recusar `if` sobre dado externo:** elimina o fluxo implícito, mas mata o exemplo do próprio SDD ("se há urgentes, pergunte"). Rejeitada.
+- **Uma etiqueta só, a mais fraca:** mais simples, mas "veio de `LOCAL` e `AI`" e "veio de `EXTERNAL`" pedem mensagens diferentes na confirmação. Rejeitada; um conjunto cabe em 5 bits.
+- **Mostrar ao planejador os resumos do leitor sem marcar o contexto:** é a leitura mais solta do SDD 12.3, e um resumo pode repetir a instrução escondida no original. Rejeitada.
+- **Esquemas do leitor escritos pelo planejador:** mais flexível; fica para depois da avaliação do catálogo fechado.
+
+## Consequências
+
+- Pedidos que seguem de conteúdo externo pedem mais confirmações. É o preço escolhido: erra para o lado de perguntar.
+- As interfaces existentes não mudam; nenhuma usa `@tool` hoje.
+- O `oidlc` ainda não aceita `vec` em parâmetro. As ferramentas do M8 recebem um item por chamada (o plano repete com `for`); se alguma precisar de lista, a T-832 acrescenta o suporte.
+- `ai/ops` (parser, tipos e interpretador) é `forbid(unsafe_code)`, sem E/S, testável no host e alvo de fuzz.
+- Qualquer mudança no que está acima exige ADR nova.
+
+## Decisões aprovadas
+
+1. Origem como conjunto de etiquetas, com fluxo implícito e contexto contaminado.
+2. O planejador vê forma e tamanho; texto do leitor só quando o pedido precisa, e contamina.
+3. Os campos novos do `@tool` e o parâmetro `auth` em R2 e R3.
+4. O catálogo de ferramentas do M8 e as classes de cada uma.

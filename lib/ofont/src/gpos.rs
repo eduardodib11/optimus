@@ -90,15 +90,16 @@ fn mark_base(sub: &[u8], base: u16, mark: u16) -> Option<(i32, i32)> {
 }
 
 impl Layout<'_> {
-    /// Soma dos avanços do primeiro glifo dos lookups `kern`.
+    /// Soma dos avanços do primeiro glifo dos lookups `kern`. Em cada lookup
+    /// vale só a primeira subtabela que casa o par (OpenType).
     pub(crate) fn kerning(&self, a: u16, b: u16) -> i32 {
         let mut total = 0i32;
         self.find(*b"kern", |lk| {
-            for (ty, sub) in lk.subtables(EXT) {
-                if ty == 2 {
-                    total = total.saturating_add(pair_adjust(sub, a, b).unwrap_or(0));
-                }
-            }
+            let adjust = lk
+                .subtables(EXT)
+                .filter(|&(ty, _)| ty == 2)
+                .find_map(|(_, sub)| pair_adjust(sub, a, b));
+            total = total.saturating_add(adjust.unwrap_or(0));
             None::<()>
         });
         total

@@ -2,7 +2,9 @@
 # o gerador de bytes que as cria. Parte no boot. A capability de entropia do
 # virtio-rng é opcional: o driver só existe se o dispositivo existir, e sem
 # ele o `keyd` segue só com a entropia do kernel (ADR 0054, item 5). Serve o
-# contrato `Keyring` (T-527) e pede a senha no console, também opcional.
+# contrato `Keyring` (T-527). Pede a senha do volume na Faixa de Confiança
+# quando há tela e no console quando não há (T-818; ADR 0083, item 6); os
+# dois são opcionais.
 [service]
 name = "keyd"
 binary = "keyd"
@@ -15,6 +17,7 @@ needs = [
   "kernel:debug",
   "svc:optimus.dev.EntropySource@1?",
   "svc:optimus.console.Console@1?",
+  "svc:optimus.display.Trusted@1?",
 ]
 provides = ["optimus.keyd.Keyring@1.1"]
 
