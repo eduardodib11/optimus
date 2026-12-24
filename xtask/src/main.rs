@@ -21,6 +21,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod fs_suite;
 mod perfil;
 mod unsafe_budget;
 
@@ -93,6 +94,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
+    ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
@@ -179,7 +182,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: cockpit em Running",
-    "svcmgr: 11 serviços em Running",
+    "svcmgr: optfs em Running",
+    "svcmgr: 12 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -254,6 +258,9 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Arquivos (T-814): o `fscli` no lugar do `drvcli`, que usa a `data`
+    /// como disco cru.
+    Files,
 }
 
 impl Bootfs {
@@ -266,6 +273,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure => (&["memcli"], &[]),
+            Self::Files => (&["fscli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -404,7 +412,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "all" => {
+            | "caos-display" | "pressure" | "fs" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -534,7 +542,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -597,6 +607,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("netcli", "netcli"),
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
+    ("optfsd", "optfsd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -623,7 +634,10 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/drvcli/video.toml"));
     }
-    if !clients.is_empty() {
+    if bootfs == Bootfs::Files {
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        inputs.push(root().join("services/fscli/teste.toml"));
+    } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -2014,7 +2028,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure => {}
+            Bootfs::Pressure | Bootfs::Files => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -3875,6 +3889,9 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;
     }
+    if matches!(opts.suite.as_str(), "fs" | "all") {
+        fs_suite::run(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
     }
@@ -5037,7 +5054,7 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
-                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

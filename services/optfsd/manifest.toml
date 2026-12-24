@@ -1,0 +1,16 @@
+# Manifesto do `optfs` (T-814; ADR 0083): um processo por volume, hoje o
+# `data`. Parte no boot: enquanto não há volume montado ele atende assim mesmo
+# e responde `Locked`. O binário chama-se `optfsd` porque o pacote `optfs` é a
+# biblioteca.
+[service]
+name = "optfs"
+binary = "optfsd"
+priority = 112
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug"]
+provides = ["optimus.fs.Directory@1.0"]
+
+[limits]
+max_threads = 1
