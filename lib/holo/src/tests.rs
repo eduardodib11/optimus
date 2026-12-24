@@ -528,3 +528,59 @@ fn imagem_de_referencia_e_estavel() {
 }
 
 const REF_CENA: u64 = 0x9e57_e5d8_d429_ce8f;
+
+fn grafico(points: &[u16], base: u16, area: bool) -> Vec<u32> {
+    let mut t = Tree::new(Style {
+        align: Align::Start,
+        ..Style::default()
+    });
+    let kind = Kind::Plot {
+        points: points.to_vec(),
+        base,
+        area,
+        stroke: 2,
+        color: Color::rgb(255, 255, 255),
+    };
+    t.add(t.root(), kind, boxed(20, 10)).unwrap();
+    layout(&mut t, &Fixed, 24, 12);
+    let mut face = Face::new(ofont::Font::parse(INTER).unwrap(), 1 << 20);
+    let mut pixels = vec![0u32; 24 * 12];
+    let mut alvo = Target {
+        pixels: &mut pixels,
+        width: 24,
+        height: 12,
+        stride: 24,
+    };
+    let mut c = Canvas::new(&mut alvo);
+    c.clear(Color::rgb(0, 0, 0));
+    paint(&t, &mut c, &mut face);
+    pixels
+}
+
+#[test]
+fn grafico_de_linha_e_de_area() {
+    const PRETO: u32 = 0xff00_0000;
+    let em = |p: &[u32], x: usize, y: usize| p[y * 24 + x];
+    let linha = grafico(&[500, 500], 0, false);
+    let area = grafico(&[500, 500], 0, true);
+    // A linha passa no meio; só a área preenche até a base.
+    for p in [&linha, &area] {
+        assert_eq!(em(p, 10, 4), 0xffff_ffff);
+        assert_eq!(em(p, 10, 1), PRETO);
+    }
+    assert_eq!(em(&linha, 10, 7), PRETO);
+    assert_ne!(em(&area, 10, 7), PRETO);
+    assert_ne!(em(&area, 10, 7), 0xffff_ffff);
+    // Nada passa do retângulo do nó (20 x 10), nem nos extremos.
+    let extremos = grafico(&[0, 1000, u16::MAX, 0], 0, true);
+    for y in 0..12 {
+        for x in 0..24 {
+            if x >= 20 || y >= 10 {
+                assert_eq!(em(&extremos, x, y), PRETO, "({x}, {y})");
+            }
+        }
+    }
+    // Um ponto só vira reta de ponta a ponta; nenhum, nada.
+    assert_eq!(grafico(&[500], 0, false), linha);
+    assert!(grafico(&[], 0, true).iter().all(|&p| p == PRETO));
+}

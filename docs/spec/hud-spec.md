@@ -36,7 +36,7 @@ Todo painel tem `tipo` (obrigatório) e aceita `id` e `titulo` (1 a 256 bytes, u
 | `list` | `itens` (obrigatório, 1 a 256 textos de até 4 KiB), `ordenada` (booleano) | |
 | `metric` | `rotulo` (obrigatório), `valor` (número), `unidade` (até 32 bytes), `variacao` (número), `enfase`, ou `fonte` | Ou `valor` (e `variacao`), ou `fonte` (que traz os dois); `unidade` vale nos dois casos. |
 | `progress` | `rotulo`, `enfase` e **um** entre `fracao` (número de 0 a 1), `indeterminado` (só `true`) e `fonte` | Mais de um, ou nenhum, recusa. |
-| `chart` | `grafico` (obrigatório: `linha`, `barras`, `area`), `series`, `rotulos`, ou `fonte` | `series`: de 1 a 8 objetos `{nome, pontos}` com de 1 a 2000 números, todos com o mesmo número de pontos. `rotulos` (textos), se houver, tem um por ponto. Com `fonte`, não há `series` nem `rotulos`. |
+| `chart` | `grafico` (obrigatório: `linha`, `barras`, `area`), `series`, `rotulos`, ou `fonte` | `series`: de 1 a 8 objetos `{nome, pontos}` com de 1 a 2000 números, todos com o mesmo número de pontos. `rotulos` (textos), se houver, tem um por ponto. Com `fonte`, não há `series` nem `rotulos`. Cada série é desenhada à parte; `linha` e `area` mostram os últimos 120 pontos numa escala que inclui o zero, e `barras` os últimos 32. |
 | `timeline` | `eventos` (1 a 256 objetos `{hora, texto, enfase}`) | `hora`: segundos Unix, de 0 a 253402300799 (até 9999-12-31). |
 | `file-grid` | `fonte` (obrigatório) | As entradas vêm do token (uma tabela de diretório). |
 | `form` | `id` (obrigatório), `campos` (1 a 32), `enviar` (rótulo do botão, até 64 bytes) | Veja abaixo. |
