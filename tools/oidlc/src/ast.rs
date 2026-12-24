@@ -173,15 +173,34 @@ pub struct Ret {
 /// Anotação de método.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Annotation {
-    /// `@tool(risk = R0..R4, desc = "...")`.
+    /// `@tool(risk = R0..R4, desc = "...", name = "...", origin = ...)`.
     Tool {
         /// Classe de risco.
         risk: Risk,
         /// Descrição para a IA.
         desc: String,
+        /// Nome que o plano usa, como `files.list` (ADR 0085, item 9).
+        name: String,
+        /// Origem do retorno.
+        origin: Origin,
         /// Posição da anotação.
         pos: Pos,
     },
+}
+
+/// Origem do retorno de uma ferramenta (ADR 0085, itens 9 e 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// `SYSTEM`.
+    System,
+    /// `LOCAL`.
+    Local,
+    /// `EXTERNAL`.
+    External,
+    /// `stored`: a gravada no arquivo ou na memória.
+    Stored,
+    /// `args`: a união das origens dos argumentos (`calc.eval`).
+    Args,
 }
 
 /// Classe de risco de uma ferramenta.

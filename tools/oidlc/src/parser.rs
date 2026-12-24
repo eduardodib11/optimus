@@ -1,8 +1,8 @@
 //! Parser de descida recursiva do OIDL (ADR 0033, seção 1).
 
 use crate::ast::{
-    Alias, Annotation, Decl, Enum, Field, File, Flags, Ident, Interface, Lit, Method, Package,
-    Prim, Repr, Ret, Risk, Struct, Type, Variant, Version,
+    Alias, Annotation, Decl, Enum, Field, File, Flags, Ident, Interface, Lit, Method, Origin,
+    Package, Prim, Repr, Ret, Risk, Struct, Type, Variant, Version,
 };
 use crate::lexer::{Error, Pos, Tok, Token, lex};
 
@@ -347,8 +347,45 @@ impl Parser {
             }
             _ => return self.esperado("um texto com a descrição"),
         };
+        self.tool_campo("name", "o nome que o plano usa")?;
+        let name = match self.tok().clone() {
+            Tok::Str(s) => {
+                self.advance();
+                s
+            }
+            _ => return self.esperado("um texto com o nome da ferramenta"),
+        };
+        self.tool_campo("origin", "SYSTEM, LOCAL, EXTERNAL, stored ou args")?;
+        let origin = match self.tok() {
+            Tok::Ident(s) => match s.as_str() {
+                "SYSTEM" => Origin::System,
+                "LOCAL" => Origin::Local,
+                "EXTERNAL" => Origin::External,
+                "stored" => Origin::Stored,
+                "args" => Origin::Args,
+                _ => return self.err("origem deve ser SYSTEM, LOCAL, EXTERNAL, stored ou args"),
+            },
+            _ => return self.esperado("a origem do retorno"),
+        };
+        self.advance();
         self.punct(')')?;
-        Ok(Annotation::Tool { risk, desc, pos })
+        Ok(Annotation::Tool {
+            risk,
+            desc,
+            name,
+            origin,
+            pos,
+        })
+    }
+
+    /// `, chave =` obrigatório dentro de `@tool`.
+    fn tool_campo(&mut self, chave: &str, ajuda: &str) -> Result<(), Error> {
+        if self.is_punct(')') {
+            return self.err(format!("@tool sem '{chave}' ({ajuda})"));
+        }
+        self.punct(',')?;
+        self.kw(chave)?;
+        self.punct('=')
     }
 
     fn ret(&mut self) -> Result<Ret, Error> {

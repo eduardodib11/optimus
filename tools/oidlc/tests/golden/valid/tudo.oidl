@@ -6,8 +6,8 @@ flags Modo : u32 { Leitura = 1, Escrita = 2 }
 struct Par { a: i64, b: bool, c: optimus.core.Timestamp }
 interface Socket {
     oneway aviso(codigo: u8);
-    @tool(risk = R4, desc = "Abre \"conexão\"\n")
     conectar(alvo: handle<Endpoint>, p: Porta) -> result<vec<Par, 4>, Estado>;
+    @tool(risk = R1, desc = "Abre \"conexão\"\n", name = "net.open", origin = EXTERNAL)
     fechar() -> result<(), Estado>;
     oneway vazio();
 }
