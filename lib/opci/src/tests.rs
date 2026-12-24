@@ -285,6 +285,29 @@ fn stop_dma_desliga_o_bus_master() {
     assert_eq!(b.read(old, reg::COMMAND) & reg::CMD_BUS_MASTER, 0);
 }
 
+/// T-856: `endpoints` entrega as funções de ponta, sem as pontes nem a
+/// IOMMU, e não grava nada (os drivers podem estar vivos).
+#[test]
+fn endpoints_pula_pontes_e_iommu_sem_gravar() {
+    let mut b = q35();
+    let iommu = bdf(0, 3, 0);
+    b.fns
+        .insert(iommu, Fake::new(0x1022, 0x1419, 0x0806_0000, 0));
+    let before: Vec<[u32; 64]> = b.fns.values().map(|f| f.regs).collect();
+
+    let mut got = Vec::new();
+    endpoints(&mut b, u8::MAX, |f| got.push(f));
+    let mut want = Vec::new();
+    scan(&mut q35(), u8::MAX, |f| {
+        if f.header == 0 {
+            want.push(f.bdf);
+        }
+    });
+    assert_eq!(got, want);
+    assert!(!got.contains(&iommu));
+    assert!(before.iter().eq(b.fns.values().map(|f| &f.regs)));
+}
+
 #[test]
 fn ecam_e_bdf() {
     assert_eq!(
