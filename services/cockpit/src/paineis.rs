@@ -4,7 +4,8 @@
 //!
 //! Painel com `fonte` cujo token não veio mostra isso, e o de tipo errado,
 //! um erro (ADR 0077, item 6; `fontes`). O formulário é
-//! editado pelo teclado (`formulario`); o envio espera o `ai-exec`.
+//! editado pelo teclado e escolhido pelo mouse (`formulario`); o envio
+//! espera o `ai-exec`.
 
 use alloc::format;
 use alloc::string::String;
@@ -80,6 +81,15 @@ fn celula(c: &Cell) -> String {
     }
 }
 
+/// Uma linha de formulário na árvore.
+pub(crate) struct Alvo {
+    pub no: NodeId,
+    /// O item de foco que o clique nela escolhe.
+    pub item: Option<usize>,
+    /// Entra no trecho que a rolagem mostra quando segue o foco.
+    pub segue: bool,
+}
+
 /// O cartão de um painel em construção.
 struct Cartao<'a> {
     arvore: &'a mut Tree,
@@ -89,6 +99,9 @@ struct Cartao<'a> {
     linhas: usize,
     /// Largura útil do cartão, em px lógicos.
     largura: i32,
+    alvos: &'a mut Vec<Alvo>,
+    /// O nó do último texto posto.
+    ultimo: Option<NodeId>,
 }
 
 impl Cartao<'_> {
@@ -104,7 +117,7 @@ impl Cartao<'_> {
                 size: tamanho,
                 color: cor,
             };
-            self.arvore.add(self.no, kind, Style::default()).ok()?;
+            self.ultimo = Some(self.arvore.add(self.no, kind, Style::default()).ok()?);
         }
         Some(())
     }
@@ -184,7 +197,15 @@ impl Cartao<'_> {
                     (false, true) => self.tema.accent_2,
                     (false, false) => self.tema.text,
                 };
+                self.ultimo = None;
                 self.linha(&l.texto, 13, cor)?;
+                if let Some(no) = self.ultimo {
+                    self.alvos.push(Alvo {
+                        no,
+                        item: l.item,
+                        segue: l.segue,
+                    });
+                }
             }
             return Some(());
         }
@@ -327,7 +348,8 @@ pub(crate) fn montar(
     spec: &Spec,
     cockpit: &Cockpit,
     largura: i32,
-) -> Option<()> {
+) -> Option<Vec<Alvo>> {
+    let mut alvos = Vec::new();
     let titulo = Kind::Text {
         text: corta(&spec.title, COLUNAS / 2),
         size: 20,
@@ -366,6 +388,8 @@ pub(crate) fn montar(
                 colunas: COLUNAS / por_linha.max(1),
                 linhas: 0,
                 largura: cartao - 12,
+                alvos: &mut alvos,
+                ultimo: None,
             };
             if let Some(t) = &p.title {
                 c.linha(t, 14, tema.accent_2)?;
@@ -374,7 +398,7 @@ pub(crate) fn montar(
             c.painel(p, &spec.id, cockpit, cartao - 12)?;
         }
     }
-    Some(())
+    Some(alvos)
 }
 
 #[cfg(test)]
