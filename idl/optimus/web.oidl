@@ -1,0 +1,14 @@
+// Rede da IA (ADR 0090), servida pelo `fetchd`. O texto da página vai para um
+// arquivo temporário `EXTERNAL`, que só o `ai-reader` interpreta. Um
+// redirecionamento para outro domínio volta em `redirect` e pede autorização
+// própria.
+package optimus.web @1.0;
+
+enum WebError : u8 { BadUrl, Denied, Resolve, Connect, Tls, Status, TooLarge, BadType, Timeout }
+
+struct WebResult { file: string<255>, redirect: string<2048> }
+
+interface Web {
+    @tool(risk = R2, desc = "Busca uma página na internet por HTTPS", name = "web.fetch", origin = EXTERNAL)
+    fetch(auth: u64, url: string<2048>) -> result<WebResult, WebError>;
+}
