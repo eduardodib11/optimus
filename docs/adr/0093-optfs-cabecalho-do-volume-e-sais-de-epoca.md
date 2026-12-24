@@ -1,6 +1,6 @@
 # ADR 0093: Cabeçalho do volume OptFS em bytes e onde ficam os sais de época
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-814
 - Relaciona-se com: ADR 0052 (layout, itens 1 e 3), 0053 (chaves, itens 2 e 3), 0065 (sem raiz das raízes), 0083 (serviço `optfs`)
