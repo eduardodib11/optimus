@@ -1,22 +1,26 @@
 //! Onde pode haver assembly e o que o assembly de usuário pode usar (ADR
-//! 0002 e ADR 0078, itens 2 e 4).
+//! 0002, ADR 0078, itens 2 e 4, e ADR 0084, item 1).
 //!
 //! - `asm!`, `global_asm!` e `naked_asm!` só nos caminhos de [`ALLOWED`].
 //! - Nos caminhos de usuário com SIMD ([`USER_SIMD`]), os textos dos blocos
 //!   não nomeiam `ymm`, `zmm` nem as máscaras `k0` a `k7`, não usam
-//!   instruções VEX/EVEX (que começam por `v`) nem `ldmxcsr`, `fxrstor` e
-//!   `xsetbv`: a v1 fica em SSE a SSE4.2, AES-NI e PCLMULQDQ, sem mexer no
-//!   MXCSR.
+//!   instruções VEX/EVEX (que começam por `v`), aritmética de ponto
+//!   flutuante nem `ldmxcsr`, `fxrstor` e `xsetbv`: a v1 fica em SSE a
+//!   SSE4.2 inteiro, AES-NI e PCLMULQDQ, sem mexer no MXCSR.
+//! - Nos kernels do `oie` ([`USER_FLOAT`]) valem YMM, ZMM, VEX/EVEX e ponto
+//!   flutuante, mas não as instruções de [`FORBIDDEN_OPS`], e todo bloco
+//!   que cita YMM ou ZMM termina em `vzeroupper`.
 //!
 //! A leitura é por linha, sem analisar o Rust: comentários `//` saem antes,
-//! e só o conteúdo dos literais de string é conferido.
+//! e só o conteúdo dos literais de string é conferido. Só a regra do
+//! `vzeroupper` olha o bloco inteiro.
 
 use std::collections::BTreeMap;
 
 use super::{Result, unsafe_budget};
 
 /// Árvores varridas (o `xtask` fica de fora: ele cita os nomes que proíbe).
-const SCANNED: &[&str] = &["boot", "kernel", "lib", "services", "fuzz", "tools"];
+const SCANNED: &[&str] = &["ai", "boot", "kernel", "lib", "services", "fuzz", "tools"];
 
 /// Caminhos onde o assembly é permitido.
 pub const ALLOWED: &[&str] = &[
@@ -24,13 +28,39 @@ pub const ALLOWED: &[&str] = &[
     "kernel/okernel/src/arch/",
     "lib/ostd/src/arch/",
     "lib/optcrypt/src/arch/",
+    "ai/oie/src/arch/",
 ];
 
 /// Caminhos de usuário em que o assembly segue o conjunto da ADR 0078.
 pub const USER_SIMD: &[&str] = &["lib/ostd/src/arch/", "lib/optcrypt/src/arch/"];
 
-/// Instruções que o assembly de usuário não pode usar.
-const FORBIDDEN_OPS: &[&str] = &["ldmxcsr", "fxrstor", "fxrstor64", "xsetbv"];
+/// Caminhos de usuário com AVX e ponto flutuante (ADR 0084, item 1).
+pub const USER_FLOAT: &[&str] = &["ai/oie/src/arch/"];
+
+/// Instruções que o assembly de usuário não pode usar. O `ldtilecfg` barra o
+/// AMX, cujo estado o kernel ainda não salva.
+const FORBIDDEN_OPS: &[&str] = &[
+    "ldmxcsr",
+    "vldmxcsr",
+    "fxrstor",
+    "fxrstor64",
+    "xsetbv",
+    "ldtilecfg",
+];
+
+/// Começos das instruções SSE de ponto flutuante que fazem conta; as que só
+/// movem ou combinam bits (`movaps`, `xorps`) não mudam nada na v1.
+const FLOAT_OPS: &[&str] = &[
+    "add", "sub", "mul", "div", "sqrt", "rsqrt", "rcp", "min", "max", "cmp", "comi", "ucomi",
+    "hadd", "hsub", "dp", "round",
+];
+
+/// A instrução SSE faz conta ou conversão de ponto flutuante?
+fn is_float(op: &str) -> bool {
+    op.starts_with("cvt")
+        || ["ps", "pd", "ss", "sd"].iter().any(|s| op.ends_with(s))
+            && FLOAT_OPS.iter().any(|p| op.starts_with(p))
+}
 
 /// A linha sem o comentário `//` (ignora `//` dentro de string).
 fn code_part(line: &str) -> &str {
@@ -87,8 +117,88 @@ fn uses_asm(code: &str) -> bool {
     })
 }
 
-/// O que um texto de assembly de usuário tem de proibido, se tiver.
-fn forbidden(text: &str) -> Option<String> {
+/// `w` é um registrador YMM ou ZMM?
+fn is_wide(w: &str) -> bool {
+    ["ymm", "zmm"].iter().any(|p| {
+        w.strip_prefix(p)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Palavras de um texto de assembly, em minúsculas.
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+}
+
+/// Um `asm!(...)`: a linha em que começa, os textos de dentro dele e se cada
+/// um é uma instrução (argumento direto) ou um operando (`out("ymm0")`).
+struct Block {
+    line: usize,
+    strings: Vec<(String, bool)>,
+}
+
+impl Block {
+    /// Cita YMM ou ZMM e não termina em `vzeroupper`?
+    fn leaves_wide_state(&self) -> bool {
+        let wide = self
+            .strings
+            .iter()
+            .any(|(s, _)| words(s).any(|w| is_wide(&w)));
+        let last = self.strings.iter().rfind(|(_, template)| *template);
+        let ends = last.is_some_and(|(s, _)| {
+            s.split([';', '\n'])
+                .map(str::trim)
+                .rfind(|i| !i.is_empty())
+                .is_some_and(|i| i == "vzeroupper")
+        });
+        wide && !ends
+    }
+}
+
+/// Os blocos de assembly de um arquivo, já sem comentários `//`.
+fn blocks(text: &str) -> Vec<Block> {
+    let mut out = Vec::new();
+    // Bloco aberto e a profundidade dos parênteses dentro dele.
+    let mut open: Option<(Block, usize)> = None;
+    for (n, line) in text.lines().enumerate() {
+        let mut rest = code_part(line);
+        loop {
+            let Some((block, depth)) = &mut open else {
+                let Some(at) = rest.find("asm!(") else { break };
+                rest = &rest[at + "asm!(".len()..];
+                let line = n + 1;
+                let strings = Vec::new();
+                open = Some((Block { line, strings }, 1));
+                continue;
+            };
+            let Some(at) = rest.find(['(', ')', '"']) else {
+                break;
+            };
+            let c = rest.as_bytes()[at];
+            rest = &rest[at + 1..];
+            match c {
+                b'(' => *depth += 1,
+                b')' => *depth -= 1,
+                _ => {
+                    // Os textos de assembly não têm aspas escapadas.
+                    let Some(end) = rest.find('"') else { break };
+                    block.strings.push((rest[..end].to_string(), *depth == 1));
+                    rest = &rest[end + 1..];
+                }
+            }
+            if *depth == 0 {
+                out.extend(open.take().map(|(b, _)| b));
+            }
+        }
+    }
+    out
+}
+
+/// O que um texto de assembly de usuário tem de proibido, se tiver. Com
+/// `float`, valem as regras dos kernels do `oie`.
+fn forbidden(text: &str, float: bool) -> Option<String> {
     // Marcadores `{nome}` do `asm!` não são registradores.
     let mut clean = String::new();
     let mut depth = 0;
@@ -101,22 +211,16 @@ fn forbidden(text: &str) -> Option<String> {
         }
     }
     for stmt in clean.split([';', '\n']) {
-        let mut words = stmt
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
-            .filter(|w| !w.is_empty());
-        if let Some(op) = words.next() {
-            let op = op.to_ascii_lowercase();
-            if op.starts_with('v') || FORBIDDEN_OPS.contains(&op.as_str()) {
-                return Some(op);
-            }
+        let mut words = words(stmt);
+        if let Some(op) = words.next()
+            && (FORBIDDEN_OPS.contains(&op.as_str())
+                || !float && (op.starts_with('v') || is_float(&op)))
+        {
+            return Some(op);
         }
         for w in words {
-            let w = w.to_ascii_lowercase();
-            let reg = |p: &str| {
-                w.strip_prefix(p)
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            };
-            if reg("ymm") || reg("zmm") || (w.len() == 2 && reg("k") && w.as_bytes()[1] <= b'7') {
+            let mask = matches!(w.as_bytes(), [b'k', b'0'..=b'7']);
+            if !float && (is_wide(&w) || mask) {
                 return Some(w);
             }
         }
@@ -129,7 +233,8 @@ pub fn check_sources(files: &BTreeMap<String, String>) -> Result {
     let mut errors = Vec::new();
     for (path, text) in files {
         let allowed = ALLOWED.iter().any(|p| path.starts_with(p));
-        let user = USER_SIMD.iter().any(|p| path.starts_with(p));
+        let float = USER_FLOAT.iter().any(|p| path.starts_with(p));
+        let user = float || USER_SIMD.iter().any(|p| path.starts_with(p));
         for (n, line) in text.lines().enumerate() {
             let code = code_part(line);
             if !allowed && uses_asm(code) {
@@ -140,13 +245,21 @@ pub fn check_sources(files: &BTreeMap<String, String>) -> Result {
             }
             if user {
                 for s in strings(code) {
-                    if let Some(bad) = forbidden(&s) {
+                    if let Some(bad) = forbidden(&s, float) {
                         errors.push(format!(
-                            "{path}:{}: `{bad}` fora do conjunto SIMD da ADR 0078",
+                            "{path}:{}: `{bad}` fora do conjunto SIMD (ADR 0078, ADR 0084)",
                             n + 1
                         ));
                     }
                 }
+            }
+        }
+        if float {
+            for b in blocks(text).iter().filter(|b| b.leaves_wide_state()) {
+                errors.push(format!(
+                    "{path}:{}: bloco com YMM ou ZMM sem `vzeroupper` no fim (ADR 0084)",
+                    b.line
+                ));
             }
         }
     }
@@ -213,6 +326,53 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn ponto_flutuante_avx_e_so_no_oie() {
+        let avx = "asm!(\"vfmadd231ps ymm0, ymm1, [{p}]\", \"vzeroupper\", out(\"ymm0\") _)";
+        let sse = "asm!(\"mulps xmm0, xmm1\", \"cvtps2dq xmm0, xmm0\")";
+        for src in [avx, sse] {
+            assert!(one("ai/oie/src/arch/avx2.rs", src).is_ok(), "{src}");
+            assert!(one("lib/optcrypt/src/arch/x.rs", src).is_err(), "{src}");
+            assert!(one("lib/ostd/src/arch/x.rs", src).is_err(), "{src}");
+            assert!(one("ai/oie/src/kernels.rs", src).is_err(), "{src}");
+        }
+        // Inteiras de 128 bits com nome parecido continuam na v1.
+        let int = "asm!(\"pabsd xmm0, xmm1\", \"movaps xmm1, xmm0\", \"packssdw xmm0, xmm1\")";
+        assert!(one("lib/optcrypt/src/arch/x.rs", int).is_ok());
+        for bad in [
+            "ldmxcsr [{p}]",
+            "vldmxcsr [{p}]",
+            "fxrstor [{p}]",
+            "xsetbv",
+            "ldtilecfg [{p}]",
+        ] {
+            let src = format!("asm!(\"{bad}\", \"vzeroupper\")");
+            assert!(one("ai/oie/src/arch/avx2.rs", &src).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bloco_com_ymm_termina_em_vzeroupper() {
+        let at = |src: &str| one("ai/oie/src/arch/avx2.rs", src);
+        assert!(
+            at("asm!(\n\"vpxor ymm0, ymm0, ymm0\", // (\n\"vzeroupper\",\nout(\"ymm0\") _)")
+                .is_ok()
+        );
+        // Sem, no meio, e em outro bloco do mesmo arquivo.
+        assert!(at("asm!(\"vpxor ymm0, ymm0, ymm0\", out(\"ymm0\") _)").is_err());
+        assert!(at("asm!(\"vzeroupper\", \"vpaddd ymm0, ymm0, ymm0\")").is_err());
+        let err = at("asm!(\"vzeroupper\");\nasm!(\"vpxor zmm0, zmm0, zmm0\")").unwrap_err();
+        assert!(err.contains("avx2.rs:2:"), "{err}");
+        // Denunciado só pelo registrador destruído (texto vindo de macro).
+        assert!(at("asm!(corpo!(), out(\"ymm0\") _)").is_err());
+        // O nome num comentário não vale.
+        assert!(
+            at("asm!(\"vpxor ymm0, ymm0, ymm0\", // \"vzeroupper\"\n out(\"ymm0\") _)").is_err()
+        );
+        // Só XMM: não precisa.
+        assert!(at("asm!(\"mulps xmm0, xmm1\")").is_ok());
     }
 
     #[test]
