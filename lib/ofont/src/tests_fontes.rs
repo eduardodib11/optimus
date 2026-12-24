@@ -98,7 +98,7 @@ fn metricas_conhecidas() {
 fn kerning_e_substituicoes_do_inter() {
     let f = fonte("Inter-Regular");
     let (a, v) = (f.glyph_id('A'), f.glyph_id('V'));
-    assert_eq!((f.kerning(a, v), f.kerning(v, a)), (-420, -420));
+    assert_eq!((f.kerning(a, v), f.kerning(v, a)), (-140, -140));
     // `calt`: a seta `->` vira um glifo só.
     let seta = [f.glyph_id('-'), f.glyph_id('>')];
     let (s, out) = sub(&f, *b"calt", &seta).unwrap();

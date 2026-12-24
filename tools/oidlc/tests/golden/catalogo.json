@@ -1,0 +1,994 @@
+{
+  "ferramentas": [
+    {
+      "nome": "calc.eval",
+      "descricao": "Calcula uma expressão com números decimais",
+      "risco": "R0",
+      "origem": "args",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "expression": {
+            "tipo": "string",
+            "tamanhoMaximo": 512
+          }
+        },
+        "obrigatorios": [
+          "expression"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "string",
+        "tamanhoMaximo": 128
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "BadExpression",
+          "DivisionByZero",
+          "Overflow"
+        ]
+      }
+    },
+    {
+      "nome": "files.create",
+      "descricao": "Cria um arquivo novo, sem sobrescrever",
+      "risco": "R1",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          },
+          "text": {
+            "tipo": "string",
+            "tamanhoMaximo": 2048
+          }
+        },
+        "obrigatorios": [
+          "path",
+          "text"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.delete_forever",
+      "descricao": "Apaga um arquivo de vez, sem volta",
+      "risco": "R3",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          }
+        },
+        "obrigatorios": [
+          "path"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.list",
+      "descricao": "Lista os arquivos de uma pasta",
+      "risco": "R0",
+      "origem": "stored",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "folder": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          },
+          "cursor": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "folder",
+          "cursor"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "entries": {
+            "tipo": "array",
+            "itens": {
+              "tipo": "object",
+              "propriedades": {
+                "name": {
+                  "tipo": "string",
+                  "tamanhoMaximo": 255
+                },
+                "kind": {
+                  "tipo": "string",
+                  "valores": [
+                    "File",
+                    "Dir"
+                  ]
+                },
+                "size": {
+                  "tipo": "integer",
+                  "minimo": 0,
+                  "maximo": 18446744073709551615
+                },
+                "modified": {
+                  "tipo": "integer",
+                  "descricao": "nanossegundos desde 1970-01-01 UTC"
+                },
+                "origin": {
+                  "tipo": "array",
+                  "itens": {
+                    "tipo": "string",
+                    "valores": [
+                      "User",
+                      "System",
+                      "Local",
+                      "External",
+                      "Ai"
+                    ]
+                  },
+                  "unicos": true
+                }
+              },
+              "obrigatorios": [
+                "name",
+                "kind",
+                "size",
+                "modified",
+                "origin"
+              ],
+              "adicionais": false
+            },
+            "tamanhoMaximo": 8
+          },
+          "next": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "entries",
+          "next"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.move",
+      "descricao": "Move ou renomeia um arquivo",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "from": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          },
+          "to": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          }
+        },
+        "obrigatorios": [
+          "from",
+          "to"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.read",
+      "descricao": "Lê um trecho de um arquivo de texto",
+      "risco": "R0",
+      "origem": "stored",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          },
+          "offset": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "path",
+          "offset"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "text": {
+            "tipo": "string",
+            "tamanhoMaximo": 3072
+          },
+          "next": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "origin": {
+            "tipo": "array",
+            "itens": {
+              "tipo": "string",
+              "valores": [
+                "User",
+                "System",
+                "Local",
+                "External",
+                "Ai"
+              ]
+            },
+            "unicos": true
+          }
+        },
+        "obrigatorios": [
+          "text",
+          "next",
+          "origin"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.restore",
+      "descricao": "Tira um arquivo da lixeira",
+      "risco": "R1",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          }
+        },
+        "obrigatorios": [
+          "path"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.search",
+      "descricao": "Procura arquivos pelo nome",
+      "risco": "R0",
+      "origem": "stored",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "query": {
+            "tipo": "string",
+            "tamanhoMaximo": 255
+          },
+          "cursor": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "query",
+          "cursor"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "hits": {
+            "tipo": "array",
+            "itens": {
+              "tipo": "object",
+              "propriedades": {
+                "path": {
+                  "tipo": "string",
+                  "tamanhoMaximo": 1024
+                },
+                "origin": {
+                  "tipo": "array",
+                  "itens": {
+                    "tipo": "string",
+                    "valores": [
+                      "User",
+                      "System",
+                      "Local",
+                      "External",
+                      "Ai"
+                    ]
+                  },
+                  "unicos": true
+                }
+              },
+              "obrigatorios": [
+                "path",
+                "origin"
+              ],
+              "adicionais": false
+            },
+            "tamanhoMaximo": 3
+          },
+          "next": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "hits",
+          "next"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.trash",
+      "descricao": "Move um arquivo para a lixeira",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          }
+        },
+        "obrigatorios": [
+          "path"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.trust",
+      "descricao": "Marca um arquivo vindo de fora como confiável",
+      "risco": "R3",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          }
+        },
+        "obrigatorios": [
+          "path"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "files.write",
+      "descricao": "Troca o conteúdo de um arquivo",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "path": {
+            "tipo": "string",
+            "tamanhoMaximo": 1024
+          },
+          "text": {
+            "tipo": "string",
+            "tamanhoMaximo": 2048
+          }
+        },
+        "obrigatorios": [
+          "path",
+          "text"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "memory.forget",
+      "descricao": "Esquece um item da memória",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "id": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "id"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "memory.list",
+      "descricao": "Lista o que está na memória",
+      "risco": "R0",
+      "origem": "stored",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "cursor": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "cursor"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "items": {
+            "tipo": "array",
+            "itens": {
+              "tipo": "object",
+              "propriedades": {
+                "id": {
+                  "tipo": "integer",
+                  "minimo": 0,
+                  "maximo": 18446744073709551615
+                },
+                "kind": {
+                  "tipo": "string",
+                  "valores": [
+                    "Episodic",
+                    "Profile",
+                    "Semantic"
+                  ]
+                },
+                "date": {
+                  "tipo": "integer",
+                  "descricao": "nanossegundos desde 1970-01-01 UTC"
+                },
+                "origin": {
+                  "tipo": "array",
+                  "itens": {
+                    "tipo": "string",
+                    "valores": [
+                      "User",
+                      "System",
+                      "Local",
+                      "External",
+                      "Ai"
+                    ]
+                  },
+                  "unicos": true
+                },
+                "text": {
+                  "tipo": "string",
+                  "tamanhoMaximo": 1024
+                }
+              },
+              "obrigatorios": [
+                "id",
+                "kind",
+                "date",
+                "origin",
+                "text"
+              ],
+              "adicionais": false
+            },
+            "tamanhoMaximo": 3
+          },
+          "next": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "items",
+          "next"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "memory.save",
+      "descricao": "Lembra de algo que o usuário afirmou e confirmou",
+      "risco": "R1",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "text": {
+            "tipo": "string",
+            "tamanhoMaximo": 3072
+          }
+        },
+        "obrigatorios": [
+          "text"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "integer",
+        "minimo": 0,
+        "maximo": 18446744073709551615
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "memory.search",
+      "descricao": "Procura na memória",
+      "risco": "R0",
+      "origem": "stored",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "query": {
+            "tipo": "string",
+            "tamanhoMaximo": 255
+          },
+          "cursor": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "query",
+          "cursor"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "items": {
+            "tipo": "array",
+            "itens": {
+              "tipo": "object",
+              "propriedades": {
+                "id": {
+                  "tipo": "integer",
+                  "minimo": 0,
+                  "maximo": 18446744073709551615
+                },
+                "kind": {
+                  "tipo": "string",
+                  "valores": [
+                    "Episodic",
+                    "Profile",
+                    "Semantic"
+                  ]
+                },
+                "date": {
+                  "tipo": "integer",
+                  "descricao": "nanossegundos desde 1970-01-01 UTC"
+                },
+                "origin": {
+                  "tipo": "array",
+                  "itens": {
+                    "tipo": "string",
+                    "valores": [
+                      "User",
+                      "System",
+                      "Local",
+                      "External",
+                      "Ai"
+                    ]
+                  },
+                  "unicos": true
+                },
+                "text": {
+                  "tipo": "string",
+                  "tamanhoMaximo": 1024
+                }
+              },
+              "obrigatorios": [
+                "id",
+                "kind",
+                "date",
+                "origin",
+                "text"
+              ],
+              "adicionais": false
+            },
+            "tamanhoMaximo": 3
+          },
+          "next": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          }
+        },
+        "obrigatorios": [
+          "items",
+          "next"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "status.get",
+      "descricao": "Estado do sistema: CPU, memória, disco, rede e segurança",
+      "risco": "R0",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {},
+        "obrigatorios": [],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "cpu_percent": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 255
+          },
+          "memory_used": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "memory_total": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "disk_free": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "disk_total": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "network_up": {
+            "tipo": "boolean"
+          },
+          "dma_isolated": {
+            "tipo": "boolean"
+          },
+          "dma_faults": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 4294967295
+          },
+          "dns_in_clear": {
+            "tipo": "boolean"
+          },
+          "restarted_services": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 4294967295
+          }
+        },
+        "obrigatorios": [
+          "cpu_percent",
+          "memory_used",
+          "memory_total",
+          "disk_free",
+          "disk_total",
+          "network_up",
+          "dma_isolated",
+          "dma_faults",
+          "dns_in_clear",
+          "restarted_services"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Unavailable"
+        ]
+      }
+    },
+    {
+      "nome": "time.now",
+      "descricao": "Data e hora de agora, com o fuso",
+      "risco": "R0",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {},
+        "obrigatorios": [],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "utc": {
+            "tipo": "integer",
+            "descricao": "nanossegundos desde 1970-01-01 UTC"
+          },
+          "offset_minutes": {
+            "tipo": "integer",
+            "minimo": -2147483648,
+            "maximo": 2147483647
+          }
+        },
+        "obrigatorios": [
+          "utc",
+          "offset_minutes"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Unavailable"
+        ]
+      }
+    },
+    {
+      "nome": "ui.mode",
+      "descricao": "Troca o modo do Cockpit",
+      "risco": "R1",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "mode": {
+            "tipo": "string",
+            "valores": [
+              "Rest",
+              "Conversation",
+              "Task"
+            ]
+          }
+        },
+        "obrigatorios": [
+          "mode"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Unavailable"
+        ]
+      }
+    },
+    {
+      "nome": "web.fetch",
+      "descricao": "Busca uma página na internet por HTTPS",
+      "risco": "R2",
+      "origem": "EXTERNAL",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "url": {
+            "tipo": "string",
+            "tamanhoMaximo": 2048
+          }
+        },
+        "obrigatorios": [
+          "url"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "object",
+        "propriedades": {
+          "file": {
+            "tipo": "string",
+            "tamanhoMaximo": 255
+          },
+          "redirect": {
+            "tipo": "string",
+            "tamanhoMaximo": 2048
+          }
+        },
+        "obrigatorios": [
+          "file",
+          "redirect"
+        ],
+        "adicionais": false
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "BadUrl",
+          "Denied",
+          "Resolve",
+          "Connect",
+          "Tls",
+          "Status",
+          "TooLarge",
+          "BadType",
+          "Timeout"
+        ]
+      }
+    }
+  ]
+}

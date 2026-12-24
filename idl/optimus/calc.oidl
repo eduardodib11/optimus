@@ -1,0 +1,10 @@
+// Calculadora de decimal exato (ADR 0085, item 10), executada pelo próprio
+// `ai-exec`. O resultado leva a origem dos argumentos.
+package optimus.calc @1.0;
+
+enum CalcError : u8 { BadExpression, DivisionByZero, Overflow }
+
+interface Calc {
+    @tool(risk = R0, desc = "Calcula uma expressão com números decimais", name = "calc.eval", origin = args)
+    eval(expression: string<512>) -> result<string<128>, CalcError>;
+}
