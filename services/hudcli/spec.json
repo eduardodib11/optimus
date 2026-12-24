@@ -7,7 +7,9 @@
     {"tipo": "list", "titulo": "Passos", "ordenada": true,
      "itens": ["Ler o disco", "Conferir a soma", "Gravar o relatório"]},
     {"tipo": "progress", "rotulo": "Progresso", "fracao": 0.4, "enfase": "sucesso"},
-    {"tipo": "metric", "rotulo": "Memória", "valor": 12.5, "unidade": "MiB", "variacao": -0.5},
-    {"tipo": "chart", "grafico": "barras", "series": [{"nome": "Leituras", "pontos": [3, 8, 5, 13, 9]}]}
+    {"tipo": "metric", "rotulo": "Memória em uso", "unidade": "%", "fonte": "mem"},
+    {"tipo": "chart", "grafico": "barras", "fonte": "leituras"},
+    {"tipo": "table", "fonte": "discos"},
+    {"tipo": "image", "fonte": "logo", "descricao": "Degradê de teste"}
   ]
 }

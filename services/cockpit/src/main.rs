@@ -291,6 +291,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let mut mudou_hud = false;
     loop {
         let mut mudou = teclas(&mut teclado, &mut cockpit) || mudou_hud;
+        mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
             let e = ler(s, rede.as_ref(), boot);
             mudou |= estado != Some(e);

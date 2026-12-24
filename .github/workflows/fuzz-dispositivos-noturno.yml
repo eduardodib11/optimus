@@ -72,6 +72,8 @@ jobs:
             target: json
           - dir: fuzz/ohud
             target: spec
+          - dir: fuzz/ohud
+            target: token
           - dir: fuzz/otls
             target: handshake
           - dir: fuzz/otls

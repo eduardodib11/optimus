@@ -200,6 +200,25 @@ fn deterministico() {
     assert_eq!(sum(&render(draw)), sum(&render(draw)));
 }
 
+#[test]
+fn imagem_escala_recorta_e_recusa_tamanho_errado() {
+    let mut pixels = [0u32; 16];
+    let mut t = Target {
+        pixels: &mut pixels,
+        width: 4,
+        height: 4,
+        stride: 4,
+    };
+    let mut c = Canvas::new(&mut t);
+    c.draw_image(Rect::new(0, 0, 4, 4), &[1, 2, 3], 2, 2);
+    c.run(&[Command::PushClip(Rect::new(0, 0, 4, 2))]);
+    c.draw_image(Rect::new(0, 0, 4, 4), &[1, 2, 3, 4], 2, 2);
+    let topo = [1, 1, 2, 2].map(|p| 0xff00_0000 | p);
+    assert_eq!(pixels[..4], topo);
+    assert_eq!(pixels[4..8], topo);
+    assert_eq!(pixels[8..], [0; 8]);
+}
+
 /// Imagem de referência: composição com retângulo arredondado, elipse com
 /// gradiente radial, curva traçada e recorte. A soma de verificação vale em
 /// qualquer máquina (só inteiros).

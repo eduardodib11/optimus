@@ -12,6 +12,7 @@ test = false
 bench = false
 
 [dependencies]
+ohud = { path = "../../lib/ohud" }
 ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }

@@ -14,7 +14,8 @@
 //!
 //! A [`Spec`] não carrega cor, fonte nem posição: só ênfase e nível
 //! semânticos (item 5 da ADR). Dados que não são texto curto chegam por
-//! token de leitura (`fonte`); aqui só se confere o *nome* do token, e o
+//! token de leitura (`fonte`); aqui só se confere o *nome* do token (o conteúdo
+//! é do módulo [`token`]), e o
 //! `cockpit` resolve cada um (token ausente vira painel de erro, não falha
 //! da spec). Nenhum campo é URL e nenhum painel abre rede (ADR 0041,
 //! item 9).
@@ -26,6 +27,7 @@ extern crate alloc;
 
 mod reader;
 mod schema;
+pub mod token;
 mod types;
 
 pub use ojson::Number;

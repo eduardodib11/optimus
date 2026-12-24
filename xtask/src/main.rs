@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -2365,6 +2367,34 @@ fn last_frame(raw: &[u8]) -> Option<(&'static str, cockpit::estado::Estado)> {
 /// A spec que o `hudcli` manda na partida.
 const HUD_SPEC: &[u8] = include_bytes!("../../services/hudcli/spec.json");
 
+/// Os dados dos tokens da spec do `hudcli` (T-746).
+#[path = "../../services/hudcli/src/dados.rs"]
+mod hud_dados;
+
+/// Os tokens que o `cockpit` tem depois de o `hudcli` entregar a spec, com a
+/// memória em uso que o `fluxo` disse.
+fn hud_fontes(uso: u8) -> Vec<cockpit::fontes::Fonte> {
+    let mut buf = vec![0u8; hud_dados::MAX];
+    let nomes = hud_dados::INSTANTANEOS.into_iter().chain(["mem"]);
+    nomes
+        .map(|nome| cockpit::fontes::Fonte {
+            spec: "teste".into(),
+            nome: nome.into(),
+            fluxo: nome == "mem",
+            dados: hud_dados::bloco(nome, uso, &mut buf)
+                .and_then(|n| ohud::token::decode(&buf[..n]).ok()),
+        })
+        .collect()
+}
+
+/// A memória em uso na última resposta do `fluxo` do `hudcli`.
+fn last_feed(raw: &[u8]) -> Option<u8> {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .rev()
+        .find_map(|l| l.split_once("hudcli: fluxo mem=")?.1.trim().parse().ok())
+}
+
 /// Os passos da troca de modos (T-719): as teclas do `sendkey` e os códigos
 /// que o `cockpit` recebe por elas. O primeiro é a Tarefa que a spec do
 /// `hudcli` abre.
@@ -2408,6 +2438,10 @@ impl CockpitWalk {
         if nome != self.model.modo.nome() {
             return;
         }
+        let Some(uso) = last_feed(raw) else {
+            return;
+        };
+        self.model.fontes = hud_fontes(uso);
         if let Err(e) = check_cockpit_frame(monitor, &self.model, &state) {
             println!("xtask: cockpit: {e}");
             return;
@@ -3645,7 +3679,7 @@ fn test(opts: &Options) -> Result {
         displayd_scenarios(opts)?;
     }
     if opts.suite == "display" {
-        displayd_scenarios(opts)?;
+        cockpit_rest(opts).map(drop)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

@@ -7,6 +7,7 @@
 //!   F5 Alerta, F6 Resgate;
 //! - o Alerta também abre sozinho quando a segurança piora.
 
+use crate::fontes::Fonte;
 use alloc::string::String;
 use alloc::vec::Vec;
 use ohud::Spec;
@@ -86,6 +87,8 @@ pub struct Cockpit {
     pub passo: u8,
     /// As specs vivas, da mais antiga para a mais nova.
     pub specs: Vec<Spec>,
+    /// Os tokens de leitura das specs vivas (ADR 0077, item 6).
+    pub fontes: Vec<Fonte>,
     shift: [bool; 2],
     visto: Option<Estado>,
 }
@@ -98,7 +101,9 @@ impl Cockpit {
         if self.specs.len() == MAX_SPECS {
             self.specs.remove(0);
         }
+        self.fontes.retain(|f| f.spec != spec.id);
         self.specs.push(spec);
+        self.esquecer();
         if matches!(self.modo, Modo::Boot | Modo::Repouso) {
             self.modo = Modo::Tarefa;
         }
@@ -109,10 +114,17 @@ impl Cockpit {
     pub fn fechar(&mut self, id: &str) -> bool {
         let antes = self.specs.len();
         self.specs.retain(|s| s.id != id);
+        self.esquecer();
         if self.specs.is_empty() && self.modo == Modo::Tarefa {
             self.modo = Modo::Repouso;
         }
         antes != self.specs.len()
+    }
+
+    /// Larga os tokens das specs que saíram.
+    fn esquecer(&mut self) {
+        let specs = &self.specs;
+        self.fontes.retain(|f| specs.iter().any(|s| s.id == f.spec));
     }
 
     /// Um estado novo da máquina: encerra o Boot e abre o Alerta se a

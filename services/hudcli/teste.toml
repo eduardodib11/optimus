@@ -10,7 +10,7 @@ priority = 100
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.hud.Hud@1?"]
+needs = ["mem:quota:768KiB", "kernel:debug", "svc:optimus.hud.Hud@1?"]
 provides = []
 
 [limits]

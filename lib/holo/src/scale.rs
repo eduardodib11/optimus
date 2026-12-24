@@ -92,6 +92,15 @@ impl Tree {
                     size: scale.px(*size),
                     color: *color,
                 },
+                Kind::Image {
+                    pixels,
+                    width,
+                    height,
+                } => Kind::Image {
+                    pixels: pixels.clone(),
+                    width: *width,
+                    height: *height,
+                },
             },
             style: scale.style(&n.style),
             children: n.children.clone(),

@@ -1,64 +1,203 @@
-//! O servidor `optimus.hud.Hud@1` (ADR 0077): recebe a spec num
-//! `MemoryObject`, copia, valida com o `ohud` e entrega ao [`Cockpit`]. Os
-//! tokens de leitura ainda não são aceitos (`BadToken`).
+//! O servidor `optimus.hud.Hud@1` (ADR 0077): recebe os tokens de leitura e a
+//! spec, copia e valida com o `ohud` e entrega ao [`Cockpit`]. Também lê os
+//! tokens `fluxo` da spec que está na tela.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use cockpit::modo::Cockpit;
+use cockpit::fontes::Fonte;
+use cockpit::modo::{Cockpit, Modo};
+use ohud::token::{self, Snapshot};
+use oidl_rt::Reader;
 use ostd::ipc::{self, Message};
-use ostd::kabi::{Error, Handle, ObjectType};
+use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::svc::Session;
 use ostd::time::{Duration, now_ns};
 use ostd::vm::{Mapping, SELF};
 
-use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_HUD};
+use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_FEED, ID_HUD};
 
-/// Onde a spec do cliente fica mapeada enquanto é copiada.
+/// Onde o objeto do cliente fica mapeado enquanto é copiado.
 const SPEC_VA: u64 = 0x33_0000_0000;
 /// Maior spec (ADR 0077, item 3).
 const MAX_SPEC: usize = 64 * 1024;
 /// Corpo do maior pedido: o `id` de `fechar`, com folga.
 const PEDIDO: usize = 320;
+/// Memória de todos os tokens guardados (a cota do `cockpit` é de 12 MiB).
+const MEMORIA: usize = 2 * 1024 * 1024;
+/// Intervalo entre leituras de um `fluxo` e depois de uma falha.
+const LEITURA_NS: u64 = 1_000_000_000;
+const FALHA_NS: u64 = 5_000_000_000;
+/// Prazo de um `ler`: o provedor não segura a tela.
+const PRAZO_NS: u64 = 50_000_000;
+/// Resposta do `ler`: o tamanho do vetor e até 4096 bytes.
+const RESPOSTA: usize = 4104;
 
-/// O endpoint provido e o objeto `Reply`.
+/// Uma capability de endpoint, apagada ao sair.
+struct Endpoint(Handle);
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        let _ = ostd::cap::delete(self.0);
+    }
+}
+
+/// Um token à espera da spec.
+struct Pendente {
+    nome: String,
+    dados: Option<Snapshot>,
+    feed: Option<Endpoint>,
+}
+
+/// Um `fluxo` de uma spec viva.
+struct Fluxo {
+    spec: String,
+    nome: String,
+    ep: Endpoint,
+    cursor: u64,
+    proximo: u64,
+}
+
+/// O endpoint provido, o objeto `Reply` e os tokens.
 pub struct Servidor {
     endpoint: Handle,
     reply: Handle,
+    /// Quem entregou os `pendentes`.
+    dono: u64,
+    pendentes: Vec<Pendente>,
+    fluxos: Vec<Fluxo>,
 }
 
 struct Atende<'a> {
     cockpit: &'a mut Cockpit,
+    dono: &'a mut u64,
+    pendentes: &'a mut Vec<Pendente>,
+    fluxos: &'a mut Vec<Fluxo>,
+    /// A capability de `fluxo` que fica guardada.
+    guardada: Option<u64>,
     mudou: bool,
 }
 
-/// Uma cópia dos `len` bytes da spec: o cliente pode continuar escrevendo.
-fn copiar(spec: u64, len: u32) -> Option<Vec<u8>> {
+/// Uma cópia dos `len` bytes do objeto: o cliente pode continuar escrevendo.
+fn copiar(obj: u64, len: u32, max: usize) -> Option<Vec<u8>> {
     let len = usize::try_from(len)
         .ok()
-        .filter(|&n| (1..=MAX_SPEC).contains(&n))?;
-    let obj = Handle::from_raw(u32::try_from(spec).ok()?);
+        .filter(|&n| (1..=max).contains(&n))?;
+    let obj = Handle::from_raw(u32::try_from(obj).ok()?);
     let bytes = (len as u64).next_multiple_of(4096);
     // Sem `LAZY`: o `vm_map` recusa o objeto que poderia faltar (ADR 0079).
     let map = Mapping::new(SELF, obj, SPEC_VA, bytes, 0).ok()?;
     Some(map.bytes().get(..len)?.to_vec())
 }
 
+impl Atende<'_> {
+    /// Guarda o token `nome` para a próxima spec deste cliente.
+    fn guardar(&mut self, ctx: &Contexto, p: Pendente) -> Result<(), HudError> {
+        if *self.dono != ctx.badge {
+            self.pendentes.clear();
+            *self.dono = ctx.badge;
+        }
+        self.pendentes.retain(|x| x.nome != p.nome);
+        if self.pendentes.len() == ohud::MAX_SOURCES {
+            return Err(HudError::Limit);
+        }
+        let memoria = |d: &Option<Snapshot>| d.as_ref().map_or(0, Snapshot::memory);
+        let vivos: usize = self.cockpit.fontes.iter().map(|f| memoria(&f.dados)).sum();
+        let esperando: usize = self.pendentes.iter().map(|x| memoria(&x.dados)).sum();
+        if vivos + esperando + memoria(&p.dados) > MEMORIA {
+            return Err(HudError::Limit);
+        }
+        self.pendentes.push(p);
+        Ok(())
+    }
+
+    /// Larga os fluxos cujas specs saíram.
+    fn esquecer(&mut self) {
+        let fontes = &self.cockpit.fontes;
+        self.fluxos
+            .retain(|x| fontes.iter().any(|f| f.spec == x.spec && f.nome == x.nome));
+    }
+}
+
 impl Hud for Atende<'_> {
-    fn instantaneo(&mut self, _: &Contexto, _: &str, _: u64, _: u32) -> Result<(), HudError> {
-        Err(HudError::BadToken)
+    fn instantaneo(
+        &mut self,
+        ctx: &Contexto,
+        nome: &str,
+        dados: u64,
+        len: u32,
+    ) -> Result<(), HudError> {
+        let bytes = copiar(dados, len, token::MAX_SNAPSHOT).ok_or(HudError::BadToken)?;
+        let dados = token::decode(&bytes).map_err(|_| HudError::BadToken)?;
+        drop(bytes);
+        self.guardar(
+            ctx,
+            Pendente {
+                nome: String::from(nome),
+                dados: Some(dados),
+                feed: None,
+            },
+        )
     }
 
-    fn fluxo(&mut self, _: &Contexto, _: &str, _: u64) -> Result<(), HudError> {
-        Err(HudError::BadToken)
+    fn fluxo(&mut self, ctx: &Contexto, nome: &str, feed: u64) -> Result<(), HudError> {
+        let ep = u32::try_from(feed).map_err(|_| HudError::BadToken)?;
+        let ep = Handle::from_raw(ep);
+        let serve = ostd::cap::info(ep).is_ok_and(|i| {
+            i.object_type == ObjectType::Endpoint && i.rights.contains(Rights::SEND)
+        });
+        if !serve {
+            return Err(HudError::BadToken);
+        }
+        // A partir daqui quem apaga a capability é o `Endpoint`.
+        self.guardada = Some(feed);
+        self.guardar(
+            ctx,
+            Pendente {
+                nome: String::from(nome),
+                dados: None,
+                feed: Some(Endpoint(ep)),
+            },
+        )
     }
 
-    fn mostrar(&mut self, _: &Contexto, spec: u64, len: u32) -> Result<(), HudError> {
-        let texto = copiar(spec, len).ok_or(HudError::BadSpec)?;
+    fn mostrar(&mut self, ctx: &Contexto, spec: u64, len: u32) -> Result<(), HudError> {
+        // Os tokens valem para esta spec, aceita ou não.
+        let pendentes = if *self.dono == ctx.badge {
+            core::mem::take(self.pendentes)
+        } else {
+            Vec::new()
+        };
+        let texto = copiar(spec, len, MAX_SPEC).ok_or(HudError::BadSpec)?;
         let spec = ohud::validate(&texto).map_err(|e| {
             ostd::debug::print_fmt(format_args!("cockpit: spec recusada ({e:?})"));
             HudError::BadSpec
         })?;
+        let id = spec.id.clone();
+        let citados: Vec<Pendente> = pendentes
+            .into_iter()
+            .filter(|p| spec.sources().contains(&p.nome))
+            .collect();
         self.cockpit.mostrar(spec);
+        self.fluxos.retain(|x| x.spec != id);
+        self.esquecer();
+        for p in citados {
+            self.cockpit.fontes.push(Fonte {
+                spec: id.clone(),
+                nome: p.nome.clone(),
+                fluxo: p.feed.is_some(),
+                dados: p.dados,
+            });
+            if let Some(ep) = p.feed {
+                self.fluxos.push(Fluxo {
+                    spec: id.clone(),
+                    nome: p.nome,
+                    ep,
+                    cursor: 0,
+                    proximo: 0,
+                });
+            }
+        }
         self.mudou = true;
         Ok(())
     }
@@ -67,9 +206,40 @@ impl Hud for Atende<'_> {
         if !self.cockpit.fechar(id) {
             return Err(HudError::BadSpec);
         }
+        self.esquecer();
         self.mudou = true;
         Ok(())
     }
+}
+
+/// `ler(cursor)` no `Feed`: o cursor novo e os dados (vazios se nada mudou).
+fn ler(s: &mut Session, ep: Handle, cursor: u64) -> Option<(u64, Vec<u8>)> {
+    let msg = ipc::monta(
+        &mut s.buffer,
+        u64::from(ID_FEED) << 32,
+        &cursor.to_le_bytes(),
+    )
+    .ok()?;
+    let rec = ipc::call(ep, &msg, now_ns().saturating_add(PRAZO_NS)).ok()?;
+    // O provedor não tem por que mandar capabilities: apaga o que vier.
+    for &c in s
+        .buffer
+        .get()
+        .caps
+        .iter()
+        .take(usize::from(rec.msg.info.caps))
+    {
+        let _ = ostd::cap::delete(Handle::from_raw(c));
+    }
+    if rec.msg.label >> 62 != 0 {
+        return None;
+    }
+    let mut corpo = [0u8; RESPOSTA];
+    let n = ipc::copia(&mut s.buffer, &rec.msg, &mut corpo).ok()?;
+    let mut r = Reader::new(&corpo[..n], 8).ok()?;
+    let v = r.bytes(4096).ok()?;
+    let (cursor, dados) = v.split_at_checked(8)?;
+    Some((u64::from_le_bytes(cursor.try_into().ok()?), dados.to_vec()))
 }
 
 impl Servidor {
@@ -78,7 +248,59 @@ impl Servidor {
         Some(Self {
             endpoint: Handle::from_raw(s.boot.provided(ID_HUD)?),
             reply: ostd::cap::create(quota, ObjectType::Reply, 0).ok()?,
+            dono: 0,
+            pendentes: Vec::new(),
+            fluxos: Vec::new(),
         })
+    }
+
+    /// Lê os fluxos da spec na tela, um por segundo cada. `true` se algum
+    /// dado mudou.
+    pub fn ler_fluxos(&mut self, s: &mut Session, cockpit: &mut Cockpit) -> bool {
+        let Some(tela) = cockpit
+            .specs
+            .last()
+            .filter(|_| cockpit.modo == Modo::Tarefa)
+        else {
+            return false;
+        };
+        let mut mudou = false;
+        for x in self.fluxos.iter_mut().filter(|x| x.spec == tela.id) {
+            if now_ns() < x.proximo {
+                continue;
+            }
+            let Some(f) = cockpit
+                .fontes
+                .iter_mut()
+                .find(|f| f.spec == x.spec && f.nome == x.nome)
+            else {
+                continue;
+            };
+            let novo = match ler(s, x.ep.0, x.cursor) {
+                Some((cursor, dados)) if dados.is_empty() => {
+                    x.cursor = cursor;
+                    f.dados.clone()
+                }
+                Some((cursor, dados)) => {
+                    x.cursor = cursor;
+                    token::decode(&dados)
+                        .ok()
+                        .filter(|d| matches!(d, Snapshot::Table(_)))
+                }
+                None => None,
+            };
+            // Falhou: espera mais e pede o estado inteiro na próxima.
+            let espera = if novo.is_none() {
+                x.cursor = 0;
+                FALHA_NS
+            } else {
+                LEITURA_NS
+            };
+            x.proximo = now_ns().saturating_add(espera);
+            mudou |= f.dados != novo;
+            f.dados = novo;
+        }
+        mudou
     }
 
     /// Atende no máximo um pedido até `prazo`. `Some(true)` se a tela mudou;
@@ -105,6 +327,10 @@ impl Servidor {
         let len = ipc::copia(&mut s.buffer, &rec.msg, &mut corpo).ok();
         let mut atende = Atende {
             cockpit,
+            dono: &mut self.dono,
+            pendentes: &mut self.pendentes,
+            fluxos: &mut self.fluxos,
+            guardada: None,
             mudou: false,
         };
         let mut saida = [0u8; 8];
@@ -117,8 +343,8 @@ impl Servidor {
             };
             hud_servidor::despacha_hud(&mut atende, 0, &pedido, &mut saida, &mut [])
         });
-        let mudou = atende.mudou;
-        for &c in &caps[..n] {
+        let (mudou, guardada) = (atende.mudou, atende.guardada);
+        for &c in caps[..n].iter().filter(|&&c| Some(c) != guardada) {
             let _ = ostd::cap::delete(Handle::from_raw(u32::try_from(c).unwrap_or(0)));
         }
         let resposta = match feito {

@@ -2,16 +2,18 @@
 //! `holo`. O validador (`ohud`) já recusou o que não cabe no esquema; aqui
 //! só se corta o que não cabe na tela.
 //!
-//! Esta versão não tem tokens de leitura: painel com `fonte` mostra que o
-//! dado não veio (ADR 0077, item 6). Os três tipos de gráfico saem em
+//! Painel com `fonte` cujo token não veio mostra isso, e o de tipo errado,
+//! um erro (ADR 0077, item 6; `fontes`). Os três tipos de gráfico saem em
 //! barras, e o formulário aparece sem edição (as ações esperam o `ai-exec`).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::fontes::{Fonte, Resolvido, imagem, resolver};
 use forge::Color;
 use holo::{Align, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
+use ohud::token::Snapshot;
 use ohud::{Body, Cell, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel};
 
 /// Caracteres por linha num cartão da largura da tela.
@@ -23,6 +25,8 @@ const BARRAS: usize = 32;
 /// Largura da barra de progresso e altura do gráfico, em px lógicos.
 const PROGRESSO: i32 = 240;
 const GRAFICO: i32 = 48;
+/// Altura máxima de uma imagem, em px lógicos.
+const IMAGEM: i32 = 64;
 const SEM_DADOS: &str = "Sem dados: token não entregue";
 
 /// `12.5` como `12,5`.
@@ -125,9 +129,40 @@ impl Cartao<'_> {
         Some(())
     }
 
-    fn corpo(&mut self, p: &Panel) -> Option<()> {
+    /// O corpo de um painel, com o dado do token se houver.
+    fn painel(&mut self, p: &Panel, spec: &str, fontes: &[Fonte], largura: i32) -> Option<()> {
+        if let Some(Snapshot::Image {
+            width,
+            height,
+            pixels,
+        }) = imagem(&p.body, spec, fontes)
+        {
+            let (w, h) = (i32::from(*width), i32::from(*height));
+            // Encolhe, nunca amplia, até caber no cartão.
+            let largo = w.min(largura).min(w * IMAGEM / h).max(1);
+            let estilo = Style {
+                width: Dim::Px(largo),
+                height: Dim::Px((h * largo / w).max(1)),
+                ..Style::default()
+            };
+            let kind = Kind::Image {
+                pixels: pixels.clone(),
+                width: *width,
+                height: *height,
+            };
+            self.arvore.add(self.no, kind, estilo).ok()?;
+            return Some(());
+        }
+        match resolver(&p.body, spec, fontes) {
+            Resolvido::Original => self.corpo(&p.body),
+            Resolvido::Pronto(body) => self.corpo(&body),
+            Resolvido::Errado => self.linha("Sem dados: token de tipo errado", 12, self.tema.alert),
+        }
+    }
+
+    fn corpo(&mut self, body: &Body) -> Option<()> {
         let (texto, fraco) = (self.tema.text, self.tema.text_dim);
-        match &p.body {
+        match body {
             Body::Text {
                 text,
                 level,
@@ -236,6 +271,7 @@ pub(crate) fn montar(
     pai: NodeId,
     tema: &Theme,
     spec: &Spec,
+    fontes: &[Fonte],
     largura: i32,
 ) -> Option<()> {
     let titulo = Kind::Text {
@@ -280,7 +316,7 @@ pub(crate) fn montar(
                 c.linha(t, 14, tema.accent_2)?;
                 c.linhas = 0;
             }
-            c.corpo(p)?;
+            c.painel(p, &spec.id, fontes, cartao - 12)?;
         }
     }
     Some(())
