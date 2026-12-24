@@ -14,6 +14,7 @@ Requisitos no host: `rustup`, QEMU (`qemu-system-x86_64`) e OVMF.
 ```sh
 cargo xtask build    # compila kernel, optboot e bibliotecas
 cargo xtask image    # monta a ESP em target/esp
+cargo xtask modelos  # baixa, confere e empacota os modelos em .omdl (--modelo sintetico: sem rede)
 cargo xtask run      # dá boot no QEMU com serial no terminal
 cargo xtask test     # unitários, smoke test de boot, testes de kernel e de usuário no QEMU
 cargo xtask test display # dois clientes compostos pelo displayd no virtio-gpu, conferidos por captura
