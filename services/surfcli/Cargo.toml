@@ -35,6 +35,12 @@ path = "src/pedinte.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "surfcli-s"
+path = "src/senha.rs"
+test = false
+bench = false
+
 [dependencies]
 oinput = { path = "../../lib/oinput" }
 ostd = { path = "../../lib/ostd" }
