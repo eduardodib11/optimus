@@ -1,0 +1,13 @@
+[package]
+name = "oie"
+description = "Motor de inferência local do Optimus OS: por ora, os kernels de cálculo (ADR 0084, T-823)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

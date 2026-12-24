@@ -7,6 +7,12 @@
 //! criação e voltam quando a filha morre. A cota raiz é do kernel e não tem
 //! mãe.
 //!
+//! Há três classes de cota: a comum; a de dispositivo (ADR 0043), que só o
+//! kernel cria; e a de páginas grandes (ADR 0082; T-811), que conta blocos
+//! de 2 MiB da reserva do boot e só cria `MemoryObject` deles. Nenhuma paga
+//! pela outra: [`MemoryQuota::charge`] recusa a de páginas grandes, e
+//! [`MemoryQuota::charge_pages`], as demais.
+//!
 //! A contabilidade é uma palavra atômica com compare-and-swap, então cobrar e
 //! devolver não tomam trava e servem a qualquer núcleo.
 
@@ -15,6 +21,29 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::Error;
 
+use crate::mm::reserve::BLOCK_BYTES;
+
+/// Níveis de `SPLIT` abaixo da cota de páginas grandes do kernel. A filha
+/// gasta blocos da mãe e nada pelo próprio objeto, então sem este teto um
+/// bloco só pagaria uma cadeia sem fim de cotas no heap do kernel (ADR 0082,
+/// item 3).
+pub const MAX_PAGES_SPLITS: u8 = 4;
+
+/// O que a cota conta e pode criar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Class {
+    /// Bytes de objetos do kernel e de páginas de 4 KiB.
+    Common,
+    /// Cota de dispositivo (ADR 0043, item 3; T-402): só ela cria
+    /// `MemoryObject` de MMIO. Só o kernel a cria; as filhas são comuns.
+    Device,
+    /// Blocos de 2 MiB da reserva (ADR 0082, item 1); as filhas também.
+    Pages {
+        /// `SPLIT`s desde a cota do kernel.
+        depth: u8,
+    },
+}
+
 /// Orçamento de bytes e quanto dele está em uso.
 #[derive(Debug)]
 pub struct MemoryQuota {
@@ -22,9 +51,7 @@ pub struct MemoryQuota {
     used: AtomicU64,
     /// O que esta cota custa à mãe (nada na raiz); devolvido ao morrer.
     parent: Option<Charge>,
-    /// Cota de dispositivo (ADR 0043, item 3; T-402): só ela cria
-    /// `MemoryObject` de MMIO. Só o kernel a cria; as filhas não herdam.
-    device: bool,
+    class: Class,
 }
 
 impl MemoryQuota {
@@ -35,7 +62,20 @@ impl MemoryQuota {
             limit,
             used: AtomicU64::new(0),
             parent: None,
-            device: false,
+            class: Class::Common,
+        })
+    }
+
+    /// Cota de páginas grandes do kernel, com `limit` bytes de blocos de
+    /// 2 MiB: o tamanho da reserva. Não tem mãe: a cota comum não paga por
+    /// ela.
+    #[must_use]
+    pub fn pages(limit: u64) -> Arc<Self> {
+        Arc::new(Self {
+            limit,
+            used: AtomicU64::new(0),
+            parent: None,
+            class: Class::Pages { depth: 0 },
         })
     }
 
@@ -51,24 +91,56 @@ impl MemoryQuota {
             limit,
             used: AtomicU64::new(0),
             parent: Some(parent.charge(limit)?),
-            device: true,
+            class: Class::Device,
         }))
     }
 
     /// Verdadeiro para a cota de dispositivo.
     #[must_use]
     pub const fn is_device(&self) -> bool {
-        self.device
+        matches!(self.class, Class::Device)
     }
 
-    /// Cota filha com orçamento `limit`, pagando à mãe com `charge`.
-    pub(super) fn child(limit: u64, charge: Charge) -> Self {
-        Self {
+    /// Verdadeiro para a cota de páginas grandes.
+    #[must_use]
+    pub const fn is_pages(&self) -> bool {
+        matches!(self.class, Class::Pages { .. })
+    }
+
+    /// Confere que esta é a cota de dispositivo.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongType`] na de páginas grandes, que só cria objetos
+    /// deles; [`Error::AccessDenied`] na comum.
+    pub const fn require_device(&self) -> Result<(), Error> {
+        match self.class {
+            Class::Device => Ok(()),
+            Class::Common => Err(Error::AccessDenied),
+            Class::Pages { .. } => Err(Error::WrongType),
+        }
+    }
+
+    /// Cota filha com orçamento `limit`, pagando à mãe com `charge`. A de
+    /// uma cota de páginas grandes é da mesma classe; as outras, comuns.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] além de [`MAX_PAGES_SPLITS`].
+    pub(super) fn child(limit: u64, charge: Charge) -> Result<Self, Error> {
+        let class = match charge.quota.class {
+            Class::Pages { depth } if depth >= MAX_PAGES_SPLITS => {
+                return Err(Error::InvalidArgument);
+            }
+            Class::Pages { depth } => Class::Pages { depth: depth + 1 },
+            Class::Common | Class::Device => Class::Common,
+        };
+        Ok(Self {
             limit,
             used: AtomicU64::new(0),
             parent: Some(charge),
-            device: false,
-        }
+            class,
+        })
     }
 
     /// Orçamento total, em bytes.
@@ -115,9 +187,35 @@ impl MemoryQuota {
     ///
     /// # Errors
     ///
-    /// [`Error::QuotaExceeded`] se a cota não tiver `bytes` livres; nada é
-    /// cobrado nesse caso.
+    /// [`Error::QuotaExceeded`] se a cota não tiver `bytes` livres;
+    /// [`Error::WrongType`] na de páginas grandes. Nada é cobrado nesses
+    /// casos.
     pub fn charge(self: &Arc<Self>, bytes: u64) -> Result<Charge, Error> {
+        if self.is_pages() {
+            return Err(Error::WrongType);
+        }
+        self.charge_any(bytes)
+    }
+
+    /// Cobra `bytes` de blocos de 2 MiB desta cota de páginas grandes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongType`] em outra classe de cota;
+    /// [`Error::InvalidArgument`] se `bytes` for zero ou não múltiplo de
+    /// 2 MiB; [`Error::QuotaExceeded`] sem blocos livres na cota. Nada é
+    /// cobrado nesses casos.
+    pub fn charge_pages(self: &Arc<Self>, bytes: u64) -> Result<Charge, Error> {
+        if !self.is_pages() {
+            return Err(Error::WrongType);
+        }
+        if bytes == 0 || !bytes.is_multiple_of(BLOCK_BYTES) {
+            return Err(Error::InvalidArgument);
+        }
+        self.charge_any(bytes)
+    }
+
+    fn charge_any(self: &Arc<Self>, bytes: u64) -> Result<Charge, Error> {
         self.take(bytes)?;
         Ok(Charge {
             quota: Arc::clone(self),
