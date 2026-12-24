@@ -67,8 +67,11 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// 38 MiB com o quadro de 640x480 do `virtio-gpu` e o `cockpit` de teste
 /// (o heap passa a 70 MiB) e
 /// 43 MiB com a Faixa de Confiança no `displayd` (T-714, 6 MiB: a fonte e o
-/// heap; o heap do kernel passa a 78 MiB).
-const SVCMGR_QUOTA: u64 = 52 << 20;
+/// heap; o heap do kernel passa a 78 MiB) e
+/// 55 MiB com o `memd` em 3 MiB (T-749: os registros de páginas ficam no
+/// heap) junto da imagem do cockpit com os tokens (T-746); o heap do kernel
+/// passa a 92 MiB.
+const SVCMGR_QUOTA: u64 = 55 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.
