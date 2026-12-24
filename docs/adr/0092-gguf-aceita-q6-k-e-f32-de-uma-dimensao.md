@@ -1,6 +1,6 @@
 # ADR 0092: GGUF aceita `Q6_K` e `F32` de uma dimensão
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: T-821 (`lib/ogguf`), achado junto com a T-820
 - Relaciona-se com: ADR 0084 (ajusta o item 4), 0088 (modelos)
