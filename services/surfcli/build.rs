@@ -9,6 +9,7 @@ fn main() {
         "surfcli-b",
         "surfcli-c",
         "surfcli-p",
+        "surfcli-s",
         "surfcli-t",
     ] {
         println!("cargo:rustc-link-arg-bin={bin}=-T{script}");

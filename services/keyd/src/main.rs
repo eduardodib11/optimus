@@ -13,8 +13,9 @@
 //!
 //! Depois serve o contrato `Keyring` (`idl/optimus/keyd.oidl`, T-527): cria
 //! o cabeçalho de chaves de um volume e o desbloqueia no boot. A senha é
-//! pedida e lida no console (item 4), nunca passa pelo contrato, e nada dela
-//! nem das chaves vai ao log (item 6).
+//! pedida na Faixa de Confiança quando há tela e no console quando não há
+//! (ADR 0083, item 6; `senha`). Ela nunca passa pelo contrato, e nada dela
+//! nem das chaves vai ao log (ADR 0053).
 
 #![no_std]
 #![no_main]
@@ -28,12 +29,15 @@ use optcrypt::secret::{Secret, wipe};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
-use ostd::svc::Session;
+use ostd::svc::{Session, SvcError};
 use ostd::sync::Mutex;
 
 mod console_cliente;
 mod entropy_cliente;
 mod keyd_servidor;
+mod senha;
+mod textos;
+mod trusted_cliente;
 
 use console_cliente::ConsoleCliente;
 use entropy_cliente::EntropySourceCliente;
@@ -84,6 +88,7 @@ fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
         let call_until = ostd::time::now_ns().saturating_add(CALL_NS);
         match s.connect_svc_until(iid, 0, call_until) {
             Ok(Ok(h)) => return Some(h),
+            Ok(Err(SvcError::NotInManifest)) => return None,
             Err(Error::TimedOut) | Ok(Err(_)) => {}
             Err(_) => return None,
         }
@@ -139,6 +144,10 @@ struct Keyd<'a> {
     session: &'a mut Session,
     drbg: Drbg,
     console: Option<Handle>,
+    /// `Trusted@1` do `displayd`, quando há Faixa.
+    strip: Option<Handle>,
+    /// Onde esperar a resposta da faixa.
+    bell: Option<senha::Bell>,
     failures: u32,
     out: [u8; 2 * SLOT_BYTES],
     keys: [u8; 3 * KEY_LEN],
@@ -265,11 +274,10 @@ impl Keyring for Keyd<'_> {
         if !self.drbg.is_seeded() {
             return Err(KeydError::NoEntropy);
         }
-        self.say("keyd: senha nova: ")?;
-        let a = self.read_line()?;
-        self.say("\nkeyd: repita a senha: ")?;
-        let b = self.read_line()?;
-        self.say("\n")?;
+        // A chave de recuperação só sai no console: sem ele nem se pergunta.
+        self.console()?;
+        let a = self.ask(textos::CRIAR, "keyd: senha nova: ")?;
+        let b = self.ask(textos::REPETIR, "keyd: repita a senha: ")?;
         if a.len == 0 || !optcrypt::secret::ct_eq(a.text(), b.text()) {
             return Err(KeydError::Cancelled);
         }
@@ -356,10 +364,9 @@ impl Keyring for Keyd<'_> {
             *dst = Slot::from_bytes(arr).map_err(|_| KeydError::BadSlot)?;
         }
         let parsed = &parsed[..count];
+        let mut summary = textos::ABRIR;
         for _ in 0..MAX_TRIES {
-            self.say("keyd: senha: ")?;
-            let line = self.read_line()?;
-            self.say("\n")?;
+            let line = self.ask(summary, "keyd: senha: ")?;
             if let Some(master) = open_any(parsed, &uuid, &line)? {
                 self.failures = 0;
                 let k = VolumeKeys::derive(&master, &uuid);
@@ -376,7 +383,10 @@ impl Keyring for Keyd<'_> {
             }
             // Senha errada: a espera dobra a cada erro (ADR 0053, item 4).
             self.failures = self.failures.saturating_add(1);
-            Self::pause(u64::from(keyring::retry_delay_secs(self.failures)) * DELAY_UNIT_NS);
+            summary = textos::ERRADA;
+            let secs = keyring::retry_delay_secs(self.failures);
+            ostd::debug::print_fmt(format_args!("keyd: senha errada; espera de {secs} s"));
+            Self::pause(u64::from(secs) * DELAY_UNIT_NS);
         }
         Err(KeydError::WrongPassword)
     }
@@ -513,6 +523,8 @@ fn run(s: &mut Session) {
         session: s,
         drbg,
         console: None,
+        strip: None,
+        bell: None,
         failures: 0,
         out: [0; 2 * SLOT_BYTES],
         keys: [0; 3 * KEY_LEN],
