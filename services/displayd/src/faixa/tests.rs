@@ -312,3 +312,22 @@ fn caracteres_invisiveis_do_pedinte_aparecem() {
     );
     assert_eq!(clean("ação"), "ação");
 }
+
+#[test]
+fn ponteiro_sobre_um_botao_o_destaca() {
+    let (mut s, _) = asked(Kind::Confirm);
+    let (accept, refuse) = s.buttons().unwrap();
+    let plain = pixels(&mut s);
+    s.take_change();
+    s.pointer(accept.x + 1, accept.y + 1, false, 0);
+    assert_eq!(s.take_change(), Change::Strip);
+    let over_accept = pixels(&mut s);
+    assert!(over_accept != plain);
+    s.pointer(accept.x + 2, accept.y + 1, false, 0);
+    assert_eq!(s.take_change(), Change::None);
+    let r = refuse.unwrap();
+    s.pointer(r.x + 1, r.y + 1, false, 0);
+    assert!(pixels(&mut s) != over_accept);
+    s.pointer(0, 0, false, 0);
+    assert!(pixels(&mut s) == plain);
+}

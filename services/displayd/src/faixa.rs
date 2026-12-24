@@ -53,6 +53,15 @@ pub enum Answer {
     Refused,
 }
 
+/// Os botões do pedido aberto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Button {
+    /// Confirmar, enviar ou reconhecer.
+    Accept,
+    /// Recusar.
+    Refuse,
+}
+
 /// Recusas da faixa.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -137,6 +146,8 @@ pub struct Strip {
     held: Vec<u16>,
     /// Botão do ponteiro apertado, ou ainda não visto solto.
     button: bool,
+    /// O botão sob o ponteiro, destacado: o cursor não se desenha na faixa.
+    hover: Option<Button>,
     minute: Option<u16>,
     change: Change,
 }
@@ -184,6 +195,7 @@ impl Strip {
             shown_at: None,
             held: Vec::new(),
             button: true,
+            hover: None,
             minute: None,
             change: Change::None,
         }
@@ -331,6 +343,19 @@ impl Strip {
     pub fn pointer(&mut self, x: u32, y: u32, pressed: bool, now: u64) -> Option<u64> {
         let click = pressed && !self.button;
         self.button = pressed;
+        let hover = self.buttons().and_then(|(accept, refuse)| {
+            if inside(accept, x, y) {
+                Some(Button::Accept)
+            } else {
+                refuse
+                    .is_some_and(|r| inside(r, x, y))
+                    .then_some(Button::Refuse)
+            }
+        });
+        if hover != self.hover {
+            self.hover = hover;
+            self.change = self.change.max(Change::Strip);
+        }
         if !click || !self.armed(now) {
             return None;
         }
@@ -381,6 +406,7 @@ impl Strip {
     pub fn band(&mut self, y: u32, rows: u32) -> &[u8] {
         let open = self.requests.iter().find(|r| r.answer == Answer::Pending);
         let open = open.map(|r| (&r.panel, r.secret.len));
+        let open = open.map(|(panel, typed)| (panel, typed, self.hover));
         self.view.band(y, rows, self.minute, open)
     }
 
@@ -425,6 +451,7 @@ impl Strip {
         self.shown_at = None;
         self.held.clear();
         self.button = true;
+        self.hover = None;
         self.change = Change::Screen;
     }
 }

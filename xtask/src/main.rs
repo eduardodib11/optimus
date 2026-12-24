@@ -1950,6 +1950,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         .map_err(|e| format!("falha ao iniciar o QEMU: {e}"))?;
     let mut screen: Option<Result> = None;
     let mut gpu_shot: Option<Result> = None;
+    // O cursor do mouse sobre os dois clientes (T-745).
+    let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
     let mut cockpit_walk = CockpitWalk::default();
     let stdout = child.stdout.take().unwrap();
@@ -1988,6 +1990,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
+                shoot_cursor(&monitor, &raw, &mut cursor_shot);
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
@@ -2000,7 +2003,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none();
+        let shot_missing = (opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none())
+            || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
             if !frozen {
@@ -2035,6 +2039,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             (true, None) => Err("a tela de pânico não foi capturada".into()),
         })
         .and_then(|()| gpu_shot.unwrap_or(Ok(())))
+        .and_then(|()| cursor_shot.unwrap_or(Ok(())))
         .and_then(|()| match end {
             Ok(code) if code.is_some() && code == sc.exit => Ok(()),
             Ok(code) => Err(format!(
@@ -2176,6 +2181,82 @@ fn shoot_display(monitor: &Path, raw: &[u8], frame: &DisplayFrame, shot: &mut Op
     }
 }
 
+/// A cor que os dois clientes pintam em `(x, y)`, abaixo da faixa.
+fn client_color(frame: &DisplayFrame, x: usize, y: usize) -> [u8; 3] {
+    match (x, y) {
+        (0..32, 28..44) => frame.app,
+        (624.., 472..) => frame.overlay,
+        _ => frame.shell,
+    }
+}
+
+/// Depois da última tecla do cenário, mexe o mouse e confere que só a seta do
+/// cursor mudou na tela, inteira (T-745).
+fn shoot_cursor(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+    if shot.is_none() && String::from_utf8_lossy(raw).contains("displayd: sequência de atenção")
+    {
+        *shot = Some(check_cursor(monitor));
+    }
+}
+
+fn check_cursor(monitor: &Path) -> Result {
+    use displayd::cursor::{HEIGHT, PIXELS, WIDTH};
+    const SCREEN: usize = 640;
+    let shot = root().join("target/cursor.ppm");
+    let mut last = String::from("sem captura");
+    for _ in 0..20 {
+        monitor_command(monitor, "mouse_move 10 -5");
+        thread::sleep(Duration::from_millis(500));
+        let _ = fs::remove_file(&shot);
+        monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+        thread::sleep(Duration::from_millis(300));
+        let Ok(bytes) = fs::read(&shot) else { continue };
+        let Some((SCREEN, _, pixels)) = parse_ppm(&bytes) else {
+            continue;
+        };
+        let changed: Vec<(usize, usize)> = pixels
+            .chunks(3)
+            .enumerate()
+            .skip(SCREEN * 28)
+            .map(|(i, p)| (i % SCREEN, i / SCREEN, p))
+            .filter(|&(x, y, p)| *p != client_color(&DISPLAY_FRAME, x, y))
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        // A coluna e a linha da ponta são as menores da seta.
+        let (Some(left), Some(top)) = (
+            changed.iter().map(|c| c.0).min(),
+            changed.iter().map(|c| c.1).min(),
+        ) else {
+            last = "nenhum pixel mudou".into();
+            continue;
+        };
+        let wrong = (0..HEIGHT as usize)
+            .flat_map(|dy| (0..WIDTH as usize).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| {
+                let [blue, green, red, alpha] = PIXELS[dy * WIDTH as usize + dx];
+                let (x, y) = (left + dx, top + dy);
+                let under = client_color(&DISPLAY_FRAME, x, y);
+                let want = if alpha == 0 {
+                    under
+                } else {
+                    [red, green, blue]
+                };
+                pixels.chunks(3).nth(y * SCREEN + x) != Some(&want[..])
+            })
+            .count();
+        let outside = changed
+            .iter()
+            .filter(|&&(x, y)| x >= left + WIDTH as usize || y >= top + HEIGHT as usize)
+            .count();
+        if wrong + outside == 0 {
+            println!("xtask: displayd: cursor do mouse em ({left}, {top})");
+            return Ok(());
+        }
+        last = format!("{wrong} pixels errados na seta e {outside} fora dela");
+    }
+    Err(format!("o cursor do displayd não confere ({last})"))
+}
+
 /// Confere a composição dos dois clientes (T-713): a faixa de 28 linhas sem
 /// pixel de cliente, o app sobre o `shell` e a `overlay` no canto inferior
 /// direito.
@@ -2194,14 +2275,9 @@ fn check_display_frame(monitor: &Path, frame: &DisplayFrame) -> Result {
             last = "captura que não é de 640x480".into();
             continue;
         };
-        let expected = |x: usize, y: usize| match (x, y) {
-            (0..32, 28..44) => frame.app,
-            (624.., 472..) => frame.overlay,
-            _ => frame.shell,
-        };
         let clients = pixels.chunks(3).enumerate().skip(WIDTH * 28);
         let wrong = clients
-            .filter(|(i, p)| **p != expected(i % WIDTH, i / WIDTH))
+            .filter(|(i, p)| **p != client_color(frame, i % WIDTH, i / WIDTH))
             .count()
             + wrong_in_strip(pixels, WIDTH, HEIGHT, None)?;
         if wrong == 0 {
