@@ -3307,11 +3307,13 @@ fn persist(opts: &Options) -> Result {
             forbidden: &[
                 "okernel: FALTA",
                 "PÂNICO",
+                "drvcli: optfs cifrado: gravado",
                 "drvcli: optfs cifrado: relido igual",
             ],
+            // A recusa do MAC, e não um erro qualquer (T-751).
             ..scenario(
                 "volume cifrado: cabeçalho adulterado não monta",
-                &["drvcli: optfs cifrado: erro"],
+                &["drvcli: optfs cifrado: cabeçalho recusado"],
             )
         };
         boot_scenario(&plain, &sc)?;
