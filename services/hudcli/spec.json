@@ -10,6 +10,10 @@
     {"tipo": "metric", "rotulo": "Memória em uso", "unidade": "%", "fonte": "mem"},
     {"tipo": "chart", "grafico": "barras", "fonte": "leituras"},
     {"tipo": "table", "fonte": "discos"},
-    {"tipo": "image", "fonte": "logo", "descricao": "Degradê de teste"}
+    {"tipo": "image", "fonte": "logo", "descricao": "Degradê de teste"},
+    {"tipo": "form", "id": "agenda", "titulo": "Agendar", "enviar": "Enviar", "campos": [
+      {"nome": "nome", "rotulo": "Nome", "tipo": "texto", "max": 24, "obrigatorio": true},
+      {"nome": "avisar", "rotulo": "Avisar", "tipo": "marca"}
+    ]}
   ]
 }

@@ -2528,6 +2528,15 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[("esc", 0x01)],
     &[("o", 0x18), ("i", 0x17), ("ret", 0x1c)],
     &[("f3", 0x3d)],
+    // O formulário da spec (T-748): digita no primeiro campo, marca o
+    // segundo e envia.
+    &[
+        ("o", 0x18),
+        ("i", 0x17),
+        ("tab", 0x0f),
+        ("spc", 0x39),
+        ("ret", 0x1c),
+    ],
     &[("f4", 0x3e)],
     &[("f4", 0x3e)],
     &[("f5", 0x3f)],

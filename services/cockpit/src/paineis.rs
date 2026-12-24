@@ -3,14 +3,15 @@
 //! só se corta o que não cabe na tela.
 //!
 //! Painel com `fonte` cujo token não veio mostra isso, e o de tipo errado,
-//! um erro (ADR 0077, item 6; `fontes`). O formulário aparece sem edição (as
-//! ações esperam o `ai-exec`).
+//! um erro (ADR 0077, item 6; `fontes`). O formulário é
+//! editado pelo teclado (`formulario`); o envio espera o `ai-exec`.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::fontes::{Fonte, Resolvido, imagem, resolver};
+use crate::fontes::{Resolvido, imagem, resolver};
+use crate::modo::Cockpit;
 use forge::Color;
 use holo::{Align, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
 use ohud::token::Snapshot;
@@ -174,7 +175,20 @@ impl Cartao<'_> {
     }
 
     /// O corpo de um painel, com o dado do token se houver.
-    fn painel(&mut self, p: &Panel, spec: &str, fontes: &[Fonte], largura: i32) -> Option<()> {
+    fn painel(&mut self, p: &Panel, spec: &str, c: &Cockpit, largura: i32) -> Option<()> {
+        if let Body::Form { submit, .. } = &p.body {
+            let id = p.id.as_deref().unwrap_or("");
+            for l in c.formularios.linhas(spec, id, submit, self.colunas) {
+                let cor = match (l.erro, l.foco) {
+                    (true, _) => self.tema.alert,
+                    (false, true) => self.tema.accent_2,
+                    (false, false) => self.tema.text,
+                };
+                self.linha(&l.texto, 13, cor)?;
+            }
+            return Some(());
+        }
+        let fontes = &c.fontes[..];
         if let Some(Snapshot::Image {
             width,
             height,
@@ -290,16 +304,12 @@ impl Cartao<'_> {
                     self.linha(&t, 13, cor)?;
                 }
             }
-            Body::Form { fields, submit } => {
-                for f in fields {
-                    self.linha(&format!("{}: ____", f.label), 13, texto)?;
-                }
-                self.linha(&format!("[{submit}] (sem IA ligada)"), 12, fraco)?;
-            }
             Body::Image { alt, .. } | Body::Media { alt, .. } => {
                 self.linha(alt, 13, texto)?;
                 self.linha(SEM_DADOS, 12, fraco)?;
             }
+            // O formulário é desenhado por `painel`.
+            Body::Form { .. } => {}
             Body::Table(_) | Body::Metric { .. } | Body::Chart { .. } | Body::FileGrid { .. } => {
                 self.linha(SEM_DADOS, 12, fraco)?;
             }
@@ -315,7 +325,7 @@ pub(crate) fn montar(
     pai: NodeId,
     tema: &Theme,
     spec: &Spec,
-    fontes: &[Fonte],
+    cockpit: &Cockpit,
     largura: i32,
 ) -> Option<()> {
     let titulo = Kind::Text {
@@ -361,7 +371,7 @@ pub(crate) fn montar(
                 c.linha(t, 14, tema.accent_2)?;
                 c.linhas = 0;
             }
-            c.painel(p, &spec.id, fontes, cartao - 12)?;
+            c.painel(p, &spec.id, cockpit, cartao - 12)?;
         }
     }
     Some(())
@@ -400,7 +410,7 @@ mod tests {
             let spec = ohud::validate(spec.as_bytes()).unwrap();
             let mut a = Tree::new(Style::default());
             let raiz = a.root();
-            montar(&mut a, raiz, &tema, &spec, &[], 600).unwrap();
+            montar(&mut a, raiz, &tema, &spec, &Cockpit::default(), 600).unwrap();
             // raiz, título, fileira, cartão, nome da série, gráfico, barras.
             a.len()
         };

@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod estado;
 pub mod fontes;
+pub mod formulario;
 pub mod modo;
 pub mod modos;
 mod paineis;

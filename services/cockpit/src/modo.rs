@@ -5,9 +5,11 @@
 //! - digitar no Repouso abre a Conversa; F1 ou Esc voltam ao Repouso;
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
-//! - o Alerta também abre sozinho quando a segurança piora.
+//! - o Alerta também abre sozinho quando a segurança piora;
+//! - na Tarefa, o teclado edita os formulários da spec (`formulario`).
 
 use crate::fontes::Fonte;
+use crate::formulario::{Efeito, Formularios, Pedido};
 use alloc::string::String;
 use alloc::vec::Vec;
 use ohud::Spec;
@@ -89,6 +91,10 @@ pub struct Cockpit {
     pub specs: Vec<Spec>,
     /// Os tokens de leitura das specs vivas (ADR 0077, item 6).
     pub fontes: Vec<Fonte>,
+    /// O que se digita nos formulários das specs vivas.
+    pub formularios: Formularios,
+    /// O último formulário enviado, até quem o consome o tirar daqui.
+    pub pedido: Option<Pedido>,
     shift: [bool; 2],
     visto: Option<Estado>,
 }
@@ -121,8 +127,9 @@ impl Cockpit {
         antes != self.specs.len()
     }
 
-    /// Larga os tokens das specs que saíram.
+    /// Larga os tokens e o digitado das specs que saíram.
     fn esquecer(&mut self) {
+        self.formularios.seguir(&self.specs);
         let specs = &self.specs;
         self.fontes.retain(|f| specs.iter().any(|s| s.id == f.spec));
     }
@@ -162,6 +169,15 @@ impl Cockpit {
         if codigo == teclas::ESC {
             self.modo = Modo::Repouso;
             self.digitado.clear();
+            return true;
+        }
+        if self.modo == Modo::Tarefa {
+            let shift = self.shift.contains(&true);
+            match self.formularios.tecla(codigo, shift) {
+                Efeito::Nada => return false,
+                Efeito::Mudou => {}
+                Efeito::Enviou(p) => self.pedido = Some(p),
+            }
             return true;
         }
         if !matches!(self.modo, Modo::Repouso | Modo::Conversa) {
