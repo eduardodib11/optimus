@@ -1,9 +1,9 @@
 # ADR 0091: Visual do Cockpit: núcleo detalhado, arranjo Cabine e cartões com profundidade
 
-- Status: proposta (aguarda o Eduardo; nenhum código antes da aprovação)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: pedido do Eduardo em 2026-12-24, para aproximar o Cockpit do protótipo "Optimus HUD" (o da ADR 0040); SDD v1.0, seções 11 e 15
-- Emenda, se aceita: ADR 0041 (itens 3, 4, 5 e 7) e ADR 0077 (itens 1 e 9)
+- Emenda: ADR 0041 (itens 3, 4, 5 e 7) e ADR 0077 (itens 1 e 9)
 - Relaciona-se com: ADR 0040 (substituída, e continua assim), 0047 (`DisplayDevice`), 0074 (`displayd` e Faixa), 0075 (`forge`), 0078 (SIMD), 0081 (`Chat@1`), 0085 (origem) e 0089 (`statd`)
 
 ## Contexto
@@ -100,14 +100,14 @@ Não foi medido: CPU fraca do perfil Lite, hardware real e a entrega em 1280x720
 ## Alternativas consideradas
 
 - **Trazer o protótipo como era (voltar à ADR 0040):** mais fiel ao desenho, mas quebra a Faixa de Confiança, tem janelas à mão e copia elementos que o SDD proíbe. Rejeitada.
-- **Só o núcleo e os cartões novos, sem painéis em volta:** menos trabalho e não emenda o Repouso, mas a tela grande continua vazia, que é a maior diferença para o protótipo. É o plano menor se o item 4 não for aprovado.
+- **Só o núcleo e os cartões novos, sem painéis em volta:** menos trabalho e não emenda o Repouso, mas a tela grande continua vazia, que é a maior diferença para o protótipo. Rejeitada pelo Eduardo, que aprovou a proposta inteira.
 - **Esperar a GPU do M12:** teria desfoque real. Rejeitada: a maquete mostra que o resto cabe em software.
 - **Núcleo como imagem pronta na imagem do sistema:** desenho barato, mas uma imagem por tamanho e por tema, e os anéis são dados. Rejeitada.
 - **Janelas livres, com arrasto:** pertencem ao `displayd` e pedem regras de foco e sobreposição (ADR 0074). Ficam para quando houver programas.
 
 ## Consequências
 
-- Trilha própria de tarefas, sem bloquear o M8 (números a confirmar no backlog):
+- Trilha própria de tarefas, em paralelo ao M8 e sem bloquear o fechamento dele (`docs/backlog/m8.md`):
 
   | Tarefa | O que é | Depende de |
   |---|---|---|
@@ -126,7 +126,7 @@ Não foi medido: CPU fraca do perfil Lite, hardware real e a entrega em 1280x720
 - Mais código no `cockpit`, que não é TCB. O `displayd` só ganha tamanhos de tela.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões pedidas
+## Decisões aprovadas
 
 1. Núcleo com moldura, em que cada anel mostra um dado e o movimento indica trabalho da IA.
 2. Painéis em volta do núcleo em telas a partir de 1280x720, todos por HUD Spec, com a marca de quem os fez.

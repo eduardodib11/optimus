@@ -3,6 +3,7 @@
 - Status: aceita (aprovada pelo Eduardo em 2026-12-22)
 - Data: 2026-12-22
 - Origem: backlog do M7, T-704 (SDD v1.0, seções 4.2, 11.3 e 11.4)
+- Emendada por: ADR 0091 (itens 1 e 9)
 - Relaciona-se com: ADR 0019 (separação da IA), 0020 (OPS), 0023 (UI declarativa), 0025 (alvos soft-float), 0041 (Cockpit, itens 4 e 9), 0074 (`displayd`), 0075 (`forge`)
 
 ## Contexto
