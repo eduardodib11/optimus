@@ -310,6 +310,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkunicode"
+version = "0.1.0"
+
+[[package]]
 name = "netcli"
 version = "0.1.0"
 dependencies = [
@@ -511,6 +515,10 @@ dependencies = [
  "optcrypt",
  "ox509",
 ]
+
+[[package]]
+name = "otoken"
+version = "0.1.0"
 
 [[package]]
 name = "ox509"
