@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 
 use crate::arp::Ip4;
 use crate::dns::{MAX_ADDRS, Name};
+use crate::dnssec::RootKey;
 use crate::policy::{Policy, Proto};
 use crate::ports::Ephemeral;
 use crate::resolver::{Answer, Resolver, StartError};
@@ -227,6 +228,16 @@ impl<R: Rings> Table<R> {
     pub const fn set_dns(&mut self, upstream: Option<(Ip4, u16)>, plain: bool) {
         self.upstream = upstream;
         self.resolver.set_secure(plain);
+    }
+
+    /// Liga a validação DNSSEC do resolvedor (`anchor`: no lugar da raiz).
+    pub fn set_dnssec(&mut self, anchor: Option<RootKey>) {
+        self.resolver.set_dnssec(anchor);
+    }
+
+    /// A hora de parede que o DNSSEC pede.
+    pub fn set_wall(&mut self, unix: Option<u32>) {
+        self.resolver.set_wall(unix);
     }
 
     /// O cliente do `badge` tem a regra `dns=upstream` (o enlace do DNS
@@ -658,7 +669,12 @@ impl<R: Rings> Table<R> {
                 event(s, EV_ERROR, why);
             }
         };
-        let Answer::Addrs { addrs, n } = answer else {
+        let Answer::Addrs { addrs, n, secure } = answer else {
+            if let Answer::Bogus(reason) = answer
+                && let Some(name) = s.name
+            {
+                audit.name(owner, proto, name.as_bytes(), port, false, reason.text());
+            }
             let why = if answer == Answer::Unavailable {
                 EV_ERR_DNS_SECURE
             } else {
@@ -676,7 +692,12 @@ impl<R: Rings> Table<R> {
             fail(self, EV_ERR_REBIND);
             return;
         };
-        audit.decision(owner, proto, ip, port, true, "nome resolvido");
+        let how = if secure {
+            "nome resolvido, DNSSEC conferido"
+        } else {
+            "nome resolvido, sem DNSSEC"
+        };
+        audit.decision(owner, proto, ip, port, true, how);
         if let Some(s) = self.socks[i].as_mut() {
             s.st = St::Idle;
         }

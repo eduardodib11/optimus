@@ -16,13 +16,22 @@
 //! vezes. Sem enlace, ou esgotadas as tentativas, a resposta é
 //! [`Answer::Unavailable`], salvo `claro=permite`, que volta ao UDP e TCP.
 //!
+//! **DNSSEC (T-854; ADR 0090, item 8).** Com [`Resolver::set_dnssec`] cada
+//! nome passa pelo [`dnssec::Validator`]: além do endereço, o resolvedor
+//! pergunta pelo mesmo transporte o que falta da cadeia até a âncora. O que
+//! não se prova vira [`Answer::Bogus`]; sem hora de parede
+//! ([`Resolver::set_wall`]) não há como conferir assinaturas e a consulta
+//! falha fechada.
+//!
 //! Tudo é puro: o tempo e o sorteio entram como parâmetros e a rede pela
 //! [`Stack`]. Quem usa o resultado (a tabela de sockets) decide a política.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::arp::Ip4;
 use crate::dns::{self, MAX_ADDRS, MAX_UDP, Name, Reply};
+use crate::dnssec::{self, Progress, Validator};
 use crate::ports::Ephemeral;
 use crate::stack::{Link, Stack};
 use crate::tcp::{ConnId, Read, State};
@@ -51,6 +60,9 @@ pub enum Answer {
         addrs: [Ip4; MAX_ADDRS],
         /// Quantos de `addrs` valem.
         n: usize,
+        /// A cadeia do DNSSEC foi conferida até a âncora. `false`: zona sem
+        /// assinatura, ou validação desligada.
+        secure: bool,
     },
     /// O nome não existe.
     NxDomain,
@@ -61,6 +73,8 @@ pub enum Answer {
     /// DNS seguro indisponível: sem enlace DoT e sem permissão para consultar
     /// em claro, ou o enlace não respondeu.
     Unavailable,
+    /// O DNSSEC recusou a resposta.
+    Bogus(dnssec::Reason),
 }
 
 /// Por que uma consulta não começou.
@@ -101,12 +115,57 @@ struct Query {
     sent: bool,
     tries: u8,
     deadline: u64,
-    /// Resposta válida que chegou por UDP, ainda não tratada.
-    got: Option<Reply>,
+    /// A validação DNSSEC em curso, se ligada.
+    chain: Option<Box<Validator>>,
+    /// Resposta que chegou, ainda não tratada.
+    got: Option<Got>,
     /// A consulta pronta para o TCP (com o tamanho na frente) e o que já
     /// voltou dele.
     framed: Vec<u8>,
     answer_buf: Vec<u8>,
+}
+
+/// O que uma resposta que casou com a consulta deixa a fazer.
+#[derive(Clone, Copy)]
+enum Got {
+    /// A resposta final (sem DNSSEC) ou a ordem de repetir por TCP.
+    Reply(Reply),
+    /// Mais um elo entregue ao validador.
+    Link,
+}
+
+impl Query {
+    /// A consulta a mandar agora (o nome, ou o elo da cadeia que falta).
+    fn wire(&self, out: &mut [u8]) -> Option<usize> {
+        match &self.chain {
+            Some(v) => {
+                let (name, qtype) = v.pending();
+                dnssec::build_query(self.id, name, qtype, out)
+            }
+            None => dns::build_query(self.id, &self.name, out),
+        }
+    }
+
+    /// `msg` é a resposta à consulta: `true` se foi aceita.
+    fn receive(&mut self, msg: &[u8]) -> bool {
+        self.got = match &mut self.chain {
+            Some(v) if v.truncated(msg, self.id) => Some(Got::Reply(Reply::Truncated)),
+            Some(v) => v.accept(msg, self.id).then_some(Got::Link),
+            None => dns::parse_response(msg, self.id, &self.name)
+                .ok()
+                .map(Got::Reply),
+        };
+        self.got.is_some()
+    }
+}
+
+/// O que a validação DNSSEC guarda entre consultas.
+struct Dnssec {
+    /// Âncora no lugar da raiz verdadeira (`netd.dns`).
+    anchor: Option<dnssec::RootKey>,
+    cache: dnssec::Cache,
+    /// Hora de parede, em segundos Unix.
+    wall: Option<u32>,
 }
 
 /// O resolvedor.
@@ -120,6 +179,7 @@ pub struct Resolver {
     dot_up: bool,
     /// Consultas (sem o prefixo de tamanho) esperando o enlace.
     dot_out: Vec<Vec<u8>>,
+    dnssec: Option<Box<Dnssec>>,
 }
 
 impl Default for Resolver {
@@ -140,6 +200,7 @@ impl Resolver {
             plain: true,
             dot_up: false,
             dot_out: Vec::new(),
+            dnssec: None,
         }
     }
 
@@ -149,6 +210,24 @@ impl Resolver {
     pub const fn set_secure(&mut self, plain: bool) {
         self.secure = true;
         self.plain = plain;
+    }
+
+    /// Liga a validação DNSSEC, com as âncoras da raiz da IANA ou com
+    /// `anchor` no lugar delas.
+    pub fn set_dnssec(&mut self, anchor: Option<dnssec::RootKey>) {
+        self.dnssec = Some(Box::new(Dnssec {
+            anchor,
+            cache: dnssec::Cache::new(),
+            wall: None,
+        }));
+    }
+
+    /// A hora de parede em segundos Unix (`None`: não há), que as validades
+    /// das assinaturas pedem.
+    pub fn set_wall(&mut self, unix: Option<u32>) {
+        if let Some(d) = &mut self.dnssec {
+            d.wall = unix;
+        }
     }
 
     /// O enlace DoT está no ar.
@@ -195,11 +274,7 @@ impl Resolver {
     /// nenhuma é resposta falsa ou atrasada e é descartado em silêncio.
     pub fn dot_message(&mut self, msg: &[u8]) {
         for q in self.queries.iter_mut().flatten() {
-            if q.stage == Stage::Dot
-                && q.got.is_none()
-                && let Ok(r) = dns::parse_response(msg, q.id, &q.name)
-            {
-                q.got = Some(r);
+            if q.stage == Stage::Dot && q.got.is_none() && q.receive(msg) {
                 return;
             }
         }
@@ -211,7 +286,7 @@ impl Resolver {
             return;
         };
         let mut buf = [0u8; MAX_UDP];
-        if let Some(n) = dns::build_query(q.id, &q.name, &mut buf) {
+        if let Some(n) = q.wire(&mut buf) {
             self.dot_out.push(buf[..n].to_vec());
             q.sent = true;
             q.tries += 1;
@@ -322,6 +397,15 @@ impl Resolver {
             .iter()
             .position(Option::is_none)
             .ok_or(StartError::Busy)?;
+        // Sem hora não há como saber se uma assinatura vale: falha fechada.
+        if self.dnssec.as_ref().is_some_and(|d| d.wall.is_none()) {
+            self.done.push((waiter, Answer::Unavailable));
+            return Ok(());
+        }
+        let chain = self
+            .dnssec
+            .is_some()
+            .then(|| Box::new(Validator::new(&name)));
         if self.secure && !self.dot_up {
             if !self.plain {
                 // Sem enlace e sem `claro=permite`: nada sai em claro.
@@ -339,6 +423,7 @@ impl Resolver {
                 sent: false,
                 tries: 0,
                 deadline: now,
+                chain,
                 got: None,
                 framed: Vec::new(),
                 answer_buf: Vec::new(),
@@ -358,6 +443,7 @@ impl Resolver {
             sent: false,
             tries: 0,
             deadline: now,
+            chain,
             got: None,
             framed: Vec::new(),
             answer_buf: Vec::new(),
@@ -373,7 +459,7 @@ impl Resolver {
             return;
         };
         let mut buf = [0u8; MAX_UDP];
-        let Some(n) = dns::build_query(q.id, &q.name, &mut buf) else {
+        let Some(n) = q.wire(&mut buf) else {
             return;
         };
         if stack
@@ -398,12 +484,8 @@ impl Resolver {
         else {
             return false;
         };
-        if src == q.server
-            && sport == DNS_PORT
-            && q.got.is_none()
-            && let Ok(r) = dns::parse_response(data, q.id, &q.name)
-        {
-            q.got = Some(r);
+        if src == q.server && sport == DNS_PORT && q.got.is_none() {
+            q.receive(data);
         }
         true
     }
@@ -420,10 +502,60 @@ impl Resolver {
         }
     }
 
+    /// Chegou mais um elo: pergunta o seguinte ou conclui.
+    #[allow(clippy::too_many_arguments, reason = "o que o passo do resolvedor tem")]
+    fn advance<L: Link>(
+        &mut self,
+        i: usize,
+        stack: &mut Stack,
+        link: &mut L,
+        ports: &mut Ephemeral,
+        now: u64,
+        random: u32,
+    ) {
+        let (Some(d), Some(q)) = (self.dnssec.as_mut(), self.queries[i].as_mut()) else {
+            return;
+        };
+        let (Some(chain), Some(wall)) = (q.chain.as_mut(), d.wall) else {
+            self.finish(i, stack, ports, Answer::Unavailable);
+            return;
+        };
+        let own = d.anchor.as_ref().map(|a| [a.anchor()]);
+        let anchors = own.as_ref().map_or(dnssec::ROOT_ANCHORS, |a| a.as_slice());
+        match chain.step(anchors, &mut d.cache, wall) {
+            Progress::Query(..) => {
+                // ID novo para cada pergunta; duas no mesmo passo não repetem.
+                let turn = u32::try_from(i).unwrap_or(0) * 8;
+                q.id = u16::try_from(random.rotate_left(turn) & 0xFFFF).unwrap_or(0);
+                q.sent = false;
+                q.tries = 0;
+                q.deadline = now.saturating_add(RETRY_NS);
+                // Depois de uma resposta por TCP, volta ao UDP.
+                if let Stage::TcpConnecting(c) | Stage::TcpWaiting(c) = q.stage {
+                    stack.tcp.abort(c);
+                    q.stage = Stage::Udp;
+                    q.framed.clear();
+                    q.answer_buf.clear();
+                }
+                match q.stage {
+                    Stage::Dot if self.dot_up => self.send_dot(i, now),
+                    Stage::Udp => self.send(i, stack, link, now),
+                    _ => {}
+                }
+            }
+            Progress::Secure(reply) => self.apply(i, reply, true, stack, ports, now, random),
+            Progress::Insecure(reply) => self.apply(i, reply, false, stack, ports, now, random),
+            Progress::Bogus(why) => self.finish(i, stack, ports, Answer::Bogus(why)),
+            Progress::Failed(_) => self.finish(i, stack, ports, Answer::Failed),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "o que o passo do resolvedor tem")]
     fn apply(
         &mut self,
         i: usize,
         reply: Reply,
+        secure: bool,
         stack: &mut Stack,
         ports: &mut Ephemeral,
         now: u64,
@@ -434,7 +566,7 @@ impl Resolver {
         };
         match reply {
             Reply::Addrs { addrs, n, ttl } => {
-                let a = Answer::Addrs { addrs, n };
+                let a = Answer::Addrs { addrs, n, secure };
                 self.remember(name, a, u64::from(ttl) * 1_000_000_000, now);
                 self.finish(i, stack, ports, a);
             }
@@ -472,7 +604,7 @@ impl Resolver {
             return;
         };
         let mut buf = [0u8; MAX_UDP];
-        let Some(n) = dns::build_query(q.id, &q.name, &mut buf) else {
+        let Some(n) = q.wire(&mut buf) else {
             self.finish(i, stack, ports, Answer::Failed);
             return;
         };
@@ -503,9 +635,16 @@ impl Resolver {
             let Some(q) = self.queries[i].as_mut() else {
                 continue;
             };
-            if let Some(r) = q.got.take() {
-                self.apply(i, r, stack, ports, now, random);
-                continue;
+            match q.got.take() {
+                Some(Got::Reply(r)) => {
+                    self.apply(i, r, false, stack, ports, now, random);
+                    continue;
+                }
+                Some(Got::Link) => {
+                    self.advance(i, stack, link, ports, now, random);
+                    continue;
+                }
+                None => {}
             }
             match q.stage {
                 Stage::Dot => {
@@ -566,12 +705,18 @@ impl Resolver {
                     if let Some(w) = want
                         && q.answer_buf.len() >= w
                     {
-                        let parsed = dns::parse_response(&q.answer_buf[2..w], q.id, &q.name);
-                        match parsed {
-                            Ok(Reply::Truncated) | Err(_) => {
+                        let msg = core::mem::take(&mut q.answer_buf);
+                        q.receive(&msg[2..w]);
+                        match q.got.take() {
+                            Some(Got::Reply(Reply::Truncated)) | None => {
                                 self.finish(i, stack, ports, Answer::Failed);
                             }
-                            Ok(r) => self.apply(i, r, stack, ports, now, random),
+                            Some(Got::Reply(r)) => {
+                                self.apply(i, r, false, stack, ports, now, random);
+                            }
+                            Some(Got::Link) => {
+                                self.advance(i, stack, link, ports, now, random);
+                            }
                         }
                     } else if now >= q.deadline {
                         self.finish(i, stack, ports, Answer::Failed);

@@ -3,6 +3,7 @@ extern crate std;
 use std::vec::Vec;
 
 use super::*;
+use crate::dnssec;
 use crate::eth::Mac;
 use crate::ip4::Config;
 use crate::stack::Upper;
@@ -168,7 +169,7 @@ fn resolve_e_guarda_no_cache() {
     n.run(20);
     let d = done(&mut n);
     assert_eq!(d.len(), 1);
-    let (w, Answer::Addrs { addrs, n: k }) = d[0] else {
+    let (w, Answer::Addrs { addrs, n: k, .. }) = d[0] else {
         panic!("{d:?}");
     };
     assert_eq!((w, k, addrs[0]), (3, 1, [9, 9, 9, 9]));
@@ -297,7 +298,7 @@ fn resposta_truncada_repete_por_tcp() {
     n.b.tcp.write(c, &framed, n.now).unwrap();
     n.run(100);
     let d = done(&mut n);
-    let Some(&(9, Answer::Addrs { addrs, n: k })) = d.first() else {
+    let Some(&(9, Answer::Addrs { addrs, n: k, .. })) = d.first() else {
         panic!("{d:?}");
     };
     assert_eq!((k, addrs[0], addrs[1]), (2, [7, 7, 7, 7], [8, 8, 8, 8]));
@@ -362,7 +363,7 @@ fn dot_resolve_pelo_enlace_e_guarda_no_cache() {
     n.r.dot_message(&answer_to(&q, 0x8180, 60, &[[10, 9, 9, 9]]));
     n.run(5);
     let d = done(&mut n);
-    let [(4, Answer::Addrs { addrs, n: 1 })] = d[..] else {
+    let [(4, Answer::Addrs { addrs, n: 1, .. })] = d[..] else {
         panic!("{d:?}");
     };
     assert_eq!(addrs[0], [10, 9, 9, 9]);
@@ -477,4 +478,130 @@ fn dot_nxdomain_vira_cache_negativo() {
         n.r.lookup(&name("nao.existe.optimus.test"), n.now),
         Some(Answer::NxDomain)
     );
+}
+
+// DNSSEC (T-854): as zonas de teste de `dnssec/gerar.py`.
+
+const ZONES: &[u8] = include_bytes!("../../testdata/dnssec/zonas.bin");
+const WALL: u32 = 1_798_145_800;
+const ANCHOR: dnssec::RootKey = dnssec::RootKey {
+    key_tag: 49957,
+    alg: 13,
+    digest: [
+        0xef, 0x2e, 0x3d, 0x9f, 0x10, 0x1b, 0x5e, 0xd3, 0x91, 0x45, 0x10, 0x2b, 0x8f, 0x8f, 0x70,
+        0x28, 0x05, 0x4d, 0x71, 0x55, 0x6a, 0xad, 0xc7, 0xdf, 0x09, 0xbb, 0x0c, 0x15, 0x57, 0xf9,
+        0x67, 0x0d,
+    ],
+};
+
+/// A resposta guardada à pergunta de `q`, com o ID dela.
+fn zone_reply(q: &[u8]) -> Vec<u8> {
+    // Pergunta: depois do cabeçalho, antes do registro OPT (11 bytes).
+    let question = &q[12..q.len() - 11];
+    let mut rest = ZONES;
+    while let [a, b, tail @ ..] = rest {
+        let (m, tail) = tail.split_at(usize::from(u16::from_be_bytes([*a, *b])));
+        if m[12..].starts_with(question) {
+            let mut m = m.to_vec();
+            m[..2].copy_from_slice(&q[..2]);
+            return m;
+        }
+        rest = tail;
+    }
+    panic!("sem resposta para {question:?}");
+}
+
+fn dnssec_net(wall: Option<u32>) -> Net {
+    let (mut n, now) = secure(false);
+    n.r.set_dnssec(Some(ANCHOR));
+    n.r.set_wall(wall);
+    n.r.dot_link(true, now);
+    n
+}
+
+/// Resolve pelo enlace, respondendo cada elo; devolve a resposta e quantas
+/// consultas saíram.
+fn chain(n: &mut Net, host: &str) -> (Answer, usize) {
+    n.start(host, 4, (0x2222, 0x3333)).unwrap();
+    let mut asked = 0;
+    for _ in 0..40 {
+        while n.r.dot_out_peek().is_some() {
+            let q = dot_query(n);
+            asked += 1;
+            n.r.dot_message(&zone_reply(&q));
+        }
+        n.run(1);
+        if let [(4, answer)] = done(n)[..] {
+            return (answer, asked);
+        }
+    }
+    panic!("sem resposta");
+}
+
+#[test]
+fn dnssec_segue_a_cadeia_pelo_enlace() {
+    let mut n = dnssec_net(Some(WALL));
+    let (answer, asked) = chain(&mut n, "eco.optimus.test");
+    let Answer::Addrs {
+        addrs,
+        n: 1,
+        secure: true,
+    } = answer
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(addrs[0], [10, 0, 2, 2]);
+    // A, DNSKEY da raiz, DS e DNSKEY de `test` e de `optimus.test`.
+    assert_eq!(asked, 6);
+    // As zonas já conferidas não são perguntadas de novo.
+    assert_eq!(chain(&mut n, "apelido.optimus.test").1, 1);
+}
+
+#[test]
+fn dnssec_recusa_e_marca() {
+    let mut n = dnssec_net(Some(WALL));
+    assert_eq!(
+        chain(&mut n, "adulterada.optimus.test").0,
+        Answer::Bogus(dnssec::Reason::BadSignature)
+    );
+    assert_eq!(n.r.lookup(&name("adulterada.optimus.test"), n.now), None);
+    assert_eq!(chain(&mut n, "nada.optimus.test").0, Answer::NxDomain);
+    assert!(matches!(
+        chain(&mut n, "a.livre.test").0,
+        Answer::Addrs { secure: false, .. }
+    ));
+}
+
+#[test]
+fn dnssec_sem_hora_falha_fechado() {
+    let mut n = dnssec_net(None);
+    n.start("eco.optimus.test", 4, (1, 2)).unwrap();
+    assert_eq!(done(&mut n), [(4, Answer::Unavailable)]);
+    assert!(n.r.dot_out_peek().is_none());
+}
+
+#[test]
+fn dnssec_tambem_vale_em_claro_por_udp() {
+    let mut n = Net::new();
+    n.r.set_dnssec(Some(ANCHOR));
+    n.r.set_wall(Some(WALL));
+    n.start("eco.optimus.test", 4, (0x2222, 0x3333)).unwrap();
+    let mut answered = 0;
+    for _ in 0..40 {
+        n.run(3);
+        if let [(4, answer)] = done(&mut n)[..] {
+            assert!(
+                matches!(answer, Answer::Addrs { secure: true, .. }),
+                "{answer:?}"
+            );
+            return;
+        }
+        while answered < n.srv.got.len() {
+            let (_, port, _, q) = n.srv.got[answered].clone();
+            answered += 1;
+            let reply = zone_reply(&q);
+            n.reply_from(port, DNS_PORT, &reply);
+        }
+    }
+    panic!("sem resposta");
 }

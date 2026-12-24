@@ -1413,6 +1413,12 @@ macro_rules! m4_markers {
             "netd: dns: enlace seguro 1 no ar",
             "netcli: dns: nome resolvido por DoT e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
+            // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
+            // zona de teste até a âncora do `netd.dns`.
+            "netd: dns: DNSSEC com a âncora do netd.dns",
+            "nome resolvido, DNSSEC conferido",
+            "negado (assinatura inválida)",
+            "netcli: dns: assinatura DNSSEC inválida recusada",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -3760,9 +3766,11 @@ fn net_options(opts: &Options) -> Options {
 /// O `netd.dns` da imagem de teste (T-730; ADR 0076, item 9): o servidor `DoT`
 /// do `tlshost` (porta base + 3), autenticado pelo `pin` do SPKI dele, e
 /// `claro=nega`, o padrão: nada do que o `netd` resolve sai em claro. O
-/// `pin` é o de `tlshost::P256_PIN_HEX`.
+/// `pin` é o de `tlshost::P256_PIN_HEX`. A `ancora` é a raiz das zonas
+/// assinadas que o `tlshost` serve (`lib/onet/testdata/dnssec/gerar.py`).
 const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
-    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega";
+    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
+    ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
 /// Pacotes de rede e TLS testados no host.
 const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];

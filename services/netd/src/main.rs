@@ -266,6 +266,9 @@ fn load_dns(s: &mut Session) -> DnsConfig {
             if cfg.plain { "permitida" } else { "negada" }
         )),
     }
+    if cfg.anchor.is_some() {
+        ostd::debug::print("netd: dns: DNSSEC com a âncora do netd.dns");
+    }
     cfg
 }
 
@@ -284,7 +287,9 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         .map(Handle::from_raw)
         .ok_or("sem endpoint de sockets")?;
     let dns = load_dns(s);
-    let mut net = Net::new(s, nic, quota, ntfy, ep, dns).map_err(|_| "criar o serviço")?;
+    // Sem o `timed` não há hora e o DNSSEC falha fechado.
+    let clock = s.connect(interface_id(b"optimus.time.Clock"), 0).ok();
+    let mut net = Net::new(s, nic, quota, ntfy, ep, clock, dns).map_err(|_| "criar o serviço")?;
     net.run()
 }
 
