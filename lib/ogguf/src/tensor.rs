@@ -5,9 +5,11 @@ use alloc::vec::Vec;
 use crate::reader::Reader;
 use crate::{Error, MAX_NAME_LEN};
 
-/// Tipos aceitos (ADR 0084, item 4).
+/// Tipos aceitos (ADR 0084, item 4, com a ADR 0092).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TensorType {
+    /// Precisão simples, só em tensores de uma dimensão (as normas).
+    F32,
     /// Meia precisão.
     F16,
     /// `bfloat16`.
@@ -18,16 +20,20 @@ pub enum TensorType {
     Q4K,
     /// Superblocos de 256 pesos em 5 bits.
     Q5K,
+    /// Superblocos de 256 pesos em 6 bits.
+    Q6K,
 }
 
 impl TensorType {
-    /// Do número `ggml_type`.
-    fn from_gguf(id: u32) -> Result<Self, Error> {
+    /// Do número `ggml_type` e do número de dimensões.
+    fn from_gguf(id: u32, n_dims: usize) -> Result<Self, Error> {
         match id {
+            0 if n_dims == 1 => Ok(Self::F32),
             1 => Ok(Self::F16),
             8 => Ok(Self::Q8_0),
             12 => Ok(Self::Q4K),
             13 => Ok(Self::Q5K),
+            14 => Ok(Self::Q6K),
             30 => Ok(Self::Bf16),
             _ => Err(Error::UnsupportedType(id)),
         }
@@ -37,9 +43,9 @@ impl TensorType {
     #[must_use]
     pub fn block_len(self) -> usize {
         match self {
-            Self::F16 | Self::Bf16 => 1,
+            Self::F32 | Self::F16 | Self::Bf16 => 1,
             Self::Q8_0 => 32,
-            Self::Q4K | Self::Q5K => 256,
+            Self::Q4K | Self::Q5K | Self::Q6K => 256,
         }
     }
 
@@ -47,10 +53,12 @@ impl TensorType {
     #[must_use]
     pub fn block_bytes(self) -> usize {
         match self {
+            Self::F32 => 4,
             Self::F16 | Self::Bf16 => 2,
             Self::Q8_0 => 34,
             Self::Q4K => 144,
             Self::Q5K => 176,
+            Self::Q6K => 210,
         }
     }
 }
@@ -113,7 +121,7 @@ fn read_info<'a>(r: &mut Reader<'a>) -> Result<Info<'a>, Error> {
         *d = usize::try_from(r.u64()?).map_err(|_| Error::TooLarge)?;
         elements = elements.checked_mul(*d).ok_or(Error::TooLarge)?;
     }
-    let kind = TensorType::from_gguf(r.u32()?)?;
+    let kind = TensorType::from_gguf(r.u32()?, n_dims)?;
     if elements == 0 || !dims[0].is_multiple_of(kind.block_len()) {
         return Err(Error::BadShape);
     }

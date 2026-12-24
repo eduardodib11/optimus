@@ -96,6 +96,8 @@ fn sample() -> Build {
     b.tensor("blk.0.b.weight", &[3, 3], 1);
     b.tensor("blk.0.c.weight", &[5], 30);
     b.tensor("blk.0.d.weight", &[512], 13);
+    b.tensor("blk.0.e.weight", &[256], 14);
+    b.tensor("output_norm.weight", &[4], 0);
     b
 }
 
@@ -119,7 +121,9 @@ fn reads_metadata_and_tensors() {
     assert_eq!((t.kind(), t.dims()), (TensorType::Q4K, &[256, 2][..]));
     assert_eq!(t.data().len(), 288);
     assert_eq!(g.tensor("blk.0.d.weight").unwrap().data().len(), 352);
-    assert_eq!(g.tensors().len(), 5);
+    assert_eq!(g.tensors().len(), 7);
+    assert_eq!(g.tensor("blk.0.e.weight").unwrap().data().len(), 210);
+    assert_eq!(g.tensor("output_norm.weight").unwrap().data().len(), 16);
     assert!(g.tensor("nada").is_none());
 }
 
@@ -242,6 +246,8 @@ fn bad_tensors_are_refused() {
         err(&b)
     };
     assert_eq!(one("a", &[32], 2), Error::UnsupportedType(2));
+    // `F32` em matriz (ADR 0092).
+    assert_eq!(one("a", &[4, 4], 0), Error::UnsupportedType(0));
     assert_eq!(one("a", &[255], 12), Error::BadShape);
     assert_eq!(one("a", &[0], 1), Error::BadShape);
     assert_eq!(one("a", &[], 1), Error::BadShape);
