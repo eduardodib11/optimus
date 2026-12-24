@@ -90,6 +90,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("surfcli", "services/surfcli/src/app.rs", USER_TARGET),
     ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
     ("hudcli", "services/hudcli/src/main.rs", USER_TARGET),
+    ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
@@ -141,6 +142,7 @@ const HOST_TESTED: &[&str] = &[
     "displayd",
     "cockpit",
     "hudcli",
+    "memcli",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -249,6 +251,9 @@ enum Bootfs {
     /// A imagem de sempre com `virtio-gpu`: a captura confere o Repouso
     /// (T-718, T-740).
     Cockpit,
+    /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
+    /// o `memcli`, numa máquina com pouca memória.
+    Pressure,
 }
 
 impl Bootfs {
@@ -259,6 +264,8 @@ impl Bootfs {
             Self::Default => (&["cockpit"], &[]),
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
+            // Os manifestos entram por `manifests`.
+            Self::Pressure => (&["memcli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -397,7 +404,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "all" => {
+            | "caos-display" | "pressure" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -527,7 +534,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -625,6 +632,15 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
+    }
+    if bootfs == Bootfs::Pressure {
+        // A cota do `memcli` não cabe junto com os outros serviços.
+        inputs.retain(|p| {
+            ["memd", "logd", "timed"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/memcli/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1810,78 +1826,94 @@ fn check_direct_map_bases(bases: &[u64]) -> Result {
 
 /// Linha do `optboot` com a hora do RTC (T-358).
 const WALL_LINE: &str = "optboot: hora do RTC ";
-/// Erro aceito da hora de parede do boot contra o host (aceite da T-358).
-/// O `optboot` amostra o TSC na virada do segundo do RTC, então a
-/// resolução de 1 s do `GetTime` não entra no erro.
-const WALL_TOLERANCE_MS: i128 = 1000;
+/// Erro aceito da hora de parede do boot contra o RTC do QEMU, em segundos
+/// (aceite da T-358). O `optboot` amostra o TSC na virada do segundo do
+/// RTC, então a resolução de 1 s do `GetTime` não entra no erro.
+const WALL_TOLERANCE_S: i64 = 1;
 
-/// Aceite da T-358: a hora do RTC menos o tempo desde o reset tem de cair
-/// perto da hora do host em que o QEMU partiu. Sem a linha (cenários que
-/// não passam pelo `optboot`) não há o que conferir.
-fn check_wall_time(serial: &str, spawned_unix_ms: u128, seen_unix_ms: Option<u128>) -> Result {
-    let Some(rest) = serial.lines().find_map(|l| l.split_once(WALL_LINE)) else {
+/// Aceite da T-358: a hora que o `optboot` leu tem de ser a do RTC que o
+/// QEMU emula, lido pelo monitor quando a linha chega. Sem a linha (cenários
+/// que não passam pelo `optboot`) não há o que conferir.
+///
+/// A referência não é o relógio do host (T-752): o RTC emulado se afasta
+/// dele em até 1,5 s, conforme o instante em que o QEMU o cria e em que o
+/// firmware o reinicia, e o guest não tem como ver essa diferença.
+fn check_wall_time(serial: &str, rtc: Option<std::result::Result<i64, String>>) -> Result {
+    let Some((_, rest)) = serial.lines().find_map(|l| l.split_once(WALL_LINE)) else {
         return Ok(());
     };
-    let mut nums = rest
-        .1
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|w| !w.is_empty());
-    let (Some(secs), Some(ms)) = (nums.next(), nums.next()) else {
-        return Err(format!("linha da hora do RTC ilegível: {}", rest.1));
-    };
-    let secs: i128 = secs.parse().map_err(|_| "segundos do RTC")?;
-    let ms: i128 = ms.parse().map_err(|_| "ms desde o reset")?;
-    let at_reset = secs * 1000 - ms;
-    let reset_err = at_reset - i128::try_from(spawned_unix_ms).unwrap_or(0);
-    println!(
-        "xtask: hora do RTC no reset difere {reset_err} ms da do host na partida do QEMU (via TSC)"
-    );
-    let Some(seen) = seen_unix_ms else {
-        return Err("a linha da hora do RTC não foi vista ao chegar".into());
-    };
-    // `secs` é a hora do RTC na virada do segundo; o host a viu logo depois.
-    let err = secs * 1000 - i128::try_from(seen).unwrap_or(0);
-    println!("xtask: hora do RTC difere {err} ms da do host na virada do segundo");
-    if err.abs() > WALL_TOLERANCE_MS {
+    let secs: i64 = rest
+        .split(' ')
+        .next()
+        .and_then(|w| w.parse().ok())
+        .ok_or_else(|| format!("linha da hora do RTC ilegível: {rest}"))?;
+    let rtc = rtc.ok_or("a linha da hora do RTC não foi vista ao chegar")??;
+    // O RTC é lido depois da linha, então anda para a frente, nunca para trás.
+    let err = secs - rtc;
+    println!("xtask: hora do RTC difere {err} s da do RTC do QEMU");
+    if err.abs() > WALL_TOLERANCE_S {
         return Err(format!(
-            "hora do RTC errada em {err} ms (limite {WALL_TOLERANCE_MS} ms)"
+            "hora do RTC errada em {err} s (limite {WALL_TOLERANCE_S} s)"
         ));
     }
     Ok(())
 }
 
-/// Dorme até logo depois da próxima virada do segundo do relógio do host.
-fn align_to_host_second() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let left = 1_000_000_000 - now.subsec_nanos();
-    thread::sleep(Duration::from_nanos(u64::from(left) + 2_000_000));
+/// Segundos Unix da resposta do monitor a `qom-get /machine rtc-time`, um
+/// JSON com os campos de `struct tm`.
+fn parse_rtc_time(reply: &str) -> Option<i64> {
+    let body = reply.split_once('{')?.1.split_once('}')?.0;
+    let field = |name: &str| -> Option<i64> {
+        let (_, v) = body.split_once(&format!("\"{name}\":"))?;
+        v.split([',', '\n', '\r']).next()?.trim().parse().ok()
+    };
+    // Dias desde 1970-01-01, com o ano começando em março.
+    let month = field("tm_mon")? + 1;
+    let year = field("tm_year")? + 1900 - i64::from(month <= 2);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + field("tm_mday")? - 1;
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + day_of_year - 719_468;
+    Some(days * 86_400 + field("tm_hour")? * 3600 + field("tm_min")? * 60 + field("tm_sec")?)
 }
 
-/// Lê a serial do QEMU numa thread e anota a hora do host em que chega a
-/// linha da hora do RTC.
+/// A hora do RTC emulado agora, pelo monitor do QEMU.
+fn qemu_rtc_time(monitor: &Path) -> std::result::Result<i64, String> {
+    let run = || -> std::io::Result<String> {
+        let mut sock = UnixStream::connect(monitor)?;
+        sock.set_read_timeout(Some(Duration::from_millis(100)))?;
+        writeln!(sock, "qom-get /machine rtc-time")?;
+        let (mut out, mut chunk) = (Vec::new(), [0u8; 4096]);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) && !out.contains(&b'}') {
+            match sock.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => out.extend_from_slice(&chunk[..n]),
+                Err(_) => {}
+            }
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    };
+    let reply = run().map_err(|e| format!("monitor do QEMU: {e}"))?;
+    parse_rtc_time(&reply).ok_or_else(|| format!("RTC do QEMU ilegível: {reply:?}"))
+}
+
+/// Lê a serial do QEMU numa thread e, quando chega a linha da hora do RTC,
+/// lê o RTC emulado pelo monitor.
+#[allow(clippy::type_complexity, reason = "par devolvido a um só chamador")]
 fn spawn_reader(
     mut stdout: std::process::ChildStdout,
     tx: mpsc::Sender<Vec<u8>>,
+    monitor: PathBuf,
 ) -> (
-    std::sync::Arc<std::sync::Mutex<Option<u128>>>,
+    Arc<std::sync::Mutex<Option<std::result::Result<i64, String>>>>,
     thread::JoinHandle<()>,
 ) {
-    // A hora do host em que a linha da hora do RTC chega: o `optboot` a
-    // imprime logo depois de ver a virada do segundo, então ela mede o RTC
-    // contra o host sem depender do TSC (que no TCG anda fora do tempo
-    // real) nem da demora de partida do QEMU.
-    let wall_seen = std::sync::Arc::new(std::sync::Mutex::new(None::<u128>));
-    let seen = wall_seen.clone();
+    let wall_rtc = Arc::new(std::sync::Mutex::new(None));
+    let rtc = wall_rtc.clone();
     let reader = thread::spawn(move || {
         let mut chunk = [0u8; 4096];
         let mut tail = Vec::new();
         while let Ok(n @ 1..) = stdout.read(&mut chunk) {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis());
-            if let Ok(mut s) = seen.lock()
+            if let Ok(mut s) = rtc.lock()
                 && s.is_none()
             {
                 tail.extend_from_slice(&chunk[..n]);
@@ -1890,7 +1922,7 @@ fn spawn_reader(
                     .split_once(WALL_LINE)
                     .is_some_and(|(_, r)| r.contains('\n'))
                 {
-                    *s = Some(now);
+                    *s = Some(qemu_rtc_time(&monitor));
                 }
                 if tail.len() > 1 << 16 {
                     tail.drain(..tail.len() - 4096);
@@ -1901,7 +1933,7 @@ fn spawn_reader(
             }
         }
     });
-    (wall_seen, reader)
+    (wall_rtc, reader)
 }
 
 /// A serial do cenário; com `OPTIMUS_SERIAL_DIR`, gravada também em
@@ -1938,13 +1970,6 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     } else {
         Stdio::null()
     };
-    // O RTC do QEMU só tem segundos e começa na fase de subsegundo em que o
-    // QEMU parte, truncada: partir logo depois da virada do segundo do host
-    // deixa o RTC alinhado com ele, como num RTC real acertado.
-    align_to_host_second();
-    let spawned_unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
     let mut child = cmd
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -1958,7 +1983,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut cockpit_walk = CockpitWalk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
-    let (wall_seen, reader) = spawn_reader(stdout, tx);
+    let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
     let mut raw = Vec::new();
     let start = Instant::now();
     // Última injeção da tecla e do mouse.
@@ -1989,6 +2014,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Pressure => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2027,8 +2053,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         .and_then(|()| check_serial(&serial, sc.markers, sc.forbidden))
         .and_then(|()| check_hello(&serial, sc))
         .and_then(|()| {
-            let seen = wall_seen.lock().ok().and_then(|s| *s);
-            check_wall_time(&serial, spawned_unix_ms, seen)
+            let rtc = wall_rtc.lock().ok().and_then(|s| s.clone());
+            check_wall_time(&serial, rtc)
         })
         .and_then(|()| match sc.harness {
             Some(Harness::Kernel) => check_ktest(&serial),
@@ -2688,6 +2714,34 @@ fn trusted_strip(opts: &Options) -> Result {
         ],
         key: None,
         ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
+/// memória está acabando. A máquina leva pouca memória para o lastro do
+/// `memcli` (até 40 MiB) bastar.
+fn memory_pressure(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Pressure,
+        mem: "96M".into(),
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "memd: despejo sob pressão",
+        markers: &[
+            "memd: pressão Low: soltando páginas de cache",
+            "memcli: despejo sob pressão ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "memcli: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
     };
     boot_scenario(&plain, &sc).map(drop)
 }
@@ -3818,6 +3872,9 @@ fn test(opts: &Options) -> Result {
     if opts.suite == "display" {
         cockpit_rest(opts).map(drop)?;
     }
+    if matches!(opts.suite.as_str(), "pressure" | "all") {
+        memory_pressure(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
     }
@@ -4848,6 +4905,24 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn hora_do_rtc_contra_o_qemu() {
+        let reply = "(qemu) qom-get /machine rtc-time\r\n{\r\n    \"tm_year\": 126,\r\n    \
+                     \"tm_sec\": 54,\r\n    \"tm_hour\": 17,\r\n    \"tm_min\": 34,\r\n    \
+                     \"tm_mon\": 11,\r\n    \"tm_mday\": 23\r\n}\r\n";
+        // 2026-12-23T17:34:54Z.
+        let rtc = 1_798_047_294;
+        assert_eq!(super::parse_rtc_time(reply), Some(rtc));
+        assert_eq!(super::parse_rtc_time("Error: nada"), None);
+        let check = |secs: i64| {
+            let serial = format!("{}{secs} s Unix, 4000 ms após o reset\n", super::WALL_LINE);
+            super::check_wall_time(&serial, Some(Ok(rtc)))
+        };
+        assert!(check(rtc).is_ok() && check(rtc - 1).is_ok());
+        // Atraso de 2 s ou hora local no lugar de UTC são defeitos.
+        assert!(check(rtc - 2).is_err() && check(rtc - 3 * 3600).is_err());
     }
 
     #[test]

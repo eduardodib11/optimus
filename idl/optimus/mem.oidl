@@ -1,0 +1,19 @@
+// Gerenciador de memória (T-749; ADR 0038, item 4): o `memd` atende as faltas
+// das regiões registradas e, sob pressão, solta as páginas frias das de
+// `Cache`.
+//
+// O cliente é o dono das regiões (o badge que o `svcmgr` atribuiu) e usa a
+// própria capability conectada como endpoint de exceções das threads que
+// tocam a região. `manage` leva o objeto `LAZY`, que o cliente já mapeou em
+// `base`; `max_compressed` precisa ser 0 (a compressão remota ainda não
+// existe). `Cache` é memória que o dono sabe refazer (ADR 0056, item 7).
+package optimus.mem @1.0;
+
+enum RegionKind : u8 { Heap, Stack, Anon, Cache }
+
+enum MemError : u8 { AccessDenied, InvalidArgument, TooMany, Busy }
+
+interface Mem {
+    manage(object: handle<MemoryObject>, base: u64, len: u64, kind: RegionKind, max_compressed: u64) -> result<u32, MemError>;
+    unmanage(id: u32) -> result<(), MemError>;
+}

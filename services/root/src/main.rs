@@ -103,6 +103,9 @@ struct Boot {
     ecam: Handle,
     /// Cópia da DSDT (`kernel:acpi`; T-405); 0 se não houver.
     dsdt: Handle,
+    /// Linhas de pressão de memória, baixa e crítica (ADR 0038, item 5); 0
+    /// se ausentes.
+    pressure: [Handle; 2],
 }
 
 /// Sem ninguém no endpoint, receber com prazo vencido dá `TimedOut` e
@@ -311,6 +314,11 @@ fn bootfs_from_table(aspace: Handle, table: Handle) -> Result<Handle, Error> {
 
 /// Handle da primeira entrada do tipo `kind` na tabela de partida.
 fn table_entry(aspace: Handle, table: Handle, kind: u32) -> Result<Handle, Error> {
+    table_entry_nth(aspace, table, kind, 0)
+}
+
+/// Handle da entrada de índice `nth` entre as do tipo `kind`.
+fn table_entry_nth(aspace: Handle, table: Handle, kind: u32, nth: usize) -> Result<Handle, Error> {
     use ostd::kabi::startup::{ENTRY_BYTES, HEADER_BYTES, MAGIC, MAX_ENTRIES};
     let map = Mapping::new(aspace, table, TABLE_VA, PAGE_SIZE, 0)?;
     let bytes = map.bytes();
@@ -324,9 +332,14 @@ fn table_entry(aspace: Handle, table: Handle, kind: u32) -> Result<Handle, Error
     if count > MAX_ENTRIES {
         return Err(Error::InvalidArgument);
     }
+    let mut seen = 0;
     for i in 0..count {
         let at = HEADER_BYTES + i * ENTRY_BYTES;
         if word(at) == Some(kind) {
+            if seen != nth {
+                seen += 1;
+                continue;
+            }
             let raw = word(at + 4).ok_or(Error::InvalidArgument)?;
             return Ok(Handle::from_raw(raw));
         }
@@ -343,7 +356,7 @@ fn table_entry(aspace: Handle, table: Handle, kind: u32) -> Result<Handle, Error
 /// fecharia o ciclo da ADR 0029, que deixaria o processo inteiro preso na
 /// cota depois da saída. Para mexer em si mesmo, o `svcmgr` usa
 /// `thread = 0` (ADR 0039, item 3).
-fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle), Error> {
+fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 2]), Error> {
     let fs_map = map_bootfs(b)?;
     let fs = obfs::Image::parse(fs_map.bytes()).map_err(|_| Error::InvalidArgument)?;
     let elf = fs.find("svcmgr").ok_or(Error::InvalidArgument)?;
@@ -374,18 +387,30 @@ fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle), Error> {
     } else {
         child.give(b.klog, Rights::READ | Rights::MAP, 0)?
     };
+    // `kernel:mem-pressure` do pool: as duas linhas (ADR 0038, item 5),
+    // cujos handles no `svcmgr` vão nas palavras da resposta ao anúncio. O
+    // `root` apaga as dele: a linha vive só enquanto o `svcmgr` e o `memd`
+    // a seguram, e a `Notification` que o `memd` liga a ela não fica presa
+    // na cota depois que os dois saem.
+    let mut pressure = [0u64; 2];
+    for (slot, line) in pressure.iter_mut().zip(b.pressure) {
+        if line.raw() != 0 {
+            *slot = u64::from(child.give(line, Rights::BIND | Rights::ACK, 0)?.raw());
+            let _ = ostd::cap::delete(line);
+        }
+    }
     child.start([
         u64::from(ep_child.raw()),
         handle_pair(bootfs, quota),
         handle_pair(log, klog),
     ])?;
-    Ok((ep, child.cspace))
+    Ok((ep, child.cspace, pressure))
 }
 
 /// Atende o primeiro contato do `svcmgr` no endpoint do `root`. Só o badge
 /// [`ROOT_BADGE`] é aceito; qualquer outro recebe `AccessDenied` e o
 /// atendimento termina com erro.
-fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle) -> Result<(), Error> {
+fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, pressure: [u64; 2]) -> Result<(), Error> {
     let deadline = ostd::time::now_ns() + SVCMGR_WAIT_NS;
     let rec = ipc::recv(ep, reply, deadline)?;
     if rec.badge != ROOT_BADGE || rec.msg.label != LABEL_OLA {
@@ -395,7 +420,7 @@ fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle) -> Result<(), Error> {
     }
     // A resposta leva a janela ECAM e a cota de dispositivo (T-402), que o
     // `svcmgr` põe no pool como `kernel:ecam` e `kernel:device`.
-    let mut ok = Message::new(LABEL_OK, &[]);
+    let mut ok = Message::new(LABEL_OK, &pressure);
     let mut buffer = None;
     if b.ecam.raw() != 0 && b.device.raw() != 0 {
         let mut buf = Buffer::new(b.quota, b.aspace, b.thread, ipc::DEFAULT_BUFFER_VA)?;
@@ -437,9 +462,9 @@ fn espera_svcmgr(b: Boot, ep: Handle, reply: Handle, cspace: Handle) -> Result<(
 
 /// Cria o `svcmgr`, atende o contato dele e espera ele terminar.
 fn svcmgr(b: Boot) -> Result<(), Error> {
-    let (ep, cspace) = spawn_svcmgr(b)?;
+    let (ep, cspace, pressure) = spawn_svcmgr(b)?;
     let reply = create(b.quota, ObjectType::Reply, 0)?;
-    atende_svcmgr(b, ep, reply)?;
+    atende_svcmgr(b, ep, reply, pressure)?;
     espera_svcmgr(b, ep, reply, cspace)
 }
 
@@ -476,6 +501,15 @@ fn main(start: Start) -> ! {
             .unwrap_or(Handle::from_raw(0)),
         dsdt: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_ACPI_DSDT)
             .unwrap_or(Handle::from_raw(0)),
+        pressure: [0, 1].map(|nth| {
+            table_entry_nth(
+                handle(aspace),
+                table,
+                ostd::kabi::startup::KIND_PRESSURE,
+                nth,
+            )
+            .unwrap_or(Handle::from_raw(0))
+        }),
     };
     ostd::rt::init(ostd::rt::Env { quota: boot.quota });
     ostd::debug::print("root: iniciado");

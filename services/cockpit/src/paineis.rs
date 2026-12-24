@@ -15,7 +15,9 @@ use crate::modo::Cockpit;
 use forge::Color;
 use holo::{Align, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
 use ohud::token::Snapshot;
-use ohud::{Body, Cell, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel};
+use ohud::{
+    Body, Cell, ChartKind, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel,
+};
 
 /// Caracteres por linha num cartão da largura da tela.
 const COLUNAS: usize = 72;
@@ -23,6 +25,8 @@ const COLUNAS: usize = 72;
 const LINHAS: usize = 6;
 /// Barras de um gráfico (os últimos pontos).
 const BARRAS: usize = 32;
+/// Pontos de um gráfico de linha ou de área (os últimos).
+const PONTOS: usize = 120;
 /// Largura da barra de progresso e altura do gráfico, em px lógicos.
 const PROGRESSO: i32 = 240;
 const GRAFICO: i32 = 48;
@@ -49,6 +53,16 @@ fn milionesimos(n: Number) -> i64 {
     i64::try_from(v.clamp(-1 << 60, 1 << 60)).unwrap_or(0)
 }
 
+/// Os pontos em milésimos da faixa que vai do menor ao maior valor,
+/// incluindo o zero, e a altura do zero nessa faixa.
+fn alturas(pontos: &[Number]) -> (Vec<u16>, u16) {
+    let v = || pontos.iter().map(|&p| i128::from(milionesimos(p)));
+    let menor = v().min().unwrap_or(0).min(0);
+    let faixa = (v().max().unwrap_or(0).max(0) - menor).max(1);
+    let altura = |x: i128| u16::try_from((x - menor) * 1000 / faixa).unwrap_or(0);
+    (v().map(altura).collect(), altura(0))
+}
+
 fn corta(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return String::from(s);
@@ -73,6 +87,8 @@ struct Cartao<'a> {
     tema: &'a Theme,
     colunas: usize,
     linhas: usize,
+    /// Largura útil do cartão, em px lógicos.
+    largura: i32,
 }
 
 impl Cartao<'_> {
@@ -112,7 +128,35 @@ impl Cartao<'_> {
         self.arvore.add(pai, Kind::Box, estilo).ok()
     }
 
-    fn grafico(&mut self, pontos: &[Number]) -> Option<()> {
+    fn grafico(&mut self, tipo: ChartKind, pontos: &[Number]) -> Option<()> {
+        match tipo {
+            ChartKind::Bars => self.barras(pontos),
+            ChartKind::Line => self.curva(pontos, false),
+            ChartKind::Area => self.curva(pontos, true),
+        }
+    }
+
+    /// Linha ou área. A escala sempre inclui o zero, onde a área termina.
+    fn curva(&mut self, pontos: &[Number], area: bool) -> Option<()> {
+        let pontos = &pontos[pontos.len().saturating_sub(PONTOS)..];
+        let (alturas, base) = alturas(pontos);
+        let estilo = Style {
+            width: Dim::Px(self.largura.min(PROGRESSO)),
+            height: Dim::Px(GRAFICO),
+            ..Style::default()
+        };
+        let kind = Kind::Plot {
+            points: alturas,
+            base,
+            area,
+            stroke: 2,
+            color: self.tema.accent,
+        };
+        self.arvore.add(self.no, kind, estilo).ok()?;
+        Some(())
+    }
+
+    fn barras(&mut self, pontos: &[Number]) -> Option<()> {
         let pontos = &pontos[pontos.len().saturating_sub(BARRAS)..];
         let maior = pontos.iter().map(|&p| milionesimos(p)).max().unwrap_or(0);
         let estilo = Style {
@@ -244,12 +288,12 @@ impl Cartao<'_> {
                 }
             }
             Body::Chart {
+                kind,
                 data: Data::Inline(d),
-                ..
             } => {
                 for s in &d.series {
                     self.linha(&s.name, 12, fraco)?;
-                    self.grafico(&s.points)?;
+                    self.grafico(*kind, &s.points)?;
                 }
             }
             Body::Timeline(eventos) => {
@@ -321,6 +365,7 @@ pub(crate) fn montar(
                 tema,
                 colunas: COLUNAS / por_linha.max(1),
                 linhas: 0,
+                largura: cartao - 12,
             };
             if let Some(t) = &p.title {
                 c.linha(t, 14, tema.accent_2)?;
@@ -342,5 +387,35 @@ mod tests {
             assert_eq!(numero(Number { mantissa, scale }), texto);
         }
         assert_eq!(corta("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn alturas_incluem_o_zero() {
+        let n = |mantissa| Number { mantissa, scale: 0 };
+        assert_eq!(alturas(&[n(5), n(10)]), (alloc::vec![500, 1000], 0));
+        assert_eq!(alturas(&[n(-10), n(10)]), (alloc::vec![0, 1000], 500));
+        assert_eq!(alturas(&[n(-4), n(-2)]), (alloc::vec![0, 500], 1000));
+        assert_eq!(alturas(&[n(0)]), (alloc::vec![0], 0));
+        assert_eq!(alturas(&[]), (alloc::vec![], 0));
+    }
+
+    #[test]
+    fn cada_tipo_de_grafico_tem_o_seu_desenho() {
+        let tema = Theme::parse(include_str!("../../../data/themes/optimus.tema")).unwrap();
+        let arvore = |tipo: &str| {
+            let spec = format!(
+                r#"{{"hud":1,"id":"g","titulo":"g","layout":"coluna","paineis":[
+                {{"tipo":"chart","grafico":"{tipo}","series":[{{"nome":"s","pontos":[1,3,2]}}]}}]}}"#
+            );
+            let spec = ohud::validate(spec.as_bytes()).unwrap();
+            let mut a = Tree::new(Style::default());
+            let raiz = a.root();
+            montar(&mut a, raiz, &tema, &spec, &[], 600).unwrap();
+            // raiz, título, fileira, cartão, nome da série, gráfico, barras.
+            a.len()
+        };
+        assert_eq!(arvore("barras"), 9);
+        assert_eq!(arvore("linha"), 6);
+        assert_eq!(arvore("area"), 6);
     }
 }

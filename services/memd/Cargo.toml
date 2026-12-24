@@ -18,6 +18,7 @@ bench = false
 [dependencies]
 ostd = { path = "../../lib/ostd" }
 olz4 = { path = "../../lib/olz4" }
+oidl-rt = { path = "../../lib/oidl-rt" }
 obcache = { path = "../../lib/obcache" }
 optcrypt = { path = "../../lib/optcrypt" }
 

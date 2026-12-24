@@ -16,10 +16,9 @@
 //!   [`Pager::denied`].
 //!
 //! O processo é identificado pelos 32 bits baixos do badge do endpoint
-//! (ADR 0034, item 8). Ficam para depois: a interface OIDL
-//! `optimus.mem.Mem@1` com transferência do objeto (`manage` remoto), o
-//! aviso ao `svcmgr` ao negar uma falta (T-353) e a pressão global de
-//! memória.
+//! (ADR 0034, item 8). O serviço (`main.rs`) atende `optimus.mem.Mem@1` e
+//! liga as duas linhas de pressão do kernel a [`Pager::shed`] (T-749). Fica
+//! para depois o aviso ao `svcmgr` ao negar uma falta (T-353).
 //!
 //! Região `Cache` (T-733; ADR 0056, item 7): memória só de cache limpo, que o
 //! dono sabe refazer (o cache de blocos do `optfs`). Sob pressão
@@ -287,18 +286,18 @@ impl Pager {
     }
 
     /// Tira a região `id` do processo `owner`; o controle volta ao cliente.
+    /// Devolve o objeto dela, para quem o recebeu soltar a capability.
     ///
     /// # Errors
     ///
     /// [`MemError::InvalidArgument`] se a região não existe ou é de outro.
-    pub fn unmanage(&mut self, owner: u32, id: u32) -> Result<(), MemError> {
+    pub fn unmanage(&mut self, owner: u32, id: u32) -> Result<Handle, MemError> {
         let at = self
             .regions
             .iter()
             .position(|r| r.id == id && r.owner == owner)
             .ok_or(MemError::InvalidArgument)?;
-        self.regions.swap_remove(at);
-        Ok(())
+        Ok(self.regions.swap_remove(at).object)
     }
 
     /// Liga a memória comprimida na região `id` de `owner`: o `memd` mapeia
@@ -395,23 +394,25 @@ impl Pager {
     /// (T-733). `Low` solta, por região, até `budget` páginas que ninguém
     /// tocou desde a última passada (`AGE`, relógio); `Critical` solta tudo.
     /// Devolve as páginas pedidas ao kernel (as que já estavam ausentes
-    /// contam também).
-    ///
-    /// # Errors
-    ///
-    /// Os de `mem_op`.
-    pub fn shed(&mut self, level: Pressure, budget: u64) -> Result<u64, Error> {
+    /// contam também). Uma região que o kernel recusa (objeto destruído ou
+    /// que não é `LAZY`) é pulada: um cliente não trava o despejo dos outros.
+    pub fn shed(&mut self, level: Pressure, budget: u64) -> u64 {
         let mut total = 0;
         for r in self.regions.iter_mut().filter(|r| r.kind == Kind::Cache) {
-            total += r.shed(level, budget)?;
+            total += r.shed(level, budget).unwrap_or(0);
         }
         self.shed_pages += total;
-        Ok(total)
+        total
     }
 
-    /// Esquece todas as regiões de `owner` (processo encerrado).
-    pub fn forget(&mut self, owner: u32) {
-        self.regions.retain(|r| r.owner != owner);
+    /// Esquece todas as regiões de `owner` (processo encerrado) e devolve os
+    /// objetos delas, para quem os recebeu soltar as capabilities.
+    pub fn forget(&mut self, owner: u32) -> Vec<Handle> {
+        let (gone, kept): (Vec<Region>, Vec<Region>) = core::mem::take(&mut self.regions)
+            .into_iter()
+            .partition(|r| r.owner == owner);
+        self.regions = kept;
+        gone.into_iter().map(|r| r.object).collect()
     }
 
     /// Tipo da região de `owner` que contém `addr`.

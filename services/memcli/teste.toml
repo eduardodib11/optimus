@@ -1,0 +1,15 @@
+# Serviço de teste do despejo sob pressão (T-749; ADR 0038, itens 4 e 5). Só
+# entra no bootfs do cenário de pressão do `xtask`, que dá pouca memória à
+# máquina: a cota é grande para o `memcli` conseguir deixá-la escassa.
+[service]
+name = "memcli"
+binary = "memcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:40MiB", "kernel:debug", "svc:optimus.mem.Mem@1"]
+provides = []
+
+[limits]
+max_threads = 1

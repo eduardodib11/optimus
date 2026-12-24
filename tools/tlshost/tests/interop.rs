@@ -177,6 +177,36 @@ fn um_mebibyte_e_troca_de_chaves() {
     assert!(text(&o).contains("optimus tlshost ok"));
 }
 
+/// O cliente ainda pode escrever depois do `close_notify` do servidor (a
+/// resposta ao KeyUpdate de `/rekey`, por exemplo). Se o servidor fechasse o
+/// soquete sem ler, o TCP mandaria RST e o cliente perderia o fim da resposta
+/// (T-755).
+#[test]
+fn escrita_depois_do_close_notify_nao_derruba_a_conexao() {
+    let s = server(Opts::default());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CA.to_vec().into()).unwrap();
+    let cfg = rustls::ClientConfig::builder_with_provider(
+        rustls::crypto::aws_lc_rs::default_provider().into(),
+    )
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let conn = rustls::ClientConnection::new(cfg.into(), NAME.try_into().unwrap()).unwrap();
+    let sock = TcpStream::connect(s.addr).unwrap();
+    let mut tls = rustls::StreamOwned::new(conn, sock);
+    tls.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    let mut resp = Vec::new();
+    // `Ok` só com o `close_notify`: o servidor já respondeu tudo.
+    tls.read_to_end(&mut resp).unwrap();
+    for _ in 0..2 {
+        tls.sock.write_all(b"tarde").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(tls.sock.take_error().unwrap().map(|e| e.kind()), None);
+}
+
 #[test]
 fn servidor_so_com_tls12_e_recusado() {
     let s = server(Opts {
