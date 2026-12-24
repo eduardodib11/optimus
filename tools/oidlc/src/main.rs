@@ -86,31 +86,15 @@ fn fuzz(secs: &str, seed: &str) -> bool {
     }
 }
 
-/// Imprime os esquemas JSON das ferramentas (`@tool`) de `arq` (T-346).
-fn esquemas(arq: &str) -> bool {
-    let file = match carrega(arq) {
-        Ok(f) => f,
-        Err(msg) => {
-            eprintln!("{msg}");
-            return false;
-        }
-    };
-    let erros = oidlc::analyze(&file);
-    if !erros.is_empty() {
-        for e in &erros {
-            eprintln!("{arq}:{e}");
-        }
-        return false;
-    }
-    match oidlc::esquemas::gera_esquemas(&file) {
-        Ok(json) => {
-            print!("{json}");
+/// Imprime o catálogo de ferramentas (`@tool`) dos `.oidl` de `dir` (T-832).
+fn catalogo(dir: &str) -> bool {
+    match oidlc::catalogo::do_diretorio(std::path::Path::new(dir)) {
+        Ok(c) => {
+            print!("{}", oidlc::catalogo::json(&c));
             true
         }
-        Err(erros) => {
-            for e in &erros {
-                eprintln!("{arq}:{e}");
-            }
+        Err(msg) => {
+            eprintln!("{msg}");
             false
         }
     }
@@ -181,13 +165,13 @@ fn main() -> ExitCode {
     let ok = match args.as_slice() {
         [] => {
             eprintln!(
-                "uso: oidlc <arquivo.oidl>... | oidlc check-compat <velho> <novo> | oidlc gera-servidor <arq> | oidlc esquemas <arq>"
+                "uso: oidlc <arquivo.oidl>... | oidlc check-compat <velho> <novo> | oidlc gera-servidor <arq> | oidlc catalogo <dir>"
             );
             return ExitCode::from(2);
         }
         [cmd, velho, novo] if cmd == "check-compat" => compat(velho, novo),
         [cmd, arq] if cmd == "gera-servidor" => gera(arq),
-        [cmd, arq] if cmd == "esquemas" => esquemas(arq),
+        [cmd, dir] if cmd == "catalogo" => catalogo(dir),
         [cmd, secs, seed] if cmd == "fuzz" => fuzz(secs, seed),
         [cmd, arq] if cmd == "gera-cliente" => gera_cliente(arq),
         paths => {

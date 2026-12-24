@@ -1,0 +1,11 @@
+// Interface gráfica (ADR 0085, item 10), servida pelo `cockpit`.
+package optimus.ui @1.0;
+
+enum UiMode : u8 { Rest, Conversation, Task }
+
+enum UiError : u8 { Unavailable }
+
+interface Ui {
+    @tool(risk = R1, desc = "Troca o modo do Cockpit", name = "ui.mode", origin = SYSTEM)
+    mode(mode: UiMode) -> result<(), UiError>;
+}
