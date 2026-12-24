@@ -1176,6 +1176,15 @@ const IOMMU_SCENARIO: Scenario = Scenario {
     ..KERNEL_SCENARIO
 };
 
+/// O `edu` dos cenários de IOMMU, em posição fixa. Sem ela a posição depende da
+/// IOMMU: o `amd-iommu` ocupa uma função PCI, e o `edu` caía em 00:04.0, onde
+/// fica o virtio-rng do OVMF no boot com VT-d (T-754).
+const EDU: &str = "edu,addr=0x10";
+/// Onde o [`EDU`] fica: o único dispositivo que pode causar falta de DMA.
+const EDU_BDF: &str = "00:10.0";
+/// Começo da linha do kernel para cada falta de DMA.
+const DMA_FAULT: &str = "okernel: falta de DMA: dev=";
+
 /// Aceite de ponta a ponta do M4 (T-401, T-403 e T-404): boot normal com
 /// `intel-iommu` e `edu`. O `pcid` publica o `edu`, o `devmgr` casa com o
 /// `drvteste`, cria `bar0`, `irq0` e `dma`, liga bus master e o parte; o
@@ -1530,6 +1539,21 @@ const KEYD_SCENARIO: Scenario = Scenario {
         "keyd: sem entropia",
     ],
     ..SCENARIOS[0]
+};
+
+/// Aceite da T-754: o `virtio-rng` entrega bytes ao `keyd` por trás do
+/// AMD-Vi. Sem o [`EDU`] no boot, qualquer falta de DMA reprova
+/// ([`check_dma_faults`]).
+const AMD_RNG_SCENARIO: Scenario = Scenario {
+    name: "virtio-rng com AMD-Vi, sem falta de DMA",
+    markers: &[
+        "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "virtio-rng: bytes do dispositivo variam",
+        KEYD_VIRTIO,
+        "keyd: gerador semeado",
+        "okernel: desligando",
+    ],
+    ..KEYD_SCENARIO
 };
 
 /// Valor de `prefixo` na serial (até o fim da linha).
@@ -1992,7 +2016,9 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let _ = reader.join();
     raw.extend(rx.try_iter().flatten());
     let serial = serial_of(sc, &raw);
-    let result = check_serial(&serial, sc.markers, sc.forbidden)
+    // A falta primeiro: ela costuma ser a causa do marcador que não veio.
+    let result = check_dma_faults(&serial)
+        .and_then(|()| check_serial(&serial, sc.markers, sc.forbidden))
         .and_then(|()| check_hello(&serial, sc))
         .and_then(|()| {
             let seen = wall_seen.lock().ok().and_then(|s| *s);
@@ -2795,19 +2821,41 @@ fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     Ok(())
 }
 
+/// Só o [`EDU`] pode causar falta de DMA: os testes a provocam nele de
+/// propósito. De qualquer outro dispositivo é defeito (T-754).
+fn check_dma_faults(serial: &str) -> Result {
+    let stray = serial
+        .lines()
+        .filter_map(|l| l.split_once(DMA_FAULT))
+        .find(|(_, dev)| dev.split_whitespace().next() != Some(EDU_BDF));
+    match stray {
+        Some((_, dev)) => Err(format!("falta de DMA fora do edu: dev={}", dev.trim())),
+        None => Ok(()),
+    }
+}
+
 /// `cargo xtask test iommu`: os aceites do kernel e do `devmgr` com VT-d e
-/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511).
+/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), e o `virtio-rng` com
+/// AMD-Vi (T-754).
 fn iommu(opts: &Options) -> Result {
     let vtd = Options {
-        devices: vec!["intel-iommu", "edu"],
+        devices: vec!["intel-iommu", EDU],
         ..opts.clone()
     };
     smoke(&vtd, &[IOMMU_SCENARIO, DRIVER_SCENARIO])?;
     let amd = Options {
-        devices: vec!["amd-iommu", "edu"],
+        devices: vec!["amd-iommu", EDU],
         ..opts.clone()
     };
-    smoke(&amd, &[AMD_IOMMU_SCENARIO, AMD_DRIVER_SCENARIO])
+    smoke(&amd, &[AMD_IOMMU_SCENARIO, AMD_DRIVER_SCENARIO])?;
+    let amd_rng = Options {
+        devices: vec![
+            "amd-iommu",
+            "virtio-rng-pci,disable-legacy=on,iommu_platform=on",
+        ],
+        ..opts.clone()
+    };
+    smoke(&amd_rng, &[AMD_RNG_SCENARIO])
 }
 
 /// Conjunto do armazenamento (T-531): formato, GPT e `OptFS` (commit, árvore,
@@ -4731,6 +4779,17 @@ mod tests {
         assert!(check_utest(short).is_err());
         // O cenário também recusa a linha de falha, mesmo com o resto ok.
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
+    }
+
+    #[test]
+    fn falta_de_dma_so_do_edu() {
+        let edu = format!("warn  {DMA_FAULT}{EDU_BDF} iova=0x0 motivo=0x2 leitura\r\n");
+        assert_eq!(check_dma_faults(&edu), Ok(()));
+        assert_eq!(check_dma_faults("info  okernel: desligando\r\n"), Ok(()));
+        // Uma falta de outro dispositivo reprova, mesmo no meio das do `edu`.
+        let rng = format!("{edu}warn  {DMA_FAULT}00:04.0 iova=0x101000 motivo=0x2 escrita\r\n");
+        let err = check_dma_faults(&rng).unwrap_err();
+        assert!(err.contains("dev=00:04.0"), "{err}");
     }
 
     #[test]
