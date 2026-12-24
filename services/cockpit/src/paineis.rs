@@ -410,7 +410,7 @@ mod tests {
             let spec = ohud::validate(spec.as_bytes()).unwrap();
             let mut a = Tree::new(Style::default());
             let raiz = a.root();
-            montar(&mut a, raiz, &tema, &spec, &[], 600).unwrap();
+            montar(&mut a, raiz, &tema, &spec, &Cockpit::default(), 600).unwrap();
             // raiz, título, fileira, cartão, nome da série, gráfico, barras.
             a.len()
         };
