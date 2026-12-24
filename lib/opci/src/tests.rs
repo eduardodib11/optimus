@@ -264,6 +264,27 @@ fn capabilities_e_ponte() {
     );
 }
 
+/// T-750: `stop_dma` tira só o bus master, não toca no status e espera a
+/// função sem transações pendentes, com teto.
+#[test]
+fn stop_dma_desliga_o_bus_master() {
+    let nic = bdf(0, 2, 0);
+    let mut b = q35();
+    let before = b.read(nic, reg::COMMAND);
+    assert_ne!(before & reg::CMD_BUS_MASTER, 0);
+    assert!(stop_dma(&mut b, nic));
+    assert_eq!(b.read(nic, reg::COMMAND), before & !reg::CMD_BUS_MASTER);
+
+    let status = usize::from((0xE0 + reg::PCIE_DEVICE) / 4);
+    b.fns.get_mut(&nic).unwrap().regs[status] = reg::TRANSACTIONS_PENDING;
+    assert!(!stop_dma(&mut b, nic));
+
+    // Sem capability `PCIe` não há o que esperar.
+    let old = bdf(0, 1, 0);
+    assert!(stop_dma(&mut b, old));
+    assert_eq!(b.read(old, reg::COMMAND) & reg::CMD_BUS_MASTER, 0);
+}
+
 #[test]
 fn ecam_e_bdf() {
     assert_eq!(
