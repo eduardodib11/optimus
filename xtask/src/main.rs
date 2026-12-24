@@ -1249,6 +1249,34 @@ const DRIVER_SCENARIO: Scenario = Scenario {
     ..SCENARIOS[0]
 };
 
+/// T-856: o `drvteste` termina (`restart = "never"`) com o `edu` em bus
+/// master; depois o `svcmgr` mata o `devmgr` à força. O `devmgr` que volta
+/// desliga o `edu`, que ficou sem driver, e poupa quem tem driver vivo.
+const DEVMGR_KILLED_SCENARIO: Scenario = Scenario {
+    name: "devmgr morto à força: o seguinte desliga o bus master sem driver vivo",
+    markers: &[
+        "drvteste: reiniciado pelo devmgr, DMA válido ok",
+        "svcmgr: drvteste terminou",
+        // Só o `edu` ficou sem driver; os quatro drivers de teste do chipset
+        // seguem vivos e não são tocados.
+        "devmgr: bus master: 1 desligados, 4 com dono",
+        "svcmgr: mata: devmgr voltou",
+        "okernel: desligando",
+    ],
+    forbidden: &[
+        "okernel: FALTA",
+        "PÂNICO",
+        "drvteste: falhou",
+        "DMA não parou",
+        "svcmgr: mata: devmgr não",
+    ],
+    ..SCENARIOS[0]
+};
+
+/// Quando o `svcmgr` mata o `devmgr` no [`DEVMGR_KILLED_SCENARIO`]: depois
+/// de o `drvteste` terminar.
+const DEVMGR_KILL: &str = "devmgr 4000";
+
 /// Linha do `devmgr` com o tempo da falta à contenção (T-511).
 const CONTAINED: &str = "µs depois da falta";
 
@@ -3025,14 +3053,19 @@ fn check_dma_faults(serial: &str) -> Result {
 }
 
 /// `cargo xtask test iommu`: os aceites do kernel e do `devmgr` com VT-d e
-/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), e o `virtio-rng` com
-/// AMD-Vi (T-754).
+/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), o `devmgr` morto à
+/// força (T-856) e o `virtio-rng` com AMD-Vi (T-754).
 fn iommu(opts: &Options) -> Result {
     let vtd = Options {
         devices: vec!["intel-iommu", EDU],
         ..opts.clone()
     };
     smoke(&vtd, &[IOMMU_SCENARIO, DRIVER_SCENARIO])?;
+    let killed = Options {
+        kill: Some(DEVMGR_KILL.into()),
+        ..vtd.clone()
+    };
+    smoke(&killed, &[DEVMGR_KILLED_SCENARIO])?;
     let amd = Options {
         devices: vec!["amd-iommu", EDU],
         ..opts.clone()
