@@ -1,0 +1,3 @@
+plan "sem aritmética" {
+    let x = 1 + 1
+}

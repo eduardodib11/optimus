@@ -1,0 +1,3 @@
+plan "ui.show não devolve" {
+    let x = ui.show("texto", "a")
+}
