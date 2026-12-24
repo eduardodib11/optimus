@@ -12,6 +12,8 @@ mod fs_cliente;
 #[path = "../../surfcli/src/sessao.rs"]
 mod sessao;
 
+use core::time::Duration;
+
 use fs_cliente::{DirectoryCliente, FileCliente, FsError};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Handle, ObjectType, Rights};
@@ -26,6 +28,50 @@ const REGION_VA: u64 = 0x30_0000_0000;
 const REGION: u32 = 64 * 1024;
 /// Tamanho de `grande.bin`; o byte `i` vale `i % 251`.
 const LARGE: u64 = 300_000;
+/// Com menos quadros que isto a máquina é a do cenário de pressão.
+const SMALL_MACHINE: u64 = (128 << 20) / 4096;
+/// Metade dos blocos do cache do `optfs`.
+const HALF_CACHE: u64 = 32;
+
+/// Aloca até os quadros livres passarem do limiar baixo (1/8) e espera o
+/// `memd` tirar pelo menos metade do cache do `optfs`; depois solta tudo.
+fn squeeze(quota: Handle) -> Result<(), &'static str> {
+    let stats = || ostd::mem::stats().map_err(|_| "sys_info");
+    let full = stats()?.lazy_committed;
+    if full < HALF_CACHE {
+        return Err("o cache do optfs devia estar cheio");
+    }
+    let mut held = Vec::new();
+    loop {
+        let s = stats()?;
+        let target = (s.total / 8).saturating_sub(256);
+        if s.free < target {
+            break;
+        }
+        let bytes = ((s.free - target + 1) * 4096).min(1 << 20);
+        let ballast = ostd::cap::create(quota, ObjectType::MemoryObject, bytes)
+            .map_err(|_| "sem cota para o lastro")?;
+        held.push(ballast);
+    }
+    let mut left = full;
+    for _ in 0..100 {
+        ostd::time::sleep(Duration::from_millis(50));
+        left = stats()?.lazy_committed;
+        if left + HALF_CACHE <= full {
+            break;
+        }
+    }
+    for h in held.drain(..) {
+        let _ = ostd::cap::delete(h);
+    }
+    ostd::debug::print_fmt(format_args!(
+        "fscli: páginas do cache de {full} para {left}"
+    ));
+    if left + HALF_CACHE > full {
+        return Err("o cache não cedeu");
+    }
+    Ok(())
+}
 
 /// Os nomes de uma listagem empacotada (ver `fs.oidl`), em ordem.
 fn names(mut b: &[u8]) -> Vec<(bool, &str)> {
@@ -134,14 +180,22 @@ fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> 
     let note = read_all(s, dir, "docs/nota.txt", &region, object, |_, b| {
         b == b"ola do volume\n"
     })?;
-    // Duas voltas: a segunda passa pelo cache do `optfs`.
-    for _ in 0..2 {
-        let large = read_all(s, dir, "grande.bin", &region, object, |at, b| {
+    let large = |s: &mut Session| {
+        let n = read_all(s, dir, "grande.bin", &region, object, |at, b| {
             b.iter().zip(at..).all(|(x, i)| u64::from(*x) == i % 251)
         })?;
-        if large != LARGE {
+        if n != LARGE {
             return Err("tamanho errado");
         }
+        Ok(())
+    };
+    // Duas voltas: a segunda passa pelo cache do `optfs`.
+    large(s)?;
+    large(s)?;
+    if ostd::mem::stats().map_err(|_| "sys_info")?.total < SMALL_MACHINE {
+        squeeze(quota)?;
+        large(s)?;
+        ostd::debug::print("fscli: cache cedeu e o dado está certo");
     }
     if note != 14 {
         return Err("tamanho errado");

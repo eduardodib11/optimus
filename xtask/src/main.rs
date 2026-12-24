@@ -284,6 +284,9 @@ enum Bootfs {
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
+    /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
+    /// lastro do `fscli`.
+    FilesPressure,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
 }
@@ -298,7 +301,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files => (&["fscli"], &[]),
+            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
             Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
@@ -753,6 +756,27 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         } else {
             inputs.push(dir.join("teste.toml"));
         }
+    }
+    if bootfs == Bootfs::FilesPressure {
+        inputs.retain(|p| {
+            [
+                "memd",
+                "logd",
+                "timed",
+                "devmgr",
+                "pcid",
+                "acpid",
+                "virtio-blk",
+                "virtio-rng",
+                "virtio-console",
+                "storaged",
+                "optfsd",
+            ]
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/fscli/pressao.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2174,7 +2198,11 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::Files | Bootfs::Ai => {}
+            Bootfs::Pressure
+            | Bootfs::Pages
+            | Bootfs::Files
+            | Bootfs::FilesPressure
+            | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);

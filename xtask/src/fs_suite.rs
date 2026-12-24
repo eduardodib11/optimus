@@ -175,7 +175,8 @@ fn seed(part: &mut [u8]) -> Result {
 }
 
 /// Sem volume, toda chamada devolve `Locked`; com volume, o `fscli` lista e
-/// lê o que foi gravado.
+/// lê o que foi gravado; com pouca memória, o cache cede e o dado continua
+/// certo.
 pub fn run(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Files,
@@ -216,7 +217,24 @@ pub fn run(opts: &Options) -> Result {
     };
     DISK_MODE.store(DISK_FS, Ordering::SeqCst);
     CONSOLE_MODE.store(3, Ordering::SeqCst);
-    let r = boot_scenario(&plain, &mounted);
+    let r = boot_scenario(&plain, &mounted).and_then(|_| {
+        let small = Options {
+            bootfs: Bootfs::FilesPressure,
+            mem: "96M".into(),
+            ..plain.clone()
+        };
+        build_test(&small)?;
+        let squeezed = Scenario {
+            name: "optfs: o cache cede sob pressão",
+            markers: &[
+                "memd: pressão Low: soltando páginas de cache",
+                "fscli: cache cedeu e o dado está certo",
+                "okernel: root terminou",
+            ],
+            ..mounted
+        };
+        boot_scenario(&small, &squeezed)
+    });
     DISK_MODE.store(0, Ordering::SeqCst);
     CONSOLE_MODE.store(0, Ordering::SeqCst);
     r.map(drop)
