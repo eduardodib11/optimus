@@ -1,0 +1,55 @@
+// Arquivos (ADR 0083, item 3). `Files` são as ferramentas da IA (ADR 0085): só
+// o `ai-exec` a recebe, sobre a pasta do usuário. `path` e `folder` são
+// relativos a essa pasta. `auth` é a autorização do `policyd` (ADR 0086) e
+// `labels` é a origem dos dados gravados (ADR 0083, item 4): os dois são
+// preenchidos pelo `ai-exec` e não aparecem para o planejador. Toda ferramenta
+// `stored` devolve a origem gravada no campo `origin`.
+package optimus.fs @1.0;
+
+flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
+
+enum FilesError : u8 { Locked, NotFound, AlreadyExists, NotDirectory, TooLarge, Denied, Io }
+
+enum FilesKind : u8 { File, Dir }
+
+struct FilesEntry { name: string<255>, kind: FilesKind, size: u64, modified: Timestamp, origin: Origin }
+
+struct FilesPage { entries: vec<FilesEntry, 8>, next: u64 }
+
+struct FilesHit { path: string<1024>, origin: Origin }
+
+struct FilesHits { hits: vec<FilesHit, 3>, next: u64 }
+
+struct FilesText { text: string<3072>, next: u64, origin: Origin }
+
+interface Files {
+    @tool(risk = R0, desc = "Lista os arquivos de uma pasta", name = "files.list", origin = stored)
+    list(folder: string<1024>, cursor: u64) -> result<FilesPage, FilesError>;
+
+    @tool(risk = R0, desc = "Procura arquivos pelo nome", name = "files.search", origin = stored)
+    search(query: string<255>, cursor: u64) -> result<FilesHits, FilesError>;
+
+    @tool(risk = R0, desc = "Lê um trecho de um arquivo de texto", name = "files.read", origin = stored)
+    read(path: string<1024>, offset: u64) -> result<FilesText, FilesError>;
+
+    @tool(risk = R1, desc = "Cria um arquivo novo, sem sobrescrever", name = "files.create", origin = SYSTEM)
+    create(labels: Origin, path: string<1024>, text: string<2048>) -> result<(), FilesError>;
+
+    @tool(risk = R1, desc = "Tira um arquivo da lixeira", name = "files.restore", origin = SYSTEM)
+    restore(path: string<1024>) -> result<(), FilesError>;
+
+    @tool(risk = R2, desc = "Troca o conteúdo de um arquivo", name = "files.write", origin = SYSTEM)
+    write(auth: u64, labels: Origin, path: string<1024>, text: string<2048>) -> result<(), FilesError>;
+
+    @tool(risk = R2, desc = "Move ou renomeia um arquivo", name = "files.move", origin = SYSTEM)
+    rename(auth: u64, from: string<1024>, to: string<1024>) -> result<(), FilesError>;
+
+    @tool(risk = R2, desc = "Move um arquivo para a lixeira", name = "files.trash", origin = SYSTEM)
+    trash(auth: u64, path: string<1024>) -> result<(), FilesError>;
+
+    @tool(risk = R3, desc = "Apaga um arquivo de vez, sem volta", name = "files.delete_forever", origin = SYSTEM)
+    delete_forever(auth: u64, path: string<1024>) -> result<(), FilesError>;
+
+    @tool(risk = R3, desc = "Marca um arquivo vindo de fora como confiável", name = "files.trust", origin = SYSTEM)
+    trust(auth: u64, path: string<1024>) -> result<(), FilesError>;
+}
