@@ -3,7 +3,8 @@
 //!
 //! Escolha de projeto: o script e o idioma não são selecionados. Para uma
 //! característica (`kern`, `liga`, `ccmp`, `mark`), valem os lookups de
-//! todos os registros daquela etiqueta, na ordem do arquivo. Para latim,
+//! todos os registros daquela etiqueta, na ordem do arquivo, cada lookup
+//! uma vez só, mesmo que vários registros o referenciem. Para latim,
 //! grego e cirílico (ADR 0075, item 7) as fontes da imagem usam os mesmos
 //! lookups nos três. As flags do lookup (ignorar marcas) também não são
 //! lidas. Lookups contextuais (tipos 5, 6 e 8) são pulados.
@@ -43,8 +44,8 @@ impl<'a> Layout<'a> {
         Ok(Layout { features, lookups })
     }
 
-    /// Chama `visit` com cada lookup da característica `tag` até que ele
-    /// devolva `Some`. `None` do `visit` segue para o próximo lookup.
+    /// Chama `visit` com cada lookup distinto da característica `tag` até que
+    /// ele devolva `Some`. `None` do `visit` segue para o próximo lookup.
     pub(crate) fn find<T>(
         &self,
         tag: [u8; 4],
@@ -52,6 +53,8 @@ impl<'a> Layout<'a> {
     ) -> Option<T> {
         let fl = self.features;
         let mut refs = 0;
+        let mut seen = [0usize; MAX_LOOKUP_REFS];
+        let mut distinct = 0;
         for i in 0..usz(fl, 0)?.min(MAX_FEATURES) {
             let rec = 2 + 6 * i;
             if fl.get(rec..rec + 4)? != tag {
@@ -64,6 +67,11 @@ impl<'a> Layout<'a> {
                     return None;
                 }
                 let index = usz(ft, 4 + 2 * j)?;
+                if seen[..distinct].contains(&index) {
+                    continue;
+                }
+                seen[distinct] = index;
+                distinct += 1;
                 let Some(lk) = self.lookup(index) else {
                     continue;
                 };
