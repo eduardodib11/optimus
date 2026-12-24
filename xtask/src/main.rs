@@ -721,6 +721,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("services/keyd/console.toml"));
     }
     if bootfs == Bootfs::Files {
+        // Sem tela: a senha é digitada no console.
+        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+        inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/fscli/teste.toml"));
     } else if !clients.is_empty() {
@@ -926,6 +929,8 @@ const DISK_KEEP: u8 = 2;
 const DISK_PERSIST: u8 = 3;
 /// Disco zerado com a partição `caos` (T-541).
 const DISK_CAOS: u8 = 4;
+/// Disco com um volume cifrado gravado na `data` (T-814).
+const DISK_FS: u8 = 5;
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -1019,8 +1024,11 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed))
-                .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
+            let mut image = gpt_disk(renamed);
+            if DISK_MODE.load(Ordering::SeqCst) == DISK_FS {
+                fs_suite::seed_disk(&mut image)?;
+            }
+            fs::write(&disk, image).map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
             "-drive",
@@ -1161,6 +1169,8 @@ const CONSOLE_INPUT: &str =
 const PERSIST_FIRST_INPUT: &str =
     "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
 const PERSIST_NEXT_INPUT: &str = "optimus-entrada\nsenha-de-teste\n";
+/// Entrada do console no cenário de arquivos (T-814): só o `keyd` lê.
+const FS_INPUT: &str = "senha-de-teste\n";
 /// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 1 e 2 = as
 /// do cenário cifrado.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1198,6 +1208,7 @@ impl ConsoleFeed {
                 match CONSOLE_MODE.load(Ordering::SeqCst) {
                     1 => PERSIST_FIRST_INPUT,
                     2 => PERSIST_NEXT_INPUT,
+                    3 => FS_INPUT,
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),

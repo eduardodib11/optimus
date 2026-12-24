@@ -2,23 +2,32 @@
 //! contratos `Directory` e `File` de `idl/optimus/fs.oidl`, no mesmo
 //! endpoint.
 //!
-//! O volume ainda não é montado: está trancado e toda chamada devolve
-//! `Locked`. A montagem vem com o cabeçalho de chaves (ADR 0093).
+//! Na partida monta o volume, se houver um na partição (ADR 0093), pedindo a
+//! chave ao `keyd`. Sem volume ou sem chave fica trancado e toda chamada
+//! devolve `Locked`. Os pedidos que chegam durante a montagem esperam.
 
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]
+#![allow(clippy::cast_possible_truncation)]
 
+mod disk;
 mod fs_servidor;
+#[path = "../../drvcli/src/keyd_cliente.rs"]
+mod keyd_cliente;
+#[path = "../../memcli/src/mem_cliente.rs"]
+mod mem_cliente;
+mod mount;
+mod serve;
+#[path = "../../drvcli/src/storage_cliente.rs"]
+mod storage_cliente;
 
-use fs_servidor::{
-    Contexto, Directory, Entrada, File, FsError, ID_DIRECTORY, ID_FILE, Stat, despacha_directory,
-    despacha_file,
-};
+use fs_servidor::{Entrada, ID_DIRECTORY, ID_FILE, despacha_directory, despacha_file};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::Session;
+use serve::Server;
 
 ostd::entry!(main);
 
@@ -34,39 +43,8 @@ fn hash(text: &[u8]) -> u32 {
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
-/// O volume trancado.
-struct Locked;
-
-impl Directory for Locked {
-    fn stat(&mut self, _: &Contexto, _: &str) -> Result<Stat, FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn list(&mut self, _: &Contexto, _: &str, _: u32) -> Result<&[u8], FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn open(&mut self, _: &Contexto, _: &str) -> Result<u64, FsError> {
-        Err(FsError::Locked)
-    }
-}
-
-impl File for Locked {
-    fn attach(&mut self, _: &Contexto, _: u64, _: u32) -> Result<(), FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn read(&mut self, _: &Contexto, _: u64, _: u32) -> Result<u32, FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn close(&mut self, _: &Contexto) -> Result<(), FsError> {
-        Err(FsError::Locked)
-    }
-}
-
 /// Atende `Directory` e `File` em `ep` até o endpoint ser revogado.
-fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error {
+fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Server) -> Error {
     let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
         Ok(r) => r,
         Err(e) => return e,
@@ -85,6 +63,7 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
         for (dst, c) in caps.iter_mut().zip(received).take(n_caps) {
             *dst = u64::from(c);
         }
+        let mut caps_out = [0u64; 1];
         let dispatched = ipc::copia(&mut s.buffer, &rec.msg, &mut body)
             .ok()
             .and_then(|n| {
@@ -95,17 +74,24 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
                     caps: &caps[..n_caps],
                 };
                 match (rec.msg.label >> 32) as u32 {
+                    ID_DIRECTORY => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
                     ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
                     // Outra interface: o `despacha_directory` responde
                     // `UnknownInterface`.
-                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut [0]),
+                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
                 }
             });
         for c in received.into_iter().take(n_caps) {
             let _ = ostd::cap::delete(Handle::from_raw(c));
         }
         let resp = match dispatched {
-            Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &out[..d.corpo]),
+            Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &out[..d.corpo]).map(|mut m| {
+                if d.caps == 1 {
+                    s.buffer.get().caps[0] = caps_out[0] as u32;
+                    m.info.caps = 1;
+                }
+                m
+            }),
             None => Ok(Message::new(osvc::REPLY_BAD_MESSAGE, &[])),
         };
         let resp = match resp {
@@ -140,8 +126,16 @@ fn main(start: Start) -> ! {
         ostd::thread::exit()
     };
     let _ = s.ready();
-    ostd::debug::print("optfs: volume trancado");
-    let e = serve(ep, quota, &mut s, &mut Locked);
+    let volume = mount::open(&mut s, quota);
+    match &volume {
+        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg)),
+        None => ostd::debug::print("optfs: volume trancado"),
+    }
+    let mut server = Server::new(ep, volume);
+    let e = serve(ep, quota, &mut s, &mut server);
+    if let Some(v) = server.volume.take() {
+        v.io.into_inner().release(&mut s.buffer);
+    }
     ostd::debug::print_fmt(format_args!("optfs: encerrado ({e:?})"));
     ostd::thread::exit()
 }
