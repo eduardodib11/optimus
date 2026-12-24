@@ -1,0 +1,55 @@
+# ADR 0086: `policyd`: OPL, autorização de uso único e `auditd`
+
+- Status: proposta (aguarda aprovação do Eduardo)
+- Data: 2026-12-24
+- Origem: backlog do M8, T-806 (SDD v1.0, seções 7.3, 12.5, 12.6 e 13); lacunas 2 e 6 do modelo de ameaças
+- Relaciona-se com: ADR 0019, 0034 (badges), 0053 (`keyd`), 0074 (Faixa, itens 6 e 7), 0083, 0085
+
+## Contexto
+
+O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue seguro se qualquer processo fora da TCB for tomado (seção 13). Só que o SDD 12.1 dá ao `ai-exec` as capabilities das ferramentas e a tarefa de pedir confirmação: um `ai-exec` tomado simplesmente não perguntaria e chamaria a ferramenta. O modelo de ameaças já aponta essa lacuna e propõe que a ferramenta exija uma decisão verificável do `policyd`.
+
+## Decisão
+
+1. **Quem pede a confirmação é o `policyd`.** Só ele recebe `Trusted@1` para confirmar ações da IA. A Faixa mostra o nome `policyd`, e o resumo é montado por ele, de um modelo fixo por ferramenta com os argumentos reais, a origem deles e o risco. O `ai-exec` não escreve nenhuma palavra desse texto. Isto muda o SDD 12.1 (o `ai-exec` "pede confirmação") e a ADR 0074, item 6.
+2. **Autorização de uso único.** Antes de um passo R2 ou R3, o `ai-exec` chama `Policy@1.autorizar(ferramenta, argumentos, etiquetas)`. A resposta é `negado(motivo)` ou um número de autorização. O `policyd` guarda, para esse número, a ferramenta, o BLAKE3 dos argumentos codificados em OIDL, o serviço que pediu e um prazo de 60 s.
+3. **A ferramenta confere.** O serviço que executa (`optfs`, `fetchd`, `ai-memory`) recebe o número no parâmetro `auth`, refaz o hash dos argumentos que realmente recebeu e chama `Redeem@1.resgatar(auth, ferramenta, hash, chamador)`. O `policyd` responde sim uma vez só. Argumento trocado, serviço diferente, número repetido ou vencido dão não, e a ação não acontece. R0 e R1 não passam por isso.
+4. **Classes fixas no código do `policyd`**, abaixo de qualquer regra (SDD 12.5):
+
+   | Classe | Regra de base |
+   |---|---|
+   | R0, R1 | livre, com registro |
+   | R2 | livre se nada tem `EXTERNAL`; senão, confirmação |
+   | R3 | confirmação física sempre |
+   | R4 | negado sempre |
+
+   A "confirmação na tela" do R2 também acontece na Faixa. Fazê-la no `cockpit` criaria um segundo caminho de confirmação, fora da TCB.
+5. **OPL.** Regras declarativas, na forma do SDD 12.6: `rule "nome" { when <condição> then deny | confirm(...) }`. A condição usa só a ferramenta, o risco, os argumentos, as etiquetas e listas nomeadas. Sem laço, sem chamada, sem estado além de contadores de taxa. **Uma regra só endurece:** entre a base e todas as regras que casam, vale a mais severa, e a linguagem não tem `permit`. Gramática em `docs/spec/opl.md`.
+6. **De onde vêm as regras.** As de fábrica são compiladas no build para um formato binário e vão no bootfs (a assinatura da imagem chega com o Secure Boot, no M10). As do usuário ficam em `/data/policy` e se somam. A IA pode propor uma regra; ela só entra depois de confirmação física. Afrouxar uma regra do usuário também é R3. Afrouxar uma de fábrica não existe no M8, porque o SDD exige para isso o app Configurações.
+7. **Falha fechada.** `policyd` fora do ar, resposta fora do prazo, Faixa sem tela (`NoDisplay`) ou resumo que não cabe: a ação R2 com `EXTERNAL` ou R3 não acontece. Um argumento longo aparece com começo, fim e tamanho, e o resumo diz que foi encurtado.
+8. **Taxa.** Até 3 confirmações por pedido e 20 por hora. Acima disso o pedido para e o usuário é avisado, para que ninguém seja vencido pelo cansaço de confirmar.
+9. **`auditd`.** Log somente-anexo em `/data/audit`, em segmentos. Cada registro leva o BLAKE3 do anterior. A cada 1024 registros ou uma hora fecha uma época, e o `keyd` assina a cabeça dela com uma chave Ed25519 que nunca sai dele, derivada para esse uso. Quem escreve: `policyd`, `ai-exec` e `fetchd`. O registro diz quem, qual ferramenta, a decisão, as etiquetas, o hash dos argumentos e um resumo de até 160 caracteres, nunca o conteúdo de arquivos ou páginas.
+10. **Auditoria obrigatória para efeito.** O `policyd` grava a decisão **antes** de responder. Se o `auditd` não confirma, R2 e R3 são negados. R0 e R1 seguem, com fila de até 64 registros. Nenhuma ferramenta apaga ou altera o log, e desligá-lo é R4.
+
+## Alternativas consideradas
+
+- **Só o `ai-exec` consulta a política, como no SDD:** menos chamadas, mas a garantia some se ele for tomado. Rejeitada.
+- **As capabilities das ferramentas R3 ficam no `policyd`, que executa a ação:** também fecha a lacuna, mas põe código de arquivos e de rede na TCB. Rejeitada.
+- **Capability descartável do kernel no lugar do número:** é elegante, mas o serviço continuaria precisando ligar a capability aos argumentos, e cada passo criaria e revogaria objetos. Rejeitada.
+- **Assinar cada registro do log:** mais forte e mais caro; o encadeamento com assinatura por época é o que o SDD 7.3 pede.
+
+## Consequências
+
+- **O que isto garante:** com o `ai-exec`, o `oie`, o planejador e o leitor todos tomados, nenhuma ação R3 acontece sem uma tecla ou clique do usuário na Faixa, com os argumentos reais à vista.
+- **O que não garante:** um `ai-exec` tomado pode mentir as etiquetas e passar um R2 como se viesse do usuário. O dano fica no que é reversível (lixeira, snapshot do plano). Um serviço de ferramenta tomado faz o que as capabilities dele permitem.
+- Cada passo R2 ou R3 custa duas chamadas IPC a mais, irrelevantes perto da inferência.
+- O `policyd` entra na TCB com código novo: `forbid(unsafe_code)`, sem heap nas decisões, provas de propriedade no host e fuzz do OPL e dos argumentos.
+- A cadeia do `auditd` detecta adulteração, não impede quem tem o disco e a chave de apagar tudo. O contador anti-rollback espera o TPM (M10).
+- Qualquer mudança no que está acima exige ADR nova.
+
+## Decisões a aprovar
+
+1. O `policyd` pede a confirmação e escreve o resumo, no lugar do `ai-exec`.
+2. Autorização de uso único, conferida pelo serviço que executa, em R2 e R3.
+3. OPL só endurece; no M8 nada afrouxa as regras de fábrica.
+4. Sem registro no `auditd`, nenhuma ação R2 ou R3.

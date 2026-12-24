@@ -1,0 +1,44 @@
+# ADR 0087: `ai-memory`: tipos de memória, busca e esquecimento
+
+- Status: proposta (aguarda aprovação do Eduardo)
+- Data: 2026-12-24
+- Origem: backlog do M8, T-807 (SDD v1.0, seções 12.3, 12.8 e 12.12)
+- Relaciona-se com: ADR 0019, 0053 (cifra do volume), 0065 (snapshots), 0083 (`optfs`), 0084 (`oie`), 0085 (ferramentas)
+
+## Contexto
+
+O SDD pede quatro tipos de memória (episódica, semântica, perfil e procedimental), um índice HNSW próprio com embeddings locais, e que o usuário possa perguntar "o que você sabe sobre mim?", ver, editar e apagar qualquer item. Falta decidir o que é guardado sem pedir, por quanto tempo, como a busca funciona sem ponto flutuante e o que "apagar" quer dizer num sistema de arquivos com snapshots.
+
+## Decisão
+
+1. **O que entra no M8:** episódica, perfil e semântica. A procedimental (habilidades) fica para o M13, onde o roadmap a põe.
+2. **Todo item tem** identificador, tipo, data, etiquetas de origem (ADR 0085), de onde veio (pedido, arquivo ou página) e texto de até 4 KiB. A etiqueta nunca é removida.
+3. **Origem `EXTERNAL` nunca vira instrução.** `Recall@1`, a interface que o planejador usa, só devolve itens **sem** `EXTERNAL`; dos outros, informa quantos existem. Eles só saem por `memory.search`, uma ferramenta, com a etiqueta, e seguem as regras da ADR 0085.
+4. **Episódica:** o pedido, o plano, o resultado de cada passo e a resposta. Guardada por padrão, por 90 dias. O usuário pode pausar a gravação ou mudar o prazo.
+5. **Perfil:** só o que o usuário afirma e confirma. A IA pode propor ("quer que eu lembre que você prefere respostas curtas?"), nunca deduzir e gravar em silêncio. Sem prazo.
+6. **Semântica:** documentos das pastas que o usuário escolher indexar; nenhuma por padrão. A indexação roda em segundo plano (prioridade 40).
+7. **Embeddings:** o `oie` devolve vetores de 384 dimensões já em 8 bits, por `optimus.ai.Embed@1`. A distância é um produto escalar de inteiros, então o `ai-memory` não usa ponto flutuante e fica com `forbid(unsafe_code)`.
+8. **Busca:** HNSW próprio somado a busca por palavras (BM25 em ponto fixo). No Lite só há a busca por palavras, porque o modelo de embeddings não cabe no orçamento (ADR 0088). O índice é derivado: se estiver corrompido ou faltar, é refeito dos itens.
+9. **Armazenamento:** `/data/ai`, no volume cifrado, em segmentos somente-anexo. O índice fica à parte.
+10. **Apagar é apagar.** `memory.forget` remove o item, regrava o segmento sem ele, tira-o do índice e descarta os snapshots automáticos da IA que ainda o contenham. Se um snapshot feito pelo usuário o contém, a resposta diz isso e pergunta. O `auditd` registra que houve um esquecimento, sem dizer o quê.
+11. **"O que você sabe sobre mim?"** abre um painel com os itens por tipo, a data e a origem, montado pelo `ai-exec` com `memory.list`, sem passar pelo modelo. Assim a lista é o que está gravado, não o que o modelo conta.
+
+## Alternativas consideradas
+
+- **Só busca por palavras no M8:** corta o codificador, o índice e um modelo. Mas "aquele contrato do galpão" não acha "locação do armazém", e o roadmap do M8 inclui a memória. Mantida como o caminho do Lite e como reserva se a T-828 atrasar.
+- **Guardar nada por padrão:** mais privado, mas a IA esqueceria a conversa a cada boot e o SDD descreve a episódica como parte do sistema. A escolha fica visível e reversível.
+- **Extrair o perfil das conversas automaticamente:** o SDD fala em "preferências confirmadas pelo usuário". Rejeitada.
+- **Apagar por marca, sem regravar:** o texto continuaria no disco. Rejeitada.
+
+## Consequências
+
+- O `ai-memory` concentra os dados mais pessoais do sistema. Não tem rede, e só o `ai-exec` (ferramentas) e o planejador (`Recall@1`) o alcançam.
+- Esquecer pode custar uma regravação de segmento e um `reclaim` do OptFS (ADR 0065), que varre o volume. É raro e pode rodar em segundo plano, mas a resposta só diz "apagado" quando termina.
+- Qualquer mudança no que está acima exige ADR nova.
+
+## Decisões a aprovar
+
+1. Conversas guardadas por padrão, no volume cifrado, por 90 dias, com pausa.
+2. Perfil só com confirmação do usuário.
+3. O planejador nunca recebe memória de origem `EXTERNAL`.
+4. Habilidades (memória procedimental) no M13.
