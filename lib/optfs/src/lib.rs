@@ -23,6 +23,7 @@ mod io;
 mod path;
 mod tree;
 mod txg;
+mod volume;
 
 pub use alloc_map::Allocator;
 pub use cache::CachedIo;
@@ -32,6 +33,7 @@ pub use io::{BlockIo, IoError};
 pub use path::{list_packed, resolve};
 pub use tree::{MAX_VALUE, Tx};
 pub use txg::{Mounted, commit, mount};
+pub use volume::{Volume, VolumeError, VolumeKeys, mount_volume, read_header, sign};
 
 #[cfg(test)]
 mod sim;
