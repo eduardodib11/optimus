@@ -52,6 +52,14 @@ const CLOCK_NS: u64 = 100_000_000;
 struct Printer;
 
 impl Audit for Printer {
+    fn dnssec(&mut self, name: &[u8], verdict: &str) {
+        // O motivo antes do nome: o log do kernel corta a linha em 64 bytes.
+        ostd::debug::print_fmt(format_args!(
+            "netd: dns: {verdict}: {}",
+            core::str::from_utf8(name).unwrap_or("?")
+        ));
+    }
+
     fn decision(&mut self, client: u32, proto: Proto, ip: [u8; 4], port: u16, ok: bool, why: &str) {
         let p = match proto {
             Proto::Tcp => "tcp",

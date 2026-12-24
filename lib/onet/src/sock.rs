@@ -116,6 +116,11 @@ pub trait Audit {
     /// Uma conexão de entrada de `peer`, na porta local `port`, aceita ou
     /// recusada (taxa, limite de sockets).
     fn accept(&mut self, client: u32, peer: (Ip4, u16), port: u16, ok: bool, why: &str);
+    /// O que o DNSSEC disse do nome resolvido: conferido, zona sem assinatura
+    /// ou o motivo da recusa (T-854).
+    fn dnssec(&mut self, name: &[u8], verdict: &str) {
+        let _ = (name, verdict);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -673,7 +678,7 @@ impl<R: Rings> Table<R> {
             if let Answer::Bogus(reason) = answer
                 && let Some(name) = s.name
             {
-                audit.name(owner, proto, name.as_bytes(), port, false, reason.text());
+                audit.dnssec(name.as_bytes(), reason.text());
             }
             let why = if answer == Answer::Unavailable {
                 EV_ERR_DNS_SECURE
@@ -692,12 +697,11 @@ impl<R: Rings> Table<R> {
             fail(self, EV_ERR_REBIND);
             return;
         };
-        let how = if secure {
-            "nome resolvido, DNSSEC conferido"
-        } else {
-            "nome resolvido, sem DNSSEC"
-        };
-        audit.decision(owner, proto, ip, port, true, how);
+        if let Some(name) = s.name {
+            let verdict = if secure { "DNSSEC ok" } else { "sem DNSSEC" };
+            audit.dnssec(name.as_bytes(), verdict);
+        }
+        audit.decision(owner, proto, ip, port, true, "nome resolvido");
         if let Some(s) = self.socks[i].as_mut() {
             s.st = St::Idle;
         }

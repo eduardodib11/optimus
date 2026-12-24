@@ -1416,8 +1416,8 @@ macro_rules! m4_markers {
             // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
             // zona de teste até a âncora do `netd.dns`.
             "netd: dns: DNSSEC com a âncora do netd.dns",
-            "nome resolvido, DNSSEC conferido",
-            "negado (assinatura inválida)",
+            "netd: dns: DNSSEC ok: eco.optimus.test",
+            "netd: dns: assinatura inválida: adulterada.optimus.test",
             "netcli: dns: assinatura DNSSEC inválida recusada",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
