@@ -12,10 +12,10 @@ interface File {
 }
 
 interface Directory {
-    @tool(risk = R0, desc = "Lista o conteúdo de uma pasta")
+    @tool(risk = R0, desc = "Lista o conteúdo de uma pasta", name = "files.list", origin = stored)
     list(path: string<1024>, cursor: u64) -> result<DirPage, FsError>;
 
-    @tool(risk = R2, desc = "Move um item para a lixeira")
+    @tool(risk = R1, desc = "Move um item para a lixeira", name = "files.trash", origin = SYSTEM)
     trash(path: string<1024>) -> result<(), FsError>;
 
     open(path: string<1024>, flags: OpenFlags) -> result<handle<File>, FsError>;

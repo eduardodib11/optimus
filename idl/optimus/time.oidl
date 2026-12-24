@@ -1,0 +1,11 @@
+// Hora (ADR 0085, item 10), servida pelo `timed`.
+package optimus.time @1.0;
+
+enum TimeError : u8 { Unavailable }
+
+struct Now { utc: Timestamp, offset_minutes: i32 }
+
+interface Clock {
+    @tool(risk = R0, desc = "Data e hora de agora, com o fuso", name = "time.now", origin = SYSTEM)
+    now() -> result<Now, TimeError>;
+}

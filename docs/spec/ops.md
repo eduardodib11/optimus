@@ -105,6 +105,8 @@ As etiquetas de origem, o fluxo implícito e o contexto do planejador são os it
 
 ## Exemplos aceitos
 
+Os exemplos usam o catálogo ilustrativo dos testes (`ai/ops/src/tests.rs`). As assinaturas de verdade são as dos `@tool` em `idl/optimus` (`ai/catalogo`, T-832), e a ponte entre os tipos delas e os do plano entra com o `ai-exec` (T-833).
+
 ```ops
 plan "apagar rascunhos velhos" {
     let arquivos = files.list("rascunhos")
