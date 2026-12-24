@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use super::*;
 use crate::mm::FRAME_SIZE;
 use crate::mm::paging::{ENTRIES, Table, TableMemory};
+use crate::mm::reserve::BLOCK_BYTES;
 use crate::platform::KernelStack;
 use crate::thread::Thread;
+
+/// Blocos de 2 MiB da reserva da plataforma falsa.
+pub(crate) const LARGE_BLOCKS: i64 = 8;
 
 /// PML4 do kernel na plataforma falsa.
 pub(crate) const KERNEL_ROOT: PhysAddr = PhysAddr(0x7f00_0000);
@@ -27,6 +31,8 @@ pub(crate) struct Fake {
     pub(crate) frame_limit: i64,
     /// Frames zerados por `zero_frame`.
     pub(crate) zeroed: AtomicU64,
+    /// Blocos de 2 MiB entregues e ainda não devolvidos.
+    pub(crate) large_live: AtomicI64,
     /// Shootdowns pedidos: início, páginas e frames vivos na hora.
     pub(crate) flushes: Mutex<Vec<(u64, u64, i64)>>,
 }
@@ -71,6 +77,7 @@ impl Fake {
             woken: AtomicU64::new(0),
             frame_limit,
             zeroed: AtomicU64::new(0),
+            large_live: AtomicI64::new(0),
             flushes: Mutex::new(Vec::new()),
         }))
     }
@@ -109,6 +116,18 @@ impl Platform for Leaked {
     }
     fn zero_frame(&self, _: PhysAddr) {
         self.0.zeroed.fetch_add(1, Ordering::Relaxed);
+    }
+    fn alloc_large(&self) -> Option<PhysAddr> {
+        let n = self.0.large_live.fetch_add(1, Ordering::Relaxed);
+        if n >= LARGE_BLOCKS {
+            self.0.large_live.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(PhysAddr((1 << 32) + n.unsigned_abs() * BLOCK_BYTES))
+    }
+    fn free_large(&self, blocks: &[PhysAddr]) {
+        let n = i64::try_from(blocks.len()).unwrap();
+        self.0.large_live.fetch_sub(n, Ordering::Relaxed);
     }
     fn flush(&self, _: PhysAddr, start: u64, pages: u64) {
         let live = self.0.frames_live.load(Ordering::Relaxed);
@@ -216,4 +235,5 @@ fn flags_recusam_w_e_x_juntos() {
     assert!(p.raw && p.rights().contains(Rights::EVICT));
 }
 
+mod large;
 mod lazy;
