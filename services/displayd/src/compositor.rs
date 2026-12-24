@@ -3,6 +3,7 @@
 //! faixa, e toda superfície é recortada nela antes da cópia: nenhum pixel de
 //! cliente chega à faixa.
 
+use crate::cursor;
 use crate::faixa::{BAND, Change, Strip};
 use gpu_hal::{Command, Device, Error as HalError, Queue, Rect, Source};
 
@@ -119,6 +120,8 @@ pub struct Compositor<P> {
     height: u32,
     slots: [Option<Surface<P>>; MAX_SURFACES],
     next_id: u32,
+    /// Posição da ponta do cursor na tela.
+    cursor: Option<(u32, u32)>,
     damage: [Rect; PENDING],
     damaged: usize,
 }
@@ -161,6 +164,33 @@ fn shade<D: Device>(queue: &mut Queue<'_, D>, area: Rect) -> Result<(), HalError
     Ok(())
 }
 
+fn cursor_rect((x, y): (u32, u32)) -> Rect {
+    Rect::new(x, y, cursor::WIDTH, cursor::HEIGHT)
+}
+
+/// Desenha a parte do cursor que cai em `area`.
+fn paint_cursor<D: Device>(
+    queue: &mut Queue<'_, D>,
+    (x, y): (u32, u32),
+    area: Rect,
+) -> Result<(), HalError> {
+    let Some(rect) = intersect(cursor_rect((x, y)), area) else {
+        return Ok(());
+    };
+    queue.submit(&[Command::Blend {
+        src: Source {
+            pixels: cursor::PIXELS.as_flattened(),
+            width: cursor::WIDTH,
+            height: cursor::HEIGHT,
+            stride: cursor::WIDTH * 4,
+        },
+        src_rect: Rect::new(rect.x - x, rect.y - y, rect.w, rect.h),
+        dx: rect.x,
+        dy: rect.y,
+    }])?;
+    Ok(())
+}
+
 /// Copia a parte `rect` da faixa, tira a tira, sem mistura com o que está
 /// embaixo.
 fn paint_strip<D: Device>(
@@ -197,6 +227,7 @@ impl<P: AsRef<[u8]>> Compositor<P> {
             height,
             slots: core::array::from_fn(|_| None),
             next_id: 1,
+            cursor: None,
             damage: [Rect::new(0, 0, 0, 0); PENDING],
             damaged: 0,
         };
@@ -326,6 +357,18 @@ impl<P: AsRef<[u8]>> Compositor<P> {
         })
     }
 
+    /// Move, mostra ou esconde o cursor do mouse.
+    pub fn set_cursor(&mut self, at: Option<(u32, u32)>) {
+        if at == self.cursor {
+            return;
+        }
+        for at in [self.cursor, at] {
+            let rect = at.and_then(|at| intersect(cursor_rect(at), self.client_area()));
+            self.damage_screen(rect);
+        }
+        self.cursor = at;
+    }
+
     /// Marca a tela inteira para redesenho.
     pub fn invalidate(&mut self) {
         let all = Rect::new(0, 0, self.width, self.height);
@@ -391,6 +434,10 @@ impl<P: AsRef<[u8]>> Compositor<P> {
                 }
                 if strip.capturing() {
                     shade(queue, area)?;
+                }
+                // Antes da faixa, que o cobre onde os dois se encontram.
+                if let Some(at) = self.cursor {
+                    paint_cursor(queue, at, area)?;
                 }
             }
             if let Some(rect) = intersect(*d, trusted).and_then(|r| intersect(r, screen)) {
