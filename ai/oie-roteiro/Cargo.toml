@@ -1,0 +1,25 @@
+[package]
+name = "oie-roteiro"
+description = "oie-roteiro: o dublê do oie, que serve optimus.ai.Infer@1 com respostas escritas num roteiro (T-829)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "oie-roteiro"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true
