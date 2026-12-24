@@ -12,7 +12,7 @@ semântica (nomes, limites, semver, `@tool` obrigatório) fica para a T-342.
 - `inteiro` = dígitos decimais sem sinal, cabendo em `u64`. Não há
   hexadecimal nem sinal no texto do arquivo.
 - `texto` = aspas duplas com escapes `\n`, `\t`, `\"` e `\\`; sem quebra de
-  linha dentro. Usado só em `desc`.
+  linha dentro. Usado só em `desc` e `name`.
 - Pontuação: `{ } ( ) < > , ; : = @ .` e a seta `->`.
 - Palavras-chave (`package`, `type`, `open`, `enum`, `flags`, `struct`,
   `interface`, `oneway`, `result`, `tool`, `risk`, `desc`) são identificadores
@@ -40,8 +40,10 @@ campo       = id ":" tipo ;
 
 metodo      = { anotacao } [ "oneway" ] id "(" [ campo { "," campo } ] ")"
               [ "->" "result" "<" tipo_ok "," tipo ">" ] ";" ;
-anotacao    = "@" "tool" "(" "risk" "=" risco "," "desc" "=" texto ")" ;
+anotacao    = "@" "tool" "(" "risk" "=" risco "," "desc" "=" texto ","
+                             "name" "=" texto "," "origin" "=" origem ")" ;
 risco       = "R0" | "R1" | "R2" | "R3" | "R4" ;
+origem      = "SYSTEM" | "LOCAL" | "EXTERNAL" | "stored" | "args" ;
 tipo_ok     = tipo | "(" ")" ;          (* "()" só aqui *)
 
 tipo        = primitivo
@@ -68,6 +70,25 @@ primitivo   = "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "boo
 - `string<N>` e `vec<T, N>` com N zero ou maior que o limite do transporte.
 - `@tool` obrigatório em método exposto à IA e risco R0 a R4.
 - Compatibilidade semver entre duas versões do mesmo pacote.
+
+## Ferramentas da IA (`@tool`, ADR 0085)
+
+Um método com `@tool` entra no catálogo fixo da imagem. O `oidlc` exige:
+
+- `name` no formato `grupo.acao` (minúsculas, dígitos e `_`), único no
+  catálogo inteiro, e `origin` em toda ferramenta;
+- nenhum `handle` em parâmetro ou retorno, e nada de `oneway`;
+- em R2 e R3, `auth: u64` como primeiro parâmetro; R4 é recusado;
+- só valores simples em parâmetro (sem `vec` nem `struct`);
+- um parâmetro `labels`, quando existe, é do tipo `flags Origin` do arquivo:
+  é a origem dos dados que a ferramenta grava (ADR 0083, item 4).
+
+`auth` e `labels` são preenchidos pelo `ai-exec` e não aparecem no esquema do
+planejador. `origin = stored` devolve a origem gravada, no campo `origin` do
+retorno; `args` é a união das origens dos argumentos (`calc.eval`).
+
+`oidlc catalogo idl/optimus` imprime o esquema que o planejador vê. A crate
+`ai/catalogo` gera a mesma tabela em Rust na compilação.
 
 ## Erros
 

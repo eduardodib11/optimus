@@ -1,0 +1,17 @@
+[package]
+name = "catalogo"
+description = "Catálogo de ferramentas da IA, gerado do OIDL na compilação (ADR 0085, item 11; T-832)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[build-dependencies]
+# Roda no host: gera a tabela a partir de `idl/optimus`.
+oidlc = { path = "../../tools/oidlc" }
+
+[lints]
+workspace = true
