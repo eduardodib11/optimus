@@ -1,6 +1,7 @@
 // Chaveiro (T-527; ADR 0053, itens 3 e 4): o `keyd` cria o cabeçalho de chaves
 // de um volume e o desbloqueia no boot. A senha NUNCA passa por este contrato:
-// o `keyd` a pede e a lê no console (porta 0 do `virtio-console`), então quem
+// o `keyd` a pede na Faixa de Confiança quando há tela e no console (porta 0
+// do `virtio-console`) quando não há (T-818; ADR 0083, item 6), então quem
 // chama (o `optfs`, no M5; o `drvcli`, no teste) não a vê. Os slots seguem a
 // serialização de `optcrypt::keyring::Slot` (101 bytes cada). O `oidlc` ainda
 // não aceita `vec` em parâmetro (ADR 0033), então o UUID e os slots vão em
@@ -8,14 +9,16 @@
 package optimus.keyd @1.1;
 
 enum KeydError : u8 {
-    // Sem driver de console para pedir a senha.
+    // Sem onde pedir a senha, ou, em `create_volume`, sem o console que
+    // mostra a chave de recuperação.
     NoConsole,
     // Slots malformados, acima dos limites, de tipo desconhecido ou de um
     // AEAD que esta CPU não tem.
     BadSlot,
     // Senha ou chave de recuperação erradas, ou slot adulterado.
     WrongPassword,
-    // O usuário não respondeu a tempo ou digitou uma linha inválida.
+    // O usuário não respondeu a tempo (console), recusou o pedido na faixa
+    // ou digitou uma linha inválida.
     Cancelled,
     // O gerador não foi semeado (sem entropia do kernel).
     NoEntropy,

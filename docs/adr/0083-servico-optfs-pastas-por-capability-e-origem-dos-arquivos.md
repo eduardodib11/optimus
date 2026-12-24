@@ -51,3 +51,10 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 2. Origem gravada em cada arquivo, só cresce; sem etiqueta vale `EXTERNAL`.
 3. Modelos da imagem numa partição `models` sem cifra, assinada.
 4. Senha do volume pedida na Faixa de Confiança.
+
+## Notas de implementação (T-818, 2026-12-24)
+
+- O `keyd` pede a senha por `Trusted@1` (`services/keyd/src/senha.rs`) e cai no console quando não há Faixa ao alcance ou o `displayd` responde `NoDisplay`. Esc na faixa vale como `Cancelled`.
+- A chave de recuperação continua só no console. Por isso `create_volume` exige console mesmo com tela. Mostrá-la na tela fica para uma ADR ou tarefa própria.
+- O `keyd` espera a resposta na `Notification` e confere o pedido a cada 0,5 s, porque um `displayd` reiniciado o esquece sem sinalizar. Aí o pedido é refeito. Não há prazo: a faixa não tem como retirar um pedido aberto.
+- Os cenários de drivers do `xtask` usam `services/keyd/console.toml` (sem a Faixa), e seguem digitando a senha no console. O cenário `keyd: senha pela Faixa` roda com os do `displayd`.

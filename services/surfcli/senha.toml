@@ -1,0 +1,14 @@
+# Cliente de teste da senha pela Faixa (T-818): faz o papel do `optfs` e só
+# entra no bootfs do cenário da senha do `xtask`.
+[service]
+name = "senha"
+binary = "surfcli-s"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.keyd.Keyring@1"]
+provides = []
+
+[limits]
+max_threads = 1

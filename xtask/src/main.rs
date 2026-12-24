@@ -23,6 +23,7 @@ mod bench_io;
 mod bench_net;
 mod modelos;
 mod perfil;
+mod senha_faixa;
 mod sintetico;
 mod unsafe_budget;
 
@@ -260,6 +261,8 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
+    Password,
 }
 
 impl Bootfs {
@@ -279,6 +282,7 @@ impl Bootfs {
             ),
             Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
             Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
+            Self::Password => (&["surfcli-s"], &["senha.toml"]),
         }
     }
 }
@@ -633,6 +637,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Drivers {
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/drvcli/video.toml"));
+        // Nestes cenários a senha é digitada no console (T-818).
+        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+        inputs.push(root().join("services/keyd/console.toml"));
     }
     if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
@@ -2001,6 +2008,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
     let mut cockpit_walk = CockpitWalk::default();
+    // Os pedidos de senha na Faixa (T-818).
+    let mut password_walk = senha_faixa::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2042,6 +2051,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2051,7 +2061,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = (opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none())
+        let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
+            && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
@@ -2417,10 +2428,11 @@ fn check_trusted_frame(monitor: &Path) -> Result {
         let Some((width, height, pixels)) = parse_ppm(&bytes) else {
             continue;
         };
-        let strip = expected_strip(width, height, 0, Some(ASKED_SUMMARY))?;
+        let request = Some(("pedinte", displayd::faixa::Kind::Confirm, ASKED_SUMMARY));
+        let strip = expected_strip(width, height, 0, request)?;
         let rest = pixels[strip.len()..].chunks(3);
         let wrong = rest.filter(|p| **p != DIMMED).count()
-            + wrong_in_strip(pixels, width, height, Some(ASKED_SUMMARY))?;
+            + wrong_in_strip(pixels, width, height, request)?;
         if wrong == 0 {
             println!("xtask: displayd: Faixa de Confiança intacta sobre o app em tela cheia");
             return Ok(());
@@ -2431,20 +2443,20 @@ fn check_trusted_frame(monitor: &Path) -> Result {
 }
 
 /// Quantos pixels da faixa na captura diferem do que o `displayd` desenha, em
-/// repouso ou com o pedido `summary`. A hora pode ter virado entre o quadro e
+/// repouso ou com o pedido `request` (serviço, tipo e resumo). A hora pode ter virado entre o quadro e
 /// a conferência.
 fn wrong_in_strip(
     pixels: &[u8],
     width: usize,
     height: usize,
-    summary: Option<&str>,
+    request: Option<(&str, displayd::faixa::Kind, &str)>,
 ) -> Result<usize> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 60);
     let mut wrong = usize::MAX;
     for minute in [now, now.saturating_sub(1)] {
-        let strip = expected_strip(width, height, minute, summary)?;
+        let strip = expected_strip(width, height, minute, request)?;
         let pairs = pixels.chunks(3).zip(strip.chunks(3));
         wrong = wrong.min(pairs.filter(|(a, b)| a != b).count());
     }
@@ -2456,15 +2468,15 @@ fn expected_strip(
     width: usize,
     height: usize,
     minute: u64,
-    summary: Option<&str>,
+    request: Option<(&str, displayd::faixa::Kind, &str)>,
 ) -> Result<Vec<u8>> {
-    use displayd::faixa::{Kind, Strip};
+    use displayd::faixa::Strip;
     let side = |v: usize| u32::try_from(v).map_err(|e| e.to_string());
     let mut strip = Strip::new(side(width)?, side(height)?);
     strip.set_minute(u16::try_from(minute % (24 * 60)).ok());
-    if let Some(summary) = summary {
+    if let Some((name, kind, summary)) = request {
         strip
-            .request(1, "pedinte", Kind::Confirm, summary)
+            .request(1, name, kind, summary)
             .map_err(|e| format!("o pedido não cabe em {width}x{height}: {e:?}"))?;
     }
     let mut rgb = Vec::new();
@@ -2480,6 +2492,7 @@ fn expected_strip(
 fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
     trusted_strip(opts)?;
+    senha_faixa::scenario(opts)?;
     cockpit_rest(opts).map(drop)
 }
 
