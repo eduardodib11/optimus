@@ -8,7 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
-use crate::{analyze, esquemas, parser, servidor};
+use crate::{analyze, catalogo, parser, servidor};
 
 /// Sementes: os arquivos de referência do repositório, embutidos.
 const SEMENTES: &[&str] = &[
@@ -46,6 +46,8 @@ const PEDACOS: &[&str] = &[
     "()",
     "oneway ",
     "@tool(risk = R9)",
+    "@tool(risk = R2, desc = \"d\", name = \"a.b\", origin = stored)",
+    "auth: u64, labels: Origin",
     "\n",
     "é",
     "\u{0}",
@@ -116,7 +118,9 @@ fn passa(src: &str) {
         let erros = analyze(&file);
         if erros.is_empty() {
             let _ = servidor::gera_servidor(&file);
-            let _ = esquemas::gera_esquemas(&file);
+            if let Ok(c) = catalogo::gera(std::slice::from_ref(&file)) {
+                let _ = (catalogo::json(&c), catalogo::rust(&c));
+            }
         }
     }
 }

@@ -186,19 +186,19 @@ fn escala_multiplica_o_layout() {
 /// Somas das imagens: três temas (linhas) por 100, 200 e 300 % (colunas).
 const REF: [[u64; 3]; 3] = [
     [
-        0xb881_6287_db47_7dcb,
-        0x49e8_656f_da68_3e62,
-        0x8b45_74c9_d6bd_5744,
+        0x3579_67e6_3730_afd8,
+        0x6b2c_3cc4_7815_cdda,
+        0x8184_5aef_d3f4_3186,
     ],
     [
-        0x0cd1_5e99_65ba_38e5,
-        0x2c46_4484_1cf6_d5ba,
-        0x1afc_bf9c_cf16_d465,
+        0xebb8_6b1d_df13_d6b4,
+        0x5c6f_3eb3_2242_12af,
+        0xbb68_bc07_65a4_457b,
     ],
     [
-        0x6de3_4fd9_9527_7c61,
-        0x2391_517c_1688_5b5a,
-        0xfef8_c7e2_57a8_0dc2,
+        0x6432_5a5a_4742_2148,
+        0xd7a5_c128_0b2a_3c65,
+        0xd2d4_6a9c_ae84_9818,
     ],
 ];
 

@@ -1,0 +1,23 @@
+// Estado do sistema (ADR 0089, item 4), servido pelo `statd`. Médias de 1 s em
+// passos de 1 %.
+package optimus.sys @1.0;
+
+enum StatusError : u8 { Unavailable }
+
+struct SystemStatus {
+    cpu_percent: u8,
+    memory_used: u64,
+    memory_total: u64,
+    disk_free: u64,
+    disk_total: u64,
+    network_up: bool,
+    dma_isolated: bool,
+    dma_faults: u32,
+    dns_in_clear: bool,
+    restarted_services: u32
+}
+
+interface Status {
+    @tool(risk = R0, desc = "Estado do sistema: CPU, memória, disco, rede e segurança", name = "status.get", origin = SYSTEM)
+    get() -> result<SystemStatus, StatusError>;
+}
