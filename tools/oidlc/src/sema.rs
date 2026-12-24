@@ -12,7 +12,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Annotation, Decl, Enum, Field, File, Flags, Interface, Method, Repr, Type};
+use crate::ast::{
+    Annotation, Decl, Enum, Field, File, Flags, Interface, Method, Prim, Repr, Risk, Type,
+};
 use crate::lexer::{Error, Pos};
 
 /// Objetos do kernel que `handle<T>` pode nomear (ADR 0033, seção 1).
@@ -52,6 +54,7 @@ pub fn analyze(file: &File) -> Vec<Error> {
         pkg: &file.package.name.name,
         decls: HashMap::new(),
         errs: Vec::new(),
+        ferramentas: HashSet::new(),
     };
     for d in &file.decls {
         let (name, kind) = match d {
@@ -96,6 +99,8 @@ struct Sema<'a> {
     pkg: &'a str,
     decls: HashMap<&'a str, Kind<'a>>,
     errs: Vec<Error>,
+    /// Nomes de ferramenta já vistos (`@tool(name = ...)`).
+    ferramentas: HashSet<String>,
 }
 
 impl<'a> Sema<'a> {
@@ -223,6 +228,9 @@ impl<'a> Sema<'a> {
             ),
             None => {}
         }
+        if let Some(a) = m.annotations.first() {
+            self.ferramenta(m, a);
+        }
         if caps > MAX_CAPS {
             self.erro(
                 m.name.pos,
@@ -230,6 +238,65 @@ impl<'a> Sema<'a> {
                     "método '{}' passa do limite de {MAX_CAPS} capabilities ({caps} handle)",
                     m.name.name
                 ),
+            );
+        }
+    }
+
+    /// Regras de `@tool` (ADR 0085, item 9).
+    fn ferramenta(&mut self, m: &Method, a: &Annotation) {
+        let Annotation::Tool {
+            risk, name, pos, ..
+        } = a;
+        if !nome_de_ferramenta(name) {
+            self.erro(
+                *pos,
+                format!("nome de ferramenta '{name}' inválido (use 'grupo.acao', em minúsculas)"),
+            );
+        } else if !self.ferramentas.insert(name.clone()) {
+            self.erro(*pos, format!("ferramenta '{name}' repetida"));
+        }
+        if *risk == Risk::R4 {
+            self.erro(
+                *pos,
+                format!("ferramenta '{name}' com risco R4 não pode existir"),
+            );
+        }
+        if m.oneway {
+            self.erro(*pos, format!("ferramenta '{name}' não pode ser oneway"));
+        }
+        if matches!(risk, Risk::R2 | Risk::R3) {
+            let auth = m
+                .params
+                .first()
+                .is_some_and(|p| p.name.name == "auth" && matches!(p.ty, Type::Prim(Prim::U64, _)));
+            if !auth {
+                self.erro(
+                    m.name.pos,
+                    format!(
+                        "ferramenta '{name}' (R2 ou R3) exige 'auth: u64' como primeiro parâmetro"
+                    ),
+                );
+            }
+        }
+        for p in &m.params {
+            if p.name.name == "labels"
+                && !matches!(&p.ty, Type::Named(t) if t.name == "Origin"
+                    && matches!(self.decls.get("Origin"), Some(Kind::Flags)))
+            {
+                self.erro(
+                    p.name.pos,
+                    "em ferramenta, 'labels' é a origem do que se grava: o tipo é 'flags Origin'",
+                );
+            }
+        }
+        let handle_no_retorno = m
+            .ret
+            .as_ref()
+            .is_some_and(|r| conta_handles(&r.ok) + conta_handles(&r.err) > 0);
+        if handle_no_retorno || m.params.iter().any(|p| conta_handles(&p.ty) > 0) {
+            self.erro(
+                m.name.pos,
+                format!("ferramenta '{name}' não pode ter handle em parâmetro ou retorno"),
             );
         }
     }
@@ -363,6 +430,16 @@ impl<'a> Sema<'a> {
             _ => None,
         }
     }
+}
+
+/// `grupo.acao`: pelo menos dois segmentos `[a-z][a-z0-9_]*`.
+fn nome_de_ferramenta(nome: &str) -> bool {
+    let segmento = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    nome.contains('.') && nome.split('.').all(segmento)
 }
 
 /// Nome local sem o prefixo do pacote, ou o próprio nome se for externo.

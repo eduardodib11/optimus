@@ -1,0 +1,28 @@
+// Ferramentas de memória (ADR 0085, item 10; ADR 0087), servidas pelo
+// `ai-memory`. O `Recall@1` do planejador é outro contrato (`ai.oidl`). `auth`
+// e `labels` são preenchidos pelo `ai-exec`, como em `fs.oidl`.
+package optimus.memory @1.0;
+
+flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
+
+enum MemoryError : u8 { Locked, NotFound, Full, Denied, Io }
+
+enum MemoryKind : u8 { Episodic, Profile, Semantic }
+
+struct MemoryItem { id: u64, kind: MemoryKind, date: Timestamp, origin: Origin, text: string<1024> }
+
+struct MemoryPage { items: vec<MemoryItem, 3>, next: u64 }
+
+interface Memory {
+    @tool(risk = R0, desc = "Procura na memória", name = "memory.search", origin = stored)
+    search(query: string<255>, cursor: u64) -> result<MemoryPage, MemoryError>;
+
+    @tool(risk = R0, desc = "Lista o que está na memória", name = "memory.list", origin = stored)
+    list(cursor: u64) -> result<MemoryPage, MemoryError>;
+
+    @tool(risk = R1, desc = "Lembra de algo que o usuário afirmou e confirmou", name = "memory.save", origin = SYSTEM)
+    save(labels: Origin, text: string<3072>) -> result<u64, MemoryError>;
+
+    @tool(risk = R2, desc = "Esquece um item da memória", name = "memory.forget", origin = SYSTEM)
+    forget(auth: u64, id: u64) -> result<(), MemoryError>;
+}
