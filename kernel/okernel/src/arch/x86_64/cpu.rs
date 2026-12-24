@@ -264,9 +264,12 @@ pub fn wait_for_interrupt() {
     // Pedido que chegou por sondagem antes de dormir (ADR 0031, item 5); o
     // que chegar depois acorda o `hlt` pelo IPI.
     crate::ksmp::ipi::poll();
+    crate::kstats::enter_idle();
     // SAFETY: STI só vale depois da instrução seguinte, então nenhuma
     // interrupção escapa entre STI e HLT; os tratadores instalados voltam.
     unsafe { asm!("sti", "hlt", "cli", options(nomem, nostack)) };
+    // Já feito se a interrupção trocou para uma thread antes de voltar.
+    crate::kstats::leave_idle();
 }
 
 /// Tira da cache as linhas de `len` bytes a partir de `virt` e espera as

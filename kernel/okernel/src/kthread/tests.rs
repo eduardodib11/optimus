@@ -20,6 +20,7 @@ use crate::kvm::activate;
 use crate::{kmem, ktime};
 
 mod affinity;
+mod contadores;
 mod fpu;
 mod sched;
 mod smp;
@@ -99,6 +100,10 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "smp.carga_desigual_converge",
         run: affinity::carga_desigual_converge,
+    },
+    Test {
+        name: "smp.contadores_ocupada_e_ociosa",
+        run: contadores::ocupada_e_ociosa,
     },
     Test {
         name: "smp.tls_cada_thread_ve_o_seu",

@@ -46,6 +46,9 @@ pub mod startup {
     /// com `READ | MAP`; ADR 0045, item 1; T-405). O tamanho da tabela está
     /// no cabeçalho dela. Ausente sem ACPI.
     pub const KIND_ACPI_DSDT: u32 = 7;
+    /// Entrada: a página de contadores do kernel ([`stats`](crate::stats);
+    /// `MemoryObject` com `READ | MAP`; ADR 0089, item 2; T-813).
+    pub const KIND_STATS: u32 = 8;
     /// Bytes do cabeçalho antes da primeira entrada.
     pub const HEADER_BYTES: usize = 8;
     /// Bytes de cada entrada.
@@ -112,6 +115,7 @@ pub mod fault;
 pub mod fuzz;
 pub mod ipc;
 pub mod sched;
+pub mod stats;
 
 abi_enum! {
 /// Números das syscalls da ABI v1 (seção 14.2), passados em `rax`.
