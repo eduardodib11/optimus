@@ -95,6 +95,24 @@ pub fn interrupt_pin(ecam: Handle, bdf: u16) -> Option<u8> {
     Some(((f.read(at, 0x3C) >> 8) & 0xFF) as u8)
 }
 
+/// Desliga o DMA da função `bdf` antes de o domínio dela morrer (T-750). O
+/// driver pode ter sido morto sem resetar o dispositivo, que segue
+/// consultando as filas: sem isto, cada consulta sem domínio é uma falta.
+pub fn stop_dma(ecam: Handle, bdf: u16) {
+    let idle = Function::open(ecam, bdf).map(|mut f| {
+        let at = f.bdf;
+        opci::stop_dma(&mut f, at)
+    });
+    if idle != Ok(true) {
+        ostd::debug::print_fmt(format_args!(
+            "devmgr: {:02x}:{:02x}.{}: DMA não parou: {idle:?}",
+            bdf >> 8,
+            (bdf >> 3) & 0x1f,
+            bdf & 7
+        ));
+    }
+}
+
 /// Programa a capability MSI em `at` com um vetor (sem múltiplas
 /// mensagens) e a liga.
 #[allow(
@@ -280,6 +298,16 @@ fn build(
         originals.push(h);
         give.push((h, name_hash(&format!("irq{}", irqs + i))));
     }
+    let started = hand_over(s, driver, &give);
+    // O bus master já está ligado, e quem chama vai apagar o domínio.
+    if let (Err(_), Some(ecam), Some(bdf)) = (&started, ecam, res.bdf) {
+        stop_dma(ecam, bdf);
+    }
+    started
+}
+
+/// Entrega os recursos ao `svcmgr` e parte o driver.
+fn hand_over(s: &mut Session, driver: u32, give: &Give) -> Result<(), Error> {
     for chunk in give.chunks(osvc::MAX_MSG_CAPS) {
         s.driver_give(driver, chunk)?;
     }
