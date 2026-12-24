@@ -1,0 +1,4 @@
+package optimus.t @1.0;
+interface I {
+    @tool(risk = R0, desc = "d", name = "t.a", origin = SYSTEM) a(o: handle<Endpoint>) -> result<(), u8>;
+}
