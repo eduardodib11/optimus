@@ -7,5 +7,6 @@
 extern crate alloc;
 
 pub mod compositor;
+pub mod cursor;
 pub mod entrada;
 pub mod faixa;

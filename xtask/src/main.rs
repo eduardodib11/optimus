@@ -1178,6 +1178,15 @@ const IOMMU_SCENARIO: Scenario = Scenario {
     ..KERNEL_SCENARIO
 };
 
+/// O `edu` dos cenários de IOMMU, em posição fixa. Sem ela a posição depende da
+/// IOMMU: o `amd-iommu` ocupa uma função PCI, e o `edu` caía em 00:04.0, onde
+/// fica o virtio-rng do OVMF no boot com VT-d (T-754).
+const EDU: &str = "edu,addr=0x10";
+/// Onde o [`EDU`] fica: o único dispositivo que pode causar falta de DMA.
+const EDU_BDF: &str = "00:10.0";
+/// Começo da linha do kernel para cada falta de DMA.
+const DMA_FAULT: &str = "okernel: falta de DMA: dev=";
+
 /// Aceite de ponta a ponta do M4 (T-401, T-403 e T-404): boot normal com
 /// `intel-iommu` e `edu`. O `pcid` publica o `edu`, o `devmgr` casa com o
 /// `drvteste`, cria `bar0`, `irq0` e `dma`, liga bus master e o parte; o
@@ -1532,6 +1541,21 @@ const KEYD_SCENARIO: Scenario = Scenario {
         "keyd: sem entropia",
     ],
     ..SCENARIOS[0]
+};
+
+/// Aceite da T-754: o `virtio-rng` entrega bytes ao `keyd` por trás do
+/// AMD-Vi. Sem o [`EDU`] no boot, qualquer falta de DMA reprova
+/// ([`check_dma_faults`]).
+const AMD_RNG_SCENARIO: Scenario = Scenario {
+    name: "virtio-rng com AMD-Vi, sem falta de DMA",
+    markers: &[
+        "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "virtio-rng: bytes do dispositivo variam",
+        KEYD_VIRTIO,
+        "keyd: gerador semeado",
+        "okernel: desligando",
+    ],
+    ..KEYD_SCENARIO
 };
 
 /// Valor de `prefixo` na serial (até o fim da linha).
@@ -1928,6 +1952,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         .map_err(|e| format!("falha ao iniciar o QEMU: {e}"))?;
     let mut screen: Option<Result> = None;
     let mut gpu_shot: Option<Result> = None;
+    // O cursor do mouse sobre os dois clientes (T-745).
+    let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
     let mut cockpit_walk = CockpitWalk::default();
     let stdout = child.stdout.take().unwrap();
@@ -1966,6 +1992,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
+                shoot_cursor(&monitor, &raw, &mut cursor_shot);
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
@@ -1978,7 +2005,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none();
+        let shot_missing = (opts.bootfs == Bootfs::Cockpit && gpu_shot.is_none())
+            || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
             if !frozen {
@@ -1994,7 +2022,9 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let _ = reader.join();
     raw.extend(rx.try_iter().flatten());
     let serial = serial_of(sc, &raw);
-    let result = check_serial(&serial, sc.markers, sc.forbidden)
+    // A falta primeiro: ela costuma ser a causa do marcador que não veio.
+    let result = check_dma_faults(&serial)
+        .and_then(|()| check_serial(&serial, sc.markers, sc.forbidden))
         .and_then(|()| check_hello(&serial, sc))
         .and_then(|()| {
             let seen = wall_seen.lock().ok().and_then(|s| *s);
@@ -2011,6 +2041,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             (true, None) => Err("a tela de pânico não foi capturada".into()),
         })
         .and_then(|()| gpu_shot.unwrap_or(Ok(())))
+        .and_then(|()| cursor_shot.unwrap_or(Ok(())))
         .and_then(|()| match end {
             Ok(code) if code.is_some() && code == sc.exit => Ok(()),
             Ok(code) => Err(format!(
@@ -2152,6 +2183,82 @@ fn shoot_display(monitor: &Path, raw: &[u8], frame: &DisplayFrame, shot: &mut Op
     }
 }
 
+/// A cor que os dois clientes pintam em `(x, y)`, abaixo da faixa.
+fn client_color(frame: &DisplayFrame, x: usize, y: usize) -> [u8; 3] {
+    match (x, y) {
+        (0..32, 28..44) => frame.app,
+        (624.., 472..) => frame.overlay,
+        _ => frame.shell,
+    }
+}
+
+/// Depois da última tecla do cenário, mexe o mouse e confere que só a seta do
+/// cursor mudou na tela, inteira (T-745).
+fn shoot_cursor(monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
+    if shot.is_none() && String::from_utf8_lossy(raw).contains("displayd: sequência de atenção")
+    {
+        *shot = Some(check_cursor(monitor));
+    }
+}
+
+fn check_cursor(monitor: &Path) -> Result {
+    use displayd::cursor::{HEIGHT, PIXELS, WIDTH};
+    const SCREEN: usize = 640;
+    let shot = root().join("target/cursor.ppm");
+    let mut last = String::from("sem captura");
+    for _ in 0..20 {
+        monitor_command(monitor, "mouse_move 10 -5");
+        thread::sleep(Duration::from_millis(500));
+        let _ = fs::remove_file(&shot);
+        monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+        thread::sleep(Duration::from_millis(300));
+        let Ok(bytes) = fs::read(&shot) else { continue };
+        let Some((SCREEN, _, pixels)) = parse_ppm(&bytes) else {
+            continue;
+        };
+        let changed: Vec<(usize, usize)> = pixels
+            .chunks(3)
+            .enumerate()
+            .skip(SCREEN * 28)
+            .map(|(i, p)| (i % SCREEN, i / SCREEN, p))
+            .filter(|&(x, y, p)| *p != client_color(&DISPLAY_FRAME, x, y))
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        // A coluna e a linha da ponta são as menores da seta.
+        let (Some(left), Some(top)) = (
+            changed.iter().map(|c| c.0).min(),
+            changed.iter().map(|c| c.1).min(),
+        ) else {
+            last = "nenhum pixel mudou".into();
+            continue;
+        };
+        let wrong = (0..HEIGHT as usize)
+            .flat_map(|dy| (0..WIDTH as usize).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| {
+                let [blue, green, red, alpha] = PIXELS[dy * WIDTH as usize + dx];
+                let (x, y) = (left + dx, top + dy);
+                let under = client_color(&DISPLAY_FRAME, x, y);
+                let want = if alpha == 0 {
+                    under
+                } else {
+                    [red, green, blue]
+                };
+                pixels.chunks(3).nth(y * SCREEN + x) != Some(&want[..])
+            })
+            .count();
+        let outside = changed
+            .iter()
+            .filter(|&&(x, y)| x >= left + WIDTH as usize || y >= top + HEIGHT as usize)
+            .count();
+        if wrong + outside == 0 {
+            println!("xtask: displayd: cursor do mouse em ({left}, {top})");
+            return Ok(());
+        }
+        last = format!("{wrong} pixels errados na seta e {outside} fora dela");
+    }
+    Err(format!("o cursor do displayd não confere ({last})"))
+}
+
 /// Confere a composição dos dois clientes (T-713): a faixa de 28 linhas sem
 /// pixel de cliente, o app sobre o `shell` e a `overlay` no canto inferior
 /// direito.
@@ -2170,14 +2277,9 @@ fn check_display_frame(monitor: &Path, frame: &DisplayFrame) -> Result {
             last = "captura que não é de 640x480".into();
             continue;
         };
-        let expected = |x: usize, y: usize| match (x, y) {
-            (0..32, 28..44) => frame.app,
-            (624.., 472..) => frame.overlay,
-            _ => frame.shell,
-        };
         let clients = pixels.chunks(3).enumerate().skip(WIDTH * 28);
         let wrong = clients
-            .filter(|(i, p)| **p != expected(i % WIDTH, i / WIDTH))
+            .filter(|(i, p)| **p != client_color(frame, i % WIDTH, i / WIDTH))
             .count()
             + wrong_in_strip(pixels, WIDTH, HEIGHT, None)?;
         if wrong == 0 {
@@ -2829,19 +2931,41 @@ fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     Ok(())
 }
 
+/// Só o [`EDU`] pode causar falta de DMA: os testes a provocam nele de
+/// propósito. De qualquer outro dispositivo é defeito (T-754).
+fn check_dma_faults(serial: &str) -> Result {
+    let stray = serial
+        .lines()
+        .filter_map(|l| l.split_once(DMA_FAULT))
+        .find(|(_, dev)| dev.split_whitespace().next() != Some(EDU_BDF));
+    match stray {
+        Some((_, dev)) => Err(format!("falta de DMA fora do edu: dev={}", dev.trim())),
+        None => Ok(()),
+    }
+}
+
 /// `cargo xtask test iommu`: os aceites do kernel e do `devmgr` com VT-d e
-/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511).
+/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), e o `virtio-rng` com
+/// AMD-Vi (T-754).
 fn iommu(opts: &Options) -> Result {
     let vtd = Options {
-        devices: vec!["intel-iommu", "edu"],
+        devices: vec!["intel-iommu", EDU],
         ..opts.clone()
     };
     smoke(&vtd, &[IOMMU_SCENARIO, DRIVER_SCENARIO])?;
     let amd = Options {
-        devices: vec!["amd-iommu", "edu"],
+        devices: vec!["amd-iommu", EDU],
         ..opts.clone()
     };
-    smoke(&amd, &[AMD_IOMMU_SCENARIO, AMD_DRIVER_SCENARIO])
+    smoke(&amd, &[AMD_IOMMU_SCENARIO, AMD_DRIVER_SCENARIO])?;
+    let amd_rng = Options {
+        devices: vec![
+            "amd-iommu",
+            "virtio-rng-pci,disable-legacy=on,iommu_platform=on",
+        ],
+        ..opts.clone()
+    };
+    smoke(&amd_rng, &[AMD_RNG_SCENARIO])
 }
 
 /// Conjunto do armazenamento (T-531): formato, GPT e `OptFS` (commit, árvore,
@@ -3293,11 +3417,13 @@ fn persist(opts: &Options) -> Result {
             forbidden: &[
                 "okernel: FALTA",
                 "PÂNICO",
+                "drvcli: optfs cifrado: gravado",
                 "drvcli: optfs cifrado: relido igual",
             ],
+            // A recusa do MAC, e não um erro qualquer (T-751).
             ..scenario(
                 "volume cifrado: cabeçalho adulterado não monta",
-                &["drvcli: optfs cifrado: erro"],
+                &["drvcli: optfs cifrado: cabeçalho recusado"],
             )
         };
         boot_scenario(&plain, &sc)?;
@@ -4765,6 +4891,17 @@ mod tests {
         assert!(check_utest(short).is_err());
         // O cenário também recusa a linha de falha, mesmo com o resto ok.
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
+    }
+
+    #[test]
+    fn falta_de_dma_so_do_edu() {
+        let edu = format!("warn  {DMA_FAULT}{EDU_BDF} iova=0x0 motivo=0x2 leitura\r\n");
+        assert_eq!(check_dma_faults(&edu), Ok(()));
+        assert_eq!(check_dma_faults("info  okernel: desligando\r\n"), Ok(()));
+        // Uma falta de outro dispositivo reprova, mesmo no meio das do `edu`.
+        let rng = format!("{edu}warn  {DMA_FAULT}00:04.0 iova=0x101000 motivo=0x2 escrita\r\n");
+        let err = check_dma_faults(&rng).unwrap_err();
+        assert!(err.contains("dev=00:04.0"), "{err}");
     }
 
     #[test]
