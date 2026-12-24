@@ -130,6 +130,11 @@ fn spawn(
     if boot.acpi.raw() != 0 {
         pool.push(("acpi", boot.acpi));
     }
+    for line in boot.pressure {
+        if line.raw() != 0 {
+            pool.push(("mem-pressure", line));
+        }
+    }
     let kernel = &mut svcmgr::kernel::Kernel;
     let started = deliver_and_start(plan, id, &child, control, &pool, devices, kernel);
     match started {
@@ -1123,6 +1128,9 @@ struct Boot {
     device: Handle,
     /// `kernel:acpi`: a cópia da DSDT (T-405); 0 se não vier.
     acpi: Handle,
+    /// `kernel:mem-pressure`: as linhas baixa e crítica (ADR 0038, item 5),
+    /// que o `root` manda nas palavras da resposta; 0 se não vierem.
+    pressure: [Handle; 2],
 }
 
 fn main(start: Start) -> ! {
@@ -1139,6 +1147,7 @@ fn main(start: Start) -> ! {
         ecam: Handle::from_raw(0),
         device: Handle::from_raw(0),
         acpi: Handle::from_raw(0),
+        pressure: [Handle::from_raw(0); 2],
     };
     let mut boot = boot;
     if boot.log.raw() != 0 {
@@ -1173,6 +1182,10 @@ fn main(start: Start) -> ! {
             }
             if r.msg.info.caps >= 3 {
                 boot.acpi = Handle::from_raw(caps[2]);
+            }
+            if r.msg.info.words >= 2 {
+                boot.pressure = [r.msg.words[0], r.msg.words[1]]
+                    .map(|w| Handle::from_raw(u32::try_from(w).unwrap_or(0)));
             }
             ostd::debug::print("svcmgr: o root aceitou o anúncio");
         }

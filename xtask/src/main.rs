@@ -88,6 +88,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("surfcli", "services/surfcli/src/app.rs", USER_TARGET),
     ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
     ("hudcli", "services/hudcli/src/main.rs", USER_TARGET),
+    ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
@@ -139,6 +140,7 @@ const HOST_TESTED: &[&str] = &[
     "displayd",
     "cockpit",
     "hudcli",
+    "memcli",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -247,6 +249,9 @@ enum Bootfs {
     /// A imagem de sempre com `virtio-gpu`: a captura confere o Repouso
     /// (T-718, T-740).
     Cockpit,
+    /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
+    /// o `memcli`, numa máquina com pouca memória.
+    Pressure,
 }
 
 impl Bootfs {
@@ -257,6 +262,8 @@ impl Bootfs {
             Self::Default => (&["cockpit"], &[]),
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
+            // Os manifestos entram por `manifests`.
+            Self::Pressure => (&["memcli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -395,7 +402,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "all" => {
+            | "caos-display" | "pressure" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -525,7 +532,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -623,6 +630,15 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
+    }
+    if bootfs == Bootfs::Pressure {
+        // A cota do `memcli` não cabe junto com os outros serviços.
+        inputs.retain(|p| {
+            ["memd", "logd", "timed"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/memcli/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1996,6 +2012,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Pressure => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2654,6 +2671,34 @@ fn trusted_strip(opts: &Options) -> Result {
         ],
         key: None,
         ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
+/// memória está acabando. A máquina leva pouca memória para o lastro do
+/// `memcli` (até 40 MiB) bastar.
+fn memory_pressure(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Pressure,
+        mem: "96M".into(),
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "memd: despejo sob pressão",
+        markers: &[
+            "memd: pressão Low: soltando páginas de cache",
+            "memcli: despejo sob pressão ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "memcli: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
     };
     boot_scenario(&plain, &sc).map(drop)
 }
@@ -3783,6 +3828,9 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "display" {
         displayd_scenarios(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "pressure" | "all") {
+        memory_pressure(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

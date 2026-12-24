@@ -59,6 +59,8 @@ pub const TRUSTED: &str = "optimus.display.Trusted";
 
 /// A entrega de HUD Spec ao `cockpit` (ADR 0077).
 pub const HUD: &str = "optimus.hud.Hud";
+/// A interface do `memd` (ADR 0038, item 4): o `manage` leva o objeto.
+pub const MEM: &str = "optimus.mem.Mem";
 
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
@@ -76,6 +78,7 @@ fn client_rights(p: &Entry) -> Rights {
         || p.provide_ids.contains(&interface_id(SURFACE, 1))
         || p.provide_ids.contains(&interface_id(TRUSTED, 1))
         || p.provide_ids.contains(&interface_id(HUD, 1))
+        || p.provide_ids.contains(&interface_id(MEM, 1))
     {
         NET_CLIENT_RIGHTS
     } else {
@@ -378,19 +381,22 @@ impl Broker {
                         .ok()
                         .filter(|r| *r != Rights::NONE)
                         .ok_or(DeliverError::BadRights)?;
-                    match pool.iter().find(|(n, _)| *n == need.name) {
-                        Some(&(_, h)) => {
-                            steps.push(mint(
-                                h,
-                                rights,
-                                0,
-                                KIND_KERNEL,
-                                index,
-                                name_hash(&need.name),
-                            ));
-                        }
-                        None if need.optional => {}
-                        None => return Err(DeliverError::MissingKernelCap),
+                    // Um nome pode ter mais de uma capability no pool (as
+                    // duas linhas de pressão): vão todas, na ordem dele.
+                    let mut found = false;
+                    for &(_, h) in pool.iter().filter(|(n, _)| *n == need.name) {
+                        found = true;
+                        steps.push(mint(
+                            h,
+                            rights,
+                            0,
+                            KIND_KERNEL,
+                            index,
+                            name_hash(&need.name),
+                        ));
+                    }
+                    if !found && !need.optional {
+                        return Err(DeliverError::MissingKernelCap);
                     }
                 }
             }

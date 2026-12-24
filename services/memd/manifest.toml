@@ -7,7 +7,7 @@ priority = 160
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:768KiB", "kernel:debug"]
+needs = ["mem:quota:3MiB", "kernel:debug", "kernel:mem-pressure?"]
 provides = ["optimus.mem.Mem@1.0"]
 
 [limits]

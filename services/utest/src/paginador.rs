@@ -364,16 +364,16 @@ fn cache_pressao_com(ctx: &Ctx, q: ostd::kabi::Handle) -> Outcome {
     };
     go(&mut pager, 1).map_err(|_| "serve 1")?;
     let committed = |what| mem::stats().map(|s| s.lazy_committed).map_err(|_| what);
-    let n1 = pager.shed(Pressure::Low, 256).map_err(|_| "shed 1")?;
+    let n1 = pager.shed(Pressure::Low, 256);
     phase.store(2, Ordering::Release);
     go(&mut pager, 3).map_err(|_| "serve 3")?;
     let antes_baixa = committed("stats")?;
-    let n2 = pager.shed(Pressure::Low, 256).map_err(|_| "shed 2")?;
+    let n2 = pager.shed(Pressure::Low, 256);
     let depois_baixa = committed("stats")?;
     phase.store(4, Ordering::Release);
     go(&mut pager, 5).map_err(|_| "serve 5")?;
     let antes_critica = committed("stats")?;
-    let n3 = pager.shed(Pressure::Critical, 0).map_err(|_| "shed 3")?;
+    let n3 = pager.shed(Pressure::Critical, 0);
     let depois_critica = committed("stats")?;
     phase.store(6, Ordering::Release);
     memd::serve(&mut pager, wire.ep, wire.reply, 20_000_000, |p| {
