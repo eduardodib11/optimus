@@ -31,3 +31,10 @@ path = "fuzz_targets/spec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "token"
+path = "fuzz_targets/token.rs"
+test = false
+doc = false
+bench = false

@@ -1,6 +1,6 @@
-// HUD Spec no `cockpit` (ADR 0077, itens 6 a 9). Só o contrato: o Repouso
-// (T-718) lê o estado por conta própria, e os servidores e clientes chegam
-// com os modos que recebem specs (T-719).
+// HUD Spec no `cockpit` (ADR 0077, itens 6 a 9). O `cockpit` serve `Hud`
+// (T-719) e lê `Feed` (T-746); o Repouso (T-718) lê o estado por conta
+// própria. O formato binário dos tokens está em `docs/spec/hud-spec.md`.
 //
 // `Feed` é o token `fluxo`: um endpoint só de leitura de dados que mudam.
 // `ler(cursor)` devolve o que houve depois de `cursor` (0: o estado atual): o

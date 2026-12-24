@@ -75,6 +75,14 @@ fn node(
         let p = Paint::Solid(fade(*color, op));
         face.draw(canvas, from_px(r.x0), from_px(r.y0) + asc, text, st, &p);
     }
+    if let Kind::Image {
+        pixels,
+        width,
+        height,
+    } = &n.kind
+    {
+        canvas.draw_image(r, pixels, i32::from(*width), i32::from(*height));
+    }
     if let Kind::Plot {
         points,
         base,

@@ -173,6 +173,7 @@ dependencies = [
 name = "hudcli"
 version = "0.1.0"
 dependencies = [
+ "ohud",
  "oidl-rt",
  "optcrypt",
  "ostd",

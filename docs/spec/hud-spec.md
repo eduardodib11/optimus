@@ -66,6 +66,21 @@ Enviar o formulário gera um pedido novo ao `ai-exec` com o `id` da spec, o `id`
 - `instantaneo`: um `MemoryObject` só leitura com uma tabela, uma série ou uma imagem (`ARGB8888`) num formato binário fixo;
 - `fluxo`: um endpoint de `optimus.hud.Feed@1` com `ler(cursor)`, para dados que mudam.
 
+### Formato binário (T-746)
+
+O bloco do `instantaneo`, que é também o dos dados do `fluxo`, é little-endian e conferido por inteiro (`ohud::token`): qualquer violação recusa o bloco (`BadToken`). Cabeçalho de 16 bytes: `HUDT`, um byte de versão (`1`), um de tipo, dois zeros e dois `u32`.
+
+| Tipo | Os dois `u32` | Corpo | Limites |
+|---|---|---|---|
+| 1, tabela | colunas, linhas | um nome por coluna (`u16` de tamanho e UTF-8); depois as células, linha a linha: um byte (`0` vazia; `1` texto, como o nome; `2` número, `i64` de mantissa e `u8` de escala) | 64 KiB; 1 a 64 colunas; até 2000 linhas; nome até 256 bytes, texto até 4 KiB; escala até 18; texto com as mesmas proibições da spec (uma linha) |
+| 3, imagem | largura, altura | `largura × altura` pixels `ARGB8888` (o alfa é ignorado) | 1 a 512 por lado |
+
+Uma série de gráfico é uma coluna só de números, com o nome da coluna (até 8; as outras colunas são ignoradas). `metric` lê a primeira linha: coluna 1 o valor, coluna 2 (opcional) a variação. `progress` lê a primeira célula (0 a 1).
+
+O `cockpit` copia o bloco na entrega (o que o dono escrever depois não aparece) e guarda no máximo 2 MiB de tokens somados (`Limit`). Os tokens valem para a próxima spec do mesmo cliente, aceita ou não.
+
+No `fluxo`, `ler(cursor)` devolve o cursor novo em 8 bytes e, se algo mudou desde `cursor`, um bloco (até 4088 bytes). O `cockpit` lê uma vez por segundo, só os fluxos da spec na tela, com prazo de 50 ms; depois de uma falha mostra o painel sem dados e tenta de novo em 5 s.
+
 Cada componente usa `fonte` assim: `table`, `chart`, `file-grid`, `image` e `media` esperam um `instantaneo`; `metric` e `progress` aceitam `instantaneo` ou `fluxo`.
 
 ## Erros

@@ -126,6 +126,28 @@ impl<'a, 'b> Canvas<'a, 'b> {
         }
     }
 
+    /// Copia a imagem opaca `pixels` (`width` × `height`) para `r`, pelo
+    /// vizinho mais próximo, respeitando o recorte. O canal alfa é ignorado.
+    pub fn draw_image(&mut self, r: Rect, pixels: &[u32], width: i32, height: i32) {
+        let (w, h) = (i64::from(r.x1 - r.x0), i64::from(r.y1 - r.y0));
+        if width <= 0 || height <= 0 || pixels.len() as i64 != i64::from(width) * i64::from(height)
+        {
+            return;
+        }
+        let area = r.intersect(self.clip());
+        if area.is_empty() {
+            return;
+        }
+        for y in area.y0..area.y1 {
+            let sy = i64::from(y - r.y0) * i64::from(height) / h;
+            for x in area.x0..area.x1 {
+                let sx = i64::from(x - r.x0) * i64::from(width) / w;
+                let p = pixels[(sy * i64::from(width) + sx) as usize];
+                self.target.pixels[y as usize * self.target.stride + x as usize] = p | 0xff00_0000;
+            }
+        }
+    }
+
     /// Pinta `paint` com a cobertura de `mask` (um glifo), com o canto de
     /// cima à esquerda em `(x, y)`; respeita o recorte.
     pub fn draw_mask(&mut self, x: i32, y: i32, mask: &crate::text::Mask, paint: &Paint) {

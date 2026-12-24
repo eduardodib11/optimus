@@ -68,6 +68,7 @@ fn natural(tree: &Tree, m: &dyn Measure, id: NodeId) -> (i32, i32) {
     let n = &tree.nodes[id.0 as usize];
     let (cw, ch) = match &n.kind {
         Kind::Text { text, size, .. } => m.text(text, *size),
+        Kind::Image { width, height, .. } => (i32::from(*width), i32::from(*height)),
         Kind::Plot { .. } => (0, 0),
         Kind::Box => {
             let dir = n.style.direction;

@@ -1,6 +1,7 @@
 //! Árvore de nós e estilos.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use forge::{Color, Rect};
 
@@ -191,6 +192,16 @@ pub enum Kind {
         size: i32,
         /// Cor.
         color: Color,
+    },
+    /// Imagem `ARGB8888` opaca, `width` × `height`, ajustada ao retângulo do
+    /// nó.
+    Image {
+        /// Pixels, linha a linha.
+        pixels: Arc<[u32]>,
+        /// Largura em pixels.
+        width: u16,
+        /// Altura em pixels.
+        height: u16,
     },
     /// Gráfico de linha ou de área que ocupa o retângulo do nó; o tamanho
     /// vem do estilo (não há conteúdo a medir).

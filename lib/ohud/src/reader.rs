@@ -35,7 +35,7 @@ pub fn key_name<'b>(k: Str<'_>, buf: &'b mut [u8; KEY_BUF]) -> &'b str {
 /// Caracteres que nenhum texto da spec pode ter: controles (menos `\n` e
 /// `\t` onde o campo é de várias linhas), separadores de linha e controles
 /// de direção, que servem para forjar texto na tela.
-fn forbidden(c: char, multiline: bool) -> bool {
+pub(crate) fn forbidden(c: char, multiline: bool) -> bool {
     if multiline && (c == '\n' || c == '\t') {
         return false;
     }
