@@ -279,13 +279,13 @@ impl<'a> Sema<'a> {
             }
         }
         for p in &m.params {
-            if p.name.name == "labels"
-                && !matches!(&p.ty, Type::Named(t) if t.name == "Origin"
-                    && matches!(self.decls.get("Origin"), Some(Kind::Flags)))
-            {
+            let origem = matches!(&p.ty, Type::Named(t) if t.name == "Origin"
+                && matches!(self.decls.get("Origin"), Some(Kind::Flags)));
+            // Os dois sentidos: com outro nome, a origem iria para o planejador.
+            if origem != (p.name.name == "labels") {
                 self.erro(
                     p.name.pos,
-                    "em ferramenta, 'labels' é a origem do que se grava: o tipo é 'flags Origin'",
+                    "em ferramenta, a origem do que se grava é 'labels: Origin' ('flags Origin')",
                 );
             }
         }

@@ -92,7 +92,8 @@ enum Json {
     Objeto(Vec<(String, Json)>),
 }
 
-/// Catálogo dos `.oidl` de `dir`. Só contam os arquivos com `@tool`.
+/// Catálogo dos `.oidl` de `dir`. Só contam os arquivos com `@tool`: um sem
+/// ferramentas que não analise é ignorado.
 ///
 /// # Errors
 ///
@@ -108,11 +109,15 @@ pub fn do_diretorio(dir: &Path) -> Result<Vec<Ferramenta>, String> {
     let mut nomes = Vec::new();
     for p in caminhos {
         let src = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        if !src.contains("@tool(") {
-            continue;
+        match crate::parse(&src) {
+            Ok(file) => {
+                files.push(file);
+                nomes.push(p.display().to_string());
+            }
+            // Um contrato sem ferramentas não é assunto do catálogo.
+            Err(_) if !src.contains("@tool") => {}
+            Err(e) => return Err(format!("{}:{e}", p.display())),
         }
-        files.push(crate::parse(&src).map_err(|e| format!("{}:{e}", p.display()))?);
-        nomes.push(p.display().to_string());
     }
     gera(&files).map_err(|erros| {
         erros
