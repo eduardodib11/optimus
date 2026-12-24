@@ -1,6 +1,6 @@
 [package]
 name = "onet-fuzz"
-description = "Alvos de fuzz da pilha IP do netd (T-641; ADR 0069, item 6): quadro, IPv4, IPv6, TCP, ICMP, ICMPv6, DHCP, DNS, remontagem e política. Fora da imagem: só ferramenta de fuzzing, nightly."
+description = "Alvos de fuzz da pilha IP do netd (T-641; ADR 0069, item 6): quadro, IPv4, IPv6, TCP, ICMP, ICMPv6, DHCP, DNS, DNSSEC, remontagem e política. Fora da imagem: só ferramenta de fuzzing, nightly."
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -83,6 +83,13 @@ bench = false
 [[bin]]
 name = "icmp6"
 path = "fuzz_targets/icmp6.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dnssec"
+path = "fuzz_targets/dnssec.rs"
 test = false
 doc = false
 bench = false
