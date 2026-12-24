@@ -1,0 +1,20 @@
+# O `keyd` dos cenários de drivers (bootfs `Drivers` do `xtask`): o
+# `manifest.toml` sem a Faixa de Confiança. Ali a tela é do `drvcli` e a senha
+# é digitada no console, o caminho de quem não tem tela (ADR 0083, item 6).
+[service]
+name = "keyd"
+binary = "keyd"
+priority = 115
+restart = "on-failure"
+
+[capabilities]
+needs = [
+  "mem:quota:1280KiB",
+  "kernel:debug",
+  "svc:optimus.dev.EntropySource@1?",
+  "svc:optimus.console.Console@1?",
+]
+provides = ["optimus.keyd.Keyring@1.1"]
+
+[limits]
+max_threads = 1
