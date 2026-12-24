@@ -20,7 +20,7 @@
 //! `fixtures/gerar.sh`): uma CA de P-256 e três folhas, `tls.optimus.test`.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -345,7 +345,18 @@ pub fn handle(
     tls.write_all(&body)?;
     tls.conn.send_close_notify();
     tls.flush()?;
+    drain(&mut tls.sock);
     Ok(())
+}
+
+/// Fecha só a escrita e lê o que o cliente ainda mandar, até ele fechar. Com
+/// bytes por ler (a resposta ao KeyUpdate de `/rekey`), o `close` mandaria RST
+/// em vez de FIN, e o cliente perderia o fim da resposta (T-755).
+fn drain(sock: &mut TcpStream) {
+    if sock.shutdown(Shutdown::Write).is_ok() {
+        // O erro ou o prazo de leitura também encerram: a resposta já saiu.
+        let _ = io::copy(sock, &mut io::sink());
+    }
 }
 
 /// Um servidor rodando numa thread; para ao sair de escopo.
