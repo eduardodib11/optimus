@@ -1,6 +1,6 @@
 # ADR 0089: Estado do sistema: página de contadores do kernel e `statd`
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-809; `docs/aceite/m7.md`, "O que segue em aberto" (SDD v1.0, seções 11.3, 12.5 e 14)
 - Relaciona-se com: ADR 0036 (anel do log do kernel), 0038 (item 5, linhas de pressão), 0051 (faltas de DMA), 0077 (itens 6 e 7, `fluxo`), 0085
@@ -33,7 +33,7 @@ O kernel tem 34 syscalls estáveis (SDD 14). `sys_info` já devolve memória e C
 - Fecha o primeiro item em aberto do aceite do M7.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Página de contadores do kernel entregue por capability, sem syscall nova.
 2. `statd` como único provedor de estado, com resolução de 1 s e 1 %.

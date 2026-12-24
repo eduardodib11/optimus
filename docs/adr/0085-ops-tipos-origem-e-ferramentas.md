@@ -1,6 +1,6 @@
 # ADR 0085: OPS: tipos, propagação de origem e catálogo de ferramentas
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-805 (SDD v1.0, seções 12.2 a 12.5)
 - Relaciona-se com: ADR 0012 e 0033 (OIDL e `@tool`, que esta emenda), 0019, 0020 (OPS), 0077 (HUD Spec), 0083, 0086
@@ -60,7 +60,7 @@ O `@tool` do OIDL hoje só leva `risk` e `desc`.
 - `ai/ops` (parser, tipos e interpretador) é `forbid(unsafe_code)`, sem E/S, testável no host e alvo de fuzz.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Origem como conjunto de etiquetas, com fluxo implícito e contexto contaminado.
 2. O planejador vê forma e tamanho; texto do leitor só quando o pedido precisa, e contamina.

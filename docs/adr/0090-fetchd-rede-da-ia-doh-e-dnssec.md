@@ -1,6 +1,6 @@
 # ADR 0090: `fetchd`: a rede da IA, DoH e DNSSEC
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-810 (SDD v1.0, seções 10.1, 10.2 e 12); T-659 e T-735, adiadas para o M8
 - Relaciona-se com: ADR 0068 (`NetAccess`, item 7), 0069 (item 2), 0070 (`tlsd`), 0071 (certificados), 0073 e 0076 (DNS seguro), 0083, 0085, 0086
@@ -44,7 +44,7 @@ O DoH e o DNSSEC foram adiados do M6 e do M7. O DNS seguro por DoT já é o padr
 - `lib/ohttp` e o conversor de HTML são alvos de fuzz.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. `fetchd` como único processo do AI Core com rede, só `GET` por HTTPS.
 2. Confirmação na primeira visita a cada domínio e sempre que a URL levar dado pessoal.

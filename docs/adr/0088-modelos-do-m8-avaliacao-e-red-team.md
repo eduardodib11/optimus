@@ -1,6 +1,6 @@
 # ADR 0088: Modelos do M8, avaliação e red team
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-808 (SDD v1.0, seções 12.13, 15.2 e 18)
 - Relaciona-se com: ADR 0003 (sem crates na imagem), 0021, 0022 (licenças), 0082, 0084, 0086
@@ -63,7 +63,7 @@ Os modelos não podem ir para o git, e a CI de PR roda em TCG, sem KVM, onde um 
 - A CI ganha um job noturno com KVM e cache dos modelos.
 - Qualquer mudança no que está acima exige ADR nova, salvo a troca de modelo do item 2.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Família Granite para desenvolver: 350M no Lite, 1B nos testes, 3B no Básico.
 2. Modelos fora do git, com origem e SHA-256 fixos.

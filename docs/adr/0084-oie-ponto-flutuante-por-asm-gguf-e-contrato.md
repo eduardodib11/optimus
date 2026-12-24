@@ -1,6 +1,6 @@
 # ADR 0084: `oie`: ponto flutuante por `asm!`, pacote de modelo, sessões e gramática
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-804 (SDD v1.0, seções 12.12, 12.13, 14.5 e 15.2); pendência da ADR 0025 e do item 9 da ADR 0078
 - Relaciona-se com: ADR 0002, 0021 (motor próprio), 0025 (alvo soft-float), 0078 (SSE por `asm!`), 0018 (assinaturas), 0082 (páginas grandes), 0088 (modelos)
@@ -46,7 +46,7 @@ O kernel já salva o estado de AVX e AVX-512 (`XCR0_USER`, `arch/x86_64/fpu.rs`)
 - Os tokens por segundo na CPU são limitados pela banda de memória: cada token lê o modelo inteiro. Um modelo de 2,1 GiB numa máquina que lê 20 GB/s não passa de uns 9 tokens por segundo (estimativa, a medir na T-866).
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Cálculo em `asm!` com AVX2 e FMA, sem mudar o alvo.
 2. `modeld` separado do `oie`, que fica sem acesso a disco.

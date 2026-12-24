@@ -1,6 +1,6 @@
 # ADR 0086: `policyd`: OPL, autorização de uso único e `auditd`
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-806 (SDD v1.0, seções 7.3, 12.5, 12.6 e 13); lacunas 2 e 6 do modelo de ameaças
 - Relaciona-se com: ADR 0019, 0034 (badges), 0053 (`keyd`), 0074 (Faixa, itens 6 e 7), 0083, 0085
@@ -47,7 +47,7 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - A cadeia do `auditd` detecta adulteração, não impede quem tem o disco e a chave de apagar tudo. O contador anti-rollback espera o TPM (M10).
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. O `policyd` pede a confirmação e escreve o resumo, no lugar do `ai-exec`.
 2. Autorização de uso único, conferida pelo serviço que executa, em R2 e R3.

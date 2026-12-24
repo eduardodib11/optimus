@@ -1,6 +1,6 @@
 # ADR 0081: AI Core da v1: processos, contratos e escopo do M8
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-801 (SDD v1.0, seções 4.2, 4.3, 12.1, 12.2, 12.7 e 19)
 - Relaciona-se com: ADR 0019 (separação da IA), 0020 (OPS), 0023 e 0077 (HUD Spec), 0034 (`svcmgr`), 0068 (item 7, IA sem rede), 0074 (Faixa), 0082 a 0090
@@ -72,7 +72,7 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 - O M8 não fecha gate: o Gate 3 vem depois do M11 (SDD 19).
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. O `ai-exec` conduz; planejador e leitor só respondem.
 2. O `ai-exec` fica sem `NetAccess` e sem acesso direto à Faixa.

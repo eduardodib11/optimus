@@ -1,6 +1,6 @@
 # ADR 0082: Cota de páginas grandes, separada do heap do kernel
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-802 (SDD v1.0, seções 6.1, 6.3, 6.4, 9.4 e 12.12)
 - Relaciona-se com: ADR 0006 (cobrança em `MemoryQuota`), 0021 (`oie`), 0034 (manifesto), 0038 (`memd` e pressão), 0043 (cota de dispositivo), 0084
@@ -38,7 +38,7 @@ Há mais dois custos. Cada página de 4 KiB de um `MemoryObject` leva 8 bytes de
 - A frase "pesos mapeados do disco sem cópia" da ADR 0021 passa a valer entre processos (o `oie` mapeia o que o `modeld` carregou), não entre disco e memória.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Cota própria de blocos de 2 MiB, reservada no boot, só para objetos grandes.
 2. Padrão da reserva: RAM livre menos 192 MiB, ajustável por `paginas=`.

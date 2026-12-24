@@ -1,6 +1,6 @@
 # ADR 0087: `ai-memory`: tipos de memória, busca e esquecimento
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-807 (SDD v1.0, seções 12.3, 12.8 e 12.12)
 - Relaciona-se com: ADR 0019, 0053 (cifra do volume), 0065 (snapshots), 0083 (`optfs`), 0084 (`oie`), 0085 (ferramentas)
@@ -36,7 +36,7 @@ O SDD pede quatro tipos de memória (episódica, semântica, perfil e procedimen
 - Esquecer pode custar uma regravação de segmento e um `reclaim` do OptFS (ADR 0065), que varre o volume. É raro e pode rodar em segundo plano, mas a resposta só diz "apagado" quando termina.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Conversas guardadas por padrão, no volume cifrado, por 90 dias, com pausa.
 2. Perfil só com confirmação do usuário.

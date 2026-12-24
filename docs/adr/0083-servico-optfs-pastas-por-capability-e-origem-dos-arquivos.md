@@ -1,6 +1,6 @@
 # ADR 0083: Serviço `optfs`: pastas por capability e origem dos arquivos
 
-- Status: proposta (aguarda aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
 - Data: 2026-12-24
 - Origem: backlog do M8, T-803 (SDD v1.0, seções 7.4, 9.1, 9.3, 9.4, 12.3 e 12.8)
 - Relaciona-se com: ADR 0033 (esboço de `optimus.fs`), 0034 (manifesto), 0052 e 0065 (OptFS e snapshots), 0053 (chaves), 0056 (item 7, cache), 0074 (Faixa), 0085 e 0086
@@ -45,7 +45,7 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - O layout do disco de teste do `xtask` ganha a partição `models`.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas
 
 1. Serviço `optfs` com pasta por capability declarada no manifesto.
 2. Origem gravada em cada arquivo, só cresce; sem etiqueta vale `EXTERNAL`.
