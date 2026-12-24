@@ -1,4 +1,4 @@
-# ADR 0092: Cabeçalho do volume OptFS em bytes e onde ficam os sais de época
+# ADR 0093: Cabeçalho do volume OptFS em bytes e onde ficam os sais de época
 
 - Status: proposta
 - Data: 2026-12-24
