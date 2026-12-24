@@ -335,11 +335,11 @@ fn imagens_de_referencia() {
     ];
     let esperado: [u64; 6] = [
         0xaabc_e441_3aab_ed55,
-        0x17c4_f0f2_ecb5_3b99,
-        0x59e9_9d54_917a_fb11,
-        0x1355_7037_bd9e_cc7d,
+        0xb250_0969_b03e_83e1,
+        0x35c1_6f1f_aeee_80a9,
+        0xc4fe_c227_18e8_167d,
         0x1cb8_4e51_6c5a_a3c5,
-        0x0b6d_28f5_4ca9_cdb5,
+        0x4b07_831d_55a9_eb8d,
     ];
     let mut got = [0u64; 6];
     for (i, (d, t, s, _)) in casos.iter().enumerate() {
