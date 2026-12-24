@@ -394,7 +394,8 @@ fn parse(args: &[String]) -> Result<Options> {
             "unit" | "boot" | "kernel" | "smp" | "stress" | "hello" | "user" | "fuzz" | "oidlc"
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
-            | "net-isolamento" | "caos-net" | "caos-tlsd" | "display" | "caos-display" | "all" => {
+            | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
+            | "caos-display" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -1052,10 +1053,10 @@ impl ConsoleFeed {
     }
 
     /// Conecta e digita quando o driver já pôs buffers na fila de recepção
-    /// (a linha do driver). Depois da leitura o xtask larga o cliente: com
-    /// ele conectado o QEMU continua consultando a fila de recepção, e o
-    /// driver é morto pelo `svcmgr` sem resetar o dispositivo, o que dá falta
-    /// de DMA com IOMMU.
+    /// (a linha do driver). O cliente fica conectado até o QEMU sair, de
+    /// propósito (T-750): com ele o QEMU consulta a fila de recepção sem
+    /// parar, e no cenário com VT-d qualquer dispositivo que o desligamento
+    /// largue ligado sem domínio vira falta de DMA.
     fn step(&mut self, serial: &str) {
         if self.enabled
             && !self.sent
@@ -1074,12 +1075,6 @@ impl ConsoleFeed {
         {
             self.sent = true;
             self.conn = Some(c);
-        }
-        if self.conn.is_some()
-            && (serial.contains("drvcli: keyd: volume trancado sem a senha")
-                || serial.contains("drvcli: optfs cifrado: "))
-        {
-            self.conn = None;
         }
     }
 }
@@ -1394,6 +1389,8 @@ const VIRTIO_IOMMU_SCENARIO: Scenario = Scenario {
     markers: m4_markers!(
         "okernel: VT-d ligado: 1 unidade(s)",
         "okernel: remapeamento de interrupções ligado",
+        // T-750: os dispositivos param antes de o domínio deles morrer.
+        "devmgr: DMA desligado em ",
     ),
     forbidden: M4_IOMMU_FORBIDDEN,
     ..VIRTIO_SCENARIO
@@ -3719,6 +3716,11 @@ fn test(opts: &Options) -> Result {
         keyd_entropy(opts)?;
         virtio_iommu(opts)?;
         displayd_scenarios(opts)?;
+    }
+    if opts.suite == "virtio-iommu" {
+        let _echo = HostEcho::start()?;
+        let _tls = HostTls::start()?;
+        virtio_iommu(opts)?;
     }
     if opts.suite == "display" {
         displayd_scenarios(opts)?;
