@@ -3,6 +3,9 @@
 use crate::tree::{Kind, NodeId, Tree};
 use forge::{Canvas, Color, Command, Face, Paint, Path, Rect, Style as TextStyle, from_px};
 
+/// Opacidade do preenchimento da área, para a linha se destacar.
+const AREA: u32 = 80;
+
 fn fade(c: Color, op: u32) -> Color {
     Color::rgba(c.r, c.g, c.b, ((u32::from(c.a) * op + 127) / 255) as u8)
 }
@@ -80,6 +83,16 @@ fn node(
     {
         canvas.draw_image(r, pixels, i32::from(*width), i32::from(*height));
     }
+    if let Kind::Plot {
+        points,
+        base,
+        area,
+        stroke,
+        color,
+    } = &n.kind
+    {
+        plot(canvas, r, points, *base, *area, *stroke, fade(*color, op));
+    }
     let clip = s.clip && !n.children.is_empty();
     if clip {
         canvas.run(&[Command::PushClip(r)]);
@@ -90,4 +103,46 @@ fn node(
     if clip {
         canvas.run(&[Command::PopClip]);
     }
+}
+
+/// Desenha um [`Kind::Plot`] em `r`. A linha fica meia espessura para dentro,
+/// para não passar da borda.
+fn plot(
+    canvas: &mut Canvas<'_, '_>,
+    r: Rect,
+    points: &[u16],
+    base: u16,
+    area: bool,
+    stroke: i32,
+    color: Color,
+) {
+    let largura = from_px(stroke.max(1));
+    let meia = largura / 2;
+    let x0 = from_px(r.x0) + meia;
+    let dx = from_px(r.x1 - r.x0) - 2 * meia;
+    let y1 = from_px(r.y1) - meia;
+    let dy = from_px(r.y1 - r.y0) - 2 * meia;
+    if points.is_empty() || dx <= 0 || dy <= 0 {
+        return;
+    }
+    let y = |v: u16| y1 - (i64::from(v.min(1000)) * i64::from(dy) / 1000) as i32;
+    let n = points.len().max(2);
+    let ponto = |i: usize| {
+        let x = x0 + (i64::from(dx) * i as i64 / (n as i64 - 1)) as i32;
+        (x, y(points[i.min(points.len() - 1)]))
+    };
+    let mut linha = Path::new();
+    let (x, v) = ponto(0);
+    linha.move_to(x, v);
+    for i in 1..n {
+        let (x, v) = ponto(i);
+        linha.line_to(x, v);
+    }
+    if area {
+        let mut fundo = linha.clone();
+        fundo.line_to(x0 + dx, y(base)).line_to(x0, y(base)).close();
+        let claro = Paint::Solid(fade(color, AREA));
+        canvas.fill_path(&fundo, forge::FillRule::NonZero, &claro);
+    }
+    canvas.stroke_path(&linha, largura, &Paint::Solid(color));
 }
