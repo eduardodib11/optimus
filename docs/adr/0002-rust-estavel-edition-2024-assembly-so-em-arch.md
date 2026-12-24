@@ -58,3 +58,10 @@ Mudanças em relação ao texto anterior:
   entra por emenda à ADR 0078.
 - O `cargo xtask check` recusa `asm!`, `global_asm!` e `naked_asm!` fora dos
   caminhos permitidos (`xtask/src/asm_policy.rs`).
+
+## Emenda de 2026-12-24 (ADR 0084)
+
+- O assembly também vale em `ai/oie/src/arch/`, o único caminho de usuário com
+  YMM, ZMM e ponto flutuante. O `cargo xtask check` exige `vzeroupper` no fim
+  de todo bloco que cita YMM ou ZMM e continua a recusar AVX e ponto flutuante
+  nos outros caminhos.
