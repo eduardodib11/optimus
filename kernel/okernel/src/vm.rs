@@ -14,6 +14,11 @@
 //! do dono, e as publica nos espaços em que o objeto está mapeado (o
 //! objeto guarda a lista deles).
 //!
+//! Um objeto de páginas grandes (ADR 0082; T-811) é feito de blocos de
+//! 2 MiB da reserva do boot, cobrados da classe de cota deles, e nasce por
+//! um [`LargeDraft`], que o zera em fatias. As folhas de 2 MiB chegam com a
+//! T-812: até lá, `vm_map` dá `NotSupported`.
+//!
 //! W^X vale sempre: nenhuma página é gravável e executável ao mesmo tempo.
 //! As permissões de uma região nunca passam das que a capability do objeto
 //! dava no `vm_map` (o máximo guardado na região, conferido no
@@ -34,6 +39,7 @@ use crate::cap::object::object_bytes;
 use crate::cap::{Charge, MemoryQuota};
 use crate::mm::PhysAddr;
 use crate::mm::paging::Flags;
+use crate::mm::reserve::{BLOCK_BYTES, BLOCK_PAGES};
 use crate::platform::Platform;
 use crate::sync::{LockClass, SpinLock};
 
@@ -186,6 +192,11 @@ enum Store {
     },
     /// Comprometido sob demanda (`mem_op`).
     Lazy(SpinLock<Lazy>),
+    /// Blocos de 2 MiB da reserva (ADR 0082), todos presentes.
+    Large {
+        charge: Charge,
+        blocks: Vec<PhysAddr>,
+    },
     /// Faixa física de MMIO (`mem::DEVICE`; T-402): contígua, sem cache,
     /// fora da RAM; nenhum frame é do objeto.
     Device { charge: Charge, base: PhysAddr },
@@ -290,7 +301,8 @@ impl MemoryObject {
     ///
     /// # Errors
     ///
-    /// [`Error::AccessDenied`] se `quota` não for a de dispositivo;
+    /// [`Error::AccessDenied`] se `quota` não for a de dispositivo
+    /// ([`Error::WrongType`] se for a de páginas grandes);
     /// [`Error::InvalidArgument`] para tamanho ou base desalinhados, ou
     /// faixa que a plataforma recusa (RAM, kernel, janela de MSI);
     /// [`Error::QuotaExceeded`] sem cota.
@@ -300,9 +312,7 @@ impl MemoryObject {
         bytes: u64,
         platform: &'static dyn Platform,
     ) -> Result<Self, Error> {
-        if !quota.is_device() {
-            return Err(Error::AccessDenied);
-        }
+        quota.require_device()?;
         let (pages, _, cost) = sized(bytes, 0)?;
         if !base.is_multiple_of(PAGE_SIZE) || !platform.device_range_ok(base, bytes) {
             return Err(Error::InvalidArgument);
@@ -316,6 +326,43 @@ impl MemoryObject {
             },
             platform,
         })
+    }
+
+    /// Objeto de `bytes` (múltiplo de 2 MiB, não zero) em blocos da reserva
+    /// (ADR 0082), cobrado de `quota` só pelos blocos: os metadados são da
+    /// folga do kernel no heap. O objeto só existe depois de zerado; quem
+    /// chama avança o rascunho em fatias.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongType`] se `quota` não for a de páginas grandes;
+    /// [`Error::InvalidArgument`] para tamanho inválido;
+    /// [`Error::QuotaExceeded`] sem cota.
+    pub fn new_large(
+        quota: &Arc<MemoryQuota>,
+        bytes: u64,
+        platform: &'static dyn Platform,
+    ) -> Result<LargeDraft, Error> {
+        let charge = quota.charge_pages(bytes)?;
+        let count = usize::try_from(bytes / BLOCK_BYTES).map_err(|_| Error::InvalidArgument)?;
+        let mut blocks = Vec::new();
+        blocks
+            .try_reserve_exact(count)
+            .map_err(|_| Error::QuotaExceeded)?;
+        Ok(LargeDraft {
+            object: Self {
+                pages: bytes / PAGE_SIZE,
+                store: Store::Large { charge, blocks },
+                platform,
+            },
+            zeroed: 0,
+        })
+    }
+
+    /// Verdadeiro para objeto de páginas de 2 MiB.
+    #[must_use]
+    pub const fn is_large(&self) -> bool {
+        matches!(self.store, Store::Large { .. })
     }
 
     /// Verdadeiro para objeto de MMIO: mapeado sem cache e sem `mem_op`.
@@ -343,6 +390,7 @@ impl MemoryObject {
         match &self.store {
             Store::Eager { frames, .. } => frames.get(usize::try_from(page).ok()?).copied(),
             Store::Lazy(lazy) => lazy.lock().present(page),
+            Store::Large { blocks, .. } => large_frame(blocks, page),
             Store::Device { base, .. } => {
                 (page < self.pages).then(|| PhysAddr(base.0 + page * PAGE_SIZE))
             }
@@ -353,7 +401,9 @@ impl MemoryObject {
     #[must_use]
     pub fn charged(&self) -> u64 {
         match &self.store {
-            Store::Eager { charge, .. } | Store::Device { charge, .. } => charge.bytes(),
+            Store::Eager { charge, .. }
+            | Store::Large { charge, .. }
+            | Store::Device { charge, .. } => charge.bytes(),
             Store::Lazy(lazy) => lazy.lock().charge.bytes(),
         }
     }
@@ -577,9 +627,71 @@ impl MemoryObject {
                     }
                 }
             }
+            Store::Large { blocks, .. } => {
+                let end = first.saturating_add(count).min(self.pages);
+                for frame in (first..end).filter_map(|p| large_frame(blocks, p)) {
+                    self.platform.zero_frame(frame);
+                }
+            }
             // Registradores de dispositivo: `mem_op` já recusa.
             Store::Device { .. } => {}
         }
+    }
+}
+
+/// Frame de 4 KiB da página `page` num objeto feito de `blocks`.
+fn large_frame(blocks: &[PhysAddr], page: u64) -> Option<PhysAddr> {
+    let block = blocks.get(usize::try_from(page / BLOCK_PAGES).ok()?)?;
+    Some(PhysAddr(block.0 + page % BLOCK_PAGES * PAGE_SIZE))
+}
+
+/// Objeto de páginas grandes ainda sendo zerado ([`MemoryObject::new_large`];
+/// ADR 0082, item 5). Ninguém alcança o conteúdo velho dos blocos: o objeto
+/// só sai daqui, por [`finish`](Self::finish), inteiro zerado. Desistir no
+/// meio devolve os blocos e a cota.
+#[derive(Debug)]
+pub struct LargeDraft {
+    object: MemoryObject,
+    /// Páginas de 4 KiB já zeradas, do começo.
+    zeroed: u64,
+}
+
+impl LargeDraft {
+    /// Zera mais até `pages` páginas de 4 KiB, tirando cada bloco da reserva
+    /// quando chega a vez dele; verdadeiro quando não falta nada.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::QuotaExceeded`] sem bloco na reserva, o que a cota impede.
+    pub fn step(&mut self, pages: u64) -> Result<bool, Error> {
+        let total = self.object.pages;
+        let platform = self.object.platform;
+        let Store::Large { blocks, .. } = &mut self.object.store else {
+            return Ok(true);
+        };
+        let end = self.zeroed.saturating_add(pages).min(total);
+        while self.zeroed < end {
+            let frame = if let Some(f) = large_frame(blocks, self.zeroed) {
+                f
+            } else {
+                let block = platform.alloc_large().ok_or(Error::QuotaExceeded)?;
+                blocks.push(block);
+                block
+            };
+            platform.zero_frame(frame);
+            self.zeroed += 1;
+        }
+        Ok(self.zeroed == total)
+    }
+
+    /// Zera o que falta, sem ponto de preempção, e entrega o objeto.
+    ///
+    /// # Errors
+    ///
+    /// Os de [`step`](Self::step).
+    pub fn finish(mut self) -> Result<MemoryObject, Error> {
+        while !self.step(BLOCK_PAGES)? {}
+        Ok(self.object)
     }
 }
 
@@ -602,6 +714,9 @@ impl Drop for MemoryObject {
                 }
                 LAZY_COMMITTED.fetch_sub(freed, Ordering::Relaxed);
             }
+            // De volta à reserva antes de a cota ser creditada (o `Charge`
+            // morre depois deste `Drop`): quem cobrar acha o bloco lá.
+            Store::Large { blocks, .. } => self.platform.free_large(blocks),
             // A faixa física não é do objeto: nada volta ao alocador.
             Store::Device { .. } => {}
         }

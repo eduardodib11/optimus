@@ -365,6 +365,10 @@ pub const fn default_rights(ty: ObjectType) -> Rights {
 /// só `BIND`, ADR 0035, item 6). `Interrupt` só nasce de
 /// [`CapSpace::obj_create_msi`](super::space::CapSpace::obj_create_msi),
 /// com a cota de dispositivo (T-404); aqui, `NotSupported`.
+/// Com a cota de páginas grandes (ADR 0082) só há `MemoryQuota` e
+/// `MemoryObject`, os dois em múltiplos de 2 MiB, e os blocos são a única
+/// cobrança; aqui o objeto é zerado de uma vez, e a syscall usa
+/// [`MemoryObject::new_large`] para fatiar.
 /// Os direitos sobre `quota`
 /// (`CREATE`, e `SPLIT` para cotas) são conferidos por quem chama, que tem a
 /// capability.
@@ -373,6 +377,7 @@ pub const fn default_rights(ty: ObjectType) -> Rights {
 ///
 /// [`Error::QuotaExceeded`] se `quota` não cobrir o objeto;
 /// [`Error::InvalidArgument`] para `args` fora do domínio;
+/// [`Error::WrongType`] para outro tipo com a cota de páginas grandes;
 /// [`Error::NotSupported`] para tipos ainda não implementados.
 pub fn obj_create(quota: &Arc<MemoryQuota>, ty: ObjectType, args: u64) -> Result<Object, Error> {
     // Cada tipo num construtor à parte: no build de depuração os
@@ -381,6 +386,8 @@ pub fn obj_create(quota: &Arc<MemoryQuota>, ty: ObjectType, args: u64) -> Result
     // 16 KiB).
     match ty {
         ObjectType::MemoryQuota => new_quota(quota, args),
+        ObjectType::MemoryObject if quota.is_pages() => new_large_memory(quota, args),
+        _ if quota.is_pages() => Err(Error::WrongType),
         ObjectType::AddressSpace
         | ObjectType::Notification
         | ObjectType::Endpoint
@@ -407,13 +414,17 @@ pub fn obj_create(quota: &Arc<MemoryQuota>, ty: ObjectType, args: u64) -> Result
 
 #[inline(never)]
 fn new_quota(quota: &Arc<MemoryQuota>, args: u64) -> Result<Object, Error> {
-    let bytes = object_bytes::<MemoryQuota>()
-        .checked_add(args)
-        .ok_or(Error::InvalidArgument)?;
-    let charge = quota.charge(bytes)?;
-    Ok(Object::MemoryQuota(Arc::new(MemoryQuota::child(
-        args, charge,
-    ))))
+    let charge = if quota.is_pages() {
+        // Só os blocos: o objeto fica na folga do kernel (ADR 0082, item 3).
+        quota.charge_pages(args)?
+    } else {
+        let bytes = object_bytes::<MemoryQuota>()
+            .checked_add(args)
+            .ok_or(Error::InvalidArgument)?;
+        quota.charge(bytes)?
+    };
+    let child = MemoryQuota::child(args, charge)?;
+    Ok(Object::MemoryQuota(Arc::new(child)))
 }
 
 #[inline(never)]
@@ -450,6 +461,14 @@ pub(crate) fn new_memory_object(
     } else {
         MemoryObject::new(quota, bytes, platform)?
     };
+    Ok(Object::MemoryObject(Arc::new(memory)))
+}
+
+/// `MemoryObject` de blocos de 2 MiB, zerado sem ponto de preempção.
+#[inline(never)]
+fn new_large_memory(quota: &Arc<MemoryQuota>, bytes: u64) -> Result<Object, Error> {
+    let platform = platform::get().ok_or(Error::NotSupported)?;
+    let memory = MemoryObject::new_large(quota, bytes, platform)?.finish()?;
     Ok(Object::MemoryObject(Arc::new(memory)))
 }
 
