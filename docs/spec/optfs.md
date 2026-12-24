@@ -7,9 +7,37 @@ Fonte: ADR 0052. Este arquivo e `lib/optfs-format` precisam concordar; divergir 
 | Bloco | Conteúdo |
 |---|---|
 | 0 | Cabeçalho do volume (ADR 0053); cópia no último bloco |
-| 1, 4 a 15 | Reservados |
+| 1 | Reservado |
+| 4 a 9 | Tabela de sais de época (ADR 0093) |
+| 10 a 15 | Cópia da tabela |
 | 2, 3 | Superblocos A e B (o txg `t` grava em `2 + t % 2`) |
 | 16 em diante | Área alocável, em grupos de 32 768 blocos (128 MiB) |
+
+## Cabeçalho do volume (um bloco; ADR 0093)
+
+| Deslocamento | Tam. | Campo |
+|---|---|---|
+| 0 | 8 | `OPTFSVH1` |
+| 8 | 4 | versão (1) |
+| 12 | 1 | AEAD (0 ChaCha20-Poly1305, 1 AES-256-GCM) |
+| 13 | 1 | modo de integridade (1 AEAD) |
+| 14 | 1 | quantidade de keyslots (1 a 8) |
+| 15 | 1 | zero |
+| 16 | 16 | UUID do volume |
+| 32 | 808 | 8 keyslots de 101 bytes; os não usados são zero |
+| 840 | 3224 | zeros |
+| 4064 | 32 | HMAC-SHA-256 com K_cab dos bytes 0..4064 |
+
+## Bloco da tabela de épocas (ADR 0093)
+
+| Deslocamento | Tam. | Campo |
+|---|---|---|
+| 0 | 8 | `OPTFSEP1` |
+| 8 | 16 | UUID do volume |
+| 24 | 4 | índice do bloco na tabela (0 a 5) |
+| 28 | 4 | sais usados neste bloco (0 a 126) |
+| 32 | 4032 | 126 sais de 32 bytes; o sal `i` é o da época `índice × 126 + i + 1` |
+| 4064 | 32 | HMAC-SHA-256 com K_cab dos bytes 0..4064 |
 
 ## Ponteiro de bloco (72 bytes)
 
