@@ -5054,6 +5054,7 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
+                  info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: 12 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
