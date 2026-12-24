@@ -98,14 +98,18 @@ fn ler(s: &mut Session, rede: Option<&ConfigCliente>, boot: Option<(i64, u64)>) 
 fn quadro(notify: Handle) -> bool {
     let until = now_ns().saturating_add(WAIT_NS);
     let mut bits = 0;
-    while bits & 0b11 != 0b11 {
+    loop {
+        bits |= ostd::cap::ntfy_poll(notify).unwrap_or(0);
+        if bits & 0b11 == 0b11 {
+            return true;
+        }
         if now_ns() > until {
             return false;
         }
-        bits |= ostd::cap::ntfy_poll(notify).unwrap_or(0);
-        ostd::time::sleep(Duration::from_millis(5));
+        // Dorme só enquanto falta aviso: o que o sono passar do ponto sai do
+        // orçamento de 33,3 ms do quadro (T-753).
+        ostd::time::sleep(Duration::from_millis(1));
     }
-    true
 }
 
 /// `present` da superfície inteira.
