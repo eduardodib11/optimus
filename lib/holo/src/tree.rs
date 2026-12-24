@@ -192,6 +192,21 @@ pub enum Kind {
         /// Cor.
         color: Color,
     },
+    /// Gráfico de linha ou de área que ocupa o retângulo do nó; o tamanho
+    /// vem do estilo (não há conteúdo a medir).
+    Plot {
+        /// Alturas em milésimos do retângulo, de baixo para cima, igualmente
+        /// espaçadas; acima de 1000 é cortado. Um ponto só vira reta.
+        points: Vec<u16>,
+        /// Altura (milésimos) onde a área termina.
+        base: u16,
+        /// Preenche entre a linha e `base`.
+        area: bool,
+        /// Espessura da linha em px.
+        stroke: i32,
+        /// Cor.
+        color: Color,
+    },
 }
 
 pub(crate) struct Node {
@@ -243,7 +258,7 @@ impl Tree {
     /// Acrescenta um filho ao fim de `parent`.
     ///
     /// # Errors
-    /// [`Error`] se o pai não existe ou é texto, ou se passa dos limites.
+    /// [`Error`] se o pai não existe ou é folha (texto ou gráfico), ou se passa dos limites.
     pub fn add(&mut self, parent: NodeId, kind: Kind, style: Style) -> Result<NodeId, Error> {
         let p = self.nodes.get(parent.0 as usize).ok_or(Error::BadNode)?;
         if !matches!(p.kind, Kind::Box) {

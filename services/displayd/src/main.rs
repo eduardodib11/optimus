@@ -611,10 +611,17 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
         if st.input.active(&st.strip) {
             st.input.pump(s, &st.comp, &mut st.strip, &st.askers);
         }
+        // Sem ninguém que receba, o ponteiro não é lido: o cursor some.
+        let pointed = st.input.active(&st.strip);
+        st.comp
+            .set_cursor(st.input.router.cursor().filter(|_| pointed));
         let now = ostd::time::now_ns();
         st.strip.set_minute(minute(boot, now));
         let waiting = st.screen.is_some() && (st.comp.pending() || st.strip.changed());
         if waiting && now >= next_frame {
+            // O próximo quadro conta do começo deste: contado do fim, o tempo
+            // de compor se somaria ao período e os 30 Hz não fechariam.
+            next_frame = now.saturating_add(FRAME_NS);
             let ok = st.screen.as_mut().is_some_and(|sc| {
                 compose(sc, &mut st.comp, &mut st.strip, &st.clients, &mut s.buffer)
             });
@@ -622,7 +629,6 @@ fn serve(s: &mut Session, surface: Handle, trusted: Handle, quota: Handle) -> Re
                 ostd::debug::print("displayd: falhou: o dispositivo de vídeo sumiu");
                 st.lose_screen();
             }
-            next_frame = ostd::time::now_ns().saturating_add(FRAME_NS);
             // Heap para o `cargo xtask bench-cockpit` (T-743).
             let agora = ostd::alloc::mapped_segments();
             if agora != segmentos {
