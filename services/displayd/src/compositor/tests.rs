@@ -31,6 +31,67 @@ impl Device for Fake {
     }
 }
 
+const CURSOR_TIP: u32 = 0xff00_0000;
+
+#[test]
+fn cursor_aparece_anda_e_some() {
+    let mut c = Compositor::new(64, 64);
+    let mut frame = vec![0; 256 * 64];
+    add(&mut c, A, Role::App, 64, 36, RED);
+    compose(&mut c, &mut frame);
+    c.set_cursor(Some((10, 40)));
+    let (signals, shown) = compose(&mut c, &mut frame);
+    assert!(signals.owners().is_empty() && !shown.is_empty());
+    assert_eq!(px(&frame, 10, 40), CURSOR_TIP);
+    // Transparente à direita da ponta.
+    assert_eq!(px(&frame, 14, 40), RED);
+    c.set_cursor(Some((30, 40)));
+    compose(&mut c, &mut frame);
+    assert_eq!(px(&frame, 10, 40), RED);
+    assert_eq!(px(&frame, 30, 40), CURSOR_TIP);
+    // Parado não há o que compor.
+    c.set_cursor(Some((30, 40)));
+    assert!(!c.pending());
+    c.set_cursor(None);
+    compose(&mut c, &mut frame);
+    assert_eq!(px(&frame, 30, 40), RED);
+}
+
+#[test]
+fn cursor_nunca_cobre_a_faixa() {
+    let mut c: Compositor<Vec<u8>> = Compositor::new(64, 64);
+    let mut frame = vec![0; 256 * 64];
+    compose(&mut c, &mut frame);
+    let clean = frame.clone();
+    c.set_cursor(Some((10, STRIP_HEIGHT - 5)));
+    compose(&mut c, &mut frame);
+    let strip = STRIP_HEIGHT as usize * 256;
+    assert!(frame[..strip] == clean[..strip]);
+    // A parte que passa da faixa aparece.
+    assert!(frame[strip..] != clean[strip..]);
+}
+
+#[test]
+fn cursor_fica_por_baixo_do_pedido_aberto() {
+    let mut c: Compositor<Vec<u8>> = Compositor::new(640, 480);
+    let mut strip = Strip::new(640, 480);
+    strip
+        .request(A, "pedinte", Kind::Confirm, "apagar")
+        .unwrap();
+    let mut frame = vec![0; 640 * 4 * 480];
+    let mut compose = |c: &mut Compositor<Vec<u8>>, frame: &mut [u8]| {
+        let fb = Buffer::new(frame, 640, 480, 640 * 4).unwrap();
+        let mut q = Queue::new(Fake::default(), fb);
+        c.compose(&mut q, &mut strip).unwrap();
+        strip.height() as usize * 640 * 4
+    };
+    let end = compose(&mut c, &mut frame);
+    let clean = frame.clone();
+    c.set_cursor(Some((320, 100)));
+    compose(&mut c, &mut frame);
+    assert!(frame[..end] == clean[..end]);
+}
+
 const RED: u32 = 0xffff_0000;
 const GREEN: u32 = 0xff00_ff00;
 const BLUE: u32 = 0xff00_00ff;

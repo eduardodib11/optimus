@@ -11,7 +11,7 @@ use forge::{Canvas, Color, Face, FillRule, Fx, Paint, Path, Style, Target, from_
 use gpu_hal::Rect;
 use ofont::Font;
 
-use super::Kind;
+use super::{Button, Kind};
 use crate::compositor::{STRIP_COLOR, STRIP_HEIGHT};
 
 /// Linhas por tira.
@@ -33,6 +33,8 @@ const BUTTON_H: u32 = 32;
 const FIELD_H: u32 = 32;
 /// Folga para um ponto da senha: os que não cabem no campo não aparecem.
 const DOT_W: u32 = 9;
+/// Largura do aro do botão sob o ponteiro.
+const RING: u32 = 3;
 /// Fio colorido no fim da faixa aberta.
 const EDGE: u32 = 3;
 /// Largura mínima para os textos dos lados da barra.
@@ -173,14 +175,14 @@ impl View {
         })
     }
 
-    /// As linhas `y..y + rows` da faixa. `open` é o pedido aberto e quantos
-    /// caracteres da senha já foram digitados.
+    /// As linhas `y..y + rows` da faixa. `open` é o pedido aberto, quantos
+    /// caracteres da senha já foram digitados e o botão sob o ponteiro.
     pub fn band(
         &mut self,
         y: u32,
         rows: u32,
         minute: Option<u16>,
-        open: Option<(&Panel, usize)>,
+        open: Option<(&Panel, usize, Option<Button>)>,
     ) -> &[u8] {
         let rows = rows.min(BAND);
         let len = self.width as usize * rows as usize;
@@ -199,10 +201,10 @@ impl View {
                 top: y.cast_signed(),
                 rows: rows.cast_signed(),
             };
-            let alert = open.is_some_and(|(p, _)| p.kind == Kind::Alert);
+            let alert = open.is_some_and(|(p, ..)| p.kind == Kind::Alert);
             pen.bar(self.width, minute, alert);
-            if let Some((panel, typed)) = open {
-                pen.panel(self.width, panel, typed);
+            if let Some((panel, typed, hover)) = open {
+                pen.panel(self.width, panel, typed, hover);
             }
         }
         self.bytes.clear();
@@ -292,7 +294,7 @@ impl Pen<'_, '_, '_> {
         }
     }
 
-    fn panel(&mut self, width: u32, p: &Panel, typed: usize) {
+    fn panel(&mut self, width: u32, p: &Panel, typed: usize, hover: Option<Button>) {
         let row = |y: u32| Rect::new(p.column.x, y, p.column.w, 0);
         let mut y = p.column.y;
         for line in &p.title {
@@ -322,8 +324,14 @@ impl Pen<'_, '_, '_> {
             Kind::Password => "Enviar (Enter)",
             Kind::Alert => "Entendi (Enter)",
         };
+        if hover == Some(Button::Accept) {
+            self.ring(p.accept);
+        }
         self.button(p.accept, label, accent(p.kind), DARK);
         if let Some(r) = p.refuse {
+            if hover == Some(Button::Refuse) {
+                self.ring(r);
+            }
             self.button(r, "Recusar (Esc)", OUTLINE, TEXT);
         }
         let edge = Rect::new(0, p.height - EDGE, width, EDGE);
@@ -332,6 +340,12 @@ impl Pen<'_, '_, '_> {
             forge::Rect::new(0, y0, width.cast_signed(), y0 + EDGE.cast_signed()),
             &Paint::Solid(accent(p.kind)),
         );
+    }
+
+    /// O aro do botão sob o ponteiro, desenhado por baixo dele.
+    fn ring(&mut self, r: Rect) {
+        let out = Rect::new(r.x - RING, r.y - RING, r.w + 2 * RING, r.h + 2 * RING);
+        self.rounded(out, TEXT);
     }
 
     fn button(&mut self, r: Rect, label: &str, fill: Color, text: Color) {
