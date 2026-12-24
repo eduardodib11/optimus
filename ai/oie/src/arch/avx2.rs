@@ -1,6 +1,8 @@
 //! Nível AVX2 com FMA e F16C. Veja as invariantes em [`super`]: cada função
 //! recebe a prova de que a CPU tem as extensões.
 
+pub mod float;
+
 use core::arch::asm;
 
 use super::Avx2;
@@ -64,6 +66,7 @@ macro_rules! dot_k {
                     // são uma parte, as altas a seguinte.
                     "3:",
                     "vmovdqu ymm0, [{w}]",
+                    "prefetcht0 [{w} + 2048]",
                     "vpsrlw ymm1, ymm0, 4",
                     "vpand ymm0, ymm0, ymm13",
                     "vpand ymm1, ymm1, ymm13",
@@ -169,6 +172,7 @@ pub fn dot_q80(_: Avx2, row: &[u8], x: &[Q80]) -> f32 {
             // |peso| vezes a ativação com o sinal do peso. O par vai no
             // máximo a 2 * 128 * 127 e cabe em 16 bits.
             "vmovdqu ymm0, [{w} + 2]",
+            "prefetcht0 [{w} + 2048]",
             "vmovdqu ymm1, [{x} + 4]",
             "vpsignb ymm1, ymm1, ymm0",
             "vpabsb ymm0, ymm0",
