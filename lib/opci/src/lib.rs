@@ -82,6 +82,11 @@ pub mod reg {
     pub const CMD_MEMORY: u32 = 1 << 1;
     /// Comando: bus master (DMA). O `pcid` nunca liga (ADR 0043, item 4).
     pub const CMD_BUS_MASTER: u32 = 1 << 2;
+    /// `PCIe`: registrador com Device Control (0..16) e Device Status
+    /// (16..32), a partir da capability.
+    pub const PCIE_DEVICE: u16 = 0x08;
+    /// Device Status: ainda há transações da função sem resposta.
+    pub const TRANSACTIONS_PENDING: u32 = 1 << 21;
     /// Status: a função tem lista de capabilities.
     pub const STATUS_CAP_LIST: u32 = 1 << 4;
 }
@@ -332,6 +337,29 @@ pub fn probe(cfg: &mut impl Config, bdf: Bdf) -> Option<Function> {
         f.bridge = Some(((buses >> 8) as u8, (buses >> 16) as u8));
     }
     Some(f)
+}
+
+/// Leituras de Device Status antes de desistir de [`stop_dma`].
+const PENDING_POLLS: usize = 10_000;
+
+/// Desliga o DMA da função `bdf`: apaga o bus master e espera as transações
+/// em curso terminarem (`PCIe`). Quem solta o domínio de DMA da função chama
+/// isto antes: um dispositivo que o driver deixou ligado continua consultando
+/// as filas dele, e sem domínio cada acesso é uma falta (T-750).
+///
+/// Devolve `false` se a função ainda dizia ter transações pendentes no fim da
+/// espera; o bus master sai mesmo assim.
+pub fn stop_dma(cfg: &mut impl Config, bdf: Bdf) -> bool {
+    // Status em zero: os bits dele são apagados ao gravar 1.
+    let command = cfg.read(bdf, reg::COMMAND) & 0xFFFF;
+    cfg.write(bdf, reg::COMMAND, command & !reg::CMD_BUS_MASTER);
+    // A leitura só volta depois das escritas de DMA que já tinham saído.
+    let _ = cfg.read(bdf, reg::COMMAND);
+    let Some(at) = caps(cfg, bdf).pcie else {
+        return true;
+    };
+    let status = at.wrapping_add(reg::PCIE_DEVICE);
+    (0..PENDING_POLLS).any(|_| cfg.read(bdf, status) & reg::TRANSACTIONS_PENDING == 0)
 }
 
 /// Varre os barramentos `0..=last_bus` e chama `found` para cada função,

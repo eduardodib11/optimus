@@ -253,6 +253,9 @@ impl Devmgr {
         if let Err(e) = self.s.driver_stop(id) {
             ostd::debug::print_fmt(format_args!("devmgr: driver {name} não parou: {e:?}"));
         }
+        // O dispositivo para antes de perder o domínio (T-750) e também não
+        // entra ligado no domínio da próxima partida.
+        self.stop_dma(&b);
         // O dispositivo sai do domínio já: sem ele a IOMMU barra todo DMA,
         // mesmo que alguma cópia do domínio ainda não tenha morrido.
         if let (Some(domain), Some(bdf)) = (b.domain, b.res.bdf) {
@@ -287,6 +290,15 @@ impl Devmgr {
         if self.start_gen(id, &b.res, b.generation + 1) {
             ostd::debug::print_fmt(format_args!("devmgr: driver {name} reiniciado"));
         }
+    }
+
+    /// Desliga o DMA do dispositivo de `b`; `false` se não é um nó PCI.
+    fn stop_dma(&self, b: &bind::Bound) -> bool {
+        let (Some(ecam), Some(bdf)) = (self.ecam, b.res.bdf) else {
+            return false;
+        };
+        bind::stop_dma(ecam, bdf);
+        true
     }
 
     fn serve(&mut self, ep: Handle, quota: Handle) -> Error {
@@ -402,6 +414,12 @@ fn main(start: Start) -> ! {
             history: Vec::new(),
         };
         let end = d.serve(ep, quota);
+        // Os domínios de DMA morrem com este processo, e o `svcmgr` matou os
+        // drivers sem que eles resetassem os dispositivos (T-750).
+        let stopped = d.bound.iter().filter(|b| d.stop_dma(b)).count();
+        ostd::debug::print_fmt(format_args!(
+            "devmgr: DMA desligado em {stopped} dispositivos"
+        ));
         ostd::debug::print_fmt(format_args!("devmgr: encerrado ({end:?})"));
     }
     // A thread de faltas sai junto.
