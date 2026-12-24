@@ -7,6 +7,8 @@
 
 Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 24 MiB, falha.
 
+Na T-748, `tarefa_misturados` passou de 106637 para 131921 porque a cena mudou: a spec do `hudcli` ganhou o cartão do formulário. Os demais números são os de antes.
+
 | Métrica | Valor |
 |---|---:|
 | `cota_bytes` | 18874368 |
@@ -17,7 +19,7 @@ Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gat
 | `repouso_apresentados` | 289280 |
 | `conversa_misturados` | 6423 |
 | `conversa_apresentados` | 289280 |
-| `tarefa_misturados` | 106637 |
+| `tarefa_misturados` | 131921 |
 | `tarefa_apresentados` | 289280 |
 | `foco_misturados` | 2034 |
 | `foco_apresentados` | 289280 |
@@ -54,4 +56,4 @@ Do cenário `cockpit: modos` (build de teste, depuração). Em TCG não valem pa
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 6 MiB, `displayd` 2 MiB.
 
-<!-- metricas: cota_bytes=18874368 superficies_bytes=2384896 boot_misturados=7218 boot_apresentados=289280 repouso_misturados=66237 repouso_apresentados=289280 conversa_misturados=6423 conversa_apresentados=289280 tarefa_misturados=106637 tarefa_apresentados=289280 foco_misturados=2034 foco_apresentados=289280 alerta_misturados=2635 alerta_apresentados=289280 resgate_misturados=4041 resgate_apresentados=289280 -->
+<!-- metricas: cota_bytes=18874368 superficies_bytes=2384896 boot_misturados=7218 boot_apresentados=289280 repouso_misturados=66237 repouso_apresentados=289280 conversa_misturados=6423 conversa_apresentados=289280 tarefa_misturados=131921 tarefa_apresentados=289280 foco_misturados=2034 foco_apresentados=289280 alerta_misturados=2635 alerta_apresentados=289280 resgate_misturados=4041 resgate_apresentados=289280 -->
