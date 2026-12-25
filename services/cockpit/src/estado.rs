@@ -18,7 +18,7 @@ pub enum Rede {
 }
 
 impl Rede {
-    const TODAS: [Self; 4] = [
+    pub(crate) const TODAS: [Self; 4] = [
         Self::Desconectada,
         Self::Segura,
         Self::SemDns,
