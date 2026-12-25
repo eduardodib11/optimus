@@ -7,25 +7,30 @@
 //! |---|---|---|---|
 //! | `Q4_K` | 256 | 144 | `d`, `dmin` (`F16`), 12 bytes de escalas e mínimos de 6 bits, 128 de quatro bits |
 //! | `Q5_K` | 256 | 176 | `d`, `dmin`, 12 de escalas, 32 com o quinto bit, 128 de quatro bits |
+//! | `Q6_K` | 256 | 210 | 128 de quatro bits, 64 com os dois bits altos, 16 escalas com sinal, `d` (`F16`) |
 //! | `Q8_0` | 32 | 34 | `d` (`F16`), 32 inteiros com sinal |
 //!
-//! Nos `K`, o bloco tem oito partes de 32 valores, e o valor `i` da parte
-//! `s` é `d * escala[s] * q[i] - dmin * minimo[s]`.
+//! No `Q4_K` e no `Q5_K`, o bloco tem oito partes de 32 valores, e o valor
+//! `i` da parte `s` é `d * escala[s] * q[i] - dmin * minimo[s]`. No `Q6_K` são
+//! 16 partes de 16 valores, e o valor é `d * escala[s] * (q[i] - 32)`.
 
 use crate::{ShapeError, scalar};
 
-/// Valores num bloco `Q4_K` ou `Q5_K`.
+/// Valores num bloco `Q4_K`, `Q5_K` ou `Q6_K`.
 pub const K_LEN: usize = 256;
 /// Bytes de um bloco `Q4_K`.
 pub const Q4_K_BYTES: usize = 144;
 /// Bytes de um bloco `Q5_K`.
 pub const Q5_K_BYTES: usize = 176;
+/// Bytes de um bloco `Q6_K`.
+pub const Q6_K_BYTES: usize = 210;
 /// Valores num bloco `Q8_0`.
 pub const Q8_0_LEN: usize = 32;
 /// Bytes de um bloco `Q8_0`.
 pub const Q8_0_BYTES: usize = 34;
 
-/// Bloco de 256 valores da ativação em 8 bits, para `Q4_K` e `Q5_K`.
+/// Bloco de 256 valores da ativação em 8 bits, para `Q4_K`, `Q5_K` e
+/// `Q6_K`.
 ///
 /// Os campos são privados porque os kernels contam com `q` entre -127 e
 /// 127; só a quantização os grava.
@@ -35,7 +40,8 @@ pub struct Q8K {
     /// Escala: o valor `i` é `d * q[i]`.
     pub(crate) d: f32,
     pub(crate) q: [i8; K_LEN],
-    /// Soma de cada 16 valores de `q`, que os mínimos dos pesos multiplicam.
+    /// Soma de cada 16 valores de `q`, que os mínimos dos pesos (e o 32 que
+    /// se tira dos de `Q6_K`) multiplicam.
     pub(crate) sums: [i16; K_LEN / 16],
 }
 
@@ -186,6 +192,17 @@ pub fn dequantize_q4k(row: &[u8], out: &mut [f32]) -> Result<(), ShapeError> {
 pub fn dequantize_q5k(row: &[u8], out: &mut [f32]) -> Result<(), ShapeError> {
     check(row, Q5_K_BYTES, out, K_LEN)?;
     scalar::dequantize_k(row, Q5_K_BYTES, scalar::values_q5k, out);
+    Ok(())
+}
+
+/// Como [`dequantize_q4k`], para `Q6_K`.
+///
+/// # Errors
+///
+/// [`ShapeError`] se `row` não são os blocos inteiros de `out`.
+pub fn dequantize_q6k(row: &[u8], out: &mut [f32]) -> Result<(), ShapeError> {
+    check(row, Q6_K_BYTES, out, K_LEN)?;
+    scalar::dequantize_q6k(row, out);
     Ok(())
 }
 
