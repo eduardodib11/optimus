@@ -11,7 +11,9 @@
 //! - `espere`: a geração fica aberta até `cancelar`;
 //! - `erro indisponivel`: `gerar` devolve `Unavailable`.
 //!
-//! Sem regra que case, `gerar` devolve `BadRequest`. A gramática não é
+//! Sem regra que case, `gerar` devolve `BadRequest`. Uma falha depois do
+//! primeiro token (passo ruim ou anel cheio) encerra a geração com o motivo
+//! `Falha`, para o anel nunca ficar com texto sem `FIM`. A gramática não é
 //! conferida: quem escreve o roteiro responde por ela; com gramática, o
 //! limite dá `Incompleto`. Só os últimos [`MENSAGEM`] bytes da mensagem
 //! entram na busca, e o contexto conta um token por 4 bytes.
@@ -33,11 +35,16 @@ pub const MENSAGEM: usize = 1024;
 pub const GRAMATICA: u32 = 64 * 1024;
 /// Maior texto de um `diga`.
 const DIGA: usize = 256;
+/// Bytes reservados para o `FIM` além do texto.
+const FOLGA: usize = 24;
 
 /// O anel da sessão; `false` se o registro não coube.
 pub trait Saida {
     /// Grava um registro.
     fn grava(&mut self, kind: u16, carga: &[u8]) -> bool;
+
+    /// Cabe agora um registro de `len` bytes.
+    fn cabe(&mut self, len: usize) -> bool;
 }
 
 struct Sessao<S> {
@@ -98,6 +105,15 @@ fn encerra<S: Saida>(saida: &mut S, motivo: Motivo, tokens: u32) -> Result<(), A
     } else {
         Err(AiError::Limit)
     }
+}
+
+/// A geração falhou: sem token nenhum, o erro volta na chamada; com texto já
+/// no anel, um `FIM` de falha o encerra.
+fn falha<S: Saida>(saida: &mut S, tokens: u32, erro: AiError) -> Result<(), AiError> {
+    if tokens == 0 {
+        return Err(erro);
+    }
+    encerra(saida, Motivo::Falha, tokens)
 }
 
 impl<'r, S: Saida> Oie<'r, S> {
@@ -255,10 +271,16 @@ impl<'r, S: Saida> Oie<'r, S> {
                 s.gerando = Some(tokens);
                 return Ok(());
             }
-            if passo == "erro indisponivel" {
-                return Err(AiError::Unavailable);
-            }
-            let texto = passo.strip_prefix("diga ").ok_or(AiError::BadRequest)?;
+            let mut buf = [0; DIGA];
+            let texto = passo.strip_prefix("diga ");
+            let Some(texto) = texto.and_then(|t| solta(t, &mut buf)) else {
+                let erro = if passo == "erro indisponivel" {
+                    AiError::Unavailable
+                } else {
+                    AiError::BadRequest
+                };
+                return falha(saida, tokens, erro);
+            };
             if tokens == limite {
                 let motivo = if s.gramatica {
                     Motivo::Incompleto
@@ -267,10 +289,9 @@ impl<'r, S: Saida> Oie<'r, S> {
                 };
                 return encerra(saida, motivo, tokens);
             }
-            let mut buf = [0; DIGA];
-            let texto = solta(texto, &mut buf).ok_or(AiError::BadRequest)?;
-            if !saida.grava(TEXTO, texto) {
-                return Err(AiError::Limit);
+            // O `FIM` precisa caber depois do texto.
+            if !saida.cabe(texto.len() + FOLGA) || !saida.grava(TEXTO, texto) {
+                return falha(saida, tokens, AiError::Limit);
             }
             tokens += 1;
         }
@@ -284,10 +305,12 @@ impl<'r, S: Saida> Oie<'r, S> {
     /// `NoSession` ou `Limit`.
     pub fn cancelar(&mut self, dono: u64, id: u32) -> Result<(), AiError> {
         let s = self.sessao(dono, id)?;
-        match (s.gerando.take(), s.saida.as_mut()) {
-            (Some(tokens), Some(saida)) => encerra(saida, Motivo::Cancelado, tokens),
-            _ => Ok(()),
+        if let (Some(tokens), Some(saida)) = (s.gerando, s.saida.as_mut()) {
+            // A geração só acaba quando o `FIM` entra no anel.
+            encerra(saida, Motivo::Cancelado, tokens)?;
+            s.gerando = None;
         }
+        Ok(())
     }
 
     /// `fechar`: devolve o anel para o chamador soltar.

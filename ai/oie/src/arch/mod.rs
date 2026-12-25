@@ -17,6 +17,11 @@
 //! - Todo bloco com YMM termina em `vzeroupper`, que o `cargo xtask check`
 //!   confere.
 //!
+//! Os produtos quantizados, e os de `F16` em SSE2, pedem à CPU os pesos de 2 KiB adiante
+//! (`prefetcht0`): sem isso a leitura da memória cai a um terço
+//! (`docs/bench/2026-12-24-oie-kernels.md`). O endereço pode passar do fim da
+//! matriz; `prefetcht0` não falta nem muda nada além do cache.
+//!
 //! Os pesos vêm de um arquivo e podem ter qualquer valor: as somas inteiras
 //! cabem nos registradores com qualquer byte de peso, porque a ativação fica
 //! entre -127 e 127 (veja [`crate::quant::Q8K`]).
@@ -57,6 +62,7 @@ macro_rules! unpack_scales {
 // Depois da macro, que os dois módulos usam.
 pub mod avx2;
 mod cpu;
+pub mod probe;
 pub mod sse2;
 
 pub use cpu::Avx2;
