@@ -4,7 +4,7 @@ use super::*;
 use crate::quant::{dequantize_q4k, dequantize_q5k, dequantize_q80};
 
 /// Gerador congruente, o mesmo do roteiro que tirou os resumos abaixo.
-struct Lcg(u64);
+pub(crate) struct Lcg(pub(crate) u64);
 
 impl Lcg {
     fn byte(&mut self) -> u8 {
@@ -16,12 +16,12 @@ impl Lcg {
     }
 
     /// Valor entre -1 e 1, com 15 bits.
-    fn unit(&mut self) -> f32 {
+    pub(crate) fn unit(&mut self) -> f32 {
         let v = u16::from_le_bytes([self.byte(), self.byte()]) >> 1;
         f32::from(v) / 16384.0 - 1.0
     }
 
-    fn vec(&mut self, n: usize) -> Vec<f32> {
+    pub(crate) fn vec(&mut self, n: usize) -> Vec<f32> {
         (0..n).map(|_| self.unit()).collect()
     }
 }
@@ -66,11 +66,11 @@ fn formatos_iguais_aos_do_gguf() {
 }
 
 /// Os níveis desta CPU; o de AVX2 falta em máquinas antigas.
-fn levels() -> impl Iterator<Item = Kernels> {
+pub(crate) fn levels() -> impl Iterator<Item = Kernels> {
     Level::ALL.into_iter().filter_map(Kernels::with)
 }
 
-fn scalar() -> Kernels {
+pub(crate) fn scalar() -> Kernels {
     Kernels::with(Level::Scalar).unwrap()
 }
 
@@ -230,6 +230,52 @@ fn quantizacao_igual_ao_escalar() {
     }
     let sums: i16 = q.sums.iter().sum();
     assert_eq!(sums, q.q.iter().map(|&q| i16::from(q)).sum::<i16>());
+}
+
+/// A sonda do teste de isolamento devolve o padrão que recebeu, e desiste
+/// quando a outra thread não anda.
+#[test]
+fn sonda_segura_o_padrao() {
+    use core::sync::atomic::AtomicU64;
+    let Some(avx2) = arch::Avx2::detect() else {
+        return;
+    };
+    let (a, b) = (AtomicU64::new(0), AtomicU64::new(0));
+    std::thread::scope(|s| {
+        for (seed, mine, other) in [(1u8, &a, &b), (2, &b, &a)] {
+            s.spawn(move || {
+                let mut regs = [[seed; 32]; 16];
+                assert!(arch::probe::hold(
+                    avx2,
+                    &mut regs,
+                    mine,
+                    other,
+                    100,
+                    1 << 32
+                ));
+                assert_eq!(regs, [[seed; 32]; 16]);
+            });
+        }
+    });
+    let (mut regs, still) = ([[3; 32]; 16], AtomicU64::new(0));
+    assert!(!arch::probe::hold(avx2, &mut regs, &a, &still, 2, 1000));
+    assert_eq!(regs, [[3; 32]; 16]);
+}
+
+/// O produto por `Q8_0` conta com isto para o par caber em 16 bits.
+#[test]
+fn quantizacao_nunca_passa_de_127() {
+    let x: [f32; 32] = core::array::from_fn(|i| if i % 2 == 0 { -2.0 } else { 2.0 });
+    let want: [i8; 32] = core::array::from_fn(|i| if i % 2 == 0 { -127 } else { 127 });
+    let mut q = [[0i8; 32]; 3];
+    scalar::quantize(&x, 127.0, &mut q[0]);
+    arch::sse2::quantize(&x, 127.0, &mut q[1]);
+    if let Some(a) = arch::Avx2::detect() {
+        arch::avx2::quantize(a, &x, 127.0, &mut q[2]);
+    } else {
+        q[2] = want;
+    }
+    assert_eq!(q, [want; 3]);
 }
 
 #[test]
