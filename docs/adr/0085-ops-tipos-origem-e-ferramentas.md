@@ -66,3 +66,13 @@ O `@tool` do OIDL hoje só leva `risk` e `desc`.
 2. O planejador vê forma e tamanho; texto do leitor só quando o pedido precisa, e contamina.
 3. Os campos novos do `@tool` e o parâmetro `auth` em R2 e R3.
 4. O catálogo de ferramentas do M8 e as classes de cada uma.
+
+## Notas de implementação (T-833, 2026-12-25)
+
+- O interpretador é `ops::run`; quem executa os passos implementa `ops::Host`. Cada passo sai com as etiquetas de cada argumento e as do contexto. As regras completas estão em `docs/spec/ops.md`, seção Origem.
+- **Itens 4 e 10 juntos:** a "origem do retorno" do catálogo é o que a ferramenta acrescenta. O retorno leva também as etiquetas dos argumentos e do contexto, porque deriva deles: se um texto externo escolhe qual arquivo local é lido, o conteúdo lido é `LOCAL` e `EXTERNAL`.
+- `lista[i]` leva as etiquetas da lista inteira. Só com a do item, um arquivo externo a mais na pasta trocaria o arquivo local que está numa posição, sem deixar marca.
+- Um passo com efeito que leva `EXTERNAL`, ou que está num bloco que dado externo decidiu (tenha acontecido ou não), torna `EXTERNAL` o retorno das ferramentas dali em diante no mesmo plano. Sem isso, uma página decidiria se um arquivo ainda está na pasta e, pela contagem dela, o que o plano apaga depois. `ops::Tool::effect` diz quais têm efeito: toda classe acima de R0.
+- O contexto nunca é vazio: começa com as etiquetas do que está escrito no plano (item 6). Contexto do planejador não informado vale `EXTERNAL`.
+- Uma parada no meio leva as etiquetas do que a causou, para o replanejamento somar ao contexto do planejador. O dado externo ainda pode fazer um plano parar antes; não pode mudar um passo limpo.
+- Além dos limites do item 2, há um teto de 2²⁰ de trabalho entre os passos: laços vazios aninhados não gastam passos e, sem ele, prenderiam o `ai-exec`.
