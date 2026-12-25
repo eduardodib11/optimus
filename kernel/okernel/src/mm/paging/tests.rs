@@ -230,16 +230,20 @@ fn conta_tabelas_e_devolve_a_metade_baixa() {
     let mut pt = Fake::new(64);
     let u = 0x40_0000u64;
     // PDPT + PD + PT para a primeira página; 2 MiB adiante, só mais um PT.
-    assert_eq!(pt.tables_needed(u, u + 0x1000), 3);
-    assert_eq!(pt.tables_needed(u, u + MIB2 + 0x1000), 4);
+    assert_eq!(pt.tables_needed(u, u + 0x1000, PageSize::Size4K), 3);
+    assert_eq!(pt.tables_needed(u, u + MIB2 + 0x1000, PageSize::Size4K), 4);
     let user = Flags {
         user: true,
         ..Flags::RW
     };
     pt.map(u, PhysAddr(0x9000), PageSize::Size4K, user).unwrap();
     assert_eq!(pt.memory().tables.len(), 4);
-    assert_eq!(pt.tables_needed(u, u + 0x2000), 0);
-    assert_eq!(pt.tables_needed(u, u + MIB2 + 0x1000), 1);
+    assert_eq!(pt.tables_needed(u, u + 0x2000, PageSize::Size4K), 0);
+    assert_eq!(pt.tables_needed(u, u + MIB2 + 0x1000, PageSize::Size4K), 1);
+    // Folhas de 2 MiB dispensam o PT.
+    assert_eq!(pt.tables_needed(u, u + MIB2, PageSize::Size2M), 0);
+    let far = u + (1 << 30);
+    assert_eq!(pt.tables_needed(far, far + MIB2, PageSize::Size2M), 1);
     // Uma página do kernel não entra na conta nem é devolvida.
     pt.map(K, PhysAddr(0xa000), PageSize::Size4K, Flags::RW)
         .unwrap();
@@ -273,4 +277,32 @@ fn so_a_metade_do_kernel_vira_global() {
     let m = pt.translate(K + MIB2 + 0x1000).unwrap();
     assert_eq!((m.size, m.flags), (PageSize::Size4K, global(Flags::RW)));
     assert_eq!(pt.globalize_kernel_half(), 513);
+}
+
+#[test]
+fn tabela_vazia_sai_depois_da_invalidacao() {
+    let mut pt = Fake::new(64);
+    let u = 0x40_0000u64;
+    let user = Flags {
+        user: true,
+        ..Flags::RW
+    };
+    for i in 0..3 {
+        let phys = PhysAddr(0x9000);
+        pt.map(u + i * MIB2, phys, PageSize::Size4K, user).unwrap();
+    }
+    pt.unmap(u, PageSize::Size4K).unwrap();
+    pt.unmap(u + MIB2, PageSize::Size4K).unwrap();
+    let mut flushes = 0;
+    // A terceira ainda tem página; o quarto bloco nem tabela tem.
+    let end = u + 4 * MIB2;
+    assert_eq!(pt.free_empty_tables(u, end, &mut || flushes += 1), 2);
+    assert_eq!((flushes, pt.memory().freed.len()), (1, 2));
+    assert_eq!(pt.free_empty_tables(u, end, &mut || flushes += 1), 0);
+    assert_eq!((flushes, pt.memory().freed.len()), (1, 2));
+    let big = PageSize::Size2M;
+    pt.map(u, PhysAddr(MIB2), big, user).unwrap();
+    let taken = pt.map(u + 2 * MIB2, PhysAddr(MIB2), big, user);
+    assert_eq!(taken, Err(MapError::AlreadyMapped));
+    assert!(pt.translate(u + 2 * MIB2).is_some());
 }

@@ -35,7 +35,7 @@ use oman::{NeedKind, Oman};
 pub const KIND_CONTROL: u8 = 0;
 /// `CapDesc.kind` de um `svc:` (como no `OMAN`).
 pub const KIND_SVC: u8 = 1;
-/// `CapDesc.kind` da cota (`mem:quota:`).
+/// `CapDesc.kind` das cotas (`mem:quota:` e `mem:pages:`).
 pub const KIND_MEM: u8 = 2;
 /// `CapDesc.kind` de um recurso de dispositivo de um driver.
 pub const KIND_DEV: u8 = 3;
@@ -90,6 +90,16 @@ fn client_rights(p: &Entry) -> Rights {
 pub const PROVIDER_RIGHTS: Rights = Rights::RECV.union(Rights::SEND).union(Rights::GRANT);
 /// Direitos do serviço sobre a própria cota.
 pub const QUOTA_RIGHTS: Rights = Rights::CREATE.union(Rights::SPLIT);
+
+/// As cotas de um serviço, no `CapSpace` do `svcmgr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quotas {
+    /// A do processo (`mem:quota:`).
+    pub common: Handle,
+    /// A de páginas grandes (`mem:pages:`; ADR 0082, item 6), se o manifesto
+    /// a pede e a reserva a cobriu.
+    pub pages: Option<Handle>,
+}
 
 /// Operações de capability que o corretor pede.
 pub trait Caps {
@@ -168,6 +178,8 @@ pub enum DeliverError {
     DuplicateProvider,
     /// `dev:` ou `fs:` (fora do M3), ou mais de um `mem:quota`.
     NotSupported,
+    /// `mem:pages:` obrigatório sem cota de páginas grandes.
+    MissingPages,
     /// Dependência obrigatória sem provedor em `Running`.
     NotRunning,
     /// `kernel:` obrigatório que o `root` não repassou.
@@ -318,6 +330,23 @@ impl Broker {
         })
     }
 
+    /// Verdadeiro se um `svc:` obrigatório de `id` é provido por um dos
+    /// serviços de `absent`.
+    #[must_use]
+    pub fn depends_on(&self, id: u32, absent: &[u32]) -> bool {
+        let needs = self.entry(id).map_or(&[][..], |e| &e.manifest.needs);
+        needs
+            .iter()
+            .filter(|n| n.kind == NeedKind::Svc && !n.optional)
+            .map(|n| interface_id(&n.name, n.major))
+            .any(|iid| {
+                absent
+                    .iter()
+                    .filter_map(|&a| self.entry(a))
+                    .any(|e| e.provide_ids.contains(&iid))
+            })
+    }
+
     /// Marca `id` como `Running` (`Supervisor.ready`) ou não.
     pub fn set_running(&mut self, id: u32, running: bool) {
         if let Some(e) = usize::try_from(id).ok().and_then(|i| self.svcs.get_mut(i)) {
@@ -332,7 +361,7 @@ impl Broker {
         &self,
         id: u32,
         control: Handle,
-        quota: Handle,
+        quotas: Quotas,
         pool: &[(&str, Handle)],
         devices: Option<&[(Handle, u32)]>,
     ) -> Result<Vec<Step>, DeliverError> {
@@ -358,12 +387,24 @@ impl Broker {
             Rights::SEND
         };
         steps.push(mint(control, control_rights, b, KIND_CONTROL, 0, 0));
-        steps.push(mint(quota, QUOTA_RIGHTS, 0, KIND_MEM, QUOTA_INDEX, 0));
-        let mut quotas = 0;
+        steps.push(mint(
+            quotas.common,
+            QUOTA_RIGHTS,
+            0,
+            KIND_MEM,
+            QUOTA_INDEX,
+            0,
+        ));
+        let mut count = 0;
         for (i, need) in e.manifest.needs.iter().enumerate() {
             let index = u16::try_from(i).map_err(|_| DeliverError::NotSupported)?;
             match need.kind {
-                NeedKind::Mem => quotas += 1,
+                NeedKind::Mem if need.is_pages() => match quotas.pages {
+                    Some(q) => steps.push(mint(q, QUOTA_RIGHTS, 0, KIND_MEM, index, 0)),
+                    None if need.optional => {}
+                    None => return Err(DeliverError::MissingPages),
+                },
+                NeedKind::Mem => count += 1,
                 // `dev:` são as regras de `[match]`: o driver recebe os
                 // recursos do nó casado, não uma capability por regra.
                 NeedKind::Dev if devices.is_some() => {}
@@ -409,7 +450,7 @@ impl Broker {
                 }
             }
         }
-        if quotas != 1 {
+        if count != 1 {
             return Err(DeliverError::NotSupported);
         }
         for (i, &(src, name)) in devices.unwrap_or(&[]).iter().enumerate() {
@@ -425,7 +466,7 @@ impl Broker {
 
     /// Entrega ao filho `child` (`CapSpace` com `MANAGE`) as capabilities
     /// do manifesto de `id`: o canal de controle a partir de `control`
-    /// (endpoint do `svcmgr`), a cota `quota` (que também paga os endpoints
+    /// (endpoint do `svcmgr`), as `quotas` (a comum também paga os endpoints
     /// dos `provides`, ADR 0034, decisão 4), os `needs` e os `provides`.
     /// `pool` são as capabilities de origem do kernel, por nome
     /// (`kernel:<nome>`).
@@ -439,12 +480,12 @@ impl Broker {
         id: u32,
         child: Handle,
         control: Handle,
-        quota: Handle,
+        quotas: Quotas,
         pool: &[(&str, Handle)],
         caps: &mut C,
     ) -> Result<Boot, DeliverError> {
-        let steps = self.plan(id, control, quota, pool, None)?;
-        self.run(id, child, quota, &steps, caps)
+        let steps = self.plan(id, control, quotas, pool, None)?;
+        self.run(id, child, quotas.common, &steps, caps)
     }
 
     /// Como [`Broker::deliver`], para um driver: as necessidades `dev:`
@@ -463,13 +504,13 @@ impl Broker {
         id: u32,
         child: Handle,
         control: Handle,
-        quota: Handle,
+        quotas: Quotas,
         pool: &[(&str, Handle)],
         devices: &[(Handle, u32)],
         caps: &mut C,
     ) -> Result<Boot, DeliverError> {
-        let steps = self.plan(id, control, quota, pool, Some(devices))?;
-        self.run(id, child, quota, &steps, caps)
+        let steps = self.plan(id, control, quotas, pool, Some(devices))?;
+        self.run(id, child, quotas.common, &steps, caps)
     }
 
     fn run<C: Caps>(

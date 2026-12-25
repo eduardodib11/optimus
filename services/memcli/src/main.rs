@@ -12,6 +12,7 @@
 extern crate alloc;
 
 mod mem_cliente;
+mod paginas;
 // A partida dos clientes de teste do `displayd` serve aqui também.
 #[path = "../../surfcli/src/sessao.rs"]
 mod sessao;
@@ -174,7 +175,12 @@ fn main(start: Start) -> ! {
     let Some(mut s) = sessao::start(&start) else {
         ostd::thread::exit()
     };
-    if let Err(e) = run(&mut s) {
+    // Com `mem:pages:` no manifesto, o teste é o das páginas de 2 MiB (T-812).
+    let done = match s.boot.pages() {
+        Some(h) => paginas::run(Handle::from_raw(h)),
+        None => run(&mut s),
+    };
+    if let Err(e) = done {
         ostd::debug::print_fmt(format_args!("memcli: falhou: {e}"));
     }
     ostd::thread::exit()
