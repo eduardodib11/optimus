@@ -25,7 +25,7 @@ impl Level {
 
 /// Nível escolhido com a prova de que a CPU o tem.
 #[derive(Clone, Copy, Debug)]
-enum Chosen {
+pub(crate) enum Chosen {
     Scalar,
     Sse2,
     Avx2(arch::Avx2),
@@ -49,7 +49,7 @@ impl core::error::Error for ShapeError {}
 /// estado inicial ao fim de cada token, com `ostd::arch::simd_reset`
 /// (ADR 0084, item 3).
 #[derive(Clone, Copy, Debug)]
-pub struct Kernels(Chosen);
+pub struct Kernels(pub(crate) Chosen);
 
 impl Kernels {
     /// O melhor nível que esta CPU tem.
@@ -206,4 +206,4 @@ fn mul(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

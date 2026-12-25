@@ -12,12 +12,15 @@ use super::cpu;
 
 /// MXCSR do estado inicial (todas as exceções mascaradas).
 const MXCSR_INIT: u32 = 0x1f80;
-/// Área legada (512 bytes) e cabeçalho do XSAVE (64 bytes).
-const AREA_BYTES: usize = 576;
+/// Área legada (512 bytes), cabeçalho do XSAVE (64) e as metades altas dos
+/// YMM (256), que na forma padrão vêm logo depois do cabeçalho.
+const AREA_BYTES: usize = 832;
 /// Deslocamento do MXCSR na área legada.
 const MXCSR_AT: usize = 24;
 /// Componente SSE no RFBM do `XRSTOR`.
 const RFBM_SSE: u32 = 1 << 1;
+/// Componente AVX no RFBM do `XRSTOR`.
+const RFBM_AVX: u32 = 1 << 2;
 
 /// Área de `XRSTOR` com o estado inicial: `XSTATE_BV` e `XCOMP_BV` zerados
 /// (forma padrão) e o MXCSR padrão, que o `XRSTOR` carrega da memória
@@ -36,27 +39,32 @@ static INIT_AREA: InitArea = {
     InitArea(area)
 };
 
-/// Devolve os XMM e o MXCSR desta thread ao estado inicial: apaga dos
-/// registradores o que o bloco SIMD deixou (chave expandida, texto em
-/// claro) e, com XSAVE, zera o XINUSE do SSE, o que deixa a troca de
-/// thread de novo sem `XSAVEOPT` nem `XRSTOR` (ADR 0058, item 1).
+/// Devolve os XMM, os YMM e o MXCSR desta thread ao estado inicial: apaga
+/// dos registradores o que o bloco SIMD deixou (chave expandida, texto em
+/// claro) e, com XSAVE, zera o XINUSE do SSE e do AVX, o que deixa a troca
+/// de thread de novo sem `XSAVEOPT` nem `XRSTOR` (ADR 0058, item 1).
 ///
 /// Chame ao fim de cada operação inteira (um registro TLS, um setor, um
-/// quadro). Na cripto é obrigatório (ADR 0078, item 6).
+/// quadro, um token do `oie`). Na cripto é obrigatório (ADR 0078, item 6;
+/// ADR 0084, item 3).
 pub fn simd_reset() {
-    if cpu::features().xsave() {
-        // SAFETY: CR4.OSXSAVE e SSE no XCR0 conferidos por `features`;
+    let cpu = cpu::features();
+    if cpu.xsave() {
+        let avx = if cpu.avx_state() { RFBM_AVX } else { 0 };
+        // SAFETY: CR4.OSXSAVE, SSE e AVX no XCR0 conferidos por `features`;
         // `INIT_AREA` é estática, alinhada a 64, com cabeçalho válido
         // (forma padrão, bits reservados zerados) e MXCSR sem bits
-        // reservados. Com RFBM = SSE e `XSTATE_BV` zerado, o `XRSTOR` põe
-        // os XMM no estado inicial (zero) e carrega o MXCSR padrão; não
-        // toca x87, AVX nem a memória além de ler a área. Os 16 XMM vão
-        // declarados como destruídos.
+        // reservados. Com RFBM = SSE (e AVX) e `XSTATE_BV` zerado, o
+        // `XRSTOR` põe os XMM (e as metades altas dos YMM) no estado
+        // inicial, zero, e carrega o MXCSR padrão; não toca x87 nem a
+        // memória além de ler a área. Os 16 XMM vão declarados como
+        // destruídos, e o compilador os trata como o mesmo registrador que
+        // o YMM.
         unsafe {
             asm!(
                 "xrstor64 [{area}]",
                 area = in(reg) INIT_AREA.0.as_ptr(),
-                in("eax") RFBM_SSE,
+                in("eax") RFBM_SSE | avx,
                 in("edx") 0u32,
                 out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _,
                 out("xmm4") _, out("xmm5") _, out("xmm6") _, out("xmm7") _,

@@ -85,6 +85,66 @@ pub fn f16_to_f32(h: u16) -> f32 {
     f32::from_bits(sign | magnitude)
 }
 
+/// `f32` para `F16`, arredondando ao mais próximo (metade ao par), só com
+/// inteiros. O que passa do maior `F16` vira infinito.
+#[must_use]
+pub fn f32_to_f16(x: f32) -> u16 {
+    let sign = if x.is_sign_negative() { 0x8000 } else { 0 };
+    let bits = x.to_bits() & 0x7fff_ffff;
+    let exp = bits >> 23;
+    // `man * 2^-drop` é a mantissa do `F16`, com o expoente somado por cima.
+    let (base, man, drop) = match exp {
+        // Menos da metade do menor subnormal.
+        0..102 => return sign,
+        // Subnormal: o bit implícito aparece e a escala é fixa, `2^-24`.
+        102..113 => (0, (bits & 0x7f_ffff) | 0x80_0000, 126 - exp),
+        113..143 => ((exp - 112) << 10, bits & 0x7f_ffff, 13),
+        255 if bits > 0x7f80_0000 => return sign | 0x7e00,
+        _ => return sign | 0x7c00,
+    };
+    // Soma metade menos um, e o bit que fica se for ímpar: metade vai ao
+    // par. O vai-um passa ao expoente, até o infinito.
+    let odd = (man >> drop) & 1;
+    let rounded = (man + (1 << (drop - 1)) - 1 + odd) >> drop;
+    #[allow(clippy::cast_possible_truncation, reason = "no máximo 0x7c00")]
+    let magnitude = (base + rounded) as u16;
+    sign | magnitude
+}
+
+/// Raiz quadrada de um `f32` positivo, arredondada ao mais próximo.
+pub(crate) fn sqrt(x: f32) -> f32 {
+    let bits = x.to_bits();
+    if x.is_nan() || bits == 0 || bits == 0x7f80_0000 {
+        return x;
+    }
+    if x.is_sign_negative() {
+        return f32::NAN;
+    }
+    // x = man * 2^exp, com `man` de 24 bits e `exp` par depois do ajuste.
+    let shift = (bits & 0x7fff_ffff).leading_zeros().max(8) - 8;
+    let (mut man, mut exp) = if bits >> 23 == 0 {
+        (u64::from(bits) << shift, -149 - shift.cast_signed())
+    } else {
+        let man = u64::from(bits & 0x7f_ffff | 0x80_0000);
+        (man, (bits >> 23).cast_signed() - 150)
+    };
+    if exp % 2 != 0 {
+        man *= 2;
+        exp -= 1;
+    }
+    // Com 26 bits a mais, a raiz tem 25 ou 26: arredonda para 24. O resto
+    // da raiz inteira só desempata, e um empate exato não existe.
+    let root = (man << 26).isqrt();
+    let exp = exp / 2 - 13;
+    let drop = root.ilog2() - 23;
+    let top = (root + (1 << (drop - 1))) >> drop;
+    // `top` vai de 2^23 a 2^24: a soma ao expoente leva o vai-um.
+    let exp = exp + drop.cast_signed() + 150;
+    #[allow(clippy::cast_possible_truncation, reason = "`top` tem até 25 bits")]
+    let man = top as u32 - 0x80_0000;
+    f32::from_bits((exp.cast_unsigned() << 23) + man)
+}
+
 /// Os dois `F16` do começo de um bloco.
 pub(crate) fn half_at(bytes: &[u8], at: usize) -> f32 {
     f16_to_f32(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
@@ -171,6 +231,46 @@ mod tests {
             // Pelos bits, para o sinal do zero contar.
             assert_eq!(f64::from(got).to_bits(), (sign * want).to_bits(), "{h:#x}");
         }
+    }
+
+    #[test]
+    fn f32_para_f16_arredonda_ao_par() {
+        for h in 0..=u16::MAX {
+            let x = f16_to_f32(h);
+            if x.is_nan() {
+                assert!(f16_to_f32(f32_to_f16(x)).is_nan(), "{h:#x}");
+                continue;
+            }
+            assert_eq!(f32_to_f16(x), h);
+            // O meio do caminho até o seguinte vai para o par; um passo de
+            // `f32` a mais ou a menos decide para um lado.
+            if h & 0x7fff < 0x7bff {
+                let next = f16_to_f32(h + 1);
+                let mid = f32::midpoint(x, next);
+                assert_eq!(f32_to_f16(mid), h + (h & 1), "{h:#x}");
+                let bits = mid.to_bits();
+                assert_eq!(f32_to_f16(f32::from_bits(bits - 1)), h);
+                assert_eq!(f32_to_f16(f32::from_bits(bits + 1)), h + 1);
+            }
+        }
+        assert_eq!(f32_to_f16(65_519.0), 0x7bff);
+        assert_eq!(f32_to_f16(65_520.0), 0x7c00);
+        assert_eq!(f32_to_f16(f32::MIN), 0xfc00);
+        assert_eq!(f32_to_f16(1.0e-30), 0);
+        assert_eq!(f32_to_f16(f32::from_bits(1)), 0);
+    }
+
+    #[test]
+    fn raiz_igual_a_da_cpu() {
+        let mut bits = 1u32;
+        while bits < 0x7f80_0000 {
+            let x = f32::from_bits(bits);
+            assert_eq!(sqrt(x).to_bits(), x.sqrt().to_bits(), "{x:e}");
+            bits += 9_973;
+        }
+        assert_eq!(sqrt(0.0).to_bits(), 0);
+        assert!(sqrt(f32::INFINITY).is_infinite());
+        assert!(sqrt(f32::NAN).is_nan() && sqrt(-1.0).is_nan());
     }
 
     #[test]
