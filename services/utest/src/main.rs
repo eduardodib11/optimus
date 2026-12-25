@@ -46,6 +46,7 @@ use ostd::rt::{Env, Start};
 
 mod anel;
 mod contadores;
+mod oie_simd;
 mod paginador;
 mod portas;
 mod simd;
@@ -333,6 +334,14 @@ const TESTS: &[Test] = &[
     Test {
         name: "simd.aes_gcm_na_imagem",
         run: simd::aes_gcm_na_imagem,
+    },
+    Test {
+        name: "oie.kernels_na_imagem",
+        run: oie_simd::kernels_na_imagem,
+    },
+    Test {
+        name: "oie.ymm_isolados_entre_threads",
+        run: oie_simd::ymm_isolados_entre_threads,
     },
     #[cfg(utest_falha)]
     Test {
