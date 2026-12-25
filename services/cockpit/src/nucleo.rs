@@ -34,6 +34,11 @@ fn com_alfa(c: Color, a: u8) -> Color {
     Color::rgba(c.r, c.g, c.b, a)
 }
 
+/// `c` com alfa `a`; opaca no tema chapado, que não tem translucidez.
+fn translucida(t: &Theme, c: Color, a: u8) -> Color {
+    com_alfa(c, if t.is_flat() { 255 } else { a })
+}
+
 /// Uma parada de gradiente, com a posição em %.
 fn parada(por_cento: u32, color: Color) -> Stop {
     Stop {
@@ -226,8 +231,11 @@ impl Nucleo {
             c.fill_path(&trilha, nz, &Paint::Solid(t.surface));
         }
         let aro = self.setores(266, 268, [(0, TURN)]);
-        c.fill_path(&aro, nz, &Paint::Solid(com_alfa(t.steel, 150)));
-        self.regua(c, 0..PARTES, com_alfa(t.steel, 90));
+        c.fill_path(&aro, nz, &Paint::Solid(translucida(t, t.steel, 150)));
+        // Sem translucidez, a marca apagada se confundiria com a acesa.
+        if !chapado {
+            self.regua(c, 0..PARTES, com_alfa(t.steel, 90));
+        }
     }
 
     /// As marcas `quais` da régua de 60; as de 5 em 5 são maiores.
@@ -310,14 +318,12 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32) {
         let w = i32::try_from((i64::from(r) * cos.abs()) >> 30).unwrap_or(0);
         if w > from_px(2) {
             let meridiano = Path::ellipse(x - w, y - r, 2 * w, 2 * r);
-            let alfa = if chapado {
-                255
-            } else if cos > 0 {
-                120
-            } else {
-                55
-            };
-            c.stroke_path(&meridiano, traco, &Paint::Solid(com_alfa(linha, alfa)));
+            let alfa = if cos > 0 { 120 } else { 55 };
+            c.stroke_path(
+                &meridiano,
+                traco,
+                &Paint::Solid(translucida(t, linha, alfa)),
+            );
         }
     }
     // Paralelos em 0, 0,3 e 0,6 do raio, com a meia corda de cada um (em %).

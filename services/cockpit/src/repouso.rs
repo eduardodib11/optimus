@@ -44,6 +44,14 @@ struct Quadro {
     textos: Vec<(String, i32, Rect)>,
 }
 
+/// A hora do relógio, ou traços sem hora válida.
+fn relogio(e: &Estado) -> String {
+    e.minuto.map_or_else(
+        || String::from("--:--"),
+        |m| format!("{:02}:{:02}", m / 60, m % 60),
+    )
+}
+
 /// O que o cockpit precisa para desenhar o Repouso, numa área fixa.
 pub struct Tela {
     pub(crate) face: Face<'static>,
@@ -112,6 +120,27 @@ impl Tela {
         (itens, t.alert)
     }
 
+    /// A largura de cada item da legenda na maior frase que ele pode ter: a
+    /// disposição não depende das leituras, e o núcleo não muda de lugar.
+    fn larguras_maximas(&self) -> [i32; 4] {
+        let maior = |frases: &[&str]| {
+            let larguras = frases.iter().map(|s| self.largura_logica(s, 13));
+            larguras.max().unwrap_or(0)
+        };
+        [
+            maior(&["64 CPUs"]),
+            maior(&["RAM 100%"]),
+            maior(&Rede::TODAS.map(Rede::texto)),
+            maior(&["Segurança em ordem", "Segurança: atenção"]),
+        ]
+    }
+
+    /// Largura da coluna de texto ao lado do núcleo.
+    fn largura_lateral(&self) -> i32 {
+        let legenda = self.larguras_maximas().into_iter().max().unwrap_or(0);
+        legenda.max(self.largura_logica("00:00 UTC", 20))
+    }
+
     /// Dispõe o texto como `d` pede.
     fn montar(&self, e: &Estado, d: Disposicao) -> Option<Quadro> {
         let t = self.tema;
@@ -153,10 +182,7 @@ impl Tela {
             nos.push((no, text, size));
             Some(())
         };
-        let hora = e.minuto.map_or_else(
-            || String::from("--:--"),
-            |m| format!("{:02}:{:02}", m / 60, m % 60),
-        );
+        let hora = relogio(e);
         let (itens, alerta) = self.legenda(e);
         // A linha do aviso existe sempre, para o núcleo não mudar de lugar.
         let aviso = |falta: &'static str| String::from(if e.dma_isolado { " " } else { falta });
@@ -184,6 +210,7 @@ impl Tela {
                 esfera = a.add(raiz, Kind::Box, meio).ok()?;
                 let direita = Style {
                     justify: Justify::Center,
+                    width: Dim::Px(self.largura_lateral()),
                     ..coluna(Align::Start)
                 };
                 let direita = a.add(raiz, Kind::Box, direita).ok()?;
@@ -219,8 +246,7 @@ impl Tela {
     /// couberem e, se o núcleo ficar pequeno, o texto ao lado.
     fn dispor(&self, e: &Estado) -> Option<Quadro> {
         let cabe = i32::from(self.largura) * 100 / i32::from(self.escala.percent()) - 16;
-        let (itens, _) = self.legenda(e);
-        let larguras = itens.map(|(s, _)| self.largura_logica(&s, 13));
+        let larguras = self.larguras_maximas();
         let colunas = [4, 2, 1].into_iter().find(|&n| {
             larguras.chunks(n).all(|g| {
                 g.iter().sum::<i32>() + 18 * (i32::try_from(g.len()).unwrap_or(1) - 1) <= cabe
@@ -330,6 +356,20 @@ mod tests {
                     assert!(a.intersect(*b).is_empty(), "{escala}: {texto} e {outro}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn o_estado_nao_move_o_nucleo() {
+        let curto = Estado {
+            cpus: 1,
+            ram: 0,
+            ..BASE
+        };
+        for escala in (100..=300).step_by(5) {
+            let t = Tela::new(640, 452, Scale::new(escala)).unwrap();
+            let nucleo = |e| t.dispor(e).unwrap().nucleo;
+            assert_eq!(nucleo(&curto), nucleo(&LONGO), "{escala}");
         }
     }
 
