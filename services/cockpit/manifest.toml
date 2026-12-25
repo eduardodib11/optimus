@@ -4,7 +4,7 @@
 # é a do `displayd`: serviços e drivers abaixo dela sondam uns aos outros
 # cedendo a CPU, e o `cockpit` não chegaria ao `ready` no prazo (ele só
 # dorme, então não atrasa ninguém). A cota cobre a superfície e o quadro de
-# trás (1,2 MiB cada), a fonte e o heap.
+# trás (1,2 MiB cada), a parte fixa do núcleo (1,2 MiB), a fonte e o heap.
 [service]
 name = "cockpit"
 binary = "cockpit"
