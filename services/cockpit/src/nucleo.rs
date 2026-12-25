@@ -22,7 +22,7 @@ const PARTES: u32 = 60;
 const MINIMO: i32 = 16;
 
 /// `a` misturada com `b`: `q` de 0 (só `a`) a 255 (só `b`).
-fn mistura(a: Color, b: Color, q: u8) -> Color {
+pub(crate) fn mistura(a: Color, b: Color, q: u8) -> Color {
     let q = u32::from(q);
     let canal = |x: u8, y: u8| {
         u8::try_from((u32::from(x) * (255 - q) + u32::from(y) * q) / 255).unwrap_or(u8::MAX)
@@ -30,7 +30,7 @@ fn mistura(a: Color, b: Color, q: u8) -> Color {
     Color::rgb(canal(a.r, b.r), canal(a.g, b.g), canal(a.b, b.b))
 }
 
-fn com_alfa(c: Color, a: u8) -> Color {
+pub(crate) fn com_alfa(c: Color, a: u8) -> Color {
     Color::rgba(c.r, c.g, c.b, a)
 }
 
@@ -40,7 +40,7 @@ fn translucida(t: &Theme, c: Color, a: u8) -> Color {
 }
 
 /// Uma parada de gradiente, com a posição em %.
-fn parada(por_cento: u32, color: Color) -> Stop {
+pub(crate) fn parada(por_cento: u32, color: Color) -> Stop {
     Stop {
         pos: por_cento * 65536 / 100,
         color,

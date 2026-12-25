@@ -1,13 +1,15 @@
 # Benchmarks do Cockpit (2026-12-25)
 
-- Commit: `1d72315`
+- Commit: `c185724`
 - Comando: `cargo xtask bench-cockpit`
-- CPU do host: Intel(R) Xeon(R) Processor @ 2.30GHz
+- CPU do host: Intel(R) Xeon(R) Processor @ 2.10GHz
 - QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
 
 Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 24 MiB, falha.
 
 Na T-874 (ADR 0091) a base foi medida de novo, porque o desenho mudou: `repouso_misturados` passou de 66237 para 789926 (fundo, halo e moldura em tela cheia, desenhados uma vez e depois copiados), `boot_misturados` de 7218 para 10900 e `conversa_misturados` de 6423 para 9264 (a esfera com meridianos), e `superficies_bytes` ganhou a cópia da parte fixa. `tarefa_misturados` não mudou.
+
+Na T-875 só `tarefa_misturados` mudou, de 255386 para 329647: a spec ganhou o cartão, com os degraus, a face de vidro e a barra de título.
 
 | Métrica | Valor |
 |---|---:|
@@ -19,7 +21,7 @@ Na T-874 (ADR 0091) a base foi medida de novo, porque o desenho mudou: `repouso_
 | `repouso_apresentados` | 289280 |
 | `conversa_misturados` | 9264 |
 | `conversa_apresentados` | 289280 |
-| `tarefa_misturados` | 255386 |
+| `tarefa_misturados` | 329647 |
 | `tarefa_apresentados` | 289280 |
 | `foco_misturados` | 2033 |
 | `foco_apresentados` | 289280 |
@@ -36,35 +38,39 @@ Do cenário `cockpit: modos` (TCG, build de teste em depuração). Não valem pa
 
 | Modo | Desenho | Entrega |
 |---|---:|---:|
-| repouso | 296168 µs | 215182 µs |
-| repouso | 38465 µs | 198435 µs |
-| repouso | 32441 µs | 219272 µs |
-| repouso | 35251 µs | 324434 µs |
-| repouso | 43111 µs | 295345 µs |
-| repouso | 57475 µs | 286622 µs |
-| repouso | 36072 µs | 257129 µs |
-| tarefa | 111263 µs | 248472 µs |
-| repouso | 71927 µs | 308478 µs |
-| repouso | 42849 µs | 319381 µs |
-| conversa | 16745 µs | 263822 µs |
-| conversa | 14063 µs | 263113 µs |
-| conversa | 26648 µs | 323600 µs |
-| tarefa | 141601 µs | 433139 µs |
-| tarefa | 147946 µs | 487597 µs |
-| tarefa | 160020 µs | 446244 µs |
-| tarefa | 106674 µs | 238944 µs |
-| tarefa | 135963 µs | 291255 µs |
-| tarefa | 130563 µs | 321397 µs |
-| tarefa | 135629 µs | 351031 µs |
-| tarefa | 86725 µs | 250528 µs |
-| tarefa | 140665 µs | 419191 µs |
-| foco | 13109 µs | 259831 µs |
-| foco | 8911 µs | 386424 µs |
-| alerta | 19214 µs | 248667 µs |
-| resgate | 18544 µs | 403532 µs |
-| repouso | 136487 µs | 353979 µs |
-| repouso | 51137 µs | 250526 µs |
+| repouso | 327512 µs | 237545 µs |
+| repouso | 50411 µs | 231911 µs |
+| repouso | 43562 µs | 236070 µs |
+| repouso | 40310 µs | 239417 µs |
+| tarefa | 177903 µs | 225826 µs |
+| repouso | 45107 µs | 263299 µs |
+| conversa | 14686 µs | 278997 µs |
+| conversa | 14303 µs | 273275 µs |
+| conversa | 16270 µs | 273163 µs |
+| tarefa | 109613 µs | 234963 µs |
+| tarefa | 118612 µs | 252712 µs |
+| tarefa | 118548 µs | 243937 µs |
+| tarefa | 158309 µs | 305827 µs |
+| tarefa | 121489 µs | 246217 µs |
+| tarefa | 120221 µs | 223247 µs |
+| tarefa | 107060 µs | 217843 µs |
+| tarefa | 120197 µs | 264227 µs |
+| tarefa | 119577 µs | 232176 µs |
+| tarefa | 127521 µs | 248064 µs |
+| tarefa | 127508 µs | 271066 µs |
+| tarefa | 140281 µs | 334916 µs |
+| tarefa | 167344 µs | 247530 µs |
+| foco | 7294 µs | 260557 µs |
+| foco | 1815 µs | 256227 µs |
+| alerta | 30495 µs | 288480 µs |
+| resgate | 21774 µs | 296133 µs |
+| resgate | 7532 µs | 237373 µs |
+| repouso | 43502 µs | 230249 µs |
+| repouso | 47757 µs | 294977 µs |
+| repouso | 53469 µs | 280379 µs |
+| repouso | 44553 µs | 228938 µs |
+| repouso | 53982 µs | 245138 µs |
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 8 MiB, `displayd` 2 MiB.
 
-<!-- metricas: cota_bytes=18874368 superficies_bytes=3542016 boot_misturados=10900 boot_apresentados=289280 repouso_misturados=789926 repouso_apresentados=289280 conversa_misturados=9264 conversa_apresentados=289280 tarefa_misturados=255386 tarefa_apresentados=289280 foco_misturados=2033 foco_apresentados=289280 alerta_misturados=2647 alerta_apresentados=289280 resgate_misturados=4036 resgate_apresentados=289280 -->
+<!-- metricas: cota_bytes=18874368 superficies_bytes=3542016 boot_misturados=10900 boot_apresentados=289280 repouso_misturados=789926 repouso_apresentados=289280 conversa_misturados=9264 conversa_apresentados=289280 tarefa_misturados=329647 tarefa_apresentados=289280 foco_misturados=2033 foco_apresentados=289280 alerta_misturados=2647 alerta_apresentados=289280 resgate_misturados=4036 resgate_apresentados=289280 -->
