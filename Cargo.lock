@@ -396,6 +396,10 @@ name = "ofont"
 version = "0.1.0"
 
 [[package]]
+name = "ogguf"
+version = "0.1.0"
+
+[[package]]
 name = "ogpt"
 version = "0.1.0"
 
