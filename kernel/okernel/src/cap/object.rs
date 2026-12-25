@@ -376,7 +376,8 @@ pub const fn default_rights(ty: ObjectType) -> Rights {
 /// # Errors
 ///
 /// [`Error::QuotaExceeded`] se `quota` não cobrir o objeto;
-/// [`Error::InvalidArgument`] para `args` fora do domínio;
+/// [`Error::InvalidArgument`] para `args` fora do domínio ou cota além do
+/// teto de níveis ([`MAX_SPLITS`](super::quota::MAX_SPLITS), ADR 0094);
 /// [`Error::WrongType`] para outro tipo com a cota de páginas grandes;
 /// [`Error::NotSupported`] para tipos ainda não implementados.
 pub fn obj_create(quota: &Arc<MemoryQuota>, ty: ObjectType, args: u64) -> Result<Object, Error> {
