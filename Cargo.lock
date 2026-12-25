@@ -539,6 +539,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "policyd"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "displayd",
+ "oidl-rt",
+ "opl",
+ "optcrypt",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"

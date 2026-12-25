@@ -53,3 +53,14 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 2. Autorização de uso único, conferida pelo serviço que executa, em R2 e R3.
 3. OPL só endurece; no M8 nada afrouxa as regras de fábrica.
 4. Sem registro no `auditd`, nenhuma ação R2 ou R3.
+
+## Notas de implementação (T-835, parte 1, 2026-12-25)
+
+- Contrato em `idl/optimus/policy.oidl`: `authorize` e `status` (`Policy@1`), `redeem` (`Redeem@1`). `authorize` responde na hora: se há confirmação, o número já volta, mas só vale depois que `status` disser que o usuário aceitou. Uma chamada presa até a resposta prenderia o `policyd`, como na ADR 0074.
+- **O que entra no hash:** o corpo do pedido da ferramenta como vai no fio, com os 8 bytes de `auth` em zero (`policyd::args_hash`). O serviço refaz a conta sobre o corpo que recebeu, sem recodificar nada.
+- Um resgate errado com o número certo (argumento, ferramenta ou serviço trocado) também gasta a autorização. O serviço que pediu é o badge inteiro, com a geração: a autorização morre com a instância.
+- O prazo de 60 s conta da decisão; numa confirmação, da resposta do usuário.
+- Etiqueta ausente vale `EXTERNAL`, e a origem que o próprio pedido manda gravar (`labels` de `files.write`) soma às dos argumentos.
+- O resumo tem até 160 caracteres. Argumento de texto vai entre aspas, com `"` e `\` escapados. De uma URL, o servidor nunca é cortado: se não cabe, a ação é negada. Etiquetas aparecem como `externa`, `IA`, `local`, `sistema` e `você`.
+- As regras de fábrica são `data/policy/fabrica.opl`, compiladas para dentro do binário do `policyd`, que já vai no bootfs com o hash conferido: não há arquivo separado a ler.
+- **Falta, e por ora só endurece:** as regras e listas do usuário e os contadores de taxa da OPL esperam a pasta `/data/policy` (T-816). Até lá uma regra que os consulta sempre se aplica: toda `web.fetch` pede confirmação, por não haver a lista de domínios visitados.

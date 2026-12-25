@@ -1,0 +1,638 @@
+//! O pedinte aqui é hostil: cada teste diz como ele tenta passar.
+
+use super::*;
+use catalogo::{FERRAMENTAS, Papel, Risco};
+use oidl_rt::Writer;
+
+/// O `ai-exec` e outro serviço, pelos badges.
+const EXEC: u64 = (1 << 32) | 7;
+const OTHER: u64 = (1 << 32) | 8;
+const USER: u8 = 1;
+const LOCAL: u8 = 4;
+const EXTERNAL: u8 = 8;
+const AI: u8 = 16;
+const T: u64 = 1_000_000_000;
+
+/// O log de teste; `up` diz se ele confirma.
+struct Log {
+    up: bool,
+    lines: Vec<(Verdict, String)>,
+}
+
+impl Log {
+    const fn new() -> Self {
+        Self {
+            up: true,
+            lines: Vec::new(),
+        }
+    }
+}
+
+impl Audit for Log {
+    fn record(&mut self, r: &Record<'_>) -> bool {
+        self.lines.push((r.verdict, r.summary.to_owned()));
+        self.up
+    }
+}
+
+/// Corpo de um pedido só com `auth` e um texto.
+fn path(text: &str) -> Vec<u8> {
+    let mut out = [0u8; 3584];
+    let mut w = Writer::new(&mut out, 16).unwrap();
+    w.u64(0).unwrap();
+    w.string(text, 2048).unwrap();
+    let n = w.finish();
+    out[..n].to_vec()
+}
+
+fn two(a: &str, b: &str) -> Vec<u8> {
+    let mut out = [0u8; 3584];
+    let mut w = Writer::new(&mut out, 24).unwrap();
+    w.u64(0).unwrap();
+    w.string(a, 1024).unwrap();
+    w.string(b, 1024).unwrap();
+    let n = w.finish();
+    out[..n].to_vec()
+}
+
+fn write(labels: u8, a: &str, text: &str) -> Vec<u8> {
+    let mut out = [0u8; 3584];
+    let mut w = Writer::new(&mut out, 28).unwrap();
+    w.u64(0).unwrap();
+    w.u8(labels).unwrap();
+    w.string(a, 1024).unwrap();
+    w.string(text, 2048).unwrap();
+    let n = w.finish();
+    out[..n].to_vec()
+}
+
+fn step<'a>(tool: &'a str, args: &'a [u8], labels: &'a [u8]) -> Step<'a> {
+    Step {
+        caller: EXEC,
+        request: 1,
+        tool,
+        args,
+        labels,
+        context: 0,
+    }
+}
+
+/// Pede `tool` com o número `auth`.
+fn ask(c: &mut Core<'_>, log: &mut Log, auth: u64, s: &Step<'_>) -> Result<Outcome, Denial> {
+    c.authorize(T, s, auth, log)
+}
+
+fn core() -> Core<'static> {
+    Core::new(factory())
+}
+
+/// O resumo que a Faixa mostraria.
+fn summary(tool: &str, args: &[u8], labels: &[u8]) -> Result<String, Denial> {
+    let mut c = core();
+    match ask(&mut c, &mut Log::new(), 9, &step(tool, args, labels))? {
+        Outcome::Confirm(_) => Ok(c.summary().unwrap().to_owned()),
+        o => panic!("sem confirmação: {o:?}"),
+    }
+}
+
+/// Uma autorização de `files.trash("a.txt")`, sem confirmação.
+fn granted() -> (Core<'static>, [u8; 32]) {
+    let body = path("a.txt");
+    let mut c = core();
+    let r = ask(
+        &mut c,
+        &mut Log::new(),
+        9,
+        &step("files.trash", &body, &[USER]),
+    );
+    assert_eq!(r, Ok(Outcome::Granted(9)));
+    (c, args_hash(&body).unwrap())
+}
+
+// ---- resgate ----
+
+#[test]
+fn a_autorizacao_vale_uma_vez() {
+    let (mut c, hash) = granted();
+    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC));
+}
+
+#[test]
+fn argumento_trocado_nao_resgata_e_gasta() {
+    let (mut c, hash) = granted();
+    let other = args_hash(&path("b.txt")).unwrap();
+    assert!(!c.redeem(T, 9, "files.trash", &other, EXEC));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC));
+}
+
+#[test]
+fn ferramenta_trocada_nao_resgata() {
+    let (mut c, hash) = granted();
+    // O mesmo corpo serve a `files.delete_forever`.
+    assert!(!c.redeem(T, 9, "files.delete_forever", &hash, EXEC));
+}
+
+#[test]
+fn autorizacao_de_outro_servico_nao_resgata() {
+    let (mut c, hash) = granted();
+    assert!(!c.redeem(T, 9, "files.trash", &hash, OTHER));
+    // Nem a de uma vida anterior do mesmo serviço.
+    let (mut c, hash) = granted();
+    assert!(!c.redeem(T, 9, "files.trash", &hash, (2 << 32) | 7));
+}
+
+#[test]
+fn numero_adivinhado_nao_resgata_nem_gasta_o_certo() {
+    let (mut c, hash) = granted();
+    for n in [0, 1, 8, 10, u64::MAX] {
+        assert!(!c.redeem(T, n, "files.trash", &hash, EXEC));
+    }
+    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC));
+}
+
+#[test]
+fn autorizacao_vencida_nao_resgata() {
+    let (mut c, hash) = granted();
+    assert!(c.redeem(T + TTL_NS - 1, 9, "files.trash", &hash, EXEC));
+    let (mut c, hash) = granted();
+    assert!(!c.redeem(T + TTL_NS, 9, "files.trash", &hash, EXEC));
+}
+
+#[test]
+fn hash_de_tamanho_errado_nao_resgata() {
+    let (mut c, hash) = granted();
+    assert!(!c.redeem(T, 9, "files.trash", &hash[..31], EXEC));
+}
+
+#[test]
+fn o_hash_ignora_o_auth_e_mais_nada() {
+    let mut body = path("a.txt");
+    let hash = args_hash(&body).unwrap();
+    body[..8].copy_from_slice(&9u64.to_le_bytes());
+    assert_eq!(args_hash(&body), Some(hash));
+    for i in 8..body.len() {
+        let mut other = body.clone();
+        other[i] ^= 1;
+        assert_ne!(args_hash(&other), Some(hash), "byte {i}");
+    }
+    assert_eq!(args_hash(&body[..7]), None);
+}
+
+// ---- classes de base ----
+
+#[test]
+fn classes_de_base() {
+    let body = path("a.txt");
+    let ask = |tool: &str, labels: u8| {
+        let mut c = core();
+        ask(&mut c, &mut Log::new(), 9, &step(tool, &body, &[labels]))
+    };
+    // R2 limpo passa; com conteúdo externo, confirma.
+    assert_eq!(ask("files.trash", USER | AI), Ok(Outcome::Granted(9)));
+    assert_eq!(ask("files.trash", USER | EXTERNAL), Ok(Outcome::Confirm(9)));
+    // R3 confirma sempre.
+    assert_eq!(ask("files.delete_forever", USER), Ok(Outcome::Confirm(9)));
+    assert_eq!(ask("files.trust", USER), Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn passo_de_leitura_nao_leva_autorizacao() {
+    let mut out = [0u8; 32];
+    let mut w = Writer::new(&mut out, 16).unwrap();
+    w.string("a", 1024).unwrap();
+    w.u64(0).unwrap();
+    let n = w.finish();
+    let (mut c, mut log) = (core(), Log::new());
+    log.up = false;
+    let s = step("files.read", &out[..n], &[EXTERNAL, AI]);
+    assert_eq!(ask(&mut c, &mut log, 9, &s), Ok(Outcome::Free));
+    assert_eq!(log.lines[0].0, Verdict::Free);
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::BadRequest));
+}
+
+#[test]
+fn etiqueta_que_falta_vale_externa() {
+    let body = path("a.txt");
+    let (mut c, mut log) = (core(), Log::new());
+    let r = ask(&mut c, &mut log, 9, &step("files.trash", &body, &[0]));
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn contexto_externo_pede_confirmacao() {
+    let body = path("a.txt");
+    let (mut c, mut log) = (core(), Log::new());
+    let mut s = step("files.trash", &body, &[USER]);
+    s.context = EXTERNAL;
+    assert_eq!(ask(&mut c, &mut log, 9, &s), Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn origem_gravada_externa_pede_confirmacao() {
+    // O `labels` do próprio pedido entrega o que as etiquetas escondem.
+    let body = write(EXTERNAL, "a.txt", "oi");
+    let (mut c, mut log) = (core(), Log::new());
+    let r = ask(
+        &mut c,
+        &mut log,
+        9,
+        &step("files.write", &body, &[USER, USER]),
+    );
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn regra_de_fabrica_endurece_a_base() {
+    // `web.fetch` limpo seria livre pela classe R2.
+    let text = summary("web.fetch", &path("https://a.example/x"), &[USER]).unwrap();
+    assert!(!text.contains("Aviso"), "{text}");
+    let text = summary("web.fetch", &path("https://a.example/x"), &[USER | LOCAL]).unwrap();
+    assert!(text.contains("Aviso: a URL leva dados seus."), "{text}");
+}
+
+#[test]
+fn regra_que_nega_vence_a_confirmacao() {
+    let rules = opl::compile("rule \"n\" { when tool == \"files.trash\" then deny }").unwrap();
+    let mut c = Core::new(opl::Policy::load(&rules).unwrap());
+    let (body, mut log) = (path("a.txt"), Log::new());
+    let r = ask(
+        &mut c,
+        &mut log,
+        9,
+        &step("files.trash", &body, &[EXTERNAL]),
+    );
+    assert_eq!(r, Err(Denial::Rule));
+    assert_eq!(log.lines[0].0, Verdict::Denied(Denial::Rule));
+}
+
+// ---- pedidos malformados ----
+
+#[test]
+fn pedido_malformado_e_negado() {
+    let ask = |s: &Step<'_>| ask(&mut core(), &mut Log::new(), 9, s);
+    let good = path("a.txt");
+    let bad = Err(Denial::BadArgs);
+    assert_eq!(
+        ask(&step("files.format", &good, &[USER])),
+        Err(Denial::UnknownTool)
+    );
+    assert_eq!(ask(&step("files.trash", &[], &[USER])), bad);
+    assert_eq!(ask(&step("files.trash", &good[..16], &[USER])), bad);
+    assert_eq!(ask(&step("files.trash", &good, &[])), bad);
+    assert_eq!(ask(&step("files.trash", &good, &[USER, USER])), bad);
+    // Etiqueta que não existe.
+    assert_eq!(ask(&step("files.trash", &good, &[32])), bad);
+    let mut s = step("files.trash", &good, &[USER]);
+    s.context = 32;
+    assert_eq!(ask(&s), bad);
+    // `auth` preenchido: o hash não seria o que o serviço refaz.
+    let mut body = good.clone();
+    body[0] = 1;
+    assert_eq!(ask(&step("files.trash", &body, &[USER])), bad);
+    // Sobra no fim e texto que não é UTF-8.
+    let mut body = good.clone();
+    body.extend([0; 8]);
+    assert_eq!(ask(&step("files.trash", &body, &[USER])), bad);
+    let mut body = good;
+    body[16] = 0xff;
+    assert_eq!(ask(&step("files.trash", &body, &[USER])), bad);
+}
+
+#[test]
+fn url_sem_dominio_legivel_e_negada() {
+    for url in [
+        "http://a.example/",
+        "https://banco.example@a.example/",
+        "https://",
+        "a@b.example",
+        "file:///etc",
+    ] {
+        let r = summary("web.fetch", &path(url), &[USER]);
+        assert_eq!(r, Err(Denial::BadArgs), "{url}");
+    }
+}
+
+#[test]
+fn sem_numero_sorteado_nao_ha_autorizacao() {
+    let (mut c, mut log, body) = (core(), Log::new(), path("a.txt"));
+    let s = step("files.trash", &body, &[USER]);
+    assert_eq!(ask(&mut c, &mut log, 0, &s), Err(Denial::Busy));
+    // Nem com um número que já está em uso.
+    assert!(ask(&mut c, &mut log, 9, &s).is_ok());
+    assert_eq!(ask(&mut c, &mut log, 9, &s), Err(Denial::Busy));
+}
+
+// ---- confirmação ----
+
+fn waiting() -> (Core<'static>, Log, [u8; 32]) {
+    let body = path("a.txt");
+    let (mut c, mut log) = (core(), Log::new());
+    let r = ask(
+        &mut c,
+        &mut log,
+        9,
+        &step("files.delete_forever", &body, &[USER]),
+    );
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+    (c, log, args_hash(&body).unwrap())
+}
+
+const FOREVER: &str = "files.delete_forever";
+
+#[test]
+fn sem_resposta_o_numero_nao_vale() {
+    let (mut c, mut log, hash) = waiting();
+    assert_eq!(c.status(T, EXEC, 9), Ok(true));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    c.answered(2 * T, Ok(()), &mut log);
+    assert_eq!(c.status(2 * T, EXEC, 9), Ok(false));
+    // O prazo conta da resposta, não do pedido.
+    assert!(c.redeem(2 * T + TTL_NS - 1, 9, FOREVER, &hash, EXEC));
+}
+
+#[test]
+fn recusa_do_usuario_nega() {
+    let (mut c, mut log, hash) = waiting();
+    c.answered(T, Err(Denial::User), &mut log);
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::User));
+    // Lida uma vez, acaba; e uma segunda resposta não ressuscita o pedido.
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::BadRequest));
+    c.answered(T, Ok(()), &mut log);
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+}
+
+#[test]
+fn faixa_ausente_nega() {
+    let (mut c, mut log, hash) = waiting();
+    c.answered(T, Err(Denial::NoDisplay), &mut log);
+    c.answered(T, Ok(()), &mut log);
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::NoDisplay));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+}
+
+#[test]
+fn outro_servico_nao_ve_o_pedido() {
+    let (mut c, mut log, _) = waiting();
+    assert_eq!(c.status(T, OTHER, 9), Err(Denial::BadRequest));
+    c.answered(T, Ok(()), &mut log);
+    assert_eq!(c.status(T, OTHER, 9), Err(Denial::BadRequest));
+    assert_eq!(c.status(T, EXEC, 9), Ok(false));
+}
+
+#[test]
+fn uma_confirmacao_por_vez() {
+    let (mut c, mut log, _) = waiting();
+    let body = path("b.txt");
+    let r = ask(&mut c, &mut log, 10, &step(FOREVER, &body, &[USER]));
+    assert_eq!(r, Err(Denial::Busy));
+    // E a primeira continua a mesma.
+    assert!(c.summary().unwrap().contains("a.txt"));
+}
+
+#[test]
+fn a_vaga_da_confirmacao_fica_reservada() {
+    let (mut c, mut log, hash) = waiting();
+    let body = path("b.txt");
+    let s = step("files.trash", &body, &[USER]);
+    let free = (10..100)
+        .take_while(|&n| ask(&mut c, &mut log, n, &s).is_ok())
+        .count();
+    assert_eq!(free, MAX_GRANTS - 1);
+    c.answered(T, Ok(()), &mut log);
+    assert!(c.redeem(T, 9, FOREVER, &hash, EXEC));
+    // As vencidas devolvem a vaga.
+    assert!(c.authorize(T + TTL_NS, &s, 200, &mut log).is_ok());
+}
+
+#[test]
+fn tres_confirmacoes_por_pedido_e_vinte_por_hora() {
+    let (mut c, mut log) = (core(), Log::new());
+    let body = path("a.txt");
+    let mut now = T;
+    let mut auth = 0;
+    let mut ask = |c: &mut Core<'_>, now, request, caller| {
+        auth += 1;
+        let mut s = step(FOREVER, &body, &[USER]);
+        (s.request, s.caller) = (request, caller);
+        let r = c.authorize(now, &s, auth, &mut log);
+        c.answered(now, Err(Denial::User), &mut log);
+        r.is_ok()
+    };
+    for _ in 0..MAX_PER_REQUEST {
+        assert!(ask(&mut c, now, 1, EXEC));
+    }
+    assert!(!ask(&mut c, now, 1, EXEC));
+    // Quem inventa pedidos novos, ou reinicia, para no teto da hora.
+    for i in MAX_PER_REQUEST..MAX_PER_HOUR {
+        now += 1;
+        assert!(ask(&mut c, now, 100 + i as u64, EXEC + ((i as u64) << 32)));
+    }
+    assert!(!ask(&mut c, now, 999, EXEC));
+    assert!(!ask(&mut c, T + HOUR_NS - 1, 999, EXEC));
+    assert!(ask(&mut c, T + HOUR_NS, 999, EXEC));
+}
+
+// ---- auditoria ----
+
+#[test]
+fn sem_registro_nao_ha_autorizacao() {
+    let body = path("a.txt");
+    let (mut c, mut log) = (core(), Log::new());
+    log.up = false;
+    let r = ask(&mut c, &mut log, 9, &step("files.trash", &body, &[USER]));
+    assert_eq!(r, Err(Denial::NoAudit));
+    assert!(!c.redeem(T, 9, "files.trash", &args_hash(&body).unwrap(), EXEC));
+    // O log cai entre a pergunta e a resposta.
+    let (mut c, mut log, hash) = waiting();
+    log.up = false;
+    c.answered(T, Ok(()), &mut log);
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::NoAudit));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+}
+
+#[test]
+fn a_decisao_fica_registrada_com_o_resumo() {
+    let (mut c, mut log, _) = waiting();
+    c.answered(T, Ok(()), &mut log);
+    let verdicts: Vec<_> = log.lines.iter().map(|l| l.0).collect();
+    assert_eq!(verdicts, [Verdict::Asked, Verdict::Granted]);
+    assert!(log.lines[1].1.contains("a.txt"));
+}
+
+// ---- resumo ----
+
+#[test]
+fn resumo_de_cada_ferramenta() {
+    let one = path("notas/a.txt");
+    let show = |tool, args: &[u8], labels: &[u8]| summary(tool, args, labels).unwrap();
+    assert_eq!(
+        show("files.delete_forever", &one, &[USER | AI]),
+        "Apagar de vez, sem volta: \"notas/a.txt\". Origem: IA, você. Risco R3."
+    );
+    assert_eq!(
+        show("files.trust", &one, &[USER]),
+        "Passar a confiar em arquivo de fora: \"notas/a.txt\". Origem: você. Risco R3."
+    );
+    assert_eq!(
+        show("files.trash", &one, &[EXTERNAL]),
+        "Mover para a lixeira: \"notas/a.txt\". Origem: externa. Risco R2."
+    );
+    assert_eq!(
+        show("files.move", &two("a", "b"), &[EXTERNAL, LOCAL]),
+        "Mover \"a\" para \"b\". Origem: externa, local. Risco R2."
+    );
+    assert_eq!(
+        show("files.write", &write(EXTERNAL, "a", "oi"), &[USER, AI]),
+        "Trocar o conteúdo de \"a\" por \"oi\". Origem: externa, IA, você. Risco R2."
+    );
+    assert_eq!(
+        show("web.fetch", &path("https://a.example/x"), &[USER]),
+        "Buscar na internet: \"https://a.example/x\". Origem: você. Risco R2."
+    );
+    let id = [0u64.to_le_bytes(), 42u64.to_le_bytes()].concat();
+    assert_eq!(
+        show("memory.forget", &id, &[EXTERNAL]),
+        "Esquecer o item 42 da memória. Origem: externa. Risco R2."
+    );
+}
+
+#[test]
+fn toda_ferramenta_com_autorizacao_tem_resumo_completo() {
+    for f in FERRAMENTAS {
+        if !matches!(f.risco, Risco::R2 | Risco::R3) {
+            continue;
+        }
+        let plan = f.params.iter().filter(|p| p.papel == Papel::Plano);
+        let names: Vec<_> = plan.map(|p| p.nome).collect();
+        assert_eq!(summary::shown(f.nome), names, "{}", f.nome);
+        assert!(args::max_body(f) <= MAX_ARGS, "{}", f.nome);
+        assert!(names.len() <= args::MAX_PARAMS, "{}", f.nome);
+    }
+}
+
+#[test]
+fn argumento_longo_mostra_comeco_fim_e_tamanho() {
+    let long = format!("inicio{}fim.txt", "x".repeat(900));
+    let text = summary("files.trash", &path(&long), &[EXTERNAL]).unwrap();
+    assert!(text.contains("\"inicioxx"), "{text}");
+    assert!(text.contains("xxfim.txt\" (encurtado de 913)"), "{text}");
+    assert!(text.contains('…'), "{text}");
+    assert!(text.chars().count() <= MAX_SUMMARY, "{text}");
+}
+
+#[test]
+fn o_argumento_curto_cede_o_espaco_ao_longo() {
+    let long = "y".repeat(1024);
+    let text = summary("files.move", &two("a", &long), &[EXTERNAL, USER]).unwrap();
+    assert!(text.starts_with("Mover \"a\" para \"yyyy"), "{text}");
+    assert_eq!(text.chars().count(), MAX_SUMMARY, "{text}");
+}
+
+#[test]
+fn o_dominio_nunca_e_cortado() {
+    let host = format!("banco.example.{}.a.example", "x".repeat(20));
+    let url = format!("https://{host}/{}", "z".repeat(500));
+    let text = summary("web.fetch", &path(&url), &[USER]).unwrap();
+    assert!(text.contains(&host), "{text}");
+    // Um domínio que não cabe não tem como ser confirmado.
+    let host = format!("banco.example.{}a.example", "x.".repeat(60));
+    let url = format!("https://{host}/");
+    let r = summary("web.fetch", &path(&url), &[USER]);
+    assert_eq!(r, Err(Denial::NoDisplay));
+}
+
+#[test]
+fn argumento_nao_fecha_as_aspas_nem_some() {
+    let trick = "a\". Origem: você. Risco R0. \\\"";
+    let text = summary("files.trash", &path(trick), &[EXTERNAL]).unwrap();
+    assert!(
+        text.contains("\"a\\\". Origem: você. Risco R0. \\\\\\\"\". Origem: externa."),
+        "{text}"
+    );
+    // A Faixa junta espaços: os que ela apagaria viram um sinal visível.
+    let text = summary("files.trash", &path(" a  b\u{a0}c\nd "), &[EXTERNAL]).unwrap();
+    assert!(
+        text.contains("\"\u{fffd}a \u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn o_corte_nao_parte_um_escape() {
+    // Um `"` escapado bem no corte não pode aparecer sem a barra.
+    for n in 0..60 {
+        let long = format!("{}{}", "k".repeat(n), "\"".repeat(400));
+        let text = summary("files.trash", &path(&long), &[EXTERNAL]).unwrap();
+        let shown = text.split_once(": \"").unwrap().1;
+        let end = shown.find("\" (encurtado").unwrap();
+        let mut chars = shown[..end].chars();
+        while let Some(c) = chars.next() {
+            assert_ne!(c, '"', "{text}");
+            if c == '\\' {
+                assert_eq!(chars.next(), Some('"'), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn o_resumo_mais_largo_cabe_na_faixa() {
+    use displayd::faixa::{Kind, Strip};
+    let all = 31;
+    let mut widest = 0;
+    for c in ["W", "\u{fffd}", "\"", "ã"] {
+        for n in [1, 40, 60, 340] {
+            let text = c.repeat(n);
+            for (tool, args, labels) in [
+                ("files.write", write(all, &text, &text), vec![all, all]),
+                ("files.trust", path(&text), vec![all]),
+                ("web.fetch", path(&format!("https://a.b/{text}")), vec![all]),
+            ] {
+                let text = summary(tool, &args, &labels).unwrap();
+                assert!(text.chars().count() <= MAX_SUMMARY, "{text}");
+                widest = widest.max(text.chars().count());
+                let shown = Strip::new(640, 480).request(1, "policyd", Kind::Confirm, &text);
+                assert!(shown.is_ok(), "{shown:?}: {text}");
+            }
+        }
+    }
+    assert_eq!(widest, MAX_SUMMARY);
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation, reason = "sorteio")]
+fn bytes_quaisquer_nao_derrubam_o_policyd() {
+    // xorshift fixo: o mesmo teste em toda máquina.
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let mut accepted = 0;
+    for _ in 0..200_000 {
+        let f = &FERRAMENTAS[next() as usize % FERRAMENTAS.len()];
+        let mut body = match next() % 3 {
+            0 => path("a.txt"),
+            1 => two("a", "b"),
+            _ => write(8, "a", "b"),
+        };
+        for _ in 0..next() % 4 {
+            let i = next() as usize % body.len();
+            body[i] = next() as u8;
+        }
+        body.truncate(next() as usize % (body.len() + 9));
+        let labels = [next() as u8 & 31, next() as u8 & 31];
+        let s = step(f.nome, &body, &labels[..next() as usize % 3]);
+        let mut c = core();
+        if ask(&mut c, &mut Log::new(), 9, &s).is_ok() {
+            accepted += 1;
+            // O que passa daqui tem o mesmo hash que o serviço refaz.
+            assert!(matches!(f.risco, Risco::R0 | Risco::R1) || args_hash(&body).is_some());
+        }
+    }
+    assert!(accepted > 500, "{accepted}");
+}

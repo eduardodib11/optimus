@@ -1,0 +1,468 @@
+//! `policyd` (T-835; ADR 0086): decide se um passo da IA pode acontecer. Aqui
+//! fica tudo o que não toca no kernel, testado no host.
+//!
+//! Antes de um passo R2 ou R3, o `ai-exec` pede uma autorização
+//! ([`Core::authorize`]). O serviço que executa a ferramenta a resgata
+//! ([`Core::redeem`]) com o hash dos argumentos que recebeu. Ela vale uma vez,
+//! por [`TTL_NS`], para uma ferramenta, uns argumentos e um serviço: com o
+//! `ai-exec` tomado, ainda assim nada R3 acontece sem o usuário responder na
+//! Faixa de Confiança, com os argumentos reais à vista.
+//!
+//! Falha fechada: o que não dá para conferir, mostrar ou registrar é negado.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+mod args;
+mod summary;
+
+use args::Args;
+pub use args::args_hash;
+use catalogo::{Ferramenta, Risco};
+use opl::{Decision, Env, Labels, Policy, Request, Risk, Window};
+pub use summary::MAX_SUMMARY;
+use summary::Summary;
+
+/// Quanto uma autorização vale, contado da decisão.
+pub const TTL_NS: u64 = 60_000_000_000;
+/// Autorizações vivas ao mesmo tempo.
+pub const MAX_GRANTS: usize = 8;
+/// Confirmações por pedido do usuário.
+pub const MAX_PER_REQUEST: usize = 3;
+/// Confirmações por hora, somando todos os pedidos.
+pub const MAX_PER_HOUR: usize = 20;
+/// Uma hora.
+pub const HOUR_NS: u64 = 3_600_000_000_000;
+/// Bytes de argumentos que o contrato aceita.
+pub const MAX_ARGS: usize = 3584;
+
+/// As regras de fábrica, compiladas de `data/policy/fabrica.opl`.
+static FACTORY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fabrica.bin"));
+
+/// As regras de fábrica.
+///
+/// # Panics
+/// Se o binário que o build gerou não carregar: sem regras não há `policyd`.
+#[must_use]
+pub fn factory() -> Policy<'static> {
+    Policy::load(FACTORY).expect("o build gera regras válidas")
+}
+
+/// Por que um passo não acontece, com os valores de `Denial` no contrato.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Denial {
+    /// A ferramenta não está no catálogo.
+    UnknownTool,
+    /// Argumentos ou etiquetas fora do contrato da ferramenta.
+    BadArgs,
+    /// Uma regra nega.
+    Rule,
+    /// O usuário recusou.
+    User,
+    /// Passou das confirmações por pedido ou por hora.
+    Limit,
+    /// Sem Faixa de Confiança, ou o resumo não cabe nela.
+    NoDisplay,
+    /// O registro de auditoria não confirmou.
+    NoAudit,
+    /// Outra confirmação aberta, autorizações demais ou sem número sorteado.
+    Busy,
+    /// Autorização inexistente, vencida ou de outro serviço.
+    BadRequest,
+}
+
+/// Um passo que o `ai-exec` quer dar.
+#[derive(Clone, Copy, Debug)]
+pub struct Step<'a> {
+    /// O badge de quem pede.
+    pub caller: u64,
+    /// O pedido do usuário a que o passo pertence.
+    pub request: u64,
+    /// Nome da ferramenta.
+    pub tool: &'a str,
+    /// Corpo do pedido da ferramenta, com `auth` em zero.
+    pub args: &'a [u8],
+    /// Uma etiqueta por argumento do plano.
+    pub labels: &'a [u8],
+    /// Etiqueta do contexto.
+    pub context: u8,
+}
+
+/// O que fazer com um passo que não foi negado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// R0 ou R1: não há o que resgatar.
+    Free,
+    /// Autorizado, com este número.
+    Granted(u64),
+    /// O número só vale depois de o usuário confirmar [`Core::summary`].
+    Confirm(u64),
+}
+
+/// A decisão que vai para o registro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Passo R0 ou R1.
+    Free,
+    /// Vai perguntar ao usuário.
+    Asked,
+    /// Autorizado.
+    Granted,
+    /// Negado.
+    Denied(Denial),
+}
+
+/// Um registro de auditoria (ADR 0086, item 9).
+#[derive(Clone, Copy, Debug)]
+pub struct Record<'a> {
+    /// O badge de quem pediu.
+    pub caller: u64,
+    /// O pedido do usuário.
+    pub request: u64,
+    /// Nome da ferramenta, como veio.
+    pub tool: &'a str,
+    /// A decisão.
+    pub verdict: Verdict,
+    /// As etiquetas somadas.
+    pub labels: Labels,
+    /// BLAKE3 dos argumentos.
+    pub hash: [u8; 32],
+    /// O resumo, ou vazio se não há.
+    pub summary: &'a str,
+}
+
+/// Onde as decisões são gravadas.
+pub trait Audit {
+    /// Grava `r`; `true` só com o registro confirmado.
+    fn record(&mut self, r: &Record<'_>) -> bool;
+}
+
+/// Um passo já conferido.
+#[derive(Clone, Copy)]
+struct Bound {
+    auth: u64,
+    caller: u64,
+    request: u64,
+    tool: &'static Ferramenta,
+    hash: [u8; 32],
+    labels: Labels,
+    summary: Summary,
+}
+
+impl Bound {
+    fn record(&self, verdict: Verdict, audit: &mut dyn Audit) -> bool {
+        audit.record(&Record {
+            caller: self.caller,
+            request: self.request,
+            tool: self.tool.nome,
+            verdict,
+            labels: self.labels,
+            hash: self.hash,
+            summary: self.summary.text(),
+        })
+    }
+}
+
+/// Uma autorização viva.
+#[derive(Clone, Copy)]
+struct Grant {
+    auth: u64,
+    caller: u64,
+    tool: &'static str,
+    hash: [u8; 32],
+    until: u64,
+}
+
+/// A confirmação na Faixa: aberta (`denied` vazio) ou recusada e ainda não
+/// lida.
+struct Waiting {
+    step: Bound,
+    denied: Option<Denial>,
+}
+
+/// Uma confirmação já pedida, para os tetos.
+#[derive(Clone, Copy)]
+struct Asked {
+    at: u64,
+    caller: u64,
+    request: u64,
+}
+
+/// O estado do `policyd`.
+pub struct Core<'p> {
+    policy: Policy<'p>,
+    grants: [Option<Grant>; MAX_GRANTS],
+    waiting: Option<Waiting>,
+    /// As últimas confirmações, em círculo a partir de `next`.
+    asked: [Option<Asked>; MAX_PER_HOUR],
+    next: usize,
+}
+
+/// As listas do usuário e os contadores chegam com as regras dele, em
+/// `/data/policy`. Até lá a consulta é "talvez", e a regra vale.
+struct NoState;
+
+impl Env for NoState {
+    fn list_contains(&self, _: &str, _: &str, _: bool) -> Option<bool> {
+        None
+    }
+
+    fn rate(&self, _: Window) -> Option<u32> {
+        None
+    }
+}
+
+impl<'p> Core<'p> {
+    /// O estado inicial, com as regras `policy`.
+    #[must_use]
+    pub const fn new(policy: Policy<'p>) -> Self {
+        Self {
+            policy,
+            grants: [None; MAX_GRANTS],
+            waiting: None,
+            asked: [None; MAX_PER_HOUR],
+            next: 0,
+        }
+    }
+
+    /// Decide o passo `step`. `auth` é um número sorteado agora pelo gerador
+    /// do kernel (zero: não houve sorteio). A decisão é gravada em `audit`
+    /// antes de a resposta existir.
+    ///
+    /// # Errors
+    /// O motivo da negativa.
+    pub fn authorize(
+        &mut self,
+        now: u64,
+        step: &Step<'_>,
+        auth: u64,
+        audit: &mut dyn Audit,
+    ) -> Result<Outcome, Denial> {
+        let hash = args_hash(step.args).unwrap_or_default();
+        let checked = catalogo::ferramenta(step.tool)
+            .ok_or(Denial::UnknownTool)
+            .and_then(|tool| {
+                Labels::from_bits(step.context)
+                    .and_then(|context| args::decode(tool, step.args, step.labels, context))
+                    .filter(|args| summary::legible(tool.nome, args))
+                    .map(|args| (tool, args))
+                    .ok_or(Denial::BadArgs)
+            });
+        let (tool, args) = match checked {
+            Ok(c) => c,
+            Err(denial) => {
+                audit.record(&Record {
+                    caller: step.caller,
+                    request: step.request,
+                    tool: step.tool,
+                    verdict: Verdict::Denied(denial),
+                    labels: Labels::NONE,
+                    hash,
+                    summary: "",
+                });
+                return Err(denial);
+            }
+        };
+        let mut bound = Bound {
+            auth,
+            caller: step.caller,
+            request: step.request,
+            tool,
+            hash,
+            labels: args.taint,
+            summary: Summary::EMPTY,
+        };
+        let verdict = self.decide(now, step, &args, &mut bound);
+        let recorded = bound.record(
+            match verdict {
+                Ok(Outcome::Free) => Verdict::Free,
+                Ok(Outcome::Granted(_)) => Verdict::Granted,
+                Ok(Outcome::Confirm(_)) => Verdict::Asked,
+                Err(d) => Verdict::Denied(d),
+            },
+            audit,
+        );
+        match verdict? {
+            // R0 e R1 seguem sem o registro (ADR 0086, item 10).
+            Outcome::Free => {}
+            _ if !recorded => return Err(Denial::NoAudit),
+            Outcome::Granted(_) => self.grant(now, &bound)?,
+            Outcome::Confirm(_) => {
+                self.asked[self.next] = Some(Asked {
+                    at: now,
+                    caller: step.caller,
+                    request: step.request,
+                });
+                self.next = (self.next + 1) % MAX_PER_HOUR;
+                self.waiting = Some(Waiting {
+                    step: bound,
+                    denied: None,
+                });
+            }
+        }
+        verdict
+    }
+
+    /// A classe de base e as regras, a mais severa; e se há como atender.
+    fn decide(
+        &self,
+        now: u64,
+        step: &Step<'_>,
+        args: &Args<'_>,
+        bound: &mut Bound,
+    ) -> Result<Outcome, Denial> {
+        let external = args.taint.contains(Labels::EXTERNAL);
+        let (risk, name, base) = match bound.tool.risco {
+            Risco::R0 => (Risk::R0, "R0", Decision::Allow),
+            Risco::R1 => (Risk::R1, "R1", Decision::Allow),
+            Risco::R2 if external => (Risk::R2, "R2", Decision::ConfirmScreen),
+            Risco::R2 => (Risk::R2, "R2", Decision::Allow),
+            Risco::R3 => (Risk::R3, "R3", Decision::ConfirmPhysical),
+        };
+        let request = Request {
+            tool: bound.tool.nome,
+            risk,
+            args: args.plan(),
+            context: Labels::from_bits(step.context).ok_or(Denial::BadArgs)?,
+        };
+        let decision = base.max(self.policy.evaluate(&request, &NoState));
+        if decision == Decision::Deny {
+            return Err(Denial::Rule);
+        }
+        if decision == Decision::Allow && matches!(risk, Risk::R0 | Risk::R1) {
+            return Ok(Outcome::Free);
+        }
+        let warns = || self.policy.matches(&request, &NoState).map(|r| r.warn);
+        let summary = summary::build(bound.tool.nome, name, args, warns);
+        bound.summary = summary.unwrap_or(Summary::EMPTY);
+        // Zero nunca é um número válido, e um repetido trocaria a autorização
+        // de outro passo.
+        let used = |auth| {
+            self.grants.iter().flatten().any(|g| g.auth == auth)
+                || self.waiting.as_ref().is_some_and(|w| w.step.auth == auth)
+        };
+        // A confirmação aberta tem a vaga dela guardada.
+        let live = self.grants.iter().flatten().filter(|g| now < g.until);
+        if bound.auth == 0
+            || used(bound.auth)
+            || live.count() + usize::from(self.open()) >= MAX_GRANTS
+        {
+            return Err(Denial::Busy);
+        }
+        // As duas confirmações, na tela e física, são na Faixa (item 4).
+        if decision == Decision::Allow {
+            return Ok(Outcome::Granted(bound.auth));
+        }
+        if self.open() {
+            return Err(Denial::Busy);
+        }
+        let asked = || self.asked.iter().flatten();
+        let mine = asked().filter(|a| (a.caller, a.request) == (step.caller, step.request));
+        let hour = asked().filter(|a| now < a.at.saturating_add(HOUR_NS));
+        if mine.count() >= MAX_PER_REQUEST || hour.count() >= MAX_PER_HOUR {
+            return Err(Denial::Limit);
+        }
+        if summary.is_none() {
+            return Err(Denial::NoDisplay);
+        }
+        Ok(Outcome::Confirm(bound.auth))
+    }
+
+    /// Há uma confirmação sem resposta?
+    #[must_use]
+    pub fn open(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|w| w.denied.is_none())
+    }
+
+    /// Há autorização que ainda pode ser resgatada?
+    #[must_use]
+    pub fn live(&self, now: u64) -> bool {
+        self.grants.iter().flatten().any(|g| now < g.until)
+    }
+
+    /// O resumo da confirmação aberta.
+    #[must_use]
+    pub fn summary(&self) -> Option<&str> {
+        let w = self.waiting.as_ref().filter(|w| w.denied.is_none())?;
+        Some(w.step.summary.text())
+    }
+
+    /// A Faixa respondeu à confirmação aberta (ou se perdeu). Sem uma aberta,
+    /// não faz nada.
+    pub fn answered(&mut self, now: u64, answer: Result<(), Denial>, audit: &mut dyn Audit) {
+        let Some(step) = self
+            .waiting
+            .as_ref()
+            .filter(|w| w.denied.is_none())
+            .map(|w| w.step)
+        else {
+            return;
+        };
+        let verdict = answer.map_or_else(Verdict::Denied, |()| Verdict::Granted);
+        let recorded = step.record(verdict, audit);
+        let done = answer.and_then(|()| {
+            if recorded {
+                self.grant(now, &step)
+            } else {
+                Err(Denial::NoAudit)
+            }
+        });
+        self.waiting = done.err().map(|denial| Waiting {
+            step,
+            denied: Some(denial),
+        });
+    }
+
+    fn grant(&mut self, now: u64, step: &Bound) -> Result<(), Denial> {
+        let free = self
+            .grants
+            .iter_mut()
+            .find(|g| g.is_none_or(|g| now >= g.until));
+        *free.ok_or(Denial::Busy)? = Some(Grant {
+            auth: step.auth,
+            caller: step.caller,
+            tool: step.tool.nome,
+            hash: step.hash,
+            until: now.saturating_add(TTL_NS),
+        });
+        Ok(())
+    }
+
+    /// Como está a autorização `auth` de `caller`: `true` enquanto o usuário
+    /// não responde, `false` quando ela já vale.
+    ///
+    /// # Errors
+    /// O motivo da negativa, uma vez, ou [`Denial::BadRequest`].
+    pub fn status(&mut self, now: u64, caller: u64, auth: u64) -> Result<bool, Denial> {
+        let mine = |w: &Waiting| (w.step.caller, w.step.auth) == (caller, auth);
+        if let Some(w) = self.waiting.as_ref().filter(|w| mine(w)) {
+            let Some(denial) = w.denied else {
+                return Ok(true);
+            };
+            self.waiting = None;
+            return Err(denial);
+        }
+        let mut grants = self.grants.iter().flatten();
+        grants
+            .any(|g| (g.caller, g.auth) == (caller, auth) && now < g.until)
+            .then_some(false)
+            .ok_or(Denial::BadRequest)
+    }
+
+    /// O serviço que executa `tool` recebeu a autorização `auth` de `caller`,
+    /// com argumentos de hash `hash`: pode agir? `true` uma vez só. Quem erra
+    /// qualquer coisa com o número certo também o gasta.
+    pub fn redeem(&mut self, now: u64, auth: u64, tool: &str, hash: &[u8], caller: u64) -> bool {
+        let slot = self
+            .grants
+            .iter_mut()
+            .find(|g| g.is_some_and(|g| g.auth == auth));
+        slot.and_then(Option::take).is_some_and(|g| {
+            now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

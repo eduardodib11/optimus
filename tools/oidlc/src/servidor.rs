@@ -5,8 +5,8 @@
 //! codifica a resposta, e as funções de codificação e decodificação dos
 //! tipos. O código gerado usa só `oidl_rt` e `core`: serve a `no_std`.
 //!
-//! Limites desta versão do gerador: parâmetro com `vec` ainda não é
-//! suportado (a decodificação de elementos com `string` dentro exige o
+//! Limites desta versão do gerador: em parâmetro, só `vec<u8, N>`, que chega
+//! como fatia (a decodificação de elementos com `string` dentro exige o
 //! buffer de validação que o `oidl-rt` ainda não tem). `vec` em resposta é
 //! suportado: o servidor escreve os elementos em ordem.
 
@@ -30,7 +30,8 @@ enum Modo {
 ///
 /// # Errors
 ///
-/// Tipo sem layout, parâmetro com `vec` ou `handle` fora da forma suportada.
+/// Tipo sem layout, parâmetro com `vec` que não seja de `u8` ou `handle` fora
+/// da forma suportada.
 pub fn gera_servidor(file: &File) -> Result<String, Vec<Error>> {
     let mut g = Gen {
         file,
@@ -361,7 +362,10 @@ impl Gen<'_> {
             Type::Unit => "()".into(),
             Type::Prim(p, _) => dec_prim(*p),
             Type::String(n) => format!("r.string({})?", n.value),
-            Type::Vec(..) => return Err("parâmetro com vec".into()),
+            Type::Vec(..) => match bytes_n(t) {
+                Some(n) => format!("r.bytes({n})?"),
+                None => return Err("parâmetro com vec".into()),
+            },
             Type::Handle(_) => {
                 "{ let h = caps.get(ci).copied().ok_or(Error::BadMessage)?; ci += 1; h }".into()
             }
@@ -579,7 +583,7 @@ impl Gen<'_> {
                     format!("parâmetro '{}' de '{nome}' sem tipo Rust", p.name.name),
                 ),
             }
-            if let Type::Vec(..) = p.ty {
+            if matches!(p.ty, Type::Vec(..)) && bytes_n(&p.ty).is_none() {
                 self.erro(
                     p.name.pos,
                     format!(
@@ -785,8 +789,8 @@ pub fn formata(src: &str) -> String {
 /// a resposta (ok ou erro, pelo tipo do rótulo).
 ///
 /// Limites desta versão: parâmetros só de tipos por valor (primitivos,
-/// `string`, `enum`, `flags` e tipos com `Timestamp`) e `handle`; `vec`,
-/// `struct` como parâmetro e `oneway` ainda não têm cliente. `handle` vale
+/// `string`, `vec<u8, N>`, `enum`, `flags` e tipos com `Timestamp`) e
+/// `handle`; `vec` de outros tipos, `struct` como parâmetro e `oneway` ainda não têm cliente. `handle` vale
 /// como parâmetro e como sucesso da resposta (um só).
 ///
 /// # Errors
@@ -833,7 +837,8 @@ impl Gen<'_> {
                 Some(Decl::Alias(a)) => self.por_valor(&a.ty),
                 _ => id.name == "Timestamp",
             },
-            Type::Unit | Type::Vec(..) | Type::Handle(_) => false,
+            Type::Vec(..) => bytes_n(t).is_some(),
+            Type::Unit | Type::Handle(_) => false,
         }
     }
 
@@ -1030,7 +1035,8 @@ impl Gen<'_> {
     }
 }
 
-/// `N` de um `vec<u8, N>`: o cliente o devolve como `oidl_rt::Bytes<N>`.
+/// `N` de um `vec<u8, N>`: em parâmetro é uma fatia; na resposta, o cliente
+/// o devolve como `oidl_rt::Bytes<N>`.
 fn bytes_n(t: &Type) -> Option<u64> {
     match t {
         Type::Vec(elem, n) if matches!(**elem, Type::Prim(Prim::U8, _)) => Some(n.value),
