@@ -20,8 +20,12 @@ impl Layer {
         let w = usize::try_from(t.width).unwrap_or(0);
         self.width = t.width;
         self.height = t.height;
+        let h = usize::try_from(t.height).unwrap_or(0);
         self.pixels.clear();
-        for y in 0..usize::try_from(t.height).unwrap_or(0) {
+        // De uma vez: crescendo aos poucos a capacidade quase dobraria, e a
+        // cópia de uma tela cheia já pesa na cota.
+        self.pixels.reserve_exact(w * h);
+        for y in 0..h {
             self.pixels
                 .extend_from_slice(&t.pixels[y * t.stride..][..w]);
         }

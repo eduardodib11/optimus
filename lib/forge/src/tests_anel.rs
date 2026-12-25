@@ -102,9 +102,15 @@ fn fatia_passa_pelo_topo_e_vazios_nao_desenham() {
 }
 
 #[test]
+fn arco_curto_respeita_o_erro_de_corda() {
+    // Raio de 30 px e 2500/65536 de volta pedem 1,9 segmento: vão 2.
+    assert!(crate::arc::passos(from_px(30), 2500) >= 2);
+}
+
+#[test]
 fn imagem_de_referencia_do_setor() {
     let mut px = setor(12, 28, TURN / 16, TURN * 5 / 8);
-    assert_eq!(checksum(&alvo(&mut px)), 10_438_777_400_619_086_797);
+    assert_eq!(checksum(&alvo(&mut px)), 3_168_314_650_050_704_165);
 }
 
 /// O fundo que não muda e o miolo que muda, como no núcleo do Cockpit.

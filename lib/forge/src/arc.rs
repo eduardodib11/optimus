@@ -48,10 +48,11 @@ fn polar(centro: Point, raio: Fx, angle: u32) -> Point {
 }
 
 /// Segmentos de reta para um arco: erro de corda de até 1/16 de pixel.
-fn passos(raio: Fx, sweep: u32) -> u32 {
-    let r = u64::from(raio.unsigned_abs() >> 8);
-    // n = arco em radianos * raiz(2r); 411775 é 2π em 16.16.
-    let n = (u64::from(sweep) * 411_775 * (isqrt(2 * r) + 1)) >> 32;
+pub(crate) fn passos(raio: Fx, sweep: u32) -> u32 {
+    let r = u64::from(raio.unsigned_abs().div_ceil(256));
+    // n = arco em radianos * raiz(2r), arredondado para cima; 411775 é 2π em
+    // 16.16.
+    let n = (u64::from(sweep) * 411_775 * (isqrt(2 * r) + 1)).div_ceil(1 << 32);
     u32::try_from(n).unwrap_or(u32::MAX).clamp(1, 512)
 }
 
