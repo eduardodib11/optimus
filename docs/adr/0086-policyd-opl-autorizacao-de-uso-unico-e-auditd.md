@@ -53,3 +53,25 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 2. Autorização de uso único, conferida pelo serviço que executa, em R2 e R3.
 3. OPL só endurece; no M8 nada afrouxa as regras de fábrica.
 4. Sem registro no `auditd`, nenhuma ação R2 ou R3.
+
+## Notas de implementação (T-835, parte 1, 2026-12-25)
+
+- Contrato em `idl/optimus/policy.oidl`: `authorize` e `status` (`Policy@1`), `redeem` (`Redeem@1`). `authorize` responde na hora: se há confirmação, o número já volta, mas só vale depois que `status` disser que o usuário aceitou. Uma chamada presa até a resposta prenderia o `policyd`, como na ADR 0074.
+- **O que entra no hash:** o corpo do pedido da ferramenta como vai no fio, com os 8 bytes de `auth` em zero (`policyd::args_hash`). O serviço refaz a conta sobre o corpo que recebeu, sem recodificar nada.
+- Um resgate errado com o número certo (argumento, ferramenta ou serviço trocado) também gasta a autorização. O serviço que pediu é o badge inteiro, com a geração: a autorização morre com a instância. A tentativa vai para o registro como `Misused`, com o que chegou no resgate.
+- O prazo de 60 s conta da decisão; numa confirmação, da resposta do usuário.
+- Etiqueta ausente vale `EXTERNAL`, e a origem que o próprio pedido manda gravar (`labels` de `files.write`) soma às dos argumentos e vale também nas regras, como o contexto. Já o contexto em zero quer dizer que não há fluxo implícito.
+- O resumo tem até 160 caracteres. Argumento de texto vai entre aspas, com `"` e `\` escapados. De uma URL, o servidor nunca é cortado: se não cabe, a ação é negada. Uma URL com dado `LOCAL` aparece inteira ou é negada (ADR 0090, item 5). Etiquetas aparecem como `externa`, `IA`, `local`, `sistema` e `você`.
+- O registro leva um resumo sem conteúdo: não tem o texto de `files.write` e, de uma URL com dado `LOCAL`, só o servidor. O hash dele é o do resgate em R2 e R3 e o do corpo inteiro em R0 e R1.
+- Os tetos contam as perguntas que a Faixa mostrou. A que ela não chegou a mostrar é negada e não conta.
+- As regras de fábrica são `data/policy/fabrica.opl`, compiladas para dentro do binário do `policyd`, que já vai no bootfs com o hash conferido: não há arquivo separado a ler.
+- **Falta, e por ora só endurece:** as regras e listas do usuário e os contadores de taxa da OPL esperam a pasta `/data/policy` (T-816). Até lá uma regra que os consulta sempre se aplica: toda `web.fetch` pede confirmação, por não haver a lista de domínios visitados.
+
+## Notas de implementação (T-835, parte 2, 2026-12-25)
+
+- O serviço é `services/policyd/src/main.rs`: uma thread, sem heap, prioridade 140 (ADR 0081), cota de 768 KiB. `Policy@1` e `Redeem@1` são endpoints separados, e cada um só atende o seu contrato: quem pede não resgata.
+- A resposta da Faixa é perguntada a cada 50 ms, nunca esperada, e cada chamada ao `displayd` tem prazo de 2 s. Um usuário que não responde deixa a confirmação aberta, e as seguintes recebem `Busy`.
+- Se o `displayd` cai com a confirmação aberta, ela é negada com `NoDisplay`. O `policyd` não pergunta de novo por conta própria. Se quem cai é o `policyd`, as autorizações vivas se perdem, o que também nega.
+- **Sem `auditd`, nada R2 ou R3 passa.** Ele chega na T-836. Até lá, na imagem normal, todo pedido R2 ou R3 recebe `NoAudit` (item 10). Só na imagem de teste (`OPTIMUS_KTEST_DEBUG`) a serial faz as vezes do registro.
+- Para os serviços de ferramenta: o hash sai de `policyd::args_hash` sobre o corpo copiado da mensagem, e a ação usa essa mesma cópia. `caller` é o badge que chegou na mensagem. `services/polcli/src/ferramenta.rs` mostra o caminho inteiro.
+- O aceite roda em `cargo xtask test policyd` (e em `virtio` e `all`): o pedinte hostil com a Faixa, sem ela e sem o `policyd`, com a conta de quantas vezes a ferramenta executou.

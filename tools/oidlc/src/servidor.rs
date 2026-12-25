@@ -5,8 +5,8 @@
 //! codifica a resposta, e as funções de codificação e decodificação dos
 //! tipos. O código gerado usa só `oidl_rt` e `core`: serve a `no_std`.
 //!
-//! Limites desta versão do gerador: parâmetro com `vec` ainda não é
-//! suportado (a decodificação de elementos com `string` dentro exige o
+//! Limites desta versão do gerador: em parâmetro, só `vec<u8, N>`, que chega
+//! como fatia (a decodificação de elementos com `string` dentro exige o
 //! buffer de validação que o `oidl-rt` ainda não tem). `vec` em resposta é
 //! suportado: o servidor escreve os elementos em ordem.
 
@@ -30,7 +30,8 @@ enum Modo {
 ///
 /// # Errors
 ///
-/// Tipo sem layout, parâmetro com `vec` ou `handle` fora da forma suportada.
+/// Tipo sem layout, parâmetro com `vec` que não seja de `u8` ou `handle` fora
+/// da forma suportada.
 pub fn gera_servidor(file: &File) -> Result<String, Vec<Error>> {
     let mut g = Gen {
         file,
@@ -361,7 +362,10 @@ impl Gen<'_> {
             Type::Unit => "()".into(),
             Type::Prim(p, _) => dec_prim(*p),
             Type::String(n) => format!("r.string({})?", n.value),
-            Type::Vec(..) => return Err("parâmetro com vec".into()),
+            Type::Vec(..) => match bytes_n(t) {
+                Some(n) => format!("r.bytes({n})?"),
+                None => return Err("parâmetro com vec".into()),
+            },
             Type::Handle(_) => {
                 "{ let h = caps.get(ci).copied().ok_or(Error::BadMessage)?; ci += 1; h }".into()
             }
@@ -393,16 +397,27 @@ impl Gen<'_> {
                 let campos = s.fields.clone();
                 let mut partes = Vec::new();
                 for c in &campos {
+                    so_direto(&c.ty)?;
                     partes.push(format!("{}: {}", c.name.name, self.dec(&c.ty)?));
                 }
                 Ok(format!("{simples} {{ {} }}", partes.join(", ")))
             }
             Some(Decl::Alias(a)) => {
                 let ty = a.ty.clone();
+                so_direto(&ty)?;
                 self.dec(&ty)
             }
             _ => Err(format!("tipo '{nome}' sem decodificação")),
         }
+    }
+}
+
+/// `vec` só é lido direto no parâmetro: dentro de uma `struct` ou de um
+/// apelido, o cliente devolveria uma fatia do buffer local dele.
+fn so_direto(t: &Type) -> Result<(), String> {
+    match t {
+        Type::Vec(..) => Err("parâmetro com vec".into()),
+        _ => Ok(()),
     }
 }
 
@@ -579,7 +594,7 @@ impl Gen<'_> {
                     format!("parâmetro '{}' de '{nome}' sem tipo Rust", p.name.name),
                 ),
             }
-            if let Type::Vec(..) = p.ty {
+            if matches!(p.ty, Type::Vec(..)) && bytes_n(&p.ty).is_none() {
                 self.erro(
                     p.name.pos,
                     format!(
@@ -785,8 +800,8 @@ pub fn formata(src: &str) -> String {
 /// a resposta (ok ou erro, pelo tipo do rótulo).
 ///
 /// Limites desta versão: parâmetros só de tipos por valor (primitivos,
-/// `string`, `enum`, `flags` e tipos com `Timestamp`) e `handle`; `vec`,
-/// `struct` como parâmetro e `oneway` ainda não têm cliente. `handle` vale
+/// `string`, `vec<u8, N>`, `enum`, `flags` e tipos com `Timestamp`) e
+/// `handle`; `vec` de outros tipos, `struct` como parâmetro e `oneway` ainda não têm cliente. `handle` vale
 /// como parâmetro e como sucesso da resposta (um só).
 ///
 /// # Errors
@@ -833,7 +848,8 @@ impl Gen<'_> {
                 Some(Decl::Alias(a)) => self.por_valor(&a.ty),
                 _ => id.name == "Timestamp",
             },
-            Type::Unit | Type::Vec(..) | Type::Handle(_) => false,
+            Type::Vec(..) => bytes_n(t).is_some(),
+            Type::Unit | Type::Handle(_) => false,
         }
     }
 
@@ -853,7 +869,7 @@ impl Gen<'_> {
             }
             let _ = writeln!(
                 self.out,
-                "/// Cliente da interface `{nome}` (T-345).\npub struct {nome}Cliente {{\n    /// Endpoint para onde as chamadas vão.\n    pub ep: ostd::kabi::Handle,\n}}\n\nimpl {nome}Cliente {{\n    /// Cliente para `ep`.\n    #[must_use]\n    pub const fn new(ep: ostd::kabi::Handle) -> Self {{\n        Self {{ ep }}\n    }}\n{metodos}}}\n"
+                "/// Cliente da interface `{nome}` (T-345).\npub struct {nome}Cliente {{\n    /// Endpoint para onde as chamadas vão.\n    pub ep: ostd::kabi::Handle,\n    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é\n    /// sem prazo.\n    pub prazo: u64,\n}}\n\nimpl {nome}Cliente {{\n    /// Cliente para `ep`, sem prazo.\n    #[must_use]\n    pub const fn new(ep: ostd::kabi::Handle) -> Self {{\n        Self {{ ep, prazo: 0 }}\n    }}\n{metodos}}}\n"
             );
             self.out.push_str(&auxiliares);
         }
@@ -1009,11 +1025,11 @@ impl Gen<'_> {
             .max(tamanho_buffer(cab_err.tamanho, cab_err.pior_caso));
         let chamada_ipc = if caps_pedido.is_empty() {
             format!(
-                "ostd::ipc::call_corpo(self.ep, buf, {rotulo:#018X}, &pedido[..n], &mut saida, 0)?"
+                "ostd::ipc::call_corpo(self.ep, buf, {rotulo:#018X}, &pedido[..n], &mut saida, self.prazo)?"
             )
         } else {
             format!(
-                "ostd::ipc::call_corpo_caps(self.ep, buf, {rotulo:#018X}, &pedido[..n], &[{}], &mut saida, 0)?",
+                "ostd::ipc::call_corpo_caps(self.ep, buf, {rotulo:#018X}, &pedido[..n], &[{}], &mut saida, self.prazo)?",
                 caps_pedido.join(", ")
             )
         };
@@ -1030,7 +1046,8 @@ impl Gen<'_> {
     }
 }
 
-/// `N` de um `vec<u8, N>`: o cliente o devolve como `oidl_rt::Bytes<N>`.
+/// `N` de um `vec<u8, N>`: em parâmetro é uma fatia; na resposta, o cliente
+/// o devolve como `oidl_rt::Bytes<N>`.
 fn bytes_n(t: &Type) -> Option<u64> {
     match t {
         Type::Vec(elem, n) if matches!(**elem, Type::Prim(Prim::U8, _)) => Some(n.value),
@@ -1149,7 +1166,7 @@ impl Gen<'_> {
         let rotulo = crate::ids::rotulo_pedido(id, minor, ordinal);
         let _ = writeln!(
             metodos,
-            "    /// Método `{nome}` (ordinal {ordinal}), pelo caminho de registradores.\n    pub fn {nome}(&self, buf: &mut ostd::ipc::Buffer{assinatura}) -> Result<Result<{ok_rust}, {err_rust}>, ostd::kabi::Error> {{\n        let _ = buf;\n        let (rotulo, w) = ostd::ipc::call_palavras(self.ep, {rotulo:#018X}, [{}], 0)?;\n        if rotulo >> 62 == 0 {{\n            Ok(Ok({ok_val}))\n        }} else {{\n            Ok(Err({err_val}))\n        }}\n    }}\n",
+            "    /// Método `{nome}` (ordinal {ordinal}), pelo caminho de registradores.\n    pub fn {nome}(&self, buf: &mut ostd::ipc::Buffer{assinatura}) -> Result<Result<{ok_rust}, {err_rust}>, ostd::kabi::Error> {{\n        let _ = buf;\n        let (rotulo, w) = ostd::ipc::call_palavras(self.ep, {rotulo:#018X}, [{}], self.prazo)?;\n        if rotulo >> 62 == 0 {{\n            Ok(Ok({ok_val}))\n        }} else {{\n            Ok(Err({err_val}))\n        }}\n    }}\n",
             args.join(", ")
         );
     }

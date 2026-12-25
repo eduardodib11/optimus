@@ -478,3 +478,19 @@ fn pilha_no_pior_caso() {
         &World::default()
     ));
 }
+
+#[test]
+fn etiquetas_do_byte_do_contrato() {
+    let all = [
+        Labels::USER,
+        Labels::SYSTEM,
+        Labels::LOCAL,
+        Labels::EXTERNAL,
+        Labels::AI,
+    ];
+    for (i, label) in all.into_iter().enumerate() {
+        assert_eq!(Labels::from_bits(1 << i), Some(label));
+    }
+    assert_eq!(Labels::from_bits(0), Some(Labels::NONE));
+    assert_eq!(Labels::from_bits(32), None);
+}

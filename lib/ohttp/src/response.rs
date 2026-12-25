@@ -46,13 +46,15 @@ fn push_line(buf: &mut [u8], len: &mut usize, b: u8) -> Result<bool, bool> {
 }
 
 /// Resposta em leitura. A cabeça fica em `head` e o corpo, já sem o
-/// enquadramento, em `body`; o tamanho dos dois buffers é o limite.
-pub struct Response<'a> {
-    head: &'a mut [u8],
+/// enquadramento, em `body`; o tamanho dos dois buffers é o limite. Os
+/// buffers podem ser emprestados (`&mut [u8]`) ou próprios (arrays), para
+/// quem guarda a resposta entre uma leitura e outra.
+pub struct Response<H, B> {
+    head: H,
     head_len: usize,
     /// Começo da linha em montagem dentro de `head`.
     line_start: usize,
-    body: &'a mut [u8],
+    body: B,
     body_len: usize,
     line: Line,
     state: State,
@@ -60,9 +62,13 @@ pub struct Response<'a> {
     interim: usize,
 }
 
-impl<'a> Response<'a> {
+impl<H, B> Response<H, B>
+where
+    H: AsRef<[u8]> + AsMut<[u8]>,
+    B: AsRef<[u8]> + AsMut<[u8]>,
+{
     /// Começa uma resposta.
-    pub fn new(head: &'a mut [u8], body: &'a mut [u8]) -> Self {
+    pub fn new(head: H, body: B) -> Self {
         Self {
             head,
             head_len: 0,
@@ -77,6 +83,17 @@ impl<'a> Response<'a> {
             status: None,
             interim: 0,
         }
+    }
+
+    /// Volta ao começo, para a resposta seguinte na mesma conexão.
+    pub fn reset(&mut self) {
+        self.head_len = 0;
+        self.line_start = 0;
+        self.body_len = 0;
+        self.line.len = 0;
+        self.state = State::Head;
+        self.status = None;
+        self.interim = 0;
     }
 
     /// Entrega bytes recebidos. Devolve `true` quando a resposta terminou.
@@ -129,7 +146,7 @@ impl<'a> Response<'a> {
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&[u8]> {
         self.status?;
-        fields(&self.head[..self.head_len])
+        fields(&self.head.as_ref()[..self.head_len])
             .flatten()
             .find(|(n, _)| n.eq_ignore_ascii_case(name.as_bytes()))
             .map(|(_, v)| v)
@@ -139,7 +156,7 @@ impl<'a> Response<'a> {
     #[must_use]
     pub fn body(&self) -> &[u8] {
         match self.state {
-            State::Done => &self.body[..self.body_len],
+            State::Done => &self.body.as_ref()[..self.body_len],
             _ => &[],
         }
     }
@@ -190,7 +207,7 @@ impl<'a> Response<'a> {
                     self.line.len = 0;
                     self.state = match size {
                         0 => State::Trailer(0),
-                        n if n > self.body.len() - self.body_len => {
+                        n if n > self.body.as_ref().len() - self.body_len => {
                             return Err(Error::BodyTooLarge);
                         }
                         n => State::ChunkData(n),
@@ -227,14 +244,14 @@ impl<'a> Response<'a> {
 
     fn append(&mut self, data: &[u8]) -> Result<(), Error> {
         let end = self.body_len.saturating_add(data.len());
-        let dst = self.body.get_mut(self.body_len..end);
+        let dst = self.body.as_mut().get_mut(self.body_len..end);
         dst.ok_or(Error::BodyTooLarge)?.copy_from_slice(data);
         self.body_len = end;
         Ok(())
     }
 
     fn head_byte(&mut self, b: u8) -> Result<(), Error> {
-        let done = push_line(self.head, &mut self.head_len, b).map_err(|full| {
+        let done = push_line(self.head.as_mut(), &mut self.head_len, b).map_err(|full| {
             if full {
                 Error::HeadTooLarge
             } else {
@@ -252,7 +269,7 @@ impl<'a> Response<'a> {
     }
 
     fn end_of_head(&mut self) -> Result<(), Error> {
-        let head = &self.head[..self.head_len];
+        let head = &self.head.as_ref()[..self.head_len];
         let (minor, status) = status_line(head)?;
         // Campos que decidem o enquadramento ou o destino: um de cada.
         let mut length = None;
@@ -301,7 +318,7 @@ impl<'a> Response<'a> {
         } else if let Some(v) = length {
             match decimal(v).ok_or(Error::Length)? {
                 0 => State::Done,
-                n if n > self.body.len() => return Err(Error::BodyTooLarge),
+                n if n > self.body.as_ref().len() => return Err(Error::BodyTooLarge),
                 n => State::Length(n),
             }
         } else {

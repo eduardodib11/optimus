@@ -1,0 +1,13 @@
+[package]
+name = "ogguf"
+description = "Leitor de GGUF v3 do oie (ADR 0084, item 4; T-821): só leitura, arquivo hostil, com limites."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

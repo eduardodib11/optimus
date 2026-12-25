@@ -1,0 +1,34 @@
+[package]
+name = "policyd"
+description = "policyd: autoriza os passos da IA, uma vez cada um (T-835; ADR 0086)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "policyd"
+test = false
+bench = false
+
+[dependencies]
+catalogo = { path = "../../ai/catalogo" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+opl = { path = "../../ai/opl" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[dev-dependencies]
+# O resumo mais largo tem de caber na Faixa.
+displayd = { path = "../displayd" }
+
+[build-dependencies]
+# Roda no host: compila as regras de fábrica.
+opl = { path = "../../ai/opl" }
+
+[lints]
+workspace = true

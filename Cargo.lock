@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fscli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "gpu-hal"
 version = "0.1.0"
 
@@ -310,6 +320,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkunicode"
+version = "0.1.0"
+
+[[package]]
 name = "netcli"
 version = "0.1.0"
 dependencies = [
@@ -325,6 +339,7 @@ name = "netd"
 version = "0.1.0"
 dependencies = [
  "odot",
+ "ohttp",
  "oidl-rt",
  "onet",
  "optcrypt",
@@ -383,6 +398,10 @@ version = "0.1.0"
 
 [[package]]
 name = "ofont"
+version = "0.1.0"
+
+[[package]]
+name = "ogguf"
 version = "0.1.0"
 
 [[package]]
@@ -485,6 +504,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omdl"
+version = "0.1.0"
+dependencies = [
+ "optcrypt",
+]
+
+[[package]]
 name = "onet"
 version = "0.1.0"
 dependencies = [
@@ -534,6 +560,16 @@ name = "optfs-format"
 version = "0.1.0"
 
 [[package]]
+name = "optfsd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "ostd"
 version = "0.1.0"
 dependencies = [
@@ -561,6 +597,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "otoken"
+version = "0.1.0"
+
+[[package]]
 name = "ox509"
 version = "0.1.0"
 dependencies = [
@@ -573,6 +613,30 @@ version = "0.1.0"
 dependencies = [
  "odev",
  "opci",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "polcli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "policyd",
+]
+
+[[package]]
+name = "policyd"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "displayd",
+ "oidl-rt",
+ "opl",
  "optcrypt",
  "ostd",
  "osvc",
@@ -911,6 +975,7 @@ dependencies = [
  "holo",
  "ofont",
  "ohud",
+ "omdl",
  "optcrypt",
  "optfs",
  "optfs-format",

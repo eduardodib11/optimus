@@ -1,0 +1,21 @@
+[package]
+name = "polcli"
+description = "polcli: pedinte hostil e ferramenta de teste do policyd (T-835)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "polcli"
+test = false
+bench = false
+
+[dependencies]
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+policyd = { path = "../policyd" }
+
+[lints]
+workspace = true

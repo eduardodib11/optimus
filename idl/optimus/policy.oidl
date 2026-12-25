@@ -1,0 +1,35 @@
+// Autorização das ações da IA (ADR 0086), servida pelo `policyd`. `Policy` vai
+// ao `ai-exec`; `Redeem`, aos serviços que executam ferramentas R2 e R3.
+//
+// `args` é o corpo do pedido da ferramenta como ele vai no fio (ADR 0033), com
+// o parâmetro `auth` em zero. O serviço que o recebe refaz o hash (BLAKE3) do
+// corpo que chegou, com `auth` zerado, e o entrega em `redeem`. `labels` tem um
+// byte por parâmetro que o plano preenche, na ordem do contrato; zero, a origem
+// que falta, vale `External`. `context` é a etiqueta do contexto (ADR 0085,
+// item 5), e nela zero quer dizer que o passo não está dentro de um `if` ou
+// `for` sobre dado com etiqueta: quem pede tem de preencher. `request` é o pedido do usuário a que o passo pertence.
+//
+// `authorize` responde na hora. Com `waiting`, a Faixa de Confiança está
+// perguntando ao usuário, e o número só vale depois que `status` devolver
+// `waiting` falso. `auth` zero é um passo R0 ou R1, que não se resgata.
+//
+// A autorização vale 60 s e um `redeem` só, certo ou errado: o errado também a
+// gasta. `caller` é o badge de quem chamou a ferramenta.
+package optimus.policy @1.0;
+
+flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
+
+enum Denial : u8 { UnknownTool, BadArgs, Rule, User, Limit, NoDisplay, NoAudit, Busy, BadRequest }
+
+enum RedeemError : u8 { Denied }
+
+struct Ticket { auth: u64, waiting: bool }
+
+interface Policy {
+    authorize(request: u64, tool: string<63>, args: vec<u8, 3584>, labels: vec<u8, 8>, context: Origin) -> result<Ticket, Denial>;
+    status(auth: u64) -> result<Ticket, Denial>;
+}
+
+interface Redeem {
+    redeem(auth: u64, tool: string<63>, hash: vec<u8, 32>, caller: u64) -> result<(), RedeemError>;
+}

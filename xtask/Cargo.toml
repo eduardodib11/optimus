@@ -18,6 +18,7 @@ optfs-format = { path = "../lib/optfs-format" }
 optcrypt = { path = "../lib/optcrypt" }
 ox509 = { path = "../lib/ox509" }
 ofont = { path = "../lib/ofont" }
+omdl = { path = "../lib/omdl" }
 
 [lints]
 workspace = true

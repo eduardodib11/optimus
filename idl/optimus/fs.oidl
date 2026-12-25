@@ -4,6 +4,25 @@
 // `labels` é a origem dos dados gravados (ADR 0083, item 4): os dois são
 // preenchidos pelo `ai-exec` e não aparecem para o planejador. Toda ferramenta
 // `stored` devolve a origem gravada no campo `origin`.
+//
+// Sistema de arquivos: o `optfs` serve um volume (T-814). O
+// endpoint do `Directory` vale para uma pasta (o badge diz qual, T-816) e os
+// caminhos são sempre relativos a ela, com `/` entre os nomes. `""` é a
+// própria pasta. `..`, caminho absoluto e nome vazio são `BadPath`.
+//
+// Enquanto o volume está trancado, toda chamada devolve `Locked`.
+//
+// `open` devolve um endpoint `File` de um arquivo. O cliente entrega uma
+// região sua por `attach` e cada `read` copia os bytes para o começo dela.
+//
+// `list` devolve as entradas a partir da posição `start` que couberem na
+// resposta; resposta vazia quer dizer que a pasta acabou. O `oidlc` ainda não
+// devolve texto nem `vec` de `struct`, então cada entrada vai em bytes: tipo
+// (1 byte: 0 arquivo, 1 pasta), tamanho (`u64` little-endian), tamanho do
+// nome (1 byte) e o nome em UTF-8.
+//
+// A escrita (`create`, `mkdir`, `rename`, `remove`, `write`, `sync`,
+// `truncate`) entra na T-815.
 package optimus.fs @1.0;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
@@ -52,4 +71,31 @@ interface Files {
 
     @tool(risk = R3, desc = "Marca um arquivo vindo de fora como confiável", name = "files.trust", origin = SYSTEM)
     trust(auth: u64, path: string<1024>) -> result<(), FilesError>;
+}
+
+enum FsError : u8 {
+    // Volume trancado (ou ainda não montado).
+    Locked,
+    NotFound,
+    NotDir,
+    IsDir,
+    BadPath,
+    // Sem vaga para mais um arquivo aberto.
+    TooMany,
+    // Falha de disco ou de integridade.
+    Io
+}
+
+struct Stat { is_dir: bool, size: u64 }
+
+interface Directory {
+    stat(path: string<1024>) -> result<Stat, FsError>;
+    list(path: string<1024>, start: u32) -> result<vec<u8, 3072>, FsError>;
+    open(path: string<1024>) -> result<handle<Endpoint>, FsError>;
+}
+
+interface File {
+    attach(region: handle<MemoryObject>, len: u32) -> result<(), FsError>;
+    read(offset: u64, len: u32) -> result<u32, FsError>;
+    close() -> result<(), FsError>;
 }
