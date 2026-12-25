@@ -169,6 +169,28 @@ fn chunked_malformado_e_recusado() {
 }
 
 #[test]
+fn chunked_aceita_espaco_antes_da_extensao() {
+    let data = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+        1 ;x=y\r\na\r\n0\t ; z\r\n\r\n";
+    assert_eq!(ok(data), b"a");
+}
+
+#[test]
+fn post_sem_corpo_declara_tamanho_zero() {
+    let mut out = [0u8; 512];
+    let r = Request {
+        method: Method::Post,
+        ..request()
+    };
+    let n = write_request(&r, &mut out).unwrap();
+    assert!(
+        core::str::from_utf8(&out[..n])
+            .unwrap()
+            .contains("\r\nContent-Length: 0\r\n")
+    );
+}
+
+#[test]
 fn linha_de_tamanho_e_trailers_tem_limite() {
     let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
     let ext = format!("{head}0;{}\r\n\r\n", "a".repeat(1000));
