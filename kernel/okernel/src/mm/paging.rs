@@ -340,13 +340,13 @@ impl<M: TableMemory> PageTables<M> {
         None
     }
 
-    /// Tabelas que faltam para mapear páginas de 4 KiB em `[start, end)`:
-    /// o que [`map`](Self::map) alocaria nessa faixa.
-    pub fn tables_needed(&mut self, start: u64, end: u64) -> u64 {
+    /// Tabelas que faltam para mapear páginas de tamanho `size` em
+    /// `[start, end)`: o que [`map`](Self::map) alocaria nessa faixa.
+    pub fn tables_needed(&mut self, start: u64, end: u64, size: PageSize) -> u64 {
         let mut needed = 0;
-        // Níveis 4 a 2: cada entrada ausente no caminho custa uma tabela
-        // para cada bloco do tamanho que ela cobre.
-        for level in (2..=4).rev() {
+        // Do nível 4 ao de cima da folha: cada entrada ausente no caminho
+        // custa uma tabela para cada bloco do tamanho que ela cobre.
+        for level in (size.level() + 1..=4).rev() {
             let span = 1u64 << (12 + 9 * (level - 1));
             let mut block = start & !(span - 1);
             while block < end {
@@ -374,6 +374,50 @@ impl<M: TableMemory> PageTables<M> {
             table = PhysAddr(entry & ADDR_4K);
         }
         true
+    }
+
+    /// Devolve as tabelas de folhas de 4 KiB que ficaram vazias em
+    /// `[start, end)` (múltiplos de 2 MiB), para caberem folhas de 2 MiB no
+    /// lugar; diz quantas eram.
+    ///
+    /// A CPU pode guardar o caminho até uma tabela mesmo sem folha nenhuma
+    /// nela: todas saem da hierarquia, `flush` invalida a faixa em toda CPU
+    /// (uma vez, se houver alguma) e só então os frames voltam.
+    pub fn free_empty_tables(&mut self, start: u64, end: u64, flush: &mut dyn FnMut()) -> u64 {
+        let blocks = || (start..end).step_by(1 << 21);
+        let mut found = 0;
+        for virt in blocks() {
+            let Ok((table, index)) = self.walk(virt, 2, None) else {
+                continue;
+            };
+            let entry = self.mem.table(table)[index];
+            if entry & (PRESENT | HUGE) == PRESENT
+                && self
+                    .mem
+                    .table(PhysAddr(entry & ADDR_4K))
+                    .iter()
+                    .all(|&e| e == 0)
+            {
+                // Ausente para a CPU, e o endereço fica para a segunda volta.
+                self.mem.table(table)[index] = entry & ADDR_4K;
+                found += 1;
+            }
+        }
+        if found == 0 {
+            return 0;
+        }
+        flush();
+        for virt in blocks() {
+            let Ok((table, index)) = self.walk(virt, 2, None) else {
+                continue;
+            };
+            let entry = self.mem.table(table)[index];
+            if entry != 0 && entry & PRESENT == 0 {
+                self.mem.table(table)[index] = 0;
+                self.mem.free_table(PhysAddr(entry));
+            }
+        }
+        found
     }
 
     /// Devolve todas as tabelas da metade baixa (entradas 0 a 255 do PML4)

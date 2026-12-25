@@ -21,6 +21,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod paginas_grandes;
 mod perfil;
 mod senha_faixa;
 mod unsafe_budget;
@@ -101,6 +102,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
+    ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
@@ -143,6 +145,7 @@ const HOST_TESTED: &[&str] = &[
     "ojson",
     "ohud",
     "ohttp",
+    "ops",
     "ofont",
     "forge",
     "holo",
@@ -263,6 +266,9 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
+    /// pedir `mem:pages:`.
+    Pages,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
 }
@@ -276,7 +282,7 @@ impl Bootfs {
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
-            Self::Pressure => (&["memcli"], &[]),
+            Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -705,14 +711,19 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if bootfs == Bootfs::Pressure {
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages) {
         // A cota do `memcli` não cabe junto com os outros serviços.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
-        inputs.push(root().join("services/memcli/teste.toml"));
+        let dir = root().join("services/memcli");
+        if bootfs == Bootfs::Pages {
+            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
+        } else {
+            inputs.push(dir.join("teste.toml"));
+        }
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2126,7 +2137,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure => {}
+            Bootfs::Pressure | Bootfs::Pages => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2917,7 +2928,8 @@ fn trusted_strip(opts: &Options) -> Result {
 
 /// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
 /// memória está acabando. A máquina leva pouca memória para o lastro do
-/// `memcli` (até 40 MiB) bastar.
+/// `memcli` (até 40 MiB) bastar. No fim o `memcli` sai com uma região
+/// registrada, que o `memd` solta em até 1 s (T-855).
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pressure,
@@ -2931,6 +2943,7 @@ fn memory_pressure(opts: &Options) -> Result {
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
             "memcli: despejo sob pressão ok",
+            "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -2940,7 +2953,35 @@ fn memory_pressure(opts: &Options) -> Result {
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_orphan_release(&boot_scenario(&plain, &sc)?)
+}
+
+/// Prazo para o `memd` soltar as regiões de um cliente morto (T-855).
+const ORPHAN_DEADLINE_NS: u64 = 1_000_000_000;
+
+/// Do `t=` que o `memcli` imprime antes de sair ao `t=` da soltura no
+/// `memd`, os dois no relógio do sistema.
+fn check_orphan_release(serial: &str) -> Result {
+    let stamp = |mark: &str| {
+        serial
+            .lines()
+            .find(|l| l.contains(mark))
+            .and_then(|l| l.split_once("(t="))
+            .and_then(|(_, t)| t.split_once(')'))
+            .and_then(|(t, _)| t.parse::<u64>().ok())
+            .ok_or_else(|| format!("sem o t= de \"{mark}\""))
+    };
+    let exit = stamp("memcli: saindo com uma região registrada")?;
+    let released = stamp("região(ões) solta(s)")?;
+    let took = released.saturating_sub(exit);
+    if took > ORPHAN_DEADLINE_NS {
+        return Err(format!("o memd levou {took} ns para soltar a região"));
+    }
+    println!(
+        "xtask: região de cliente morto solta em {} ms",
+        took / 1_000_000
+    );
+    Ok(())
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
@@ -4078,6 +4119,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;
+        paginas_grandes::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
