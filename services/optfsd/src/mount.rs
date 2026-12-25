@@ -7,12 +7,13 @@
 
 use core::time::Duration;
 
+use ostd::boxed::Box;
 use ostd::vec::Vec;
 
 use memd::cache::LazySlots;
 use obcache::BlockCache;
 use optcrypt::keyring::{SLOT_LEN, to_hex};
-use optcrypt::secret::{Secret, wipe};
+use optcrypt::secret::Secret;
 use optfs::{Allocator, CachedIo, Fs, VolumeKeys, mount_volume, read_headers};
 use optfs_format::{BLOCK_SIZE, Sha256, VolumeHeader};
 use ostd::ipc::{self, Message};
@@ -22,7 +23,7 @@ use ostd::thread::{self, JoinHandle};
 use ostd::vm::SELF;
 
 use crate::disk::Disk;
-use crate::keyd_cliente::KeyringCliente;
+use crate::keyd_cliente::{KeydError, KeyringCliente};
 use crate::mem_cliente::{MemCliente, RegionKind};
 use crate::storage_cliente::StorageCliente;
 
@@ -63,12 +64,19 @@ pub struct Volume {
 }
 
 /// As chaves de um volume, a chave de nomes e o UUID do cabeçalho que abriu.
-type Unlocked = (VolumeKeys, [u8; 32], [u8; 16]);
+/// Vai numa caixa: o `join` copia o resultado da thread sem apagar a origem, e
+/// assim só o ponteiro é copiado. A caixa é alocada pelo laço, porque uma
+/// alocação na thread nova pede outro segmento de heap, que não cabe na cota.
+struct Unlocked {
+    keys: VolumeKeys,
+    name: Secret<32>,
+    uuid: [u8; 16],
+}
 
 /// Volume à espera da senha.
 pub struct Pending {
     disk: Disk,
-    asking: JoinHandle<Option<Unlocked>>,
+    asking: JoinHandle<Option<Box<Unlocked>>>,
 }
 
 fn hash(text: &[u8]) -> u32 {
@@ -105,46 +113,65 @@ fn hex<'a>(bytes: &[u8], out: &'a mut [u8]) -> Option<&'a str> {
 }
 
 /// As chaves do volume de `header`, pedidas ao `keyd` (que pede a senha ao
-/// usuário).
+/// usuário). `Err(true)`: os keyslots deste cabeçalho não abriram, e a cópia
+/// pode abrir. `Err(false)`: cancelado ou falha, e perguntar de novo não vale.
+/// As chaves vão direto para `into`.
 fn unlock(
     buf: &mut ipc::Buffer,
     keyring: &KeyringCliente,
     header: &VolumeHeader,
-) -> Option<Unlocked> {
+    into: &mut Unlocked,
+) -> Result<(), bool> {
     let (mut uuid_hex, mut slots_hex) = ([0u8; 32], [0u8; 8 * SLOT_LEN * 2]);
-    let uuid_hex = hex(&header.uuid, &mut uuid_hex)?;
+    let uuid_hex = hex(&header.uuid, &mut uuid_hex).ok_or(false)?;
     let slots = &header.keyslots.as_flattened()[..usize::from(header.used) * SLOT_LEN];
-    let keys = keyring
-        .unlock(buf, uuid_hex, hex(slots, &mut slots_hex)?)
-        .ok()?
-        .ok()?;
-    let data = keyring.dataset_key(buf, uuid_hex, DATASET).ok()?.ok()?;
+    let slots_hex = hex(slots, &mut slots_hex).ok_or(false)?;
+    let keys = match keyring.unlock(buf, uuid_hex, slots_hex) {
+        Ok(Ok(k)) => k,
+        Ok(Err(KeydError::WrongPassword | KeydError::BadSlot)) => return Err(true),
+        _ => return Err(false),
+    };
+    let Ok(Ok(data)) = keyring.dataset_key(buf, uuid_hex, DATASET) else {
+        return Err(false);
+    };
     let part = |b: &[u8], at: usize| -> Option<[u8; 32]> { b.get(at..at + 32)?.try_into().ok() };
-    let mut cab = part(keys.as_slice(), 0)?;
-    let mut meta = part(keys.as_slice(), 32)?;
-    let name = part(keys.as_slice(), 64)?;
-    let mut ds = part(data.as_slice(), 0)?;
-    let k = VolumeKeys {
+    let mut cab = part(keys.as_slice(), 0).ok_or(false)?;
+    let mut meta = part(keys.as_slice(), 32).ok_or(false)?;
+    let mut name = part(keys.as_slice(), 64).ok_or(false)?;
+    let mut ds = part(data.as_slice(), 0).ok_or(false)?;
+    into.keys = VolumeKeys {
         header: Secret::take(&mut cab),
         meta: Secret::take(&mut meta),
         data: Secret::take(&mut ds),
     };
-    wipe(&mut cab);
-    wipe(&mut meta);
-    wipe(&mut ds);
-    Some((k, name, header.uuid))
+    into.name = Secret::take(&mut name);
+    into.uuid = header.uuid;
+    Ok(())
 }
 
 /// O corpo da thread da senha: tenta os cabeçalhos em ordem. As respostas do
 /// `keyd` ficam na pilha desta thread, que some no `join`, e no buffer de
 /// IPC, que é zerado aqui (ADR 0053).
-fn ask(quota: Handle, keyd: Handle, headers: &[VolumeHeader]) -> Option<Unlocked> {
+fn ask(
+    quota: Handle,
+    keyd: Handle,
+    headers: &[VolumeHeader],
+    mut into: Box<Unlocked>,
+) -> Option<Box<Unlocked>> {
     let mut buf = ipc::Buffer::new(quota, SELF, thread::SELF, ASK_VA).ok()?;
     let keyring = KeyringCliente::new(keyd);
-    let found = headers.iter().find_map(|h| unlock(&mut buf, &keyring, h));
+    let mut opened = false;
+    for header in headers {
+        match unlock(&mut buf, &keyring, header, &mut into) {
+            Ok(()) => opened = true,
+            Err(true) => continue,
+            Err(false) => {}
+        }
+        break;
+    }
     buf.get().words.fill(0);
     core::hint::black_box(&buf.get().words);
-    found
+    opened.then_some(into)
 }
 
 /// Registra o cache no `memd`, que passa a tratar as faltas deste processo e a
@@ -199,7 +226,7 @@ fn asking(
     ep: Handle,
     priority: u8,
     disk: &mut Disk,
-) -> Option<JoinHandle<Option<Unlocked>>> {
+) -> Option<JoinHandle<Option<Box<Unlocked>>>> {
     let headers: Vec<VolumeHeader> = match read_headers(disk) {
         Ok(h) => h,
         Err(e) => return refuse_fmt(format_args!("sem volume na partição ({e:?})")),
@@ -210,8 +237,17 @@ fn asking(
     let Ok(wake) = ostd::cap::mint(ep, Rights::SEND, WAKE_BADGE, None) else {
         return refuse("sem o aviso da senha");
     };
+    let into = Box::new(Unlocked {
+        keys: VolumeKeys {
+            header: Secret::zeroed(),
+            meta: Secret::zeroed(),
+            data: Secret::zeroed(),
+        },
+        name: Secret::zeroed(),
+        uuid: [0; 16],
+    });
     let spawned = thread::Builder::new().priority(priority).spawn(move || {
-        let found = ask(quota, keyd, &headers);
+        let found = ask(quota, keyd, &headers, into);
         // O laço recebe, junta esta thread e monta.
         let _ = ipc::send(wake, &Message::new(0, &[]), 0);
         found
@@ -232,11 +268,18 @@ impl Pending {
     /// ou com o volume adulterado; o serviço segue trancado.
     pub fn finish(self, s: &mut Session, quota: Handle) -> Option<Volume> {
         let Pending { mut disk, asking } = self;
-        let Some((keys, name, uuid)) = asking.join().ok().flatten() else {
+        let Some(mut found) = asking.join().ok().flatten() else {
             disk.release(&mut s.buffer);
             return refuse("sem a chave");
         };
-        let v = match mount_volume(&mut disk, &Sha, uuid, u64::from(DATASET), keys) {
+        // Toma as chaves de dentro da caixa, que fica zerada.
+        let k = &mut found.keys;
+        let keys = VolumeKeys {
+            header: Secret::take(k.header.expose_mut()),
+            meta: Secret::take(k.meta.expose_mut()),
+            data: Secret::take(k.data.expose_mut()),
+        };
+        let v = match mount_volume(&mut disk, &Sha, found.uuid, u64::from(DATASET), keys) {
             Ok(v) => v,
             Err(e) => {
                 disk.release(&mut s.buffer);
@@ -259,7 +302,7 @@ impl Pending {
             // Só leitura: o mapa de blocos livres, um bit por bloco do volume,
             // não cabe na cota de um volume grande e fica para a escrita.
             alloc: Allocator::new(0),
-            fs: Fs::from_root(v.sb.root, name),
+            fs: Fs::from_root(v.sb.root, *found.name.expose()),
             txg: v.sb.txg,
         })
     }
