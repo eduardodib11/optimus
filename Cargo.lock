@@ -400,6 +400,15 @@ name = "ofont"
 version = "0.1.0"
 
 [[package]]
+name = "ogbnf"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+ "ops",
+ "otoken",
+]
+
+[[package]]
 name = "ogguf"
 version = "0.1.0"
 

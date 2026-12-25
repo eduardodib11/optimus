@@ -1,0 +1,25 @@
+[package]
+name = "ogbnf-fuzz"
+description = "Alvo de fuzz do leitor de gramática e do autômato (T-826). Fora da imagem: só ferramenta de fuzzing, nightly."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Crate própria, fora do workspace principal: `libfuzzer-sys` nunca entra na
+# imagem do sistema nem no `cargo xtask build`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ogbnf = { path = "../../lib/ogbnf" }
+
+[[bin]]
+name = "gramatica"
+path = "fuzz_targets/gramatica.rs"
+test = false
+doc = false
+bench = false
