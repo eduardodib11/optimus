@@ -39,3 +39,10 @@ path = "fuzz_targets/arvore.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cabecalho"
+path = "fuzz_targets/cabecalho.rs"
+test = false
+doc = false
+bench = false
