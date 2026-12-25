@@ -466,6 +466,28 @@ fn enlace_novo_recebe_de_novo_as_consultas_pendentes() {
 }
 
 #[test]
+fn enlace_que_cai_a_cada_envio_nao_prende_a_consulta() {
+    // Uma resposta maior que o leitor do netd refaz a sessão sem parar.
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("enorme.optimus.test", 6, (0xBBBB, 0)).unwrap();
+    let mut envios = 0;
+    for _ in 0..10 {
+        n.run(5);
+        while n.r.dot_out_peek().is_some() {
+            dot_query(&mut n);
+            envios += 1;
+        }
+        n.r.dot_link(false, n.now);
+        n.r.dot_link(true, n.now);
+    }
+    n.run(5);
+    assert_eq!(envios, usize::from(MAX_TRIES));
+    assert!(matches!(done(&mut n)[..], [(6, Answer::Unavailable)]));
+    assert_eq!(n.r.pending(), 0);
+}
+
+#[test]
 fn dot_nxdomain_vira_cache_negativo() {
     let (mut n, now) = secure(false);
     n.r.dot_link(true, now);

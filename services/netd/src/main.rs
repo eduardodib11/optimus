@@ -287,9 +287,7 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         .map(Handle::from_raw)
         .ok_or("sem endpoint de sockets")?;
     let dns = load_dns(s);
-    // Sem o `timed` não há hora e o DNSSEC falha fechado.
-    let clock = s.connect(interface_id(b"optimus.time.Clock"), 0).ok();
-    let mut net = Net::new(s, nic, quota, ntfy, ep, clock, dns).map_err(|_| "criar o serviço")?;
+    let mut net = Net::new(s, nic, quota, ntfy, ep, dns).map_err(|_| "criar o serviço")?;
     net.run()
 }
 

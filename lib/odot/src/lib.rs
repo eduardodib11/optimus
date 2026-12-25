@@ -96,6 +96,7 @@ impl<const N: usize> FrameReader<N> {
     /// Leitor vazio.
     #[must_use]
     pub const fn new() -> Self {
+        const { assert!(N > 2, "o buffer precisa passar do prefixo") };
         Self {
             buf: [0; N],
             len: 0,

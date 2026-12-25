@@ -114,6 +114,8 @@ struct Query {
     server: Ip4,
     sent: bool,
     tries: u8,
+    /// Enlaces `DoT` novos que já pegaram esta pergunta sem resposta.
+    relinks: u8,
     deadline: u64,
     /// A validação DNSSEC em curso, se ligada.
     chain: Option<Box<Validator>>,
@@ -251,6 +253,9 @@ impl Resolver {
             q.sent = false;
             q.deadline = now.saturating_add(RETRY_NS);
             if up {
+                if q.tries > 0 {
+                    q.relinks = q.relinks.saturating_add(1);
+                }
                 q.tries = 0;
             }
         }
@@ -422,6 +427,7 @@ impl Resolver {
                 server: [0; 4],
                 sent: false,
                 tries: 0,
+                relinks: 0,
                 deadline: now,
                 chain,
                 got: None,
@@ -442,6 +448,7 @@ impl Resolver {
             server,
             sent: false,
             tries: 0,
+            relinks: 0,
             deadline: now,
             chain,
             got: None,
@@ -529,6 +536,7 @@ impl Resolver {
                 q.id = u16::try_from(random.rotate_left(turn) & 0xFFFF).unwrap_or(0);
                 q.sent = false;
                 q.tries = 0;
+                q.relinks = 0;
                 q.deadline = now.saturating_add(RETRY_NS);
                 // Depois de uma resposta por TCP, volta ao UDP.
                 if let Stage::TcpConnecting(c) | Stage::TcpWaiting(c) = q.stage {
@@ -649,7 +657,11 @@ impl Resolver {
             match q.stage {
                 Stage::Dot => {
                     if !q.sent {
-                        if self.dot_up {
+                        // Uma resposta que não cabe no leitor derruba o enlace
+                        // a cada envio: enlace novo não dá tentativas sem fim.
+                        if q.relinks >= MAX_TRIES {
+                            self.dot_exhausted(i, stack, link, ports, servers, now, random);
+                        } else if self.dot_up {
                             self.send_dot(i, now);
                         } else if now >= q.deadline {
                             self.dot_exhausted(i, stack, link, ports, servers, now, random);
