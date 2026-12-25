@@ -263,6 +263,7 @@ extern "sysv64" fn ap_main(p: &'static PerCpu) -> ! {
     if !tsc::ap_side(generation) {
         crate::arch::x86_64::halt();
     }
+    crate::kstats::online();
     info!("okernel: cpu{cpu} online (APIC {hw})");
     idle()
 }

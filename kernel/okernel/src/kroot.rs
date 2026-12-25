@@ -276,9 +276,9 @@ pub fn spawn(elf: &oelf::Elf<'_>, fs: &[u8]) -> Result<Process, &'static str> {
 
 /// Monta a tabela de handles de partida (ADR 0036, item 5; T-355) em `p`: o
 /// bootfs, a `DebugLog` de depuração, as duas linhas de pressão de memória
-/// (ADR 0038), a cota de páginas grandes (ADR 0082) e o resto de
-/// [`kabi::startup`]. Devolve o handle da tabela, somente leitura, no `CapSpace` de
-/// `p`.
+/// (ADR 0038), a cota de páginas grandes (ADR 0082), a página de contadores
+/// (ADR 0089) e o resto de [`kabi::startup`]. Devolve o handle da tabela,
+/// somente leitura, no `CapSpace` de `p`.
 ///
 /// # Errors
 ///
@@ -344,6 +344,14 @@ fn start_table(p: &Image, fs: Handle) -> Result<Handle, &'static str> {
             })
             .map_err(|_| "cap(cota de páginas grandes)")?;
         push(kabi::startup::KIND_PAGES_QUOTA, h);
+    }
+    if let Some(stats) = crate::kstats::capability() {
+        let h = p
+            .cspace
+            .lock()
+            .insert(stats)
+            .map_err(|_| "cap(contadores)")?;
+        push(kabi::startup::KIND_STATS, h);
     }
     let mut bytes = [0u8; 4096];
     bytes[0..4].copy_from_slice(&MAGIC.to_le_bytes());
