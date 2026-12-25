@@ -61,6 +61,7 @@ pub fn ler_lista(texto: &str) -> Result<Vec<Modelo>> {
                 .push((k.trim(), v.trim().trim_matches('"')));
         }
     }
+    let mut vistos = Vec::new();
     tabelas
         .iter()
         .map(|t| {
@@ -76,9 +77,13 @@ pub fn ler_lista(texto: &str) -> Result<Vec<Modelo>> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
                 || nome.starts_with('.')
+                || nome.is_empty()
+                || nome == SINTETICO
+                || vistos.contains(&nome)
             {
-                return Err(format!("modelos.toml: nome inválido: {nome}"));
+                return Err(format!("modelos.toml: nome inválido ou repetido: {nome:?}"));
             }
+            vistos.push(nome.clone());
             Ok(Modelo {
                 url: campo("url")?,
                 sha256: hex32(&campo("sha256")?)
@@ -331,9 +336,12 @@ pub fn modelos(nomes: &[String]) -> Result {
             ram_minima_mib: m.ram_minima_mib,
         };
         let mut entrada = File::open(&gguf).map_err(|e| format!("abrindo: {e}"))?;
+        // Só ganha o nome final um pacote inteiro.
+        let parte = destino.with_extension("omdl-parte");
         let mut saida =
-            File::create(&destino).map_err(|e| format!("criando {}: {e}", destino.display()))?;
+            File::create(&parte).map_err(|e| format!("criando {}: {e}", parte.display()))?;
         empacotar(&ficha, &conferido, &mut entrada, &mut saida)?;
+        fs::rename(&parte, &destino).map_err(|e| format!("gravando {}: {e}", destino.display()))?;
         println!("xtask: {}", destino.display());
     }
     Ok(())
@@ -408,6 +416,19 @@ mod tests {
         assert!(lista.iter().all(|m| !m.url.contains("/resolve/main/")));
         assert!(ler_lista("[[modelo]]\nnome = \"../x\"").is_err());
         assert!(ler_lista("nome = \"x\"").is_err());
+        // Nomes vazio, repetido ou o do sintético disputariam o mesmo arquivo.
+        let entrada = |nome: &str| {
+            format!(
+                "[[modelo]]\nnome = \"{nome}\"\nurl = \"u\"\nsha256 = \"{}\"\n\
+                 licenca = \"MIT\"\narquitetura = \"a\"\nquantizacao = \"q\"\n\
+                 ram_minima_mib = 1\n",
+                "0".repeat(64)
+            )
+        };
+        assert!(ler_lista(&entrada("x")).is_ok());
+        assert!(ler_lista(&entrada("")).is_err());
+        assert!(ler_lista(&entrada(SINTETICO)).is_err());
+        assert!(ler_lista(&(entrada("x") + &entrada("x"))).is_err());
     }
 
     #[test]
