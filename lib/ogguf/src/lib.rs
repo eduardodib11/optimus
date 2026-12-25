@@ -37,8 +37,8 @@ pub const MAX_TENSORS: u64 = 4096;
 pub const MAX_ARRAY_LEN: u64 = 1 << 20;
 /// Maior texto, em bytes (chaves param em 65535, como diz o formato).
 pub const MAX_STRING_LEN: u64 = 1 << 20;
-/// Maior nome de tensor, em bytes.
-pub const MAX_NAME_LEN: u64 = 64;
+/// Maior nome de tensor, em bytes (`GGML_MAX_NAME` conta o NUL final).
+pub const MAX_NAME_LEN: u64 = 63;
 /// Maior alinhamento aceito.
 pub const MAX_ALIGNMENT: u32 = 1 << 16;
 

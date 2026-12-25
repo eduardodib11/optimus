@@ -182,13 +182,20 @@ fn false_sizes_are_refused() {
     // Dimensões cujo produto estoura, e um tensor maior que o arquivo.
     let mut b = Build::new();
     b.tensor("a", &[1, 1], 1);
-    let mut f = b.file();
-    let dims = f.windows(8).rposition(|w| w == 1u64.to_le_bytes()).unwrap();
-    // A última sequência `1u64` é a segunda dimensão.
-    for n in [u64::MAX, 1 << 40] {
-        f[dims..dims + 8].copy_from_slice(&n.to_le_bytes());
-        assert!(Gguf::parse(&f).is_err());
-    }
+    let f = b.file();
+    let name = string(b"a");
+    // Depois do nome vêm o número de dimensões (`u32`) e as dimensões.
+    let dims = f.windows(name.len()).position(|w| w == name).unwrap() + name.len() + 4;
+    let with = |x: u64, y: u64| {
+        let mut f = f.clone();
+        f[dims..dims + 8].copy_from_slice(&x.to_le_bytes());
+        f[dims + 8..dims + 16].copy_from_slice(&y.to_le_bytes());
+        Gguf::parse(&f).unwrap_err()
+    };
+    // Estoura no produto das dimensões, no tamanho em bytes, ou só não cabe.
+    assert_eq!(with(1 << 40, 1 << 40), Error::TooLarge);
+    assert_eq!(with(1, u64::MAX), Error::TooLarge);
+    assert_eq!(with(1, 1 << 40), Error::Truncated);
 }
 
 #[test]
@@ -253,7 +260,10 @@ fn bad_tensors_are_refused() {
     assert_eq!(one("a", &[], 1), Error::BadShape);
     assert_eq!(one("a", &[1; 5], 1), Error::BadShape);
     assert_eq!(one("", &[1], 1), Error::BadShape);
-    assert_eq!(one(&"n".repeat(65), &[1], 1), Error::TooLarge);
+    assert_eq!(one(&"n".repeat(64), &[1], 1), Error::TooLarge);
+    let mut b = Build::new();
+    b.tensor(&"n".repeat(63), &[1], 1);
+    assert!(Gguf::parse(&b.file()).is_ok());
     let mut b = Build::new();
     b.tensor("a", &[1], 1);
     b.tensor("a", &[1], 1);
