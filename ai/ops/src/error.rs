@@ -48,7 +48,7 @@ pub enum ErrorKind {
     /// Tipo errado.
     Mismatch {
         /// O que cabia ali.
-        expected: &'static str,
+        expected: String,
         /// O que foi escrito.
         found: Type,
     },

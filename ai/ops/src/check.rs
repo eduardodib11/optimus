@@ -2,6 +2,7 @@
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt::Display;
 
 use crate::ast::{Call, Expr, ExprKind, Op, Plan, Pos, Stmt, StmtKind};
 use crate::types::{Catalog, Param, Record, Ret, Type, schema};
@@ -22,11 +23,12 @@ fn fail<T>(kind: ErrorKind, pos: Pos) -> Result<T, Error> {
     Err(Error { kind, pos })
 }
 
-fn mismatch<T>(expected: &'static str, found: Type, pos: Pos) -> Result<T, Error> {
+fn mismatch<T>(expected: impl Display, found: Type, pos: Pos) -> Result<T, Error> {
+    let expected = expected.to_string();
     fail(ErrorKind::Mismatch { expected, found }, pos)
 }
 
-fn expect(found: Type, ok: bool, expected: &'static str, pos: Pos) -> Result<(), Error> {
+fn expect(found: Type, ok: bool, expected: impl Display, pos: Pos) -> Result<(), Error> {
     if ok {
         Ok(())
     } else {
@@ -139,6 +141,7 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 let Some(tool) = self.catalog.iter().find(|t| t.name == name) else {
+                    self.method_on_variable(name, pos)?;
                     return fail(ErrorKind::UnknownTool(name.to_string()), pos);
                 };
                 let found = self.args(call, tool.params, pos)?;
@@ -148,6 +151,17 @@ impl<'a> Checker<'a> {
                     Ret::Schema => found.map(Type::Record),
                 })
             }
+        }
+    }
+
+    /// `x.nome()` com `x` variável é um método que não existe, não uma
+    /// ferramenta: o leitor não sabe quais nomes são variáveis.
+    fn method_on_variable(&self, name: &str, pos: Pos) -> Result<(), Error> {
+        match name.split_once('.') {
+            Some((base, method)) if self.scope.iter().any(|v| v.0 == base) => {
+                fail(ErrorKind::UnknownMethod(method.to_string()), pos)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -185,7 +199,7 @@ impl<'a> Checker<'a> {
                 Param::Value(want) => {
                     let ty = self.value(&arg.value)?;
                     if ty != want {
-                        return mismatch(name_of(want), ty, at);
+                        return mismatch(want, ty, at);
                     }
                 }
                 Param::Any => {
@@ -228,7 +242,7 @@ impl<'a> Checker<'a> {
                 let ty = self.value(first)?;
                 for item in items {
                     let found = self.value(item)?;
-                    expect(found, found == ty, name_of(ty), item.pos)?;
+                    expect(found, found == ty, ty, item.pos)?;
                 }
                 let list: &'static Type = match ty {
                     Type::Text => &Type::Text,
@@ -291,10 +305,15 @@ impl<'a> Checker<'a> {
                     let ordered = matches!(left, Type::Number | Type::Date);
                     expect(left, ordered, "numero ou data", a.pos)?;
                 }
-                expect(right, right == left, name_of(left), b.pos)?;
+                expect(right, right == left, left, b.pos)?;
                 Ok(Type::Bool)
             }
-            E::Call(call) => pure_call(call, pos),
+            E::Call(call) => {
+                if !self.catalog.iter().any(|t| t.name == call.name) {
+                    self.method_on_variable(&call.name, pos)?;
+                }
+                pure_call(call, pos)
+            }
         }
     }
 }
@@ -313,18 +332,6 @@ fn pure_call(call: &Call, pos: Pos) -> Result<Type, Error> {
             pos,
         ),
         (name, _) => fail(ErrorKind::NestedCall(name.to_string()), pos),
-    }
-}
-
-/// O nome de um tipo, para a mensagem de erro.
-fn name_of(ty: Type) -> &'static str {
-    match ty {
-        Type::Text => "texto",
-        Type::Number => "numero",
-        Type::Bool => "logico",
-        Type::Date => "data",
-        Type::List(_) => "uma lista",
-        Type::Record(r) => r.name,
     }
 }
 

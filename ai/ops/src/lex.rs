@@ -147,7 +147,8 @@ fn number(s: &str) -> Option<Number> {
     };
     // `finish` recusa o que sobrar, como o `07` de `007`.
     json.finish().ok()?;
-    Some(n)
+    // O `ojson` limita os decimais; um inteiro caberia até o fim do `i64`.
+    (n.mantissa.unsigned_abs() < 10_u64.pow(18)).then_some(n)
 }
 
 /// Confere tamanho, UTF-8 e caracteres e separa os símbolos; o último é
@@ -166,7 +167,9 @@ pub(crate) fn lex(source: &[u8]) -> Result<Vec<(Tok, Pos)>, Error> {
         pos: start,
     };
     while let Some(c) = lexer.peek() {
-        if forbidden(c) {
+        // `\r` só em `\r\n`: sozinho, numa tela, o resto da linha cobriria o começo.
+        let lone_cr = c == '\r' && !lexer.rest.starts_with("\r\n");
+        if lone_cr || forbidden(c) {
             return fail(ErrorKind::ForbiddenChar, lexer.pos);
         }
         lexer.bump();

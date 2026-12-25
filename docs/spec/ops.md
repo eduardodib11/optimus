@@ -43,7 +43,7 @@ arg       = [ nome ":" ] expr
 - **Texto:** entre aspas, numa linha só, com os escapes `\"`, `\\`, `\n` e `\t`.
 - **Número:** decimal exato, o mesmo da HUD Spec (`12`, `-3.50`): até 18 dígitos, sem expoente e sem ponto flutuante.
 - **Comentário:** `//` até o fim da linha.
-- **Caracteres:** o plano é UTF-8 e não tem caractere de controle (fora `\n`, `\r` e `\t`), separador de linha (U+2028, U+2029), marca de direção (U+061C, U+200E, U+200F, U+202A a U+202E, U+2066 a U+2069) nem U+FEFF, nem dentro de comentário: esses caracteres forjam o que aparece na tela.
+- **Caracteres:** o plano é UTF-8 e não tem caractere de controle (fora `\n`, `\t` e o `\r` de um `\r\n`), separador de linha (U+2028, U+2029), marca de direção (U+061C, U+200E, U+200F, U+202A a U+202E, U+2066 a U+2069) nem U+FEFF, nem dentro de comentário: esses caracteres forjam o que aparece na tela.
 
 ## Limites
 
@@ -52,7 +52,7 @@ arg       = [ nome ":" ] expr
 | Tamanho do plano | 16 KiB |
 | Instruções (cada `else if` conta uma) | 64 |
 | Blocos `if`/`for` aninhados | 4 |
-| Altura de uma expressão | 8 |
+| Altura de uma expressão (parênteses e `not` aninhados também contam) | 8 |
 | Itens de uma lista | 256 |
 | Passos executados | 512 |
 

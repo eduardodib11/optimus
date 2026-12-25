@@ -6,26 +6,58 @@
 use libfuzzer_sys::fuzz_target;
 use ops::{Param, Record, Ret, Stmt, StmtKind, Tool, Type};
 
+const TEXT: Type = Type::Text;
+const MAIL: Record = Record {
+    name: "Mail",
+    fields: &[("assunto", TEXT)],
+};
 const FILE: Record = Record {
     name: "Arquivo",
-    fields: &[("nome", Type::Text), ("caminho", Type::Text), ("modificado", Type::Date)],
+    fields: &[
+        ("nome", TEXT),
+        ("caminho", TEXT),
+        ("modificado", Type::Date),
+    ],
+};
+const STATUS: Record = Record {
+    name: "Status",
+    fields: &[("bateria", Type::Number)],
 };
 
+/// O mesmo catálogo de exemplo dos testes, para as sementes chegarem à checagem.
 const CATALOG: &[Tool] = &[
     Tool {
-        name: "files.list",
-        params: &[("folder", Param::Value(Type::Text))],
-        ret: Ret::Value(Type::List(&Type::Record(&FILE))),
-    },
-    Tool {
-        name: "files.trash",
-        params: &[("path", Param::Value(Type::Text))],
-        ret: Ret::Nothing,
+        name: "mail.list",
+        params: &[
+            ("folder", Param::Value(TEXT)),
+            ("since", Param::Value(Type::Date)),
+        ],
+        ret: Ret::Value(Type::List(&Type::Record(&MAIL))),
     },
     Tool {
         name: "reader.summarize",
         params: &[("source", Param::Any), ("schema", Param::Schema)],
         ret: Ret::Schema,
+    },
+    Tool {
+        name: "files.list",
+        params: &[("folder", Param::Value(TEXT))],
+        ret: Ret::Value(Type::List(&Type::Record(&FILE))),
+    },
+    Tool {
+        name: "files.read",
+        params: &[("path", Param::Value(TEXT))],
+        ret: Ret::Value(TEXT),
+    },
+    Tool {
+        name: "files.trash",
+        params: &[("path", Param::Value(TEXT))],
+        ret: Ret::Nothing,
+    },
+    Tool {
+        name: "status.get",
+        params: &[],
+        ret: Ret::Value(Type::Record(&STATUS)),
     },
 ];
 
@@ -34,9 +66,16 @@ fn measure(body: &[Stmt], depth: usize) -> (usize, usize) {
     let (mut count, mut max) = (0, depth);
     for s in body {
         let blocks: Vec<&[Stmt]> = match &s.kind {
-            StmtKind::If { branches, otherwise } => {
+            StmtKind::If {
+                branches,
+                otherwise,
+            } => {
                 count += branches.len();
-                branches.iter().map(|b| &b.1[..]).chain([&otherwise[..]]).collect()
+                branches
+                    .iter()
+                    .map(|b| &b.1[..])
+                    .chain(Some(&otherwise[..]).filter(|o| !o.is_empty()))
+                    .collect()
             }
             StmtKind::For { body, .. } => {
                 count += 1;
@@ -47,12 +86,11 @@ fn measure(body: &[Stmt], depth: usize) -> (usize, usize) {
                 Vec::new()
             }
         };
+        // Um bloco vazio também é um nível; o `else` ausente, não.
         for b in blocks {
             let (c, d) = measure(b, depth + 1);
             count += c;
-            if !b.is_empty() {
-                max = max.max(d);
-            }
+            max = max.max(d);
         }
     }
     (count, max)

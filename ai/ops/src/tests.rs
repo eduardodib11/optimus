@@ -229,8 +229,40 @@ fn numbers_and_texts() {
         ErrorKind::Number
     );
     assert_eq!(kind(&plan("let a = 007")), ErrorKind::Number);
+    assert!(load(plan("let a = 999999999999999999").as_bytes(), CATALOG).is_ok());
+    assert_eq!(
+        kind(&plan("let a = 1000000000000000000")),
+        ErrorKind::Number
+    );
     assert_eq!(kind(&plan("let a = [1][-1]")), ErrorKind::Number);
     assert_eq!(kind(&plan("let a = [1][0.5]")), ErrorKind::Number);
+}
+
+#[test]
+fn carriage_return_only_before_newline() {
+    assert!(load(b"plan \"t\" {\r\n status.get()\r\n}", CATALOG).is_ok());
+    let hidden = plan("files.trash(\"x\") //\rstatus.get()\n");
+    assert_eq!(kind(&hidden), ErrorKind::ForbiddenChar);
+}
+
+#[test]
+fn unknown_method_on_a_variable() {
+    for body in ["let n = a.size()", "a.size()", "if a.size() > 0 { }"] {
+        let src = plan(&format!("let a = [1] {body}"));
+        assert_eq!(kind(&src), ErrorKind::UnknownMethod("size".to_string()));
+    }
+}
+
+#[test]
+fn list_mismatch_names_the_item_type() {
+    let e = load(plan("files.trash([1])").as_bytes(), CATALOG).unwrap_err();
+    assert!(
+        e.to_string()
+            .ends_with("esperava texto, veio lista<numero>"),
+        "{e}"
+    );
+    let e = load(plan("let a = [1] == [1]").as_bytes(), CATALOG).unwrap_err();
+    assert!(e.to_string().ends_with("veio lista<numero>"), "{e}");
 }
 
 #[test]
