@@ -1,0 +1,2631 @@
+N	100352
+T	0	1	!
+T	1	1	"
+T	2	1	#
+T	3	1	$
+T	4	1	%
+T	5	1	&
+T	6	1	'
+T	7	1	(
+T	8	1	)
+T	9	1	*
+T	10	1	+
+T	11	1	,
+T	12	1	-
+T	13	1	.
+T	14	1	/
+T	15	1	0
+T	16	1	1
+T	17	1	2
+T	18	1	3
+T	19	1	4
+T	20	1	5
+T	21	1	6
+T	22	1	7
+T	23	1	8
+T	24	1	9
+T	25	1	:
+T	26	1	;
+T	27	1	<
+T	28	1	=
+T	29	1	>
+T	30	1	?
+T	31	1	@
+T	32	1	A
+T	33	1	B
+T	34	1	C
+T	35	1	D
+T	36	1	E
+T	37	1	F
+T	38	1	G
+T	39	1	H
+T	40	1	I
+T	41	1	J
+T	42	1	K
+T	43	1	L
+T	44	1	M
+T	45	1	N
+T	46	1	O
+T	47	1	P
+T	48	1	Q
+T	49	1	R
+T	50	1	S
+T	51	1	T
+T	52	1	U
+T	53	1	V
+T	54	1	W
+T	55	1	X
+T	56	1	Y
+T	57	1	Z
+T	58	1	[
+T	59	1	\
+T	60	1	]
+T	61	1	^
+T	62	1	_
+T	63	1	`
+T	64	1	a
+T	65	1	b
+T	66	1	c
+T	67	1	d
+T	68	1	e
+T	69	1	f
+T	70	1	g
+T	71	1	h
+T	72	1	i
+T	73	1	j
+T	74	1	k
+T	75	1	l
+T	76	1	m
+T	77	1	n
+T	78	1	o
+T	79	1	p
+T	80	1	q
+T	81	1	r
+T	82	1	s
+T	83	1	t
+T	84	1	u
+T	85	1	v
+T	86	1	w
+T	87	1	x
+T	88	1	y
+T	89	1	z
+T	90	1	{
+T	91	1	|
+T	92	1	}
+T	93	1	~
+T	94	1	¡
+T	95	1	¢
+T	96	1	£
+T	97	1	¤
+T	98	1	¥
+T	99	1	¦
+T	100	1	§
+T	101	1	¨
+T	102	1	©
+T	103	1	ª
+T	104	1	«
+T	105	1	¬
+T	106	1	®
+T	107	1	¯
+T	108	1	°
+T	109	1	±
+T	110	1	²
+T	111	1	³
+T	112	1	´
+T	113	1	µ
+T	114	1	¶
+T	115	1	·
+T	116	1	¸
+T	117	1	¹
+T	118	1	º
+T	119	1	»
+T	120	1	¼
+T	121	1	½
+T	122	1	¾
+T	123	1	¿
+T	124	1	À
+T	125	1	Á
+T	126	1	Â
+T	127	1	Ã
+T	128	1	Ä
+T	129	1	Å
+T	130	1	Æ
+T	131	1	Ç
+T	132	1	È
+T	133	1	É
+T	134	1	Ê
+T	135	1	Ë
+T	136	1	Ì
+T	137	1	Í
+T	138	1	Î
+T	139	1	Ï
+T	140	1	Ð
+T	141	1	Ñ
+T	142	1	Ò
+T	143	1	Ó
+T	144	1	Ô
+T	145	1	Õ
+T	146	1	Ö
+T	147	1	×
+T	148	1	Ø
+T	149	1	Ù
+T	150	1	Ú
+T	151	1	Û
+T	152	1	Ü
+T	153	1	Ý
+T	154	1	Þ
+T	155	1	ß
+T	156	1	à
+T	157	1	á
+T	158	1	â
+T	159	1	ã
+T	160	1	ä
+T	161	1	å
+T	162	1	æ
+T	163	1	ç
+T	164	1	è
+T	165	1	é
+T	166	1	ê
+T	167	1	ë
+T	168	1	ì
+T	169	1	í
+T	170	1	î
+T	171	1	ï
+T	172	1	ð
+T	173	1	ñ
+T	174	1	ò
+T	175	1	ó
+T	176	1	ô
+T	177	1	õ
+T	178	1	ö
+T	179	1	÷
+T	180	1	ø
+T	181	1	ù
+T	182	1	ú
+T	183	1	û
+T	184	1	ü
+T	185	1	ý
+T	186	1	þ
+T	187	1	ÿ
+T	188	1	Ā
+T	189	1	ā
+T	190	1	Ă
+T	191	1	ă
+T	192	1	Ą
+T	193	1	ą
+T	194	1	Ć
+T	195	1	ć
+T	196	1	Ĉ
+T	197	1	ĉ
+T	198	1	Ċ
+T	199	1	ċ
+T	200	1	Č
+T	201	1	č
+T	202	1	Ď
+T	203	1	ď
+T	204	1	Đ
+T	205	1	đ
+T	206	1	Ē
+T	207	1	ē
+T	208	1	Ĕ
+T	209	1	ĕ
+T	210	1	Ė
+T	211	1	ė
+T	212	1	Ę
+T	213	1	ę
+T	214	1	Ě
+T	215	1	ě
+T	216	1	Ĝ
+T	217	1	ĝ
+T	218	1	Ğ
+T	219	1	ğ
+T	220	1	Ġ
+T	221	1	ġ
+T	222	1	Ģ
+T	223	1	ģ
+T	224	1	Ĥ
+T	225	1	ĥ
+T	226	1	Ħ
+T	227	1	ħ
+T	228	1	Ĩ
+T	229	1	ĩ
+T	230	1	Ī
+T	231	1	ī
+T	232	1	Ĭ
+T	233	1	ĭ
+T	234	1	Į
+T	235	1	į
+T	236	1	İ
+T	237	1	ı
+T	238	1	Ĳ
+T	239	1	ĳ
+T	240	1	Ĵ
+T	241	1	ĵ
+T	242	1	Ķ
+T	243	1	ķ
+T	244	1	ĸ
+T	245	1	Ĺ
+T	246	1	ĺ
+T	247	1	Ļ
+T	248	1	ļ
+T	249	1	Ľ
+T	250	1	ľ
+T	251	1	Ŀ
+T	252	1	ŀ
+T	253	1	Ł
+T	254	1	ł
+T	255	1	Ń
+T	256	1	ĠĠ
+T	257	1	ĠĠĠĠ
+T	258	1	in
+T	259	1	Ġt
+T	260	1	ĠĠĠĠĠĠĠĠ
+T	261	1	er
+T	262	1	ĠĠĠ
+T	263	1	on
+T	264	1	Ġa
+T	265	1	re
+T	266	1	at
+T	267	1	st
+T	268	1	en
+T	269	1	or
+T	270	1	Ġth
+T	271	1	ĊĊ
+T	272	1	Ġc
+T	273	1	le
+T	274	1	Ġs
+T	275	1	it
+T	276	1	an
+T	277	1	ar
+T	278	1	al
+T	279	1	Ġthe
+T	280	1	;Ċ
+T	281	1	Ġp
+T	282	1	Ġf
+T	283	1	ou
+T	284	1	Ġ=
+T	285	1	is
+T	286	1	ĠĠĠĠĠĠĠ
+T	287	1	ing
+T	288	1	es
+T	289	1	Ġw
+T	292	1	ic
+T	293	1	Ġb
+T	294	1	Ġd
+T	295	1	et
+T	296	1	Ġm
+T	297	1	Ġo
+T	298	1	ĉĉ
+T	299	1	ro
+T	300	1	as
+T	301	1	el
+T	303	1	nd
+T	304	1	Ġin
+T	305	1	Ġh
+T	306	1	ent
+T	307	1	id
+T	308	1	Ġn
+T	309	1	am
+T	311	1	Ġto
+T	312	1	Ġre
+T	313	1	--
+T	314	1	Ġ{
+T	316	1	om
+T	317	1	);Ċ
+T	318	1	im
+T	319	1	čĊ
+T	320	1	Ġ(
+T	321	1	il
+T	322	1	//
+T	324	1	ur
+T	325	1	se
+T	326	1	Ġl
+T	327	1	ex
+T	328	1	ĠS
+T	329	1	ad
+T	330	1	Ġ"
+T	331	1	ch
+T	332	1	ut
+T	334	1	**
+T	335	1	Ġ}
+T	336	1	em
+T	337	1	ol
+T	339	1	th
+T	341	1	Ġ{Ċ
+T	343	1	ig
+T	344	1	iv
+T	347	1	od
+T	348	1	Ġv
+T	351	1	ag
+T	352	1	ay
+T	353	1	Ġ*
+T	354	1	ot
+T	355	1	us
+T	357	1	Ġst
+T	358	1	ĠI
+T	359	1	un
+T	360	1	ul
+T	361	1	ue
+T	362	1	ĠA
+T	364	1	Ġ'
+T	365	1	ew
+T	366	1	Ġ<
+T	368	1	()
+T	369	1	Ġfor
+T	370	1	ab
+T	372	1	um
+T	374	1	Ġis
+T	375	1	pe
+T	376	1	tr
+T	378	1	âĢ
+T	383	1	he
+T	384	1	Ġe
+T	385	1	lo
+T	395	1	ass
+T	396	1	int
+T	399	1	urn
+T	402	1	av
+T	405	1	->
+T	406	1	nt
+T	408	1	end
+T	409	1	Ġde
+T	410	1	00
+T	413	1	turn
+T	415	1	ĠĠĠĠĠ
+T	416	1	lic
+T	417	1	res
+T	426	1	ĠB
+T	427	1	ht
+T	428	1	ext
+T	429	1	="
+T	432	1	ĠR
+T	433	1	Ġit
+T	435	1	ĠF
+T	436	1	Ġr
+T	437	1	os
+T	439	1	Ġas
+T	441	1	ke
+T	444	1	con
+T	447	1	qu
+T	448	1	lass
+T	451	1	de
+T	454	1	op
+T	457	1	Ġ}Ċ
+T	459	1	Ġan
+T	462	1	ri
+T	467	1	ain
+T	468	1	ĠW
+T	470	1	Ġcom
+T	472	1	art
+T	473	1	ĠH
+T	477	1	Ġor
+T	478	1	est
+T	479	1	ment
+T	482	1	Ġ-
+T	483	1	ine
+T	485	1	ind
+T	487	1	::
+T	490	1	Ġtr
+T	495	1	ult
+T	496	1	str
+T	497	1	..
+T	498	1	",
+T	501	1	pl
+T	508	1	20
+T	511	1	oc
+T	512	1	:Ċ
+T	513	1	Ġse
+T	514	1	Ġle
+T	517	1	{Ċ
+T	519	1	ant
+T	520	1	Ġat
+T	521	1	ase
+T	522	1	.c
+T	524	1	</
+T	526	1	ang
+T	529	1	âĢĻ
+T	530	1	_t
+T	532	1	ial
+T	534	1	}Ċ
+T	538	1	Ġclass
+T	539	1	Ġnot
+T	545	1	();Ċ
+T	546	1	ont
+T	548	1	are
+T	550	1	Ġpr
+T	554	1	ure
+T	558	1	.p
+T	561	1	ast
+T	564	1	ok
+T	566	1	cl
+T	570	1	).
+T	577	1	Ġu
+T	584	1	Ġwe
+T	588	1	ve
+T	589	1	ath
+T	593	1	que
+T	595	1	))
+T	596	1	's
+T	599	1	yst
+T	602	1	Ġi
+T	603	1	Ġus
+T	605	1	10
+T	607	1	ail
+T	612	1	Ġ&
+T	615	1	ystem
+T	635	1	ite
+T	638	1	ome
+T	639	1	ĠâĢ
+T	643	1	ER
+T	645	1	les
+T	650	1	ĠV
+T	652	1	pr
+T	657	1	ll
+T	665	1	Ġen
+T	668	1	te
+T	674	1	Ġ#
+T	689	1	ia
+T	691	1	IN
+T	693	1	return
+T	698	1	ple
+T	700	1	ther
+T	717	1	12
+T	720	1	ĠĊ
+T	729	1	ens
+T	747	1	li
+T	755	1	def
+T	757	1	Ġme
+T	760	1	">
+T	762	1	ec
+T	778	1	cont
+T	784	1	ss
+T	793	1	RE
+T	794	1	":
+T	796	1	tp
+T	797	1	eg
+T	802	1	Ġar
+T	805	1	ser
+T	817	1	use
+T	818	1	ne
+T	819	1	ish
+T	822	1	io
+T	830	1	ef
+T	831	1	fo
+T	835	1	AT
+T	837	1	Ġtrue
+T	838	1	val
+T	843	1	32
+T	862	1	ĉreturn
+T	863	1	âĢĿ
+T	865	1	Ġx
+T	868	1	15
+T	869	1	ov
+T	877	1	LE
+T	878	1	OR
+T	880	1	tem
+T	881	1	čĊčĊ
+T	882	1	user
+T	883	1	Ġ)
+T	884	1	com
+T	890	1	_b
+T	906	1	we
+T	908	1	Ġli
+T	912	1	Ġno
+T	916	1	.com
+T	924	1	Ġsu
+T	931	1	000
+T	936	1	ca
+T	937	1	SE
+T	939	1	sh
+T	943	1	new
+T	951	1	Ġdes
+T	956	1	't
+T	964	1	IT
+T	965	1	EN
+T	966	1	30
+T	968	1	(f
+T	969	1	ra
+T	975	1	14
+T	978	1	Ã©
+T	983	1	ng
+T	984	1	AL
+T	991	1	Ġem
+T	996	1	ĠĠĠĠĠĠ
+T	997	1	):Ċ
+T	998	1	to
+T	1005	1	Ġuse
+T	1028	1	Ġte
+T	1030	1	co
+T	1031	1	nc
+T	1037	1	ade
+T	1058	1	class
+T	1062	1	Ġval
+T	1065	1	ys
+T	1069	1	Ġpe
+T	1073	1	of
+T	1080	1	Ġco
+T	1082	1	ise
+T	1093	1	Ġlike
+T	1095	1	Ġlet
+T	1097	1	Ġam
+T	1098	1	rol
+T	1111	1	AN
+T	1122	1	ian
+T	1123	1	idth
+T	1129	1	://
+T	1135	1	50
+T	1136	1	ush
+T	1141	1	amp
+T	1167	1	Ġz
+T	1169	1	let
+T	1182	1	CT
+T	1186	1	ĉf
+T	1187	1	24
+T	1198	1	Ġ--
+T	1206	1	Ġcl
+T	1217	1	Ġuser
+T	1218	1	Ġent
+T	1224	1	item
+T	1231	1	ttp
+T	1237	1	);
+T	1277	1	http
+T	1280	1	Ġind
+T	1286	1	ole
+T	1299	1	ular
+T	1300	1	ãĢ
+T	1301	1	ĠÐ
+T	1308	1	RO
+T	1316	1	day
+T	1320	1	td
+T	1331	1	mp
+T	1342	1	text
+T	1374	1	print
+T	1394	1	az
+T	1419	1	23
+T	1421	1	Ġrec
+T	1432	1	ĊĊĊ
+T	1474	1	-m
+T	1518	1	Ġsee
+T	1532	1	Ðµ
+T	1543	1	man
+T	1545	1	ample
+T	1546	1	tn
+T	1560	1	Ġes
+T	1602	1	ĉĊ
+T	1609	1	ik
+T	1610	1	reg
+T	1616	1	rint
+T	1627	1	26
+T	1661	1	Ġnum
+T	1671	1	Wh
+T	1680	1	):
+T	1706	1	lish
+T	1717	1	ĠÃ
+T	1721	1	01
+T	1725	1	ps
+T	1745	1	_r
+T	1753	1	ING
+T	1764	1	ma
+T	1765	1	Ġsur
+T	1773	1	-d
+T	1774	1	45
+T	1795	1	Ġhttp
+T	1820	1	the
+T	1826	1	Ġest
+T	1830	1	ÑĤ
+T	1832	1	Ã³
+T	1837	1	HE
+T	1840	1	Ð¸
+T	1867	1	Ġcor
+T	1871	1	Ġmem
+T	1891	1	Ġdi
+T	1894	1	ather
+T	1904	1	true
+T	1913	1	Ġfin
+T	1919	1	ty
+T	1925	1	Ġmain
+T	1937	1	OM
+T	1958	1	34
+T	1962	1	not
+T	1964	1	her
+T	1981	1	âĢ¦
+T	1995	1	Ã¡
+T	1998	1	(i
+T	2000	1	for
+T	2001	1	ĠâĢĶ
+T	2002	1	ten
+T	2005	1	ui
+T	2006	1	ĠIN
+T	2063	1	come
+T	2067	1	bl
+T	2118	1	âĢľ
+T	2120	1	(x
+T	2145	1	Ġvis
+T	2147	1	ĠAN
+T	2170	1	As
+T	2171	1	ret
+T	2176	1	ee
+T	2178	1	();
+T	2188	1	ĠÂ
+T	2191	1	ism
+T	2192	1	ai
+T	2201	1	no
+T	2203	1	sp
+T	2221	1	tra
+T	2232	1	Qu
+T	2233	1	ÑĢ
+T	2243	1	ãģ
+T	2259	1	ina
+T	2267	1	Ġfa
+T	2279	1	UE
+T	2302	1	xt
+T	2345	1	âĢĶ
+T	2351	1	're
+T	2355	1	ĠĠĊ
+T	2356	1	Le
+T	2366	1	202
+T	2379	1	angu
+T	2382	1	ero
+T	2387	1	(l
+T	2392	1	tes
+T	2397	1	65
+T	2407	1	cur
+T	2437	1	02
+T	2445	1	sc
+T	2448	1	Ã¼
+T	2453	1	ram
+T	2470	1	num
+T	2485	1	https
+T	2527	1	start
+T	2549	1	eturn
+T	2554	1	pi
+T	2556	1	!--
+T	2586	1	Ġcome
+T	2615	1	.push
+T	2629	1	ta
+T	2709	1	Ġos
+T	2727	1	me
+T	2739	1	ru
+T	2749	1	vis
+T	2771	1	Ġsure
+T	2818	1	EL
+T	2823	1	icro
+T	2827	1	rec
+T	2845	1	ãĥ
+T	2846	1	'm
+T	2850	1	ari
+T	2910	1	inc
+T	2917	1	Ġcur
+T	2925	1	omb
+T	2928	1	Ġâ
+T	2933	1	au
+T	2946	1	59
+T	3009	1	Ġstop
+T	3043	1	ike
+T	3055	1	do
+T	3059	1	ze
+T	3080	1	67
+T	3087	1	HER
+T	3097	1	AY
+T	3105	1	ama
+T	3172	1	mb
+T	3174	1	41
+T	3175	1	width
+T	3208	1	Ġlik
+T	3209	1	Ã§
+T	3231	1	base
+T	3251	1	ij
+T	3273	1	Ġpo
+T	3276	1	Ġant
+T	3281	1	Ġdest
+T	3282	1	Ã£
+T	3299	1	»¿
+T	3305	1	ï»¿
+T	3315	1	da
+T	3347	1	Ġpast
+T	3355	1	Ġvi
+T	3358	1	'll
+T	3372	1	avor
+T	3380	1	esc
+T	3415	1	vo
+T	3423	1	rt
+T	3427	1	go
+T	3432	1	Ġtoday
+T	3442	1	ROM
+T	3444	1	ana
+T	3451	1	ĠâĢĺ
+T	3457	1	ici
+T	3458	1	na
+T	3484	1	ãĤ
+T	3487	1	56
+T	3496	1	Ã£o
+T	3565	1	top
+T	3574	1	ä¸
+T	3584	1	Ġ<!--
+T	3647	1	sm
+T	3651	1	ĠAND
+T	3659	1	_of
+T	3678	1	Ġmar
+T	3698	1	Ġcomb
+T	3701	1	TH
+T	3714	1	ros
+T	3716	1	fa
+T	3746	1	oss
+T	3788	1	Ġhttps
+T	3796	1	mail
+T	3817	1	lin
+T	3869	1	ĠÃł
+T	3873	1	FO
+T	3902	1	main
+T	3923	1	What
+T	3929	1	Ġ-->
+T	3935	1	unt
+T	4008	1	ili
+T	4012	1	OK
+T	4034	1	Ġvisit
+T	4042	1	ico
+T	4046	1	ĠÃ©
+T	4053	1	LECT
+T	4064	1	AND
+T	4079	1	amic
+T	4119	1	001
+T	4151	1	see
+T	4160	1	Ġvo
+T	4170	1	Ġdig
+T	4194	1	Âł
+T	4247	1	Ġpor
+T	4298	1	ria
+T	4317	1	ha
+T	4328	1	angular
+T	4338	1	dis
+T	4355	1	la
+T	4378	1	vas
+T	4381	1	ua
+T	4393	1	ĠFROM
+T	4406	1	por
+T	4420	1	/p
+T	4424	1	_text
+T	4511	1	ns
+T	4513	1	123
+T	4527	1	'.
+T	4586	1	ATA
+T	4592	1	VE
+T	4678	1	HERE
+T	4708	1	''
+T	4716	1	ĠFOR
+T	4749	1	ba
+T	4752	1	has
+T	4768	1	ague
+T	4799	1	Ġfavor
+T	4835	1	ls
+T	4908	1	like
+T	4916	1	æľ
+T	4919	1	can
+T	4937	1	lt
+T	4963	1	SELECT
+T	5014	1	ises
+T	5018	1	{"
+T	5048	1	ante
+T	5086	1	dest
+T	5169	1	ara
+T	5192	1	cr
+T	5212	1	ablish
+T	5318	1	Ġmut
+T	5320	1	Ġve
+T	5347	1	Ġsem
+T	5362	1	ido
+T	5401	1	ĠWHERE
+T	5431	1	_i
+T	5455	1	ste
+T	5481	1	po
+T	5486	1	ãĢģ
+T	5518	1	ares
+T	5519	1	Do
+T	5589	1	fin
+T	5591	1	Ð²
+T	5634	1	Ġmat
+T	5676	1	ani
+T	5683	1	tt
+T	5701	1	pu
+T	5711	1	VAL
+T	5724	1	ula
+T	5730	1	mar
+T	5752	1	_item
+T	5770	1	ano
+T	5794	1	men
+T	5821	1	Ø§
+T	5898	1	role
+T	5919	1	des
+T	5979	1	ci
+T	6027	1	Ã§Ã£o
+T	6060	1	ECT
+T	6079	1	æĹ
+T	6083	1	92
+T	6133	1	cor
+T	6217	1	ota
+T	6269	1	NG
+T	6323	1	tab
+T	6347	1	ora
+T	6423	1	oday
+T	6431	1	omen
+T	6455	1	si
+T	6486	1	DA
+T	6489	1	mo
+T	6496	1	Ãł
+T	6499	1	<!--
+T	6502	1	Ġpas
+T	6517	1	impl
+T	6570	1	ĠSH
+T	6578	1	Ð¼
+T	6583	1	cha
+T	6592	1	imple
+T	6632	1	ivo
+T	6675	1	Ġvon
+T	6697	1	Ġdesc
+T	6723	1	va
+T	6729	1	ini
+T	6733	1	pa
+T	6792	1	Ãº
+T	6802	1	imp
+T	6868	1	emo
+T	6885	1	ga
+T	6953	1	-de
+T	6973	1	.co
+T	7006	1	bin
+T	7015	1	Ġcu
+T	7060	1	Ġfine
+T	7129	1	mut
+T	7143	1	sem
+T	7145	1	ĉr
+T	7215	1	zer
+T	7235	1	icial
+T	7244	1	EE
+T	7251	1	Ġpa
+T	7294	1	Ġanti
+T	7315	1	Ġzero
+T	7354	1	ĠBE
+T	7414	1	rian
+T	7453	1	jo
+T	7459	1	íķ
+T	7609	1	Ġ).
+T	7643	1	Ġma
+T	7650	1	EC
+T	7741	1	æĸ
+T	7792	1	lik
+T	7806	1	_base
+T	7883	1	ĉe
+T	7907	1	ni
+T	7910	1	ji
+T	7934	1	SA
+T	7947	1	sys
+T	8003	1	=%
+T	8008	1	ĠÎ
+T	8085	1	<p
+T	8161	1	Don
+T	8207	1	dt
+T	8225	1	ND
+T	8318	1	mi
+T	8326	1	gin
+T	8341	1	ÐµÑĤ
+T	8376	1	gi
+T	8385	1	bi
+T	8424	1	anta
+T	8510	1	zi
+T	8637	1	mat
+T	8662	1	ĠWH
+T	8747	1	di
+T	8758	1	SH
+T	8784	1	desc
+T	8858	1	example
+T	8871	1	ĠIT
+T	8875	1	raz
+T	8890	1	gu
+T	8997	1	arian
+T	8998	1	fn
+T	9080	1	æĹ¥
+T	9110	1	nu
+T	9115	1	Ġpi
+T	9125	1	system
+T	9160	1	Ġpin
+T	9254	1	push
+T	9282	1	Ġweather
+T	9314	1	Ġfi
+T	9335	1	141
+T	9355	1	ema
+T	9379	1	hat
+T	9428	1	Ġfav
+T	9459	1	ses
+T	9465	1	Ġentre
+T	9468	1	ðŁ
+T	9520	1	âĢĿ,
+T	9594	1	cos
+T	9684	1	stop
+T	9761	1	lor
+T	9786	1	xa
+T	9913	1	ĠVAL
+T	10138	1	onto
+T	10176	1	vi
+T	10188	1	fi
+T	10194	1	ping
+T	10256	1	Vec
+T	10333	1	ez
+T	10367	1	tre
+T	10386	1	Ùħ
+T	10462	1	ti
+T	10599	1	rio
+T	10602	1	uan
+T	10630	1	tc
+T	10649	1	aria
+T	10725	1	FR
+T	10759	1	mem
+T	10776	1	rv
+T	10830	1	ami
+T	10835	1	Ap
+T	10961	1	456
+T	10997	1	Ġí
+T	11066	1	unte
+T	11068	1	159
+T	11148	1	Ġnu
+T	11206	1	oul
+T	11318	1	Ø±
+T	11410	1	ĠðŁ
+T	11412	1	Ġva
+T	11512	1	ĉret
+T	11531	1	012
+T	11562	1	ĠÐ¼
+T	11564	1	ĠVec
+T	11724	1	-mail
+T	11727	1	234
+T	11751	1	Ġentr
+T	11791	1	Ġtod
+T	11851	1	nic
+T	11855	1	BE
+T	11947	1	ĠHE
+T	12018	1	Ġfo
+T	12097	1	Ġmu
+T	12134	1	star
+T	12558	1	idi
+T	12769	1	ĠÂ«
+T	12791	1	ea
+T	12812	1	alo
+T	12901	1	345
+T	13005	1	aman
+T	13028	1	zo
+T	13114	1	VA
+T	13209	1	oment
+T	13264	1	aÃ§Ã£o
+T	13289	1	Â»
+T	13441	1	oco
+T	13532	1	isi
+T	13545	1	pad
+T	13546	1	ego
+T	13575	1	'S
+T	13576	1	pin
+T	13853	1	<!
+T	13892	1	Ġty
+T	14017	1	Ġze
+T	14115	1	lar
+T	14211	1	ĊĠĠĊ
+T	14320	1	oda
+T	14336	1	âĢĺ
+T	14374	1	265
+T	14448	1	Ġvalor
+T	14486	1	zero
+T	14513	1	_o
+T	14520	1	/a
+T	14635	1	asta
+T	14712	1	:/
+T	14833	1	las
+T	14973	1	_it
+T	15010	1	iten
+T	15124	1	sim
+T	15471	1	Ġliv
+T	15479	1	mu
+T	15491	1	Ġesta
+T	15559	1	TA
+T	15561	1	weather
+T	15719	1	anti
+T	15780	1	quiv
+T	15833	1	ĠestÃ¡
+T	15836	1	AI
+T	15844	1	antes
+T	15959	1	pic
+T	16019	1	ĠHER
+T	16067	1	âĢĭ
+T	16080	1	uni
+T	16144	1	ãģ®
+T	16158	1	cial
+T	16325	1	ä¸Ń
+T	16357	1	eman
+T	16409	1	ishment
+T	16948	1	Ġesp
+T	16954	1	/e
+T	16960	1	iga
+T	16985	1	enta
+T	16998	1	ĠSA
+T	17038	1	icos
+T	17043	1	wi
+T	17067	1	ĠFR
+T	17101	1	nom
+T	17134	1	nh
+T	17154	1	Ġmai
+T	17161	1	æĸĩ
+T	17225	1	Ġini
+T	17279	1	ÐŁ
+T	17518	1	nome
+T	17568	1	Ġtc
+T	17643	1	ĉre
+T	17673	1	THE
+T	17704	1	lc
+T	17732	1	Ġ×
+T	17930	1	Ã§a
+T	18108	1	ĊĉĊ
+T	18136	1	415
+T	18253	1	DATA
+T	18275	1	bas
+T	18299	1	pus
+T	18926	1	pag
+T	19099	1	AIT
+T	19227	1	Ġtel
+T	19282	1	567
+T	19285	1	nan
+T	19456	1	vr
+T	19540	1	Ã¡l
+T	19610	1	vez
+T	19643	1	sure
+T	19804	1	ĠHERE
+T	19822	1	:n
+T	20128	1	592
+T	20170	1	Ġls
+T	20191	1	nr
+T	20251	1	ãĥĪ
+T	20358	1	Ã¡rio
+T	20370	1	sur
+T	20378	1	_role
+T	20484	1	WH
+T	20553	1	pn
+T	20568	1	ei
+T	20732	1	eu
+T	20740	1	Ġíķ
+T	20811	1	cu
+T	20822	1	Ã§o
+T	21127	1	sta
+T	21205	1	Ġvez
+T	21446	1	oni
+T	21514	1	simp
+T	21538	1	inh
+T	21571	1	ĠVA
+T	21641	1	026
+T	21914	1	mic
+T	21963	1	oj
+T	22071	1	Ø¨
+T	22398	1	ãĤ¹
+T	22512	1	ĠFO
+T	22631	1	comb
+T	22656	1	æľ¬
+T	23227	1	ĠÐŁ
+T	23249	1	ãĢĢ
+T	23254	1	tri
+T	23404	1	ĠVe
+T	23707	1	sy
+T	23774	1	tel
+T	23796	1	simple
+T	23913	1	qt
+T	24012	1	uo
+T	24115	1	LU
+T	24153	1	Ĥ¹
+T	24252	1	ĠÙħ
+T	24341	1	nte
+T	24366	1	osc
+T	24486	1	íķľ
+T	24633	1	Â«
+T	24677	1	entr
+T	24771	1	VALUE
+T	24985	1	icia
+T	25088	1	cia
+T	25453	1	tid
+T	25506	1	tu
+T	25632	1	esp
+T	25817	1	valor
+T	25847	1	opic
+T	26026	1	926
+T	26098	1	TING
+T	26209	1	nis
+T	26237	1	Ġlt
+T	26355	1	rin
+T	26900	1	/ex
+T	27154	1	Â½
+T	27486	1	WA
+T	27611	1	WHERE
+T	27623	1	ĠðŁĺ
+T	27706	1	_ro
+T	27712	1	TI
+T	27835	1	tar
+T	27887	1	Ãī
+T	27907	1	ĊĠĊ
+T	27925	1	ĠVALUE
+T	28000	1	oji
+T	28089	1	Ð¸Ð²
+T	28149	1	su
+T	28165	1	&amp
+T	28316	1	avo
+T	28498	1	ìĸ
+T	28560	1	visit
+T	28674	1	uant
+T	28793	1	Ã¡g
+T	28805	1	'D
+T	29024	1	anh
+T	29150	1	tic
+T	29666	1	ĠWA
+T	30044	1	quivo
+T	30152	1	-->
+T	30279	1	esta
+T	30465	1	SEL
+T	30556	1	Â²
+T	30862	1	Î¹
+T	30925	1	ØŃ
+T	30972	1	stri
+T	31098	1	Ġping
+T	31193	1	FROM
+T	31203	1	ÑĢÐ¸
+T	31213	1	today
+T	32002	1	FOR
+T	32179	1	ìĸ´
+T	32190	1	ĠsÃ³
+T	32759	1	pra
+T	32793	1	×ķ
+T	32941	1	etur
+T	33006	1	ĠĊĠĊ
+T	33166	1	eat
+T	33457	1	Ġcoment
+T	33595	1	Ġï
+T	34152	1	sto
+T	34369	1	Î½
+T	34444	1	tex
+T	34500	1	establish
+T	34586	1	Î»
+T	34667	1	liv
+T	34862	1	Ãºs
+T	35401	1	hm
+T	35423	1	Ġht
+T	35740	1	Ġreun
+T	35904	1	sil
+T	35937	1	<u
+T	35994	1	iÃ³
+T	36587	1	@example
+T	36690	1	Jun
+T	36711	1	Ġespa
+T	36722	1	rn
+T	37111	1	lico
+T	37215	1	vor
+T	37547	1	Ġpasta
+T	37769	1	×ķ×
+T	38623	1	emoji
+T	38768	1	gue
+T	38828	1	cop
+T	38984	1	cro
+T	39583	1	ĠatÃ©
+T	39778	1	_te
+T	40290	1	Ã¡gina
+T	40469	1	ltra
+T	40997	1	entre
+T	41278	1	Ġtoda
+T	41284	1	azo
+T	41543	1	micro
+T	42201	1	pas
+T	42354	1	Ã¡r
+T	42429	1	>s
+T	42524	1	Î·
+T	42716	1	exam
+T	43132	1	Ġsto
+T	43272	1	ERE
+T	43712	1	Ve
+T	43741	1	âĢĺs
+T	43819	1	Ol
+T	44150	1	Ġpn
+T	44338	1	inha
+T	44505	1	Ġarquivo
+T	44626	1	Ġpne
+T	44715	1	wid
+T	45103	1	Ġpra
+T	45123	1	Ġinici
+T	45138	1	Ġnota
+T	45320	1	Quant
+T	45855	1	:new
+T	45918	1	èª
+T	45961	1	dig
+T	46075	1	Ġsemana
+T	46378	1	Ã§as
+T	46756	1	ssi
+T	46790	1	vu
+T	47013	1	Ãĩ
+T	47391	1	qui
+T	47401	1	ĠpÃ¡gina
+T	47547	1	iani
+T	47820	1	agu
+T	47965	1	sit
+T	48000	1	ijo
+T	48074	1	Ð²ÐµÑĤ
+T	48303	1	lis
+T	48349	1	âĢľA
+T	48576	1	mana
+T	48642	1	tas
+T	48992	1	DAT
+T	49019	1	Ã§os
+T	49091	1	noc
+T	49287	1	_tex
+T	49526	1	ĠĊĠĠĊ
+T	49601	1	Ġzinc
+T	49606	1	vre
+T	49656	1	Ġinicial
+T	50391	1	×ľ
+T	50514	1	onta
+T	51458	1	Ã³t
+T	52177	1	Ã³ria
+T	52241	1	ĠĊĉĊ
+T	52708	1	-q
+T	52985	1	nant
+T	53187	1	Ġfim
+T	53289	1	rq
+T	53520	1	past
+T	53591	1	Ãľ
+T	53629	1	ĠÃłs
+T	54624	1	otas
+T	54695	1	ĠSHE
+T	54745	1	ÐŁÑĢ
+T	54761	1	cla
+T	54801	1	zos
+T	54939	1	Ìģ
+T	55110	1	mpl
+T	55420	1	Ġhtt
+T	55490	1	ĠWAIT
+T	56607	1	&a
+T	56984	1	Ġlivre
+T	57220	1	Ġclas
+T	57223	1	Ġpneum
+T	57352	1	ðĿ
+T	57512	1	cov
+T	57933	1	ãĥĨ
+T	58197	1	zin
+T	58397	1	ĠvÃ¡
+T	58510	1	scopic
+T	58866	1	ivr
+T	59166	1	Ã¡lido
+T	59270	1	von
+T	59511	1	×©
+T	60477	1	Ã³r
+T	61553	1	âĢľAs
+T	62306	1	lid
+T	62398	1	Ġíķľ
+T	62573	1	abl
+T	62903	1	ãĤŃ
+T	63157	1	fine
+T	63704	1	Ju
+T	64145	1	lh
+T	64319	1	łĢ
+T	64573	1	Ġzi
+T	64880	1	Ð¼Ð¸
+T	64966	1	'l
+T	65188	1	stem
+T	65381	1	ĠÃĢ
+T	65620	1	ĤŃ
+T	65725	1	umo
+T	65845	1	ĠpÃ¡
+T	65886	1	reu
+T	66282	1	/example
+T	66344	1	conto
+T	66353	1	tru
+T	66467	1	tur
+T	66538	1	"x
+T	67920	1	linha
+T	68225	1	Ġcombin
+T	68317	1	nota
+T	68437	1	Îº
+T	68475	1	ltr
+T	68588	1	stab
+T	68817	1	rego
+T	68913	1	anism
+T	68937	1	Ġantig
+T	68987	1	tod
+T	69377	1	cano
+T	69708	1	pri
+T	70036	1	athe
+T	71567	1	âħ
+T	71634	1	ãĤ¹ãĥĪ
+T	71862	1	Ġama
+T	72132	1	WAIT
+T	72187	1	opi
+T	72441	1	Ġ<!
+T	72907	1	Ãİ
+T	73053	1	ÃĢ
+T	74199	1	tabl
+T	74276	1	inan
+T	74801	1	-qu
+T	75060	1	favor
+T	75234	1	Î¬
+T	75608	1	Â».
+T	75753	1	ĠBEEN
+T	76460	1	ðŁĺ
+T	76880	1	Ġï»¿
+T	77278	1	Ġzer
+T	77585	1	mai
+T	78428	1	iÃ£o
+T	78689	1	HEY
+T	78746	1	Ð¸ÑĢ
+T	79944	1	>O
+T	80584	1	ĠÐŁÑĢ
+T	80780	1	entar
+T	81964	1	fav
+T	82133	1	Ġvont
+T	82350	1	ĠðĿ
+T	83739	1	Ġ<|
+T	84595	1	ivre
+T	84667	1	oscopic
+T	85061	1	ossil
+T	85230	1	LEC
+T	85342	1	idis
+T	85729	1	ĠSAY
+T	85878	1	Ġdesta
+T	86310	1	coni
+T	86396	1	inant
+T	86518	1	Ġnotas
+T	87080	1	ĠvÃ¡l
+T	87363	1	clas
+T	87730	1	Ġdescon
+T	87804	1	Ġcla
+T	88766	1	'O
+T	88898	1	Ġ×©
+T	89059	1	êµ
+T	89129	1	ulares
+T	90298	1	spa
+T	91416	1	ĠðŁĺĢ
+T	91987	1	'R
+T	92526	1	'L
+T	93237	1	shm
+T	93435	1	inic
+T	94381	1	Ġentreg
+T	94934	1	esco
+T	95253	1	'RE
+T	95517	1	etu
+T	97131	1	tps
+T	97436	1	htt
+T	97670	1	'r
+T	97860	1	urv
+T	98174	1	ĠvÃ¡lido
+T	99040	1	tram
+T	99972	1	ĠespaÃ§o
+T	100256	3	<|pad|>
+T	100257	3	<|end_of_text|>
+T	100258	3	<|fim_prefix|>
+T	100259	3	<|fim_middle|>
+T	100260	3	<|fim_suffix|>
+T	100261	3	<|fim_pad|>
+T	100262	3	<|filename|>
+T	100263	3	<|reponame|>
+T	100264	3	<|start_of_role|>
+T	100265	3	<|end_of_role|>
+T	100266	3	<|unused_1|>
+T	100267	3	<|start_of_plugin|>
+T	100268	3	<|end_of_plugin|>
+T	100269	3	<|unk|>
+T	100270	4	<tool_call>
+T	100271	4	</tool_call>
+T	100272	4	<tool_response>
+T	100273	4	</tool_response>
+T	100274	4	<think>
+T	100275	4	</think>
+T	100276	3	<think_on>
+T	100277	3	<think_off>
+T	100278	3	<schema>
+T	100279	3	</schema>
+T	100280	3	<tools>
+T	100281	3	</tools>
+T	100282	3	<documents>
+T	100283	3	</documents>
+T	100284	3	<|unused_15|>
+T	100285	3	<|unused_16|>
+T	100286	3	<|unused_17|>
+T	100287	3	<|unused_18|>
+T	100288	3	<|unused_19|>
+T	100289	3	<|unused_20|>
+T	100290	3	<|unused_21|>
+T	100291	3	<|unused_22|>
+T	100292	3	<|unused_23|>
+T	100293	3	<|unused_24|>
+T	100294	3	<|unused_25|>
+T	100295	3	<|unused_26|>
+T	100296	3	<|unused_27|>
+T	100297	3	<|unused_28|>
+T	100298	3	<|unused_29|>
+T	100299	3	<|unused_30|>
+T	100300	3	<|unused_31|>
+T	100301	3	<|unused_32|>
+T	100302	3	<|unused_33|>
+T	100303	3	<|unused_34|>
+T	100304	3	<|unused_35|>
+T	100305	3	<|unused_36|>
+T	100306	3	<|unused_37|>
+T	100307	3	<|unused_38|>
+T	100308	3	<|unused_39|>
+T	100309	3	<|unused_40|>
+T	100310	3	<|unused_41|>
+T	100311	3	<|unused_42|>
+T	100312	3	<|unused_43|>
+T	100313	3	<|unused_44|>
+T	100314	3	<|unused_45|>
+T	100315	3	<|unused_46|>
+T	100316	3	<|unused_47|>
+T	100317	3	<|unused_48|>
+T	100318	3	<|unused_49|>
+T	100319	3	<|unused_50|>
+T	100320	3	<|unused_51|>
+T	100321	3	<|unused_52|>
+T	100322	3	<|unused_53|>
+T	100323	3	<|unused_54|>
+T	100324	3	<|unused_55|>
+T	100325	3	<|unused_56|>
+T	100326	3	<|unused_57|>
+T	100327	3	<|unused_58|>
+T	100328	3	<|unused_59|>
+T	100329	3	<|unused_60|>
+T	100330	3	<|unused_61|>
+T	100331	3	<|unused_62|>
+T	100332	3	<|unused_63|>
+T	100333	3	<|unused_64|>
+T	100334	3	<|unused_65|>
+T	100335	3	<|unused_66|>
+T	100336	3	<|unused_67|>
+T	100337	3	<|unused_68|>
+T	100338	3	<|unused_69|>
+T	100339	3	<|unused_70|>
+T	100340	3	<|unused_71|>
+T	100341	3	<|unused_72|>
+T	100342	3	<|unused_73|>
+T	100343	3	<|unused_74|>
+T	100344	3	<|unused_75|>
+T	100345	3	<|unused_76|>
+T	100346	3	<|unused_77|>
+T	100347	3	<|unused_78|>
+T	100348	3	<|unused_79|>
+T	100349	3	<|unused_80|>
+T	100350	3	<|unused_81|>
+T	100351	3	<|unused_82|>
+M	Ġ Ġ
+M	ĠĠ ĠĠ
+M	i n
+M	Ġ t
+M	ĠĠĠĠ ĠĠĠĠ
+M	e r
+M	ĠĠ Ġ
+M	o n
+M	Ġ a
+M	r e
+M	a t
+M	s t
+M	e n
+M	o r
+M	Ġt h
+M	Ċ Ċ
+M	Ġ c
+M	l e
+M	Ġ s
+M	i t
+M	a n
+M	a r
+M	a l
+M	Ġth e
+M	; Ċ
+M	Ġ p
+M	Ġ f
+M	o u
+M	Ġ =
+M	i s
+M	ĠĠĠĠ ĠĠĠ
+M	in g
+M	e s
+M	Ġ w
+M	i c
+M	Ġ b
+M	Ġ d
+M	e t
+M	Ġ m
+M	Ġ o
+M	ĉ ĉ
+M	r o
+M	a s
+M	e l
+M	n d
+M	Ġ in
+M	Ġ h
+M	en t
+M	i d
+M	Ġ n
+M	a m
+M	Ġt o
+M	Ġ re
+M	- -
+M	Ġ {
+M	o m
+M	) ;Ċ
+M	i m
+M	č Ċ
+M	Ġ (
+M	i l
+M	/ /
+M	u r
+M	s e
+M	Ġ l
+M	e x
+M	Ġ S
+M	a d
+M	Ġ "
+M	c h
+M	u t
+M	* *
+M	Ġ }
+M	e m
+M	o l
+M	t h
+M	Ġ{ Ċ
+M	i g
+M	i v
+M	o d
+M	Ġ v
+M	a g
+M	a y
+M	Ġ *
+M	o t
+M	u s
+M	Ġ st
+M	Ġ I
+M	u n
+M	u l
+M	u e
+M	Ġ A
+M	Ġ '
+M	e w
+M	Ġ <
+M	( )
+M	Ġf or
+M	a b
+M	u m
+M	Ġ is
+M	p e
+M	t r
+M	â Ģ
+M	h e
+M	Ġ e
+M	l o
+M	as s
+M	in t
+M	ur n
+M	a v
+M	- >
+M	n t
+M	en d
+M	Ġd e
+M	0 0
+M	t urn
+M	ĠĠĠĠ Ġ
+M	l ic
+M	re s
+M	Ġ B
+M	h t
+M	ex t
+M	= "
+M	Ġ R
+M	Ġ it
+M	Ġ F
+M	Ġ r
+M	o s
+M	Ġa s
+M	k e
+M	c on
+M	q u
+M	l ass
+M	d e
+M	o p
+M	Ġ} Ċ
+M	Ġa n
+M	r i
+M	a in
+M	Ġ W
+M	Ġc om
+M	ar t
+M	Ġ H
+M	Ġ or
+M	e st
+M	m ent
+M	Ġ -
+M	in e
+M	in d
+M	: :
+M	Ġt r
+M	ul t
+M	st r
+M	. .
+M	" ,
+M	p l
+M	2 0
+M	o c
+M	: Ċ
+M	Ġs e
+M	Ġ le
+M	{ Ċ
+M	an t
+M	Ġa t
+M	as e
+M	. c
+M	< /
+M	an g
+M	âĢ Ļ
+M	_ t
+M	i al
+M	} Ċ
+M	Ġc lass
+M	Ġn ot
+M	( );Ċ
+M	on t
+M	a re
+M	Ġp r
+M	u re
+M	. p
+M	a st
+M	o k
+M	c l
+M	) .
+M	Ġ u
+M	Ġw e
+M	v e
+M	at h
+M	q ue
+M	) )
+M	' s
+M	y st
+M	Ġ i
+M	Ġ us
+M	1 0
+M	a il
+M	Ġ &
+M	yst em
+M	it e
+M	om e
+M	Ġ âĢ
+M	E R
+M	le s
+M	Ġ V
+M	p r
+M	l l
+M	Ġ en
+M	t e
+M	Ġ #
+M	i a
+M	I N
+M	re turn
+M	p le
+M	th er
+M	1 2
+M	Ġ Ċ
+M	en s
+M	l i
+M	de f
+M	Ġm e
+M	" >
+M	e c
+M	con t
+M	s s
+M	R E
+M	" :
+M	t p
+M	e g
+M	Ġa r
+M	s er
+M	u se
+M	n e
+M	is h
+M	i o
+M	e f
+M	f o
+M	A T
+M	Ġtr ue
+M	v al
+M	3 2
+M	ĉ return
+M	âĢ Ŀ
+M	Ġ x
+M	1 5
+M	o v
+M	L E
+M	O R
+M	t em
+M	čĊ čĊ
+M	us er
+M	Ġ )
+M	c om
+M	_ b
+M	w e
+M	Ġl i
+M	Ġn o
+M	.c om
+M	Ġs u
+M	00 0
+M	c a
+M	S E
+M	s h
+M	n ew
+M	Ġd es
+M	' t
+M	I T
+M	E N
+M	3 0
+M	( f
+M	r a
+M	1 4
+M	Ã ©
+M	n g
+M	A L
+M	Ġ em
+M	ĠĠĠĠ ĠĠ
+M	) :Ċ
+M	t o
+M	Ġu se
+M	Ġt e
+M	c o
+M	n c
+M	ad e
+M	c lass
+M	Ġv al
+M	y s
+M	Ġp e
+M	o f
+M	Ġc o
+M	is e
+M	Ġli ke
+M	Ġle t
+M	Ġa m
+M	ro l
+M	A N
+M	i an
+M	id th
+M	: //
+M	5 0
+M	us h
+M	am p
+M	Ġ z
+M	le t
+M	C T
+M	ĉ f
+M	2 4
+M	Ġ --
+M	Ġc l
+M	Ġus er
+M	Ġ ent
+M	it em
+M	t tp
+M	) ;
+M	ht tp
+M	Ġin d
+M	o le
+M	ul ar
+M	ã Ģ
+M	Ġ Ð
+M	R O
+M	d ay
+M	t d
+M	m p
+M	t ext
+M	pr int
+M	a z
+M	2 3
+M	Ġre c
+M	ĊĊ Ċ
+M	- m
+M	Ġse e
+M	Ð µ
+M	m an
+M	am ple
+M	t n
+M	Ġ es
+M	ĉ Ċ
+M	i k
+M	re g
+M	r int
+M	2 6
+M	Ġn um
+M	W h
+M	) :
+M	l ish
+M	Ġ Ã
+M	0 1
+M	p s
+M	_ r
+M	IN G
+M	m a
+M	Ġs ur
+M	- d
+M	4 5
+M	Ġh ttp
+M	th e
+M	Ġe st
+M	Ñ Ĥ
+M	Ã ³
+M	H E
+M	Ð ¸
+M	Ġc or
+M	Ġm em
+M	Ġd i
+M	ath er
+M	tr ue
+M	Ġf in
+M	t y
+M	Ġm ain
+M	O M
+M	3 4
+M	n ot
+M	h er
+M	âĢ ¦
+M	Ã ¡
+M	( i
+M	f or
+M	ĠâĢ Ķ
+M	t en
+M	u i
+M	ĠI N
+M	c ome
+M	b l
+M	âĢ ľ
+M	( x
+M	Ġv is
+M	ĠA N
+M	A s
+M	re t
+M	e e
+M	() ;
+M	Ġ Â
+M	is m
+M	a i
+M	n o
+M	s p
+M	tr a
+M	Q u
+M	Ñ Ģ
+M	ã ģ
+M	in a
+M	Ġf a
+M	U E
+M	x t
+M	âĢ Ķ
+M	' re
+M	ĠĠ Ċ
+M	L e
+M	20 2
+M	ang u
+M	er o
+M	( l
+M	t es
+M	6 5
+M	c ur
+M	0 2
+M	s c
+M	Ã ¼
+M	r am
+M	n um
+M	http s
+M	st art
+M	et urn
+M	p i
+M	! --
+M	Ġcom e
+M	.p ush
+M	t a
+M	Ġo s
+M	m e
+M	r u
+M	v is
+M	Ġs ure
+M	E L
+M	ic ro
+M	re c
+M	ã ĥ
+M	' m
+M	ar i
+M	in c
+M	Ġc ur
+M	om b
+M	Ġ â
+M	a u
+M	5 9
+M	Ġst op
+M	i ke
+M	d o
+M	z e
+M	6 7
+M	H ER
+M	A Y
+M	am a
+M	m b
+M	4 1
+M	w idth
+M	Ġli k
+M	Ã §
+M	b ase
+M	i j
+M	Ġp o
+M	Ġa nt
+M	Ġde st
+M	Ã £
+M	» ¿
+M	ï »¿
+M	d a
+M	Ġp ast
+M	Ġv i
+M	' ll
+M	av or
+M	es c
+M	v o
+M	r t
+M	g o
+M	Ġto day
+M	RO M
+M	an a
+M	ĠâĢ ĺ
+M	ic i
+M	n a
+M	ã Ĥ
+M	5 6
+M	Ã£ o
+M	t op
+M	ä ¸
+M	Ġ< !--
+M	s m
+M	ĠAN D
+M	_ of
+M	Ġm ar
+M	Ġcom b
+M	T H
+M	ro s
+M	f a
+M	os s
+M	Ġhttp s
+M	m ail
+M	l in
+M	ĠÃ ł
+M	F O
+M	m ain
+M	Wh at
+M	Ġ-- >
+M	un t
+M	il i
+M	O K
+M	Ġvis it
+M	ic o
+M	Ġ Ã©
+M	LE CT
+M	AN D
+M	am ic
+M	00 1
+M	se e
+M	Ġv o
+M	Ġd ig
+M	Â ł
+M	Ġp or
+M	ri a
+M	h a
+M	ang ular
+M	d is
+M	l a
+M	v as
+M	u a
+M	ĠF ROM
+M	p or
+M	/ p
+M	_t ext
+M	n s
+M	12 3
+M	' .
+M	AT A
+M	V E
+M	HER E
+M	' '
+M	ĠF OR
+M	b a
+M	h as
+M	ag ue
+M	Ġf avor
+M	l s
+M	li ke
+M	æ ľ
+M	c an
+M	l t
+M	SE LECT
+M	is es
+M	{ "
+M	ant e
+M	de st
+M	ar a
+M	c r
+M	ab lish
+M	Ġm ut
+M	Ġv e
+M	Ġs em
+M	id o
+M	ĠW HERE
+M	_ i
+M	st e
+M	p o
+M	ãĢ ģ
+M	a res
+M	D o
+M	f in
+M	Ð ²
+M	Ġm at
+M	an i
+M	t t
+M	p u
+M	V AL
+M	ul a
+M	m ar
+M	_ item
+M	an o
+M	m en
+M	Ø §
+M	ro le
+M	d es
+M	c i
+M	Ã§ Ã£o
+M	E CT
+M	æ Ĺ
+M	9 2
+M	c or
+M	ot a
+M	N G
+M	t ab
+M	or a
+M	od ay
+M	om en
+M	s i
+M	D A
+M	m o
+M	Ã ł
+M	< !--
+M	Ġp as
+M	im pl
+M	ĠS H
+M	Ð ¼
+M	ch a
+M	im ple
+M	iv o
+M	Ġv on
+M	Ġdes c
+M	v a
+M	in i
+M	p a
+M	Ã º
+M	im p
+M	em o
+M	g a
+M	- de
+M	.c o
+M	b in
+M	Ġc u
+M	Ġf ine
+M	m ut
+M	se m
+M	ĉ r
+M	z er
+M	ic ial
+M	E E
+M	Ġp a
+M	Ġant i
+M	Ġz ero
+M	ĠB E
+M	ri an
+M	j o
+M	í ķ
+M	Ġ ).
+M	Ġm a
+M	E C
+M	æ ĸ
+M	li k
+M	_b ase
+M	ĉ e
+M	n i
+M	j i
+M	S A
+M	s ys
+M	= %
+M	Ġ Î
+M	< p
+M	D on
+M	d t
+M	N D
+M	m i
+M	g in
+M	Ðµ ÑĤ
+M	g i
+M	b i
+M	ant a
+M	z i
+M	m at
+M	ĠW H
+M	d i
+M	S H
+M	d esc
+M	ex ample
+M	ĠI T
+M	ra z
+M	g u
+M	ar ian
+M	f n
+M	æĹ ¥
+M	n u
+M	Ġp i
+M	s ystem
+M	Ġp in
+M	p ush
+M	Ġwe ather
+M	Ġf i
+M	14 1
+M	em a
+M	h at
+M	Ġf av
+M	s es
+M	Ġent re
+M	ð Ł
+M	âĢĿ ,
+M	c os
+M	st op
+M	l or
+M	x a
+M	ĠV AL
+M	ont o
+M	v i
+M	f i
+M	p ing
+M	V ec
+M	e z
+M	t re
+M	Ù ħ
+M	t i
+M	ri o
+M	u an
+M	t c
+M	ar ia
+M	F R
+M	m em
+M	r v
+M	am i
+M	A p
+M	45 6
+M	Ġ í
+M	un te
+M	15 9
+M	Ġn u
+M	ou l
+M	Ø ±
+M	Ġ ðŁ
+M	Ġv a
+M	ĉ ret
+M	0 12
+M	ĠÐ ¼
+M	ĠV ec
+M	-m ail
+M	23 4
+M	Ġent r
+M	Ġto d
+M	n ic
+M	B E
+M	ĠH E
+M	Ġf o
+M	Ġm u
+M	st ar
+M	id i
+M	ĠÂ «
+M	e a
+M	al o
+M	3 45
+M	am an
+M	z o
+M	V A
+M	om ent
+M	a Ã§Ã£o
+M	Â »
+M	oc o
+M	is i
+M	p ad
+M	eg o
+M	' S
+M	p in
+M	< !
+M	Ġt y
+M	Ġz e
+M	l ar
+M	Ċ ĠĠĊ
+M	od a
+M	âĢ ĺ
+M	26 5
+M	Ġval or
+M	z ero
+M	_ o
+M	/ a
+M	ast a
+M	: /
+M	l as
+M	_ it
+M	it en
+M	s im
+M	Ġl iv
+M	m u
+M	Ġest a
+M	T A
+M	we ather
+M	ant i
+M	qu iv
+M	Ġest Ã¡
+M	A I
+M	ant es
+M	p ic
+M	ĠH ER
+M	âĢ ĭ
+M	un i
+M	ãģ ®
+M	c ial
+M	ä¸ Ń
+M	em an
+M	ish ment
+M	Ġes p
+M	/ e
+M	ig a
+M	ent a
+M	ĠS A
+M	ic os
+M	w i
+M	ĠF R
+M	n om
+M	n h
+M	Ġm ai
+M	æĸ ĩ
+M	Ġin i
+M	Ð Ł
+M	n ome
+M	Ġt c
+M	ĉ re
+M	T HE
+M	l c
+M	Ġ ×
+M	Ã§ a
+M	Ċ ĉĊ
+M	4 15
+M	D ATA
+M	b as
+M	p us
+M	p ag
+M	A IT
+M	Ġt el
+M	5 67
+M	n an
+M	v r
+M	Ã¡ l
+M	ve z
+M	s ure
+M	ĠHER E
+M	: n
+M	59 2
+M	Ġl s
+M	n r
+M	ãĥ Ī
+M	Ã¡ rio
+M	s ur
+M	_ role
+M	W H
+M	p n
+M	e i
+M	e u
+M	Ġ íķ
+M	c u
+M	Ã§ o
+M	st a
+M	Ġve z
+M	on i
+M	s imp
+M	in h
+M	ĠV A
+M	0 26
+M	m ic
+M	o j
+M	Ø ¨
+M	ãĤ ¹
+M	ĠF O
+M	com b
+M	æľ ¬
+M	ĠÐ Ł
+M	ãĢ Ģ
+M	tr i
+M	ĠV e
+M	s y
+M	t el
+M	s imple
+M	q t
+M	u o
+M	L U
+M	Ĥ ¹
+M	Ġ Ùħ
+M	nt e
+M	os c
+M	íķ ľ
+M	Â «
+M	ent r
+M	VAL UE
+M	ic ia
+M	c ia
+M	t id
+M	t u
+M	es p
+M	val or
+M	op ic
+M	9 26
+M	T ING
+M	n is
+M	Ġl t
+M	r in
+M	/ ex
+M	Â ½
+M	W A
+M	W HERE
+M	ĠðŁ ĺ
+M	_ ro
+M	T I
+M	t ar
+M	Ã ī
+M	Ċ ĠĊ
+M	ĠVAL UE
+M	o ji
+M	Ð¸ Ð²
+M	s u
+M	& amp
+M	av o
+M	ì ĸ
+M	vis it
+M	u ant
+M	Ã¡ g
+M	' D
+M	an h
+M	t ic
+M	ĠW A
+M	qu ivo
+M	-- >
+M	est a
+M	SE L
+M	Â ²
+M	Î ¹
+M	Ø Ń
+M	st ri
+M	Ġp ing
+M	F ROM
+M	ÑĢ Ð¸
+M	t oday
+M	F OR
+M	ìĸ ´
+M	Ġs Ã³
+M	pr a
+M	× ķ
+M	et ur
+M	ĠĊ ĠĊ
+M	e at
+M	Ġcom ent
+M	Ġ ï
+M	st o
+M	Î ½
+M	t ex
+M	est ablish
+M	Î »
+M	l iv
+M	Ãº s
+M	h m
+M	Ġh t
+M	Ġre un
+M	s il
+M	< u
+M	i Ã³
+M	@ example
+M	J un
+M	Ġes pa
+M	r n
+M	lic o
+M	v or
+M	Ġpast a
+M	×ķ ×
+M	emo ji
+M	g ue
+M	c op
+M	c ro
+M	Ġat Ã©
+M	_t e
+M	Ã¡g ina
+M	l tra
+M	ent re
+M	Ġto da
+M	az o
+M	m icro
+M	p as
+M	Ã¡ r
+M	> s
+M	Î ·
+M	ex am
+M	Ġst o
+M	ER E
+M	V e
+M	âĢĺ s
+M	O l
+M	Ġp n
+M	in ha
+M	Ġar quivo
+M	Ġp ne
+M	w id
+M	Ġpr a
+M	Ġin ici
+M	Ġnot a
+M	Qu ant
+M	: new
+M	è ª
+M	d ig
+M	Ġsem ana
+M	Ã§ as
+M	ss i
+M	v u
+M	Ã ĩ
+M	qu i
+M	Ġp Ã¡gina
+M	ian i
+M	ag u
+M	s it
+M	ij o
+M	Ð² ÐµÑĤ
+M	l is
+M	âĢľ A
+M	man a
+M	t as
+M	D AT
+M	Ã§ os
+M	n oc
+M	_t ex
+M	ĠĊ ĠĠĊ
+M	Ġz inc
+M	v re
+M	Ġin icial
+M	× ľ
+M	ont a
+M	Ã³ t
+M	Ã³ ria
+M	ĠĊ ĉĊ
+M	- q
+M	n ant
+M	Ġf im
+M	r q
+M	p ast
+M	Ã ľ
+M	ĠÃł s
+M	ot as
+M	ĠS HE
+M	ÐŁ ÑĢ
+M	cl a
+M	z os
+M	Ì ģ
+M	m pl
+M	Ġh tt
+M	ĠW AIT
+M	& a
+M	Ġliv re
+M	Ġcl as
+M	Ġpne um
+M	ð Ŀ
+M	c ov
+M	ãĥ Ĩ
+M	z in
+M	Ġv Ã¡
+M	sc opic
+M	iv r
+M	Ã¡l ido
+M	v on
+M	× ©
+M	Ã³ r
+M	âĢľ As
+M	l id
+M	Ġíķ ľ
+M	ab l
+M	ãĤ Ń
+M	f ine
+M	J u
+M	l h
+M	ł Ģ
+M	Ġz i
+M	Ð¼ Ð¸
+M	' l
+M	st em
+M	ĠÃ Ģ
+M	Ĥ Ń
+M	um o
+M	Ġp Ã¡
+M	re u
+M	/ example
+M	cont o
+M	tr u
+M	t ur
+M	" x
+M	lin ha
+M	Ġcomb in
+M	not a
+M	Î º
+M	l tr
+M	st ab
+M	reg o
+M	an ism
+M	Ġant ig
+M	t od
+M	can o
+M	p ri
+M	at he
+M	â ħ
+M	ãĤ¹ ãĥĪ
+M	Ġam a
+M	W AIT
+M	op i
+M	Ġ< !
+M	Ã İ
+M	Ã Ģ
+M	tab l
+M	in an
+M	- qu
+M	f avor
+M	Î ¬
+M	Â» .
+M	ĠBE EN
+M	ðŁ ĺ
+M	Ġ ï»¿
+M	Ġz er
+M	ma i
+M	i Ã£o
+M	HE Y
+M	Ð¸ ÑĢ
+M	> O
+M	ĠÐŁ ÑĢ
+M	ent ar
+M	f av
+M	Ġv ont
+M	Ġ ðĿ
+M	Ġ< |
+M	iv re
+M	osc opic
+M	oss il
+M	LE C
+M	id is
+M	ĠS AY
+M	Ġdest a
+M	con i
+M	in ant
+M	Ġnot as
+M	Ġv Ã¡l
+M	cl as
+M	Ġdes con
+M	Ġcl a
+M	' O
+M	Ġ× ©
+M	ê µ
+M	ul ares
+M	sp a
+M	ĠðŁĺ Ģ
+M	' R
+M	' L
+M	sh m
+M	in ic
+M	Ġent reg
+M	es co
+M	' RE
+M	et u
+M	tp s
+M	ht t
+M	' r
+M	ur v
+M	Ġv Ã¡lido
+M	tr am
+M	Ġespa Ã§o

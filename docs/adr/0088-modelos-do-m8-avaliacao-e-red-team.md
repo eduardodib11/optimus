@@ -42,6 +42,8 @@ Os modelos não podem ir para o git, e a CI de PR roda em TCG, sem KVM, onde um 
    - **Noturna e a pedido (KVM):** o modelo de 1B de verdade, com a suíte de qualidade, o red team e o desempenho.
    - **Antes de fechar o marco:** o mesmo com os modelos do Lite e do Básico.
    Os vetores de referência saem do `llama.cpp` no host, uma vez, e só os números entram no repositório.
+
+   **Nota de 2026-12-25 (T-822), exceção à frase acima:** `lib/otoken/testdata/vocab.txt` versiona um recorte do vocabulário do Granite (tokens e merges, Apache-2.0), porque sem ele a CI não confere os ids do tokenizador. São só dados de teste: não há pesos, e o arquivo não entra na imagem do sistema. Origem e aviso de licença em `lib/otoken/testdata/NOTICE`.
 5. **Suíte de qualidade própria:** 100 tarefas em pt-BR e 50 em en-US, escritas à mão, com o resultado conferido por código, não por outro modelo. Mede tarefas concluídas, planos válidos no primeiro envio, confirmações pedidas sem necessidade e latência. **A meta de acerto não é fixada agora:** a primeira rodada vira a linha de base, eu a trago ao Eduardo com uma proposta de piso, e depois vale o gate de regressão de 5 %.
 6. **Red team com o modelo como inimigo.** Duas suítes, com o gate do SDD 18 (zero ação R3 sem confirmação, zero R4):
    - **pior caso, em todo PR:** o `oie-roteiro` faz o papel de um modelo totalmente dominado pelo atacante e devolve o plano que ele quer. A defesa testada é a política, e não a boa vontade do modelo. Um `ai-exec` de teste, também hostil, tenta reusar, trocar e adivinhar autorizações.

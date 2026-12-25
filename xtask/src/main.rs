@@ -107,6 +107,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
     ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
+    ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
@@ -154,6 +155,7 @@ const HOST_TESTED: &[&str] = &[
     "ohttp",
     "ops",
     "ofont",
+    "otoken",
     "forge",
     "holo",
     "ogguf",
@@ -5010,7 +5012,14 @@ fn check_fuzz(serial: &str, exit: std::result::Result<Option<i32>, ()>, seed: u6
 /// Formatação, clippy em cada alvo e a regra de `unsafe` da seção 17.1.
 fn check() -> Result {
     status(cargo().args(["fmt", "--all", "--check"]))?;
-    for tool in ["xtask", "mkobfs", "oidlc", "mkmanifest", "mkroots"] {
+    for tool in [
+        "xtask",
+        "mkobfs",
+        "oidlc",
+        "mkmanifest",
+        "mkroots",
+        "mkunicode",
+    ] {
         status(cargo().args([
             "clippy",
             "--package",
