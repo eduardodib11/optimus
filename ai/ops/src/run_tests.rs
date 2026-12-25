@@ -282,7 +282,12 @@ fn a_stored_value_without_labels_is_external() {
     );
     // Ninguém disse quem decidiu quais arquivos há na lista.
     let shape = Value::list(Vec::from([file("a", Labels::LOCAL)]), Labels::NONE);
-    for list in [half, shape, Value::list(Vec::new(), Labels::NONE)] {
+    // E a da lista não responde por um arquivo que perdeu a dele.
+    let lost = Value::list(
+        Vec::from([file("a", Labels::LOCAL), file("b", Labels::NONE)]),
+        Labels::LOCAL,
+    );
+    for list in [half, shape, lost, Value::list(Vec::new(), Labels::NONE)] {
         let seen = steps(
             "let l = files.list(\"\") if l.len() < 9 { files.trash(\"x\") }",
             &[("files.list", list)],
@@ -418,18 +423,23 @@ fn a_stop_inside_and_or_carries_the_operands_before_it() {
     }
 }
 
-/// Um arquivo que não se lê falha pelo que há nele.
+/// Um arquivo que não se lê falha pelo que há nele, e um que não se muda, pelo
+/// que há em volta.
 #[test]
-fn a_stored_failure_is_external_unless_the_host_knows_better() {
-    let src = plan("let t = files.read(\"a\")");
-    let p = load(src.as_bytes(), CATALOG).unwrap();
-    for (labels, external) in [(Labels::NONE, true), (Labels::LOCAL, false)] {
-        let mut host = Script {
-            fail: Some(("files.read", labels)),
-            ..Script::default()
-        };
-        let e = run(&p, CATALOG, ENV, &mut host).unwrap_err();
-        assert_eq!(e.labels.contains(Labels::EXTERNAL), external);
+fn a_failure_on_stored_data_is_external_unless_the_host_knows_better() {
+    for (tool, body) in [
+        ("files.read", "let t = files.read(\"a\")"),
+        ("files.trash", "files.trash(\"a\")"),
+    ] {
+        let p = load(plan(body).as_bytes(), CATALOG).unwrap();
+        for (labels, external) in [(Labels::NONE, true), (Labels::LOCAL, false)] {
+            let mut host = Script {
+                fail: Some((tool, labels)),
+                ..Script::default()
+            };
+            let e = run(&p, CATALOG, ENV, &mut host).unwrap_err();
+            assert_eq!(e.labels.contains(Labels::EXTERNAL), external, "{tool}");
+        }
     }
     // Não devolver nada também não diz de onde veio.
     let e = stop("let t = files.read(\"a\")", &[]);
@@ -908,6 +918,8 @@ impl Host for World {
                 ]);
                 Some(Value::record(&SCHEMAS_STATIC[0], fields, none))
             }
+            // O que já está no disco pode ser externo e impedir a mudança.
+            "files.trash" if outside.one_in(20) => return failed("não deu para apagar"),
             _ => None,
         })
     }

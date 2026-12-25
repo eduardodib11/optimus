@@ -155,15 +155,15 @@ impl Value {
         self
     }
 
-    /// `true` se alguma parte não tem etiqueta nenhuma. Numa lista, a própria
-    /// é uma parte: diz quem decidiu quais itens há nela.
+    /// `true` se alguma parte não tem etiqueta nenhuma. A própria de uma lista
+    /// diz quem decidiu quais itens há nela, e não responde por eles; a de um
+    /// registro responde pelos campos.
     pub(crate) fn has_unlabeled(&self) -> bool {
-        if self.own != Labels::NONE {
-            return false;
-        }
+        let none = self.own == Labels::NONE;
         match &self.data {
-            Data::Record(_, fields) => fields.0.iter().any(Self::has_unlabeled),
-            _ => true,
+            Data::List(items) => none || items.0.iter().any(Self::has_unlabeled),
+            Data::Record(_, fields) => none && fields.0.iter().any(Self::has_unlabeled),
+            _ => none,
         }
     }
 

@@ -56,9 +56,10 @@ pub trait Host {
 pub struct Failed<E> {
     /// Motivo.
     pub error: E,
-    /// A origem gravada do que o fez falhar, numa ferramenta
-    /// [`Origin::Stored`]: um arquivo que não se lê falha pelo conteúdo dele.
-    /// Vazia, vale `EXTERNAL`. As outras ferramentas não precisam dela.
+    /// A origem do que o fez falhar, numa ferramenta [`Origin::Stored`] ou com
+    /// efeito: um arquivo que não se lê falha pelo conteúdo dele, e um que não
+    /// se cria, pelo que já está na pasta. Vazia, vale `EXTERNAL`. As outras
+    /// ferramentas não precisam dela.
     pub labels: Labels,
 }
 
@@ -423,12 +424,14 @@ impl<'a, H: Host> Runner<'a, H> {
         let value = match self.host.step(&step) {
             Ok(value) => value,
             Err(e) => {
-                let stored = if e.labels == Labels::NONE {
+                let cause = if e.labels == Labels::NONE && tool.effect {
+                    Labels::EXTERNAL
+                } else if e.labels == Labels::NONE {
                     missing
                 } else {
                     e.labels
                 };
-                return self.stop(Reason::Host(e.error), pos, labels.union(stored));
+                return self.stop(Reason::Host(e.error), pos, labels.union(cause));
             }
         };
         let Some(ty) = returns else {

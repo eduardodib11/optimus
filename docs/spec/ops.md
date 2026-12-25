@@ -116,7 +116,7 @@ Cada valor leva um conjunto de etiquetas (`USER`, `SYSTEM`, `LOCAL`, `EXTERNAL`,
 | `ask_user` | `USER`, as da pergunta e as do contexto: um "sim" a uma pergunta escrita por um e-mail é `EXTERNAL` |
 | `reader.extract` | `AI`, as da fonte, as da pergunta e as do contexto |
 
-Um retorno `stored` traz as etiquetas gravadas no arquivo ou na memória. Se alguma parte dele vier sem etiqueta, inclusive a própria lista, o valor inteiro é `EXTERNAL`. O mesmo vale para a falha de uma ferramenta dessas: um arquivo que não se lê falha pelo conteúdo dele.
+Um retorno `stored` traz as etiquetas gravadas no arquivo ou na memória. Se alguma parte dele vier sem etiqueta, inclusive a própria lista, o valor inteiro é `EXTERNAL`. O mesmo vale para a falha de uma ferramenta dessas ou de uma com efeito, se quem a executa não disser a origem da causa: um arquivo que não se lê falha pelo conteúdo dele, e um que não se cria, pelo que já está na pasta.
 
 **Efeito que passa pelo disco.** Um passo com efeito (classe acima de R0) que leva `EXTERNAL` muda o que as ferramentas leem depois, e um arquivo que sumiu não deixa nada com etiqueta. Por isso, daí em diante o retorno de toda ferramenta do catálogo é `EXTERNAL`. Vale também quando o passo não aconteceu: basta estar num `if` ou `for` que dado externo decidiu. Ficam de fora `calc.eval`, `ask_user` e `reader.extract`, que só dependem dos argumentos.
 
@@ -126,6 +126,7 @@ O **contexto** começa com as etiquetas do que está escrito no plano. Dentro de
 
 - **Parar antes.** O dado externo pode fazer o plano parar no meio: um índice fora da lista, uma ferramenta que falha, um limite. Os passos limpos seguintes não acontecem. A falha leva as etiquetas do que a causou, e quem a conta ao planejador as soma ao contexto dele.
 - **Um item externo onde antes não havia nenhum.** A etiqueta própria de uma lista diz quem decidiu quais itens há nela, e é quem responde a chamada que a põe. Uma pasta só com arquivos `LOCAL` dá uma lista `LOCAL`; com o primeiro arquivo externo, a lista passa a ser `EXTERNAL`.
+- **O que o usuário responde depois de ver.** O "sim" a um `ask_user` com a pergunta limpa é do usuário, mesmo que um `ui.show` tenha mostrado texto externo antes: mostrar e deixar o usuário decidir é o propósito dos dois.
 - **De um plano para o outro.** O que um plano mudou por causa de dado externo só o marca até o fim dele; o seguinte lê o que está gravado.
 
 ## Exemplos aceitos
