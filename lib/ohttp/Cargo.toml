@@ -1,0 +1,13 @@
+[package]
+name = "ohttp"
+description = "Cliente HTTP/1.1 sem E/S e conversor de HTML em texto para entrada hostil (ADR 0090, T-851): sem alocação."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true
