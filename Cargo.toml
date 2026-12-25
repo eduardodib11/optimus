@@ -91,6 +91,8 @@ members = [
     "ai/oie-roteiro",
     "ai/oie-teste",
     "lib/ogbnf",
+    "ai/planner",
+    "ai/planner-teste",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
 # são compiladas por `cargo xtask build`.
@@ -402,4 +404,13 @@ debug = 0
 debug = 0
 
 [profile.dev.package.oie-teste]
+debug = 0
+
+# Só no bootfs do cenário de IA (T-843). O planejador lê planos com o `ops` e o
+# catálogo entra nele como tabela.
+[profile.dev.package.ai-planner]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.planner-teste]
 debug = 0

@@ -1,0 +1,27 @@
+[package]
+name = "ai-planner"
+description = "ai-planner: monta o contexto e pede ao oie uma resposta ou um plano OPS (ADR 0081; T-843)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "ai-planner"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+catalogo = { path = "../catalogo" }
+oai = { path = "../../lib/oai" }
+ops = { path = "../ops" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true
