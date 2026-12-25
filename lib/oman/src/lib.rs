@@ -64,6 +64,44 @@ pub enum NeedKind {
 /// Nome da necessidade `mem:pages:` (ADR 0082, item 6).
 pub const PAGES: &str = "pages";
 
+/// A interface que serve as pastas das necessidades `fs:dir:` (ADR 0083,
+/// item 2), de versão 1.
+pub const DIRECTORY: &str = "optimus.fs.Directory";
+/// Onde o volume `data` aparece nos manifestos; hoje o único.
+const DATA: &str = "/data/";
+/// Maior caminho de uma pasta no manifesto.
+pub const MAX_FOLDER: usize = 255;
+
+/// Uma necessidade `fs:dir:<pasta>:<ro|rw>` lida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Folder<'a> {
+    /// Como no manifesto: `/data/ai`.
+    pub full: &'a str,
+    /// Relativa à raiz do volume: `ai`.
+    pub path: &'a str,
+    /// `rw`.
+    pub write: bool,
+}
+
+/// Lê o nome de uma necessidade `fs:` (`dir:/data/ai:rw`). A pasta é sempre
+/// uma abaixo de `/data` (nunca o volume inteiro), sem nome vazio, `.`, `..`
+/// ou NUL.
+#[must_use]
+pub fn folder(name: &str) -> Option<Folder<'_>> {
+    let (full, mode) = name.strip_prefix("dir:")?.rsplit_once(':')?;
+    let path = full.strip_prefix(DATA)?;
+    let write = match mode {
+        "ro" => false,
+        "rw" => true,
+        _ => return None,
+    };
+    let ok = full.len() <= MAX_FOLDER
+        && path
+            .split('/')
+            .all(|n| !matches!(n, "" | "." | "..") && !n.contains(['\0', ':']));
+    ok.then_some(Folder { full, path, write })
+}
+
 /// Uma necessidade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Need {
@@ -82,6 +120,17 @@ pub struct Need {
 }
 
 impl Need {
+    /// A interface de que a necessidade depende, com a versão: a de um `svc:`
+    /// ou a [`DIRECTORY`] de um `fs:`.
+    #[must_use]
+    pub fn interface(&self) -> Option<(&str, u16, u16)> {
+        match self.kind {
+            NeedKind::Svc => Some((&self.name, self.major, self.minor)),
+            NeedKind::Fs => Some((DIRECTORY, 1, 0)),
+            _ => None,
+        }
+    }
+
     /// É a cota de páginas grandes (`mem:pages:`)?
     #[must_use]
     pub fn is_pages(&self) -> bool {
@@ -285,16 +334,17 @@ pub fn levels(items: &[Oman]) -> Result<Vec<Vec<usize>>, Error> {
     let n = items.len();
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, m) in items.iter().enumerate() {
-        for need in m
+        for (name, major, minor) in m
             .needs
             .iter()
-            .filter(|x| x.kind == NeedKind::Svc && !x.optional)
+            .filter(|x| !x.optional)
+            .filter_map(Need::interface)
         {
             let mut found = None;
             for (j, p) in items.iter().enumerate() {
                 if p.provides
                     .iter()
-                    .any(|q| q.name == need.name && q.major == need.major && q.minor >= need.minor)
+                    .any(|q| q.name == name && q.major == major && q.minor >= minor)
                 {
                     if found.is_some() {
                         return Err(Error::NoProvider);

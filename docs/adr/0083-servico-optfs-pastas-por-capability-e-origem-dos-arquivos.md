@@ -58,3 +58,12 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - A chave de recuperação continua só no console. Por isso `create_volume` exige console mesmo com tela. Mostrá-la na tela fica para uma ADR ou tarefa própria.
 - O `keyd` espera a resposta na `Notification` e confere o pedido a cada 0,5 s, porque um `displayd` reiniciado o esquece sem sinalizar. Aí o pedido é refeito. Não há prazo: a faixa não tem como retirar um pedido aberto.
 - Os cenários de drivers do `xtask` usam `services/keyd/console.toml` (sem a Faixa), e seguem digitando a senha no console. O cenário `keyd: senha pela Faixa` roda com os do `displayd`.
+
+## Notas de implementação (T-816, 2026-12-25)
+
+- O manifesto escreve a pasta como `fs:dir:/data/<pasta>:<ro|rw>`: sempre abaixo de `/data` (nunca o volume inteiro), sem nome vazio, `.` ou `..`. `svc:optimus.fs.Directory` é recusado, no `mkmanifest` e no `svcmgr`.
+- Cada `fs:dir:` vira um endpoint próprio (`kind` 4 no descritor, `name_hash` do caminho do manifesto). O badge é o do cliente com a posição da necessidade mais 1 a partir do bit 48.
+- O "registro" do item 2 é por consulta: no primeiro pedido de um badge, o `optfs` pergunta ao `svcmgr` (`Supervisor.folder`, 1.7), que só responde a quem provê `Directory`. O `svcmgr` não chama o `optfs` (como na ADR 0068, item 2), e a resposta vale de novo depois de um reinício do `optfs`.
+- O OptFS ainda não tem link simbólico (os objetos são arquivo ou pasta), então não há link para fora. Quando houver, o `resolve` tem de recusar o que sai da pasta.
+- A pasta que não existe no volume dá `NotFound`. Criar a de um `fs:dir:…:rw` fica com a escrita (T-815). A escrita numa pasta `ro` responde `ReadOnly`.
+- As regras e listas do usuário do `policyd` (`/data/policy`, ADR 0086) não entram aqui: precisam de escrita.

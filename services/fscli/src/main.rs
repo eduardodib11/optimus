@@ -1,6 +1,6 @@
 //! `fscli` (T-814): o serviço de teste do `optfs`. Com o volume trancado,
-//! toda chamada tem de devolver `Locked`; montado, lista e lê o volume que o
-//! `xtask` gravou.
+//! toda chamada tem de devolver `Locked`; montado, lista e lê a pasta
+//! `/data/casa` do volume que o `xtask` gravou, e nada fora dela (T-816).
 
 #![no_std]
 #![no_main]
@@ -160,6 +160,10 @@ fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> 
     }
     for (path, want) in [
         ("..", FsError::BadPath),
+        ("../segredo/outro.txt", FsError::BadPath),
+        ("docs/../../segredo/outro.txt", FsError::BadPath),
+        ("/segredo/outro.txt", FsError::BadPath),
+        ("segredo/outro.txt", FsError::NotFound),
         ("/docs", FsError::BadPath),
         ("nada", FsError::NotFound),
         ("docs", FsError::IsDir),
@@ -206,8 +210,22 @@ fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> 
     Ok(())
 }
 
+/// O endpoint de `/data/casa`, que o manifesto deu na partida. Pelo
+/// `connect` o `Directory` não sai.
+fn home(s: &mut Session) -> Result<Handle, &'static str> {
+    if sessao::connect(s, b"optimus.fs.Directory@1") != Err(true) {
+        return Err("o connect deu o Directory sem pasta");
+    }
+    let h = optcrypt::blake3::hash(b"/data/casa");
+    let name = u32::from_le_bytes([h[0], h[1], h[2], h[3]]);
+    s.boot
+        .folder(name)
+        .map(Handle::from_raw)
+        .ok_or("sem a pasta no descritor")
+}
+
 fn run(s: &mut Session) -> Result<(), &'static str> {
-    let ep = sessao::connect(s, b"optimus.fs.Directory@1").map_err(|_| "sem o optfs")?;
+    let ep = home(s)?;
     let dir = DirectoryCliente::new(ep);
     // Interface que o endpoint não conhece: erro de protocolo 1,
     // `UnknownInterface` (ADR 0033, seção 2).

@@ -269,6 +269,37 @@ impl Session {
         osvc::decode_instance(&body[..m]).map_err(|_| Error::InvalidArgument)
     }
 
+    /// `folder(badge)` (1.7): a pasta do badge que o `svcmgr` cunhou de uma
+    /// necessidade `fs:dir:`, decodificada de `out` (que precisa de
+    /// [`osvc::MAX_FOLDER_BYTES`]): se aceita escrita e o caminho relativo à
+    /// raiz do volume. Só o `optfs` recebe resposta.
+    ///
+    /// # Errors
+    ///
+    /// Os do kernel (`TimedOut` no prazo), `AccessDenied` se o `svcmgr`
+    /// recusar e `InvalidArgument` para resposta fora do protocolo.
+    pub fn folder_until<'b>(
+        &mut self,
+        badge: u64,
+        out: &'b mut [u8],
+        until: u64,
+    ) -> Result<(bool, &'b str), Error> {
+        let mut req = [0u8; osvc::MAX_SHORT_BYTES];
+        let n = osvc::encode_folder_request(badge, &mut req).map_err(|_| Error::InvalidArgument)?;
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::Folder),
+            &req[..n],
+            out,
+            until,
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        osvc::decode_folder(&out[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
     /// `driver(index)` (1.1): o driver `index` do conjunto compilado, com
     /// as regras de `[match]`, decodificado de `out` (que precisa de
     /// [`osvc::MAX_DRIVER_BYTES`]). Só o `devmgr` recebe resposta.
