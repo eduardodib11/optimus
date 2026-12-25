@@ -26,3 +26,4 @@ Cada elo custa 56 bytes. Com 12 MiB, o maior `mem:quota` dos manifestos de hoje,
 
 - Muda o comportamento de `obj_create` acima de 8 níveis. A imagem usa 2: do `root` para o `svcmgr` e do `svcmgr` para o serviço.
 - Um serviço que queira repartir a própria cota em mais de uns 5 níveis, como uma sandbox dentro de outra, não consegue. Subir o número depois é compatível; baixar, não.
+- Vale só para cadeias de cotas. Um `CapSpace` guardado em outro também é solto de uma vez, com recursão; isso fica para a T-858.

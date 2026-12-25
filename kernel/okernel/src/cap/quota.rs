@@ -28,9 +28,9 @@ use kabi::Error;
 
 use crate::mm::reserve::BLOCK_BYTES;
 
-/// Níveis de `SPLIT` abaixo da cota raiz. Limita o que uma só capability
-/// apagada solta: sem teto, um serviço pararia a CPU por um tempo que cresce
-/// com a cota dele (ADR 0094).
+/// Níveis de `SPLIT` abaixo da cota raiz. Limita quantas cotas a última
+/// capability de uma cadeia solta ao ser apagada: sem teto, um serviço
+/// pararia a CPU por um tempo que cresce com a cota dele (ADR 0094).
 pub const MAX_SPLITS: u8 = 8;
 /// Níveis de `SPLIT` abaixo da cota de páginas grandes do kernel. A filha
 /// gasta blocos da mãe e nada pelo próprio objeto, então sem este teto um
