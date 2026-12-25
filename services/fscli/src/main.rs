@@ -12,6 +12,7 @@ mod fs_cliente;
 mod sessao;
 
 use fs_cliente::{DirectoryCliente, FsError};
+use ostd::ipc::{self, Message};
 use ostd::rt::Start;
 use ostd::svc::Session;
 
@@ -30,6 +31,12 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
         || open.err() != Some(FsError::Locked)
     {
         return Err("volume trancado devia dar Locked");
+    }
+    // Interface que o endpoint não conhece: erro de protocolo 1,
+    // `UnknownInterface` (ADR 0033, seção 2).
+    let other = ipc::call(ep, &Message::new(1 << 32, &[]), 0).map_err(|_| "chamada alheia")?;
+    if other.msg.label != (2 << 62) | 1 {
+        return Err("interface alheia devia dar UnknownInterface");
     }
     ostd::debug::print("fscli: trancado: Locked");
     Ok(())

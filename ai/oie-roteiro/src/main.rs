@@ -38,6 +38,10 @@ impl Saida for Anel {
     fn grava(&mut self, kind: u16, carga: &[u8]) -> bool {
         self.producer.push(kind, carga).is_ok()
     }
+
+    fn cabe(&mut self, len: usize) -> bool {
+        self.producer.fits(len)
+    }
 }
 
 impl Drop for Anel {
@@ -160,10 +164,11 @@ fn main(start: Start) -> ! {
         if let Some(r) = despacha_infer(&mut servico, 0, &entrada, &mut saida, &mut []) {
             let _ = ipc::responde_corpo(reply, &mut s.buffer, r.rotulo, &saida[..r.corpo], 0);
         }
-        if !servico.ficou {
-            for c in caps.iter().take(n).filter_map(|&c| u32::try_from(c).ok()) {
-                let _ = ostd::cap::delete(Handle::from_raw(c));
-            }
+        // O anel fica com as duas primeiras; o resto não se acumula.
+        let usadas = if servico.ficou { 2 } else { 0 };
+        let sobra = caps.iter().take(n).skip(usadas);
+        for c in sobra.filter_map(|&c| u32::try_from(c).ok()) {
+            let _ = ostd::cap::delete(Handle::from_raw(c));
         }
     }
     ostd::thread::exit()

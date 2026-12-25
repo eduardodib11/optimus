@@ -10,13 +10,18 @@ use std::vec::Vec;
 
 type Registros = Vec<(u16, Vec<u8>)>;
 
+/// O anel e quantos registros ainda cabem nele (`None`: sem limite).
 #[derive(Clone, Default)]
-struct Anel(Rc<RefCell<Registros>>);
+struct Anel(Rc<RefCell<Registros>>, Option<usize>);
 
 impl Saida for Anel {
     fn grava(&mut self, kind: u16, carga: &[u8]) -> bool {
         self.0.borrow_mut().push((kind, carga.to_vec()));
         true
+    }
+
+    fn cabe(&mut self, _len: usize) -> bool {
+        self.1.is_none_or(|n| self.0.borrow().len() + 1 < n)
     }
 }
 
@@ -117,4 +122,22 @@ fn mensagem_em_partes_contexto_e_corte() {
     let enorme = "x".repeat(4000);
     let r = oie.acrescentar(1, s, Papel::Usuario, true, &enorme);
     assert_eq!(r, Err(AiError::ContextFull));
+}
+
+#[test]
+fn falha_no_meio_encerra_o_fluxo() {
+    let roteiro = "se *\ndiga a\nerro indisponivel\n";
+    let mut oie = Oie::new(roteiro);
+    let (s, anel) = sessao(&mut oie, "x");
+    oie.gerar(1, s, 9).unwrap();
+    let fim = Some(Fim::texto(Motivo::Falha, 1));
+    assert_eq!(anel.tira(), ("a".into(), fim));
+
+    // Anel que só leva um texto e o `FIM`.
+    let mut oie = Oie::new("se *\ndiga a\ndiga b\n");
+    let anel = Anel(Rc::default(), Some(2));
+    let s = oie.abrir(1, "m", 10).unwrap();
+    oie.anexar(1, s, anel.clone()).unwrap();
+    oie.gerar(1, s, 9).unwrap();
+    assert_eq!(anel.tira(), ("a".into(), fim));
 }
