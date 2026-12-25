@@ -55,6 +55,8 @@ const PASSO_NS: u64 = 2_000_000;
 const GERACAO_NS: u64 = 120_000_000_000;
 const ESCOAR_NS: u64 = 5_000_000_000;
 const LIGAR_NS: u64 = 500_000_000;
+/// Prazo de cada chamada ao `Infer`: um `oie` preso não prende o leitor.
+const CHAMADA_NS: u64 = 5_000_000_000;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -69,6 +71,13 @@ fn handle(c: u64) -> Result<Handle, AiError> {
     u32::try_from(c)
         .map(Handle::from_raw)
         .map_err(|_| AiError::BadRequest)
+}
+
+/// O `Infer@1` em `ep`, com o prazo de uma chamada.
+fn infer_em(ep: Handle) -> InferCliente {
+    let mut i = InferCliente::new(ep);
+    i.prazo = ostd::time::now_ns().saturating_add(CHAMADA_NS);
+    i
 }
 
 /// O anel do chamador.
@@ -140,10 +149,13 @@ impl Porta {
                     .ok_or(AiError::Unavailable)?;
                 *self.infer.insert(ep)
             };
-            let r = InferCliente::new(ep).abrir(&mut self.s.buffer, MODELO, CONTEXTO);
+            let r = infer_em(ep).abrir(&mut self.s.buffer, MODELO, CONTEXTO);
             // O leitor não tem o que dizer ao chamador além disto.
-            if let Ok(r) = r {
-                return r.map_err(|_| AiError::Unavailable);
+            match r {
+                Ok(r) => return r.map_err(|_| AiError::Unavailable),
+                // `oie` vivo e lento: pedir de novo só abriria outra sessão.
+                Err(ostd::kabi::Error::TimedOut) => return Err(AiError::Unavailable),
+                Err(_) => {}
             }
             // O `oie` caiu: a capability velha não serve mais.
             apaga(ep);
@@ -352,7 +364,9 @@ impl Infer<'_> {
     }
 
     fn geracao(&mut self, s: u32, pedido: &Pedido<'_>) -> Result<String, Falha> {
-        let i = &InferCliente::new(self.porta.infer.ok_or(Falha::Modelo)?);
+        let ep = self.porta.infer.ok_or(Falha::Modelo)?;
+        // O prazo vale para o preparo e o `gerar`, chamados em seguida.
+        let i = &infer_em(ep);
         let rights = Rights::MAP | Rights::READ | Rights::WRITE;
         let envio =
             ostd::cap::mint(self.anel.objeto, rights, 0, None).map_err(|_| Falha::Modelo)?;
@@ -414,7 +428,8 @@ impl Infer<'_> {
             let agora = ostd::time::now_ns();
             self.porta.atende(agora.saturating_add(PASSO_NS));
             if self.porta.cancelado || agora >= prazo {
-                let _ = i.cancelar(&mut self.porta.s.buffer, s);
+                // Prazo novo: o do preparo já pode ter passado.
+                let _ = infer_em(ep).cancelar(&mut self.porta.s.buffer, s);
                 return Err(if self.porta.cancelado {
                     Falha::Cancelado
                 } else {
@@ -426,7 +441,7 @@ impl Infer<'_> {
 
     fn fecha(&mut self, s: u32) {
         if let Some(ep) = self.porta.infer {
-            let i = InferCliente::new(ep);
+            let i = infer_em(ep);
             let _ = i.fechar(&mut self.porta.s.buffer, s);
         }
     }

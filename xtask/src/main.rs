@@ -647,8 +647,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
-        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" => &["-C", "relocation-model=static"],
+        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader" | "reader-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
