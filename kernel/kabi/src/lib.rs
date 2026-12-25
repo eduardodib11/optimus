@@ -46,6 +46,10 @@ pub mod startup {
     /// com `READ | MAP`; ADR 0045, item 1; T-405). O tamanho da tabela está
     /// no cabeçalho dela. Ausente sem ACPI.
     pub const KIND_ACPI_DSDT: u32 = 7;
+    /// Entrada: a cota de páginas grandes (`MemoryQuota` com `CREATE |
+    /// SPLIT`; ADR 0082, item 6; T-812), com o tamanho da reserva de blocos
+    /// de 2 MiB. Ausente se a reserva for zero.
+    pub const KIND_PAGES_QUOTA: u32 = 8;
     /// Bytes do cabeçalho antes da primeira entrada.
     pub const HEADER_BYTES: usize = 8;
     /// Bytes de cada entrada.

@@ -65,6 +65,11 @@ impl Caps for Fake {
 
 const CONTROL: Handle = Handle::from_raw(7);
 const QUOTA: Handle = Handle::from_raw(8);
+const PAGES: Handle = Handle::from_raw(11);
+const QUOTAS: Quotas = Quotas {
+    common: QUOTA,
+    pages: None,
+};
 const DEBUG: Handle = Handle::from_raw(9);
 const PRESSURE: Handle = Handle::from_raw(10);
 
@@ -113,7 +118,7 @@ fn sistema() -> Broker {
 fn sobe(b: &mut Broker, id: u32, caps: &mut Fake) -> Boot {
     let pool = [("debug", DEBUG), ("mem-pressure", PRESSURE)];
     let boot = b
-        .deliver(id, child(id), CONTROL, QUOTA, &pool, caps)
+        .deliver(id, child(id), CONTROL, QUOTAS, &pool, caps)
         .expect("entrega");
     b.set_running(id, true);
     boot
@@ -267,7 +272,8 @@ fn recusas_antes_de_qualquer_syscall() {
     .expect("corretor");
     let mut caps = Fake::default();
     let pool = [("debug", DEBUG)];
-    let mut tenta = |b: &mut Broker, id| b.deliver(id, child(id), CONTROL, QUOTA, &pool, &mut caps);
+    let mut tenta =
+        |b: &mut Broker, id| b.deliver(id, child(id), CONTROL, QUOTAS, &pool, &mut caps);
     assert_eq!(tenta(&mut b, 0), Err(DeliverError::NotRunning));
     assert_eq!(tenta(&mut b, 1), Err(DeliverError::MissingKernelCap));
     assert_eq!(tenta(&mut b, 2), Err(DeliverError::NotSupported));
@@ -282,7 +288,7 @@ fn kernel_sem_mascara_e_recusado() {
     let mut b = Broker::new(vec![m]).expect("corretor");
     let mut caps = Fake::default();
     let pool = [("debug", DEBUG)];
-    let r = b.deliver(0, child(0), CONTROL, QUOTA, &pool, &mut caps);
+    let r = b.deliver(0, child(0), CONTROL, QUOTAS, &pool, &mut caps);
     assert_eq!(r, Err(DeliverError::BadRights));
     assert!(caps.mints.is_empty());
 }
@@ -301,7 +307,7 @@ fn falha_no_meio_apaga_as_raizes() {
         ..Fake::default()
     };
     assert_eq!(
-        b.deliver(0, child(0), CONTROL, QUOTA, &[], &mut caps),
+        b.deliver(0, child(0), CONTROL, QUOTAS, &[], &mut caps),
         Err(DeliverError::Kernel(KError::QuotaExceeded))
     );
     assert_eq!(caps.deleted, caps.endpoints);
@@ -309,11 +315,11 @@ fn falha_no_meio_apaga_as_raizes() {
     // Pode tentar de novo: nada ficou preso no corretor.
     caps.fail_at = None;
     assert!(
-        b.deliver(0, child(0), CONTROL, QUOTA, &[], &mut caps)
+        b.deliver(0, child(0), CONTROL, QUOTAS, &[], &mut caps)
             .is_ok()
     );
     assert_eq!(
-        b.deliver(0, child(0), CONTROL, QUOTA, &[], &mut caps),
+        b.deliver(0, child(0), CONTROL, QUOTAS, &[], &mut caps),
         Err(DeliverError::Busy)
     );
 }
@@ -364,12 +370,12 @@ fn driver_recebe_os_recursos_do_no() {
         (CONTROL, Rights::SEND.union(Rights::GRANT), badge(0, 1))
     );
     // Sem os recursos, um driver não parte pelo `deliver` comum.
-    let r = b.deliver(1, child(1), CONTROL, QUOTA, &[], &mut caps);
+    let r = b.deliver(1, child(1), CONTROL, QUOTAS, &[], &mut caps);
     assert_eq!(r, Err(DeliverError::NotSupported));
     let (bar, irq) = (Handle::from_raw(40), Handle::from_raw(41));
     let devices = [(bar, 0xB0), (irq, 0x10)];
     let boot = b
-        .deliver_driver(1, child(1), CONTROL, QUOTA, &[], &devices, &mut caps)
+        .deliver_driver(1, child(1), CONTROL, QUOTAS, &[], &devices, &mut caps)
         .expect("entrega do driver");
     let sent = caps.sent_to(child(1));
     assert_eq!(sent[0], (CONTROL, Rights::SEND, badge(1, 1)));
@@ -480,4 +486,47 @@ fn clientes_do_displayd_levam_grant() {
             .into_iter()
             .any(|(_, r, badge)| badge != 0 && r == NET_CLIENT_RIGHTS)
     );
+}
+
+/// ADR 0082, item 6: a cota de `mem:pages:` chega com a posição dela em
+/// `needs`; sem ela, só parte quem a pede com `?`.
+#[test]
+fn paginas_grandes_so_para_quem_pede() {
+    let mut b = Broker::new(vec![
+        manifest("modeld", &["mem:pages:64MiB"], &[]),
+        manifest("oie", &["kernel:debug?", "mem:pages:64MiB?"], &[]),
+        manifest("timed", &[], &[]),
+    ])
+    .expect("corretor");
+    let mut caps = Fake::default();
+    let mut tenta = |id, pages| {
+        let quotas = Quotas { pages, ..QUOTAS };
+        let r = b.deliver(id, child(id), CONTROL, quotas, &[], &mut caps);
+        r.map(|boot| {
+            let mem = boot.caps.iter().filter(|c| c.kind == KIND_MEM);
+            mem.map(|c| c.index).collect::<Vec<u16>>()
+        })
+    };
+    assert_eq!(tenta(0, None), Err(DeliverError::MissingPages));
+    assert_eq!(tenta(0, Some(PAGES)), Ok(vec![QUOTA_INDEX, 0]));
+    assert_eq!(tenta(1, None), Ok(vec![QUOTA_INDEX]));
+    assert_eq!(tenta(1, Some(PAGES)), Ok(vec![QUOTA_INDEX, 1]));
+    // Quem não pede não recebe, mesmo que o `svcmgr` se engane.
+    assert_eq!(tenta(2, Some(PAGES)), Ok(vec![QUOTA_INDEX]));
+}
+
+#[test]
+fn depende_so_pelo_svc_obrigatorio() {
+    let b = Broker::new(vec![
+        manifest("modeld", &["mem:pages:64MiB"], &["optimus.ai.Model@1"]),
+        manifest("oie", &["svc:optimus.ai.Model@1"], &["optimus.ai.Infer@1"]),
+        manifest("router", &["svc:optimus.ai.Infer@1?"], &[]),
+        manifest("timed", &[], &[]),
+    ])
+    .expect("corretor");
+    assert!(b.depends_on(1, &[0]));
+    assert!(!b.depends_on(1, &[2, 3]));
+    assert!(!b.depends_on(2, &[1]));
+    assert!(!b.depends_on(3, &[0, 1]));
+    assert!(!b.depends_on(1, &[]));
 }

@@ -16,8 +16,10 @@
 //!
 //! Um objeto de páginas grandes (ADR 0082; T-811) é feito de blocos de
 //! 2 MiB da reserva do boot, cobrados da classe de cota deles, e nasce por
-//! um [`LargeDraft`], que o zera em fatias. As folhas de 2 MiB chegam com a
-//! T-812: até lá, `vm_map` dá `NotSupported`.
+//! um [`LargeDraft`], que o zera em fatias. Ele só se mapeia em folhas de
+//! 2 MiB (T-812): endereço, deslocamento e tamanho são múltiplos de 2 MiB,
+//! também ao cortar a região em `vm_unmap` e `vm_protect`, e nunca com
+//! `EXEC`.
 //!
 //! W^X vale sempre: nenhuma página é gravável e executável ao mesmo tempo.
 //! As permissões de uma região nunca passam das que a capability do objeto
@@ -38,7 +40,7 @@ use kabi::{Error, Rights};
 use crate::cap::object::object_bytes;
 use crate::cap::{Charge, MemoryQuota};
 use crate::mm::PhysAddr;
-use crate::mm::paging::Flags;
+use crate::mm::paging::{Flags, PageSize};
 use crate::mm::reserve::{BLOCK_BYTES, BLOCK_PAGES};
 use crate::platform::Platform;
 use crate::sync::{LockClass, SpinLock};
@@ -363,6 +365,16 @@ impl MemoryObject {
     #[must_use]
     pub const fn is_large(&self) -> bool {
         matches!(self.store, Store::Large { .. })
+    }
+
+    /// Tamanho das folhas que o mapeiam.
+    #[must_use]
+    pub const fn page_size(&self) -> PageSize {
+        if self.is_large() {
+            PageSize::Size2M
+        } else {
+            PageSize::Size4K
+        }
     }
 
     /// Verdadeiro para objeto de MMIO: mapeado sem cache e sem `mem_op`.
