@@ -1,0 +1,13 @@
+# Cliente de teste do `Leitor@1` (T-844). Só entra no bootfs do cenário de IA.
+[service]
+name = "reader-teste"
+binary = "reader-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.ai.Leitor@1"]
+provides = []
+
+[limits]
+max_threads = 1
