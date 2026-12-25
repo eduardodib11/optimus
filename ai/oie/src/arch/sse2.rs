@@ -1,5 +1,7 @@
 //! Nível SSE2: qualquer CPU x86-64. Veja as invariantes em [`super`].
 
+pub mod float;
+
 use core::arch::asm;
 
 use crate::quant::{Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
@@ -141,6 +143,7 @@ macro_rules! dot_k {
                     "3:",
                     "movdqu xmm0, [{w}]",
                     "movdqu xmm1, [{w} + 16]",
+                    "prefetcht0 [{w} + 2048]",
                     "movdqa xmm2, xmm0",
                     "movdqa xmm3, xmm1",
                     "psrlw xmm2, 4",
@@ -284,6 +287,7 @@ pub fn dot_q80(row: &[u8], x: &[Q80]) -> f32 {
             "pxor xmm15, xmm15",
             "2:",
             "movzx eax, word ptr [{w}]",
+            "prefetcht0 [{w} + 2048]",
             "movd xmm12, eax",
             f16_to_f32!(),
             "pxor xmm9, xmm9",

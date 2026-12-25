@@ -12,7 +12,8 @@
 //!   que cita YMM ou ZMM termina em `vzeroupper`.
 //!
 //! A leitura é por linha, sem analisar o Rust: comentários `//` saem antes,
-//! e só o conteúdo dos literais de string é conferido. Só a regra do
+//! e só o conteúdo dos literais de string é conferido; por isso um literal
+//! de várias linhas é recusado nos caminhos de usuário. Só a regra do
 //! `vzeroupper` olha o bloco inteiro.
 
 use std::collections::BTreeMap;
@@ -86,8 +87,9 @@ fn code_part(line: &str) -> &str {
     line
 }
 
-/// O conteúdo dos literais de string da linha (sem tratar escapes).
-fn strings(code: &str) -> Vec<String> {
+/// O conteúdo dos literais de string da linha (sem tratar escapes) e se o
+/// último continua na linha seguinte.
+fn strings(code: &str) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
     let mut escaped = false;
@@ -104,7 +106,7 @@ fn strings(code: &str) -> Vec<String> {
             None => {}
         }
     }
-    out
+    (out, cur.is_some())
 }
 
 /// A linha chama uma macro de assembly?
@@ -244,7 +246,14 @@ pub fn check_sources(files: &BTreeMap<String, String>) -> Result {
                 ));
             }
             if user {
-                for s in strings(code) {
+                let (texts, open) = strings(code);
+                if open {
+                    errors.push(format!(
+                        "{path}:{}: texto de várias linhas esconde o assembly da conferência",
+                        n + 1
+                    ));
+                }
+                for s in texts {
                     if let Some(bad) = forbidden(&s, float) {
                         errors.push(format!(
                             "{path}:{}: `{bad}` fora do conjunto SIMD (ADR 0078, ADR 0084)",
@@ -373,6 +382,16 @@ mod tests {
         );
         // Só XMM: não precisa.
         assert!(at("asm!(\"mulps xmm0, xmm1\")").is_ok());
+    }
+
+    #[test]
+    fn texto_de_varias_linhas_e_recusado() {
+        // A leitura é por linha: um texto aberto esconderia as seguintes.
+        let src = "asm!(\"movdqu xmm0, [{p}]\n vpxor ymm0, ymm0, ymm0\")";
+        for path in ["lib/optcrypt/src/arch/x.rs", "ai/oie/src/arch/x.rs"] {
+            let err = one(path, src).unwrap_err();
+            assert!(err.contains("x.rs:1: texto"), "{err}");
+        }
     }
 
     #[test]
