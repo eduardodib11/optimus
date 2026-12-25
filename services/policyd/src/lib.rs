@@ -485,7 +485,7 @@ impl<'p> Core<'p> {
         self.limited
     }
 
-    /// O aviso apareceu em `now`, ou pode ter aparecido.
+    /// O aviso apareceu em `now`.
     pub const fn alerted(&mut self, now: u64) {
         (self.limited, self.alerted) = (false, Some(now));
     }

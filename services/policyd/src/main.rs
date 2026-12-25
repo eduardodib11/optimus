@@ -51,7 +51,7 @@ const ASK_NS: u64 = 50_000_000;
 const CONNECT_NS: u64 = 1_000_000_000;
 const CALL_NS: u64 = 2_000_000_000;
 /// De quanto em quanto tempo tentar um aviso que a Faixa não pôde mostrar.
-const ALERT_NS: u64 = 10_000_000_000;
+const ALERT_NS: u64 = 30_000_000_000;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -226,11 +226,8 @@ impl Service {
         match raise(&mut self.session, &mut self.strip, kind, policyd::ALERT) {
             Raised::Shown(_) => self.core.alerted(now),
             Raised::Refused => {}
-            // Pode aparecer ainda: conta, para não repetir.
-            Raised::Lost => {
-                self.core.alerted(now);
-                self.rest();
-            }
+            // Se aparecer depois, a próxima tentativa o tira antes.
+            Raised::Lost => self.rest(),
         }
     }
 
@@ -249,10 +246,12 @@ impl Service {
         self.ask_at = now.saturating_add(ASK_NS);
         if self.stale {
             self.withdraw();
+        } else if self.core.alert_due() && now >= self.alert_at {
+            // Antes da resposta: quem mantém uma pergunta aberta não adia o
+            // aviso.
+            self.warn(now);
         } else if let Some(id) = self.request {
             self.poll_answer(id);
-        } else if self.core.alert_due() && now >= self.alert_at {
-            self.warn(now);
         }
     }
 
