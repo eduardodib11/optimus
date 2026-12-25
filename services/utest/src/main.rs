@@ -45,6 +45,7 @@ use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::{Env, Start};
 
 mod anel;
+mod cadeia;
 mod oie_simd;
 mod paginador;
 mod paginas;
@@ -122,6 +123,14 @@ const TESTS: &[Test] = &[
     Test {
         name: "cap.criar_e_apagar",
         run: criar_e_apagar,
+    },
+    Test {
+        name: "cap.tabelas_em_cadeia",
+        run: cadeia::tabelas,
+    },
+    Test {
+        name: "cap.threads_e_tabelas_em_cadeia",
+        run: cadeia::threads,
     },
     Test {
         name: "ipc.sem_par",
