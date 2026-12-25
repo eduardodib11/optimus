@@ -48,6 +48,10 @@ debug = 0
 [profile.dev.package.obcache]
 debug = 0
 
+# Entra no `netd` (DoH, T-853): mesmo motivo do `odot`.
+[profile.dev.package.ohttp]
+debug = 0
+
 [profile.dev.package.optcrypt]
 debug = 0
 opt-level = 2

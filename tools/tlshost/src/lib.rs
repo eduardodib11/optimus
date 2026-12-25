@@ -103,6 +103,8 @@ pub enum Service {
     Http,
     /// DNS sobre TLS (RFC 7858).
     Dns,
+    /// DNS sobre HTTPS (RFC 8484), só HTTP/1.1 e `POST /dns-query`.
+    Doh,
 }
 
 /// Como o servidor se comporta.
@@ -316,6 +318,59 @@ fn handle_dns(tls: &mut StreamOwned<ServerConnection, TcpStream>) -> io::Result<
     }
 }
 
+/// Lê um `POST /dns-query` de DoH e devolve a mensagem DNS dele; `None` se o
+/// cliente fechou entre um pedido e outro. Pedido fora do esperado é erro.
+fn read_doh_query(tls: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+    let bad = |m| io::Error::new(io::ErrorKind::InvalidData, m);
+    let mut head = Vec::new();
+    let mut byte = [0u8];
+    while !head.ends_with(b"\r\n\r\n") {
+        match tls.read(&mut byte)? {
+            0 if head.is_empty() => return Ok(None),
+            0 => return Err(bad("pedido cortado")),
+            _ if head.len() > 4096 => return Err(bad("cabeça grande")),
+            _ => head.push(byte[0]),
+        }
+    }
+    let head = String::from_utf8(head).map_err(|_| bad("cabeça"))?;
+    let has = |line: &str| head.lines().any(|l| l.eq_ignore_ascii_case(line));
+    if !head.starts_with("POST /dns-query HTTP/1.1\r\n")
+        || !has("content-type: application/dns-message")
+        || !has("accept: application/dns-message")
+        || !head.lines().any(|l| l.starts_with("Host: "))
+    {
+        return Err(bad("pedido DoH inesperado"));
+    }
+    let len: usize = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n <= 512)
+        .ok_or_else(|| bad("Content-Length"))?;
+    let mut query = vec![0; len];
+    tls.read_exact(&mut query)?;
+    Ok(Some(query))
+}
+
+/// Atende DoH: um pedido de cada vez, na mesma conexão, até o cliente fechar.
+/// As respostas são as do servidor DoT ([`dns_answer`]).
+fn handle_doh(tls: &mut StreamOwned<ServerConnection, TcpStream>) -> io::Result<()> {
+    while let Some(q) = read_doh_query(tls)? {
+        let Some(a) = dns_answer(&q) else {
+            return Ok(());
+        };
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\n\
+             Content-Length: {}\r\n\r\n",
+            a.len()
+        );
+        tls.write_all(head.as_bytes())?;
+        tls.write_all(&a)?;
+        tls.flush()?;
+    }
+    Ok(())
+}
+
 /// Atende uma conexão: lê o pedido, responde e fecha com `close_notify`.
 ///
 /// # Errors
@@ -331,8 +386,12 @@ pub fn handle(
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let conn = ServerConnection::new(cfg).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(conn, stream);
-    if service == Service::Dns {
-        handle_dns(&mut tls)?;
+    if service != Service::Http {
+        if service == Service::Dns {
+            handle_dns(&mut tls)?;
+        } else {
+            handle_doh(&mut tls)?;
+        }
         tls.conn.send_close_notify();
         tls.flush()?;
         return Ok(());

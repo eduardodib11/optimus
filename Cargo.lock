@@ -325,6 +325,7 @@ name = "netd"
 version = "0.1.0"
 dependencies = [
  "odot",
+ "ohttp",
  "oidl-rt",
  "onet",
  "optcrypt",

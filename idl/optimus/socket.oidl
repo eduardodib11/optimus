@@ -48,6 +48,9 @@
 // (`odot::Reader`); o `tlsd` só move bytes. No de respostas há também eventos
 // de tipo 2 (`código`, `argumento`) do `tlsd`: 1 a sessão subiu, 2 fechou, 3
 // falhou. Um `attach_dns` novo substitui o enlace anterior.
+// Com `doh=` no `netd.dns` (T-853; ADR 0090, item 7) nada muda aqui para o
+// `tlsd`: o `netd` escreve nos anéis pedidos HTTP/1.1 no lugar das mensagens
+// com prefixo.
 // Socket@1.2 (ADR 0080): `open_for` é o `open` de um intermediário (o `tlsd`,
 // que abre pelo endpoint do cliente). `holder` é o badge dele; se essa
 // instância morrer, o `netd` reinicia o socket. O dono continua o cliente.

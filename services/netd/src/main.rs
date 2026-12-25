@@ -235,8 +235,8 @@ impl Nic {
 }
 
 /// Lê o `netd.dns` do bootfs pelo `svcmgr` (T-730; ADR 0076, item 7). Sem o
-/// arquivo, ou com texto inválido, vale o padrão: sem servidor `DoT` e sem
-/// consulta em claro, ou seja, `connect_name` falha fechado.
+/// arquivo, ou com texto inválido, vale o padrão: sem servidor de DNS seguro
+/// e sem consulta em claro, ou seja, `connect_name` falha fechado.
 fn load_dns(s: &mut Session) -> DnsConfig {
     let mut buf = [0u8; osvc::MAX_POLICY];
     let text = s
@@ -251,9 +251,10 @@ fn load_dns(s: &mut Session) -> DnsConfig {
         }
         None => DnsConfig::DEFAULT,
     };
-    match cfg.dot {
+    match cfg.upstream {
         Some(d) => ostd::debug::print_fmt(format_args!(
-            "netd: dns: servidor DoT {}.{}.{}.{}:{}, consulta em claro {}",
+            "netd: dns: servidor {} {}.{}.{}.{}:{}, consulta em claro {}",
+            if d.doh.is_some() { "DoH" } else { "DoT" },
             d.ip[0],
             d.ip[1],
             d.ip[2],
@@ -262,7 +263,7 @@ fn load_dns(s: &mut Session) -> DnsConfig {
             if cfg.plain { "permitida" } else { "negada" }
         )),
         None => ostd::debug::print_fmt(format_args!(
-            "netd: dns: sem servidor DoT, consulta em claro {}",
+            "netd: dns: sem servidor seguro, consulta em claro {}",
             if cfg.plain { "permitida" } else { "negada" }
         )),
     }
