@@ -1,0 +1,9 @@
+// Os dois exemplos da seção 12.6 do SDD.
+rule "e-mail para fora exige confirmação" {
+  when tool == "mail.send" and recipient.domain not in user.trusted_domains
+  then confirm(level: physical, show: [recipient, subject, provenance])
+}
+rule "dado externo não escolhe destinatário" {
+  when tool.risk >= R3 and arg("recipient").taint == EXTERNAL
+  then confirm(level: physical, warn: "destinatário veio de conteúdo externo")
+}

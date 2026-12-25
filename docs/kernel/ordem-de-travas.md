@@ -13,14 +13,14 @@ trava).
 |---|---|---|---|
 | 1 | `Cdt` | `cap::xcdt::CDT` | global (ADR 0028) |
 | 2 | `CapSpace` | `SharedCapSpace` (`cap::object`, `obj_create`) | uma por vez |
-| 3 | `Object` | `ipc::Endpoint.queues`, `ipc::Reply.caller`, `ipc::Reply.donation`, `notify::Notification.state`, `notify::Interrupt.line`, `futex::FutexTable.inner`, `thread::Thread.binding`, `kirq::LINES`, `kcap::ROOT` | uma por vez |
+| 3 | `Object` | `ipc::Endpoint.queues`, `ipc::Reply.caller`, `ipc::Reply.donation`, `notify::Notification.state`, `notify::Interrupt.line`, `futex::FutexTable.inner`, `thread::Thread.binding`, `kirq::LINES`, `kcap::ROOT`, `kpages::QUOTA` | uma por vez |
 | 4 | `IpcSlot` | `thread::Thread.ipc` | depois do objeto |
 | 5 | `AddressSpace` | `SharedAddressSpace` (`cap::object`, `obj_create`) | uma por vez |
 | 6 | `RunQueue` | escalonador de cada CPU (`kthread::BSP_SCHED` e `kthread::SCHEDS`, chave = id da CPU, T-323) | duas só em ordem crescente de id; o despertar entre CPUs (T-324) toma a da CPU antiga e depois a do destino, nunca as duas juntas |
 | 6 | `TimerQueue` (`FilaTimers`, depois de `RunQueue`) | fila de `Timer`s de cada CPU (`timer::QUEUES`, chave = id da CPU, T-349) | folha: nada se toma com ela na mão, nem outra `FilaTimers` |
 | 7 | `SchedLeaf` | `thread::Thread.sched` (o `SchedContext` dela e o doado) | folha do escalonador |
 | 8 | `KernelStacks`, depois `KernelPageTables` | `kvm::STACK_SLOTS`, depois `kmem::KERNEL_PT` | nessa ordem |
-| 9 | `Heap`, depois `Frames` | `kheap::HEAP`, depois `kmem::FRAMES` | nessa ordem |
+| 9 | `Heap`, depois `Frames` | `kheap::HEAP`, depois `kmem::FRAMES` ou `kpages::RESERVE` (classe `Frames`, T-811) | nessa ordem; as duas de `Frames` nunca juntas |
 | 10 | `Diagnostic` | `kthread::DEBUG_LOG`, `kfault::LAST`, `platform::PLATFORM`, `ksmp::tsc::LAST` (teste de salto do TSC na partida), `ksmp::start::AP_JOB` (trabalho de teste dos APs ociosos) | folha |
 
 Notas:

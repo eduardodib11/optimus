@@ -116,6 +116,8 @@ struct Devmgr {
     faults: Handle,
     /// Instantes das faltas recentes de cada driver.
     history: Vec<(u32, Vec<u64>)>,
+    /// Funções de ponta da máquina, achadas na partida (T-856).
+    endpoints: Vec<u16>,
 }
 
 impl Devmgr {
@@ -255,7 +257,9 @@ impl Devmgr {
         }
         // O dispositivo para antes de perder o domínio (T-750) e também não
         // entra ligado no domínio da próxima partida.
-        self.stop_dma(&b);
+        if let (Some(ecam), Some(bdf)) = (self.ecam, b.res.bdf) {
+            bind::stop_dma(ecam, bdf);
+        }
         // O dispositivo sai do domínio já: sem ele a IOMMU barra todo DMA,
         // mesmo que alguma cópia do domínio ainda não tenha morrido.
         if let (Some(domain), Some(bdf)) = (b.domain, b.res.bdf) {
@@ -292,13 +296,61 @@ impl Devmgr {
         }
     }
 
-    /// Desliga o DMA do dispositivo de `b`; `false` se não é um nó PCI.
-    fn stop_dma(&self, b: &bind::Bound) -> bool {
-        let (Some(ecam), Some(bdf)) = (self.ecam, b.res.bdf) else {
-            return false;
+    /// Na partida, desliga o bus master de cada função que ficou ligada sem
+    /// driver vivo (T-856): o que um `devmgr` morto à força deixou para
+    /// trás, ou o firmware. Quem tem driver vivo tem um `DmaDomain` vivo
+    /// (o driver e o `svcmgr` seguram cópias), e o kernel recusa ligar a
+    /// função a outro: é essa recusa que a poupa.
+    fn stop_orphans(&self) {
+        let (Some(ecam), Some(device)) = (self.ecam, self.device) else {
+            return;
         };
-        bind::stop_dma(ecam, bdf);
-        true
+        let (mut stopped, mut owned) = (0, 0);
+        for &bdf in &self.endpoints {
+            if !bind::bus_master(ecam, bdf) {
+                continue;
+            }
+            let Ok(probe) = ostd::cap::create(device, ObjectType::DmaDomain, 0) else {
+                ostd::debug::print("devmgr: sem domínio para conferir o bus master");
+                return;
+            };
+            match ostd::dev::dma_bind(probe, bdf, true) {
+                Ok(()) => {
+                    bind::stop_dma(ecam, bdf);
+                    let _ = ostd::dev::dma_bind(probe, bdf, false);
+                    stopped += 1;
+                    ostd::debug::print_fmt(format_args!(
+                        "devmgr: {:02x}:{:02x}.{}: bus master sem driver vivo, desligado",
+                        bdf >> 8,
+                        (bdf >> 3) & 0x1f,
+                        bdf & 7
+                    ));
+                }
+                Err(_) => owned += 1,
+            }
+            let _ = ostd::cap::delete(probe);
+        }
+        if stopped + owned > 0 {
+            ostd::debug::print_fmt(format_args!(
+                "devmgr: bus master: {stopped} desligados, {owned} com dono"
+            ));
+        }
+    }
+
+    /// Na saída, com os drivers já mortos, desliga todo bus master (T-750).
+    /// Devolve quantas funções estavam ligadas.
+    fn stop_all(&self) -> usize {
+        let Some(ecam) = self.ecam else {
+            return 0;
+        };
+        let mut stopped = 0;
+        for &bdf in &self.endpoints {
+            if bind::bus_master(ecam, bdf) {
+                bind::stop_dma(ecam, bdf);
+                stopped += 1;
+            }
+        }
+        stopped
     }
 
     fn serve(&mut self, ep: Handle, quota: Handle) -> Error {
@@ -401,22 +453,25 @@ fn main(start: Start) -> ! {
         ostd::debug::print("devmgr: sem a thread de faltas de DMA");
         ostd::thread::exit()
     }
-    if s.ready().is_ok() {
-        let mut d = Devmgr {
-            s,
-            device,
-            ecam,
-            drivers,
-            ids,
-            reg: Registry::new(MAX_NODES),
-            bound: Vec::new(),
-            faults,
-            history: Vec::new(),
-        };
+    let mut d = Devmgr {
+        s,
+        device,
+        ecam,
+        drivers,
+        ids,
+        reg: Registry::new(MAX_NODES),
+        bound: Vec::new(),
+        faults,
+        history: Vec::new(),
+        endpoints: ecam.map(bind::endpoints).unwrap_or_default(),
+    };
+    // Antes de `ready`: nenhum nó chega enquanto a conferência roda.
+    d.stop_orphans();
+    if d.s.ready().is_ok() {
         let end = d.serve(ep, quota);
         // Os domínios de DMA morrem com este processo, e o `svcmgr` matou os
         // drivers sem que eles resetassem os dispositivos (T-750).
-        let stopped = d.bound.iter().filter(|b| d.stop_dma(b)).count();
+        let stopped = d.stop_all();
         ostd::debug::print_fmt(format_args!(
             "devmgr: DMA desligado em {stopped} dispositivos"
         ));

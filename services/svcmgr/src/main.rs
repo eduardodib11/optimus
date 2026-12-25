@@ -291,6 +291,13 @@ fn kill(cspace: Handle) -> Result<(), Error> {
     })
 }
 
+/// Apaga as cópias dos recursos de um driver.
+fn delete_all(resources: &[(Handle, u32)]) {
+    for &(h, _) in resources {
+        let _ = ostd::cap::delete(h);
+    }
+}
+
 fn name(plan: &Plan, id: u32) -> &str {
     plan.broker.manifest(id).map_or("?", |m| m.name.as_str())
 }
@@ -397,6 +404,14 @@ impl Svcmgr<'_> {
         for &(h, _) in &s.devices {
             let _ = ostd::cap::delete(h);
         }
+        // Recursos que um `devmgr` morto deu e não chegou a partir: sem soltá-
+        // los, o domínio de DMA segue vivo e o `devmgr` seguinte pensa que o
+        // dispositivo tem driver (T-856).
+        if self.plan.broker.is_device_manager(id) {
+            for (_, res) in core::mem::take(&mut self.pending) {
+                delete_all(&res);
+            }
+        }
         let mut c = s.child;
         // Quem não saiu no prazo fica para o fim do desligamento, que ainda
         // lhe dá tempo antes de o destruir.
@@ -463,13 +478,13 @@ impl Svcmgr<'_> {
                 )),
                 Action::Stop => {
                     ostd::debug::print_fmt(format_args!("svcmgr: {n} terminou ({exit:?})"));
-                    self.drop_quota(id);
+                    self.abandon(id);
                 }
                 Action::Alert { failures } => {
                     ostd::debug::print_fmt(format_args!(
                         "svcmgr: error: {n} falhou {failures} vezes em 1 min; fica Failed"
                     ));
-                    self.drop_quota(id);
+                    self.abandon(id);
                 }
             }
         }
@@ -485,8 +500,12 @@ impl Svcmgr<'_> {
         }
     }
 
-    /// Quem não volta devolve a cota já.
-    fn drop_quota(&mut self, id: u32) {
+    /// Quem não volta devolve já a cota e, se é driver, os recursos do
+    /// dispositivo: o domínio de DMA morre com eles (T-856).
+    fn abandon(&mut self, id: u32) {
+        if let Some(i) = self.kept.iter().position(|(d, _)| *d == id) {
+            delete_all(&self.kept.swap_remove(i).1);
+        }
         if let Some(q) = self.take_quota(id) {
             let _ = ostd::cap::delete(q);
         }
@@ -987,6 +1006,10 @@ impl Svcmgr<'_> {
     fn shutdown(&mut self) {
         // Os drivers primeiro: dependem dos serviços, e um driver que
         // espera uma IRQ não sai sozinho.
+        // As cópias dos recursos deles ficam até o fim: um `devmgr` reiniciado
+        // não tem as originais, e os domínios de DMA têm de durar até ele
+        // desligar o bus master (T-856).
+        let mut held: Vec<(Handle, u32)> = Vec::new();
         for id in self.plan.drivers.clone().into_iter().rev() {
             // `DESTROY` no `CapSpace` mata a thread parada na notificação
             // da própria tabela; só apagar deixaria o processo preso na
@@ -994,15 +1017,16 @@ impl Svcmgr<'_> {
             if let Some(cspace) = self.started(id).map(|s| s.child.cspace) {
                 let _ = ostd::cap::destroy(cspace);
             }
+            if let Some(Some(s)) = self.live.get_mut(id as usize) {
+                held.append(&mut s.devices);
+            }
             self.retire(id);
         }
         for (_, q) in core::mem::take(&mut self.kept_quota) {
             let _ = ostd::cap::delete(q);
         }
         for (_, res) in core::mem::take(&mut self.kept) {
-            for (h, _) in res {
-                let _ = ostd::cap::delete(h);
-            }
+            held.extend(res);
         }
         let levels = self.plan.levels.clone();
         for level in levels.iter().rev() {
@@ -1011,6 +1035,7 @@ impl Svcmgr<'_> {
             }
         }
         self.destroy_stragglers();
+        delete_all(&held);
         ostd::debug::print("svcmgr: serviços encerrados");
     }
 }

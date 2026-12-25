@@ -20,6 +20,7 @@ use cockpit::estado::{Estado, Rede};
 use cockpit::modo::{Cockpit, Modo, PASSOS_BOOT};
 use cockpit::modos::MINI;
 use cockpit::repouso::Tela;
+use cockpit::rolagem::Mapa;
 use netconfig_cliente::ConfigCliente;
 use oinput::client::{self, Input};
 use ostd::kabi::{Handle, ObjectType, Rights};
@@ -231,13 +232,18 @@ fn passo(largura: u16) -> u32 {
     (u32::from(largura) * 4).next_multiple_of(16)
 }
 
-/// Aplica as teclas que chegaram. `true` se a tela pode ter mudado.
-fn teclas(ring: &mut Consumer, cockpit: &mut Cockpit) -> bool {
+/// Aplica as teclas e os cliques que chegaram sobre o quadro de `mapa`.
+/// `true` se a tela pode ter mudado.
+fn entrada(ring: &mut Consumer, cockpit: &mut Cockpit, mapa: &Mapa) -> bool {
     let mut mudou = false;
     let mut rec = [0u8; 8];
     while let Ok(Some((kind, n))) = ring.pop(&mut rec) {
-        if let Some(Input::Key { code, pressed }) = client::decode(kind, &rec[..n]) {
-            mudou |= cockpit.tecla(code, pressed);
+        match client::decode(kind, &rec[..n]) {
+            Some(Input::Key { code, pressed }) => mudou |= cockpit.tecla(code, pressed),
+            Some(Input::Pointer { x, y, buttons }) => {
+                mudou |= cockpit.ponteiro(x, y, buttons, mapa);
+            }
+            None => {}
         }
     }
     mudou
@@ -294,7 +300,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let mut estado = None;
     let mut mudou_hud = false;
     loop {
-        let mut mudou = teclas(&mut teclado, &mut cockpit) || mudou_hud;
+        let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa) || mudou_hud;
         mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
             let e = ler(s, rede.as_ref(), boot);
@@ -321,6 +327,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             let desenhado = now_ns();
             display.mostrar(s, &mut shell, tamanho, pixels)?;
             let entregue = now_ns();
+            cockpit.assentar(&tela.mapa);
             // O tamanho do mini-HUD muda ao recolher: a superfície é refeita.
             display.esconder(s, &mut overlay)?;
             if cockpit.modo == Modo::Foco {

@@ -72,6 +72,14 @@ impl Platform for KernelPlatform {
         zero_frame(frame);
     }
 
+    fn alloc_large(&self) -> Option<PhysAddr> {
+        crate::kpages::take()
+    }
+
+    fn free_large(&self, blocks: &[PhysAddr]) {
+        crate::kpages::give(blocks);
+    }
+
     fn flush(&self, root: PhysAddr, start: u64, pages: u64) {
         tlb::flush(root.0, Flush::range(start, pages));
     }

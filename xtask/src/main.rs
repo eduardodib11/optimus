@@ -21,6 +21,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod fs_suite;
 mod modelos;
 mod perfil;
 mod senha_faixa;
@@ -42,6 +43,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oelf", "lib/oelf/src/lib.rs", KERNEL_TARGET),
     ("omdl", "lib/omdl/src/lib.rs", KERNEL_TARGET),
     ("optcrypt", "lib/optcrypt/src/lib.rs", KERNEL_TARGET),
+    ("oie", "ai/oie/src/lib.rs", USER_TARGET),
     ("obfs", "lib/obfs/src/lib.rs", KERNEL_TARGET),
     ("optfs-format", "lib/optfs-format/src/lib.rs", KERNEL_TARGET),
     ("ogpt", "lib/ogpt/src/lib.rs", KERNEL_TARGET),
@@ -98,17 +100,27 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
+    ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
+    ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
+    ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
+    ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
+    ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
+    ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
     ("utest", "services/utest/src/main.rs", USER_TARGET),
+    ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
+    ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
+    ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -126,6 +138,7 @@ const HOST_TESTED: &[&str] = &[
     "oelf",
     "omdl",
     "optcrypt",
+    "oie",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -142,14 +155,21 @@ const HOST_TESTED: &[&str] = &[
     "odot",
     "ojson",
     "ohud",
+    "ohttp",
+    "ops",
     "ofont",
+    "otoken",
     "forge",
     "holo",
+    "ogguf",
+    "opl",
     "gpu-hal",
     "displayd",
     "cockpit",
     "hudcli",
     "memcli",
+    "oai",
+    "oie-roteiro",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -186,7 +206,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: cockpit em Running",
-    "svcmgr: 11 serviços em Running",
+    "svcmgr: optfs em Running",
+    "svcmgr: 12 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -261,6 +282,12 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Arquivos (T-814): o `fscli` no lugar do `drvcli`, que usa a `data`
+    /// como disco cru.
+    Files,
+    /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
+    /// e os dois.
+    Ai,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
 }
@@ -275,6 +302,8 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure => (&["memcli"], &[]),
+            Self::Files => (&["fscli"], &[]),
+            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -418,7 +447,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "all" => {
+            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -549,7 +578,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
+        | "oie-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -612,6 +642,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("netcli", "netcli"),
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
+    ("optfsd", "optfsd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -641,7 +672,10 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if !clients.is_empty() {
+    if bootfs == Bootfs::Files {
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        inputs.push(root().join("services/fscli/teste.toml"));
+    } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -651,14 +685,20 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if bootfs == Bootfs::Pressure {
-        // A cota do `memcli` não cabe junto com os outros serviços.
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Ai) {
+        // Só o essencial: a cota do `memcli` não cabe junto com os outros
+        // serviços, e o cenário de IA não precisa deles.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
-        inputs.push(root().join("services/memcli/teste.toml"));
+        if bootfs == Bootfs::Pressure {
+            inputs.push(root().join("services/memcli/teste.toml"));
+        } else {
+            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
+            inputs.push(root().join("ai/oie-teste/teste.toml"));
+        }
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1264,6 +1304,34 @@ const DRIVER_SCENARIO: Scenario = Scenario {
     ],
     ..SCENARIOS[0]
 };
+
+/// T-856: o `drvteste` termina (`restart = "never"`) com o `edu` em bus
+/// master; depois o `svcmgr` mata o `devmgr` à força. O `devmgr` que volta
+/// desliga o `edu`, que ficou sem driver, e poupa quem tem driver vivo.
+const DEVMGR_KILLED_SCENARIO: Scenario = Scenario {
+    name: "devmgr morto à força: o seguinte desliga o bus master sem driver vivo",
+    markers: &[
+        "drvteste: reiniciado pelo devmgr, DMA válido ok",
+        "svcmgr: drvteste terminou",
+        // Só o `edu` ficou sem driver; os quatro drivers de teste do chipset
+        // seguem vivos e não são tocados.
+        "devmgr: bus master: 1 desligados, 4 com dono",
+        "svcmgr: mata: devmgr voltou",
+        "okernel: desligando",
+    ],
+    forbidden: &[
+        "okernel: FALTA",
+        "PÂNICO",
+        "drvteste: falhou",
+        "DMA não parou",
+        "svcmgr: mata: devmgr não",
+    ],
+    ..SCENARIOS[0]
+};
+
+/// Quando o `svcmgr` mata o `devmgr` no [`DEVMGR_KILLED_SCENARIO`]: depois
+/// de o `drvteste` terminar.
+const DEVMGR_KILL: &str = "devmgr 4000";
 
 /// Linha do `devmgr` com o tempo da falta à contenção (T-511).
 const CONTAINED: &str = "µs depois da falta";
@@ -2043,7 +2111,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure => {}
+            Bootfs::Pressure | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2555,7 +2623,8 @@ fn last_feed(raw: &[u8]) -> Option<u8> {
 
 /// Os passos da troca de modos (T-719): as teclas do `sendkey` e os códigos
 /// que o `cockpit` recebe por elas. O primeiro é a Tarefa que a spec do
-/// `hudcli` abre.
+/// `hudcli` abre. `("clique", n)` leva o mouse à linha do item `n` do
+/// formulário e clica.
 const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[],
     &[("esc", 0x01)],
@@ -2570,6 +2639,11 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
         ("spc", 0x39),
         ("ret", 0x1c),
     ],
+    // A spec passa da tela (T-847): volta ao começo, vai ao fim e clica no
+    // primeiro campo.
+    &[("pgup", 0x149), ("pgup", 0x149)],
+    &[("pgdn", 0x151), ("pgdn", 0x151)],
+    &[("clique", 0)],
     &[("f4", 0x3e)],
     &[("f4", 0x3e)],
     &[("f5", 0x3f)],
@@ -2583,6 +2657,8 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
 struct CockpitWalk {
     step: usize,
     model: cockpit::modo::Cockpit,
+    /// Onde o mouse está, na tela, depois do primeiro clique.
+    pointer: Option<(i32, i32)>,
 }
 
 impl CockpitWalk {
@@ -2609,8 +2685,12 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
-        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state) {
+        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state, self.pointer) {
             println!("xtask: cockpit: {e}");
+            return;
+        }
+        if let Err(e) = self.settle(&state) {
+            *shot = Some(Err(e));
             return;
         }
         println!("xtask: cockpit: {nome} conferido ({})", state.linha());
@@ -2620,12 +2700,69 @@ impl CockpitWalk {
             return;
         };
         for &(key, code) in *keys {
-            monitor_command(monitor, &format!("sendkey {key}"));
-            self.model.tecla(code, true);
-            self.model.tecla(code, false);
+            if key == "clique" {
+                if let Err(e) = self.click(monitor, usize::from(code), &state) {
+                    *shot = Some(Err(e));
+                    return;
+                }
+            } else {
+                monitor_command(monitor, &format!("sendkey {key}"));
+                self.model.tecla(code, true);
+                self.model.tecla(code, false);
+            }
+            // O convidado desenha entre uma entrada e outra; o modelo também.
+            if let Err(e) = self.settle(&state) {
+                *shot = Some(Err(e));
+                return;
+            }
             thread::sleep(Duration::from_millis(200));
         }
     }
+
+    /// Desenha o modelo e guarda a rolagem, como o `cockpit` a cada quadro.
+    fn settle(&mut self, state: &cockpit::estado::Estado) -> Result<cockpit::rolagem::Mapa> {
+        let mut screen = host_screen(640, 452)?;
+        screen
+            .desenhar_modo(&self.model, state)
+            .ok_or("cockpit: não desenhou no host")?;
+        self.model.assentar(&screen.mapa);
+        Ok(screen.mapa)
+    }
+
+    /// Leva o mouse ao meio da linha do item `item` e clica.
+    fn click(&mut self, monitor: &Path, item: usize, state: &cockpit::estado::Estado) -> Result {
+        let map = self.settle(state)?;
+        let (r, _) = map
+            .alvos
+            .iter()
+            .find(|a| a.1 == item)
+            .ok_or("cockpit: a spec de teste não tem o item")?;
+        let (x, y) = (i32::midpoint(r.x0, r.x1), i32::midpoint(r.y0, r.y1));
+        // O `displayd` parte o ponteiro do meio da tela.
+        let (mut px, mut py) = self.pointer.unwrap_or((320, 240));
+        while (px, py) != (x, y + 28) {
+            let (dx, dy) = ((x - px).clamp(-100, 100), (y + 28 - py).clamp(-100, 100));
+            monitor_command(monitor, &format!("mouse_move {dx} {dy}"));
+            (px, py) = (px + dx, py + dy);
+            thread::sleep(Duration::from_millis(200));
+        }
+        self.pointer = Some((px, py));
+        let (x, y) = (
+            u16::try_from(x).map_err(|e| e.to_string())?,
+            u16::try_from(y).map_err(|e| e.to_string())?,
+        );
+        for buttons in [1, 0] {
+            monitor_command(monitor, &format!("mouse_button {buttons}"));
+            self.model.ponteiro(x, y, buttons, &map);
+            thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+}
+
+fn host_screen(w: u16, h: u16) -> Result<cockpit::repouso::Tela> {
+    cockpit::repouso::Tela::new(w, h, holo::Scale::default())
+        .ok_or_else(|| "cockpit: sem tela no host".into())
 }
 
 /// Confere o quadro pixel a pixel (T-718, T-719): abaixo da faixa, o que o
@@ -2634,12 +2771,10 @@ fn check_cockpit_frame(
     monitor: &Path,
     model: &cockpit::modo::Cockpit,
     state: &cockpit::estado::Estado,
+    pointer: Option<(i32, i32)>,
 ) -> Result {
     const STRIP: usize = 28;
-    let new = |w, h| {
-        cockpit::repouso::Tela::new(w, h, holo::Scale::default()).ok_or("cockpit: sem tela no host")
-    };
-    let mut screen = new(640, 452)?;
+    let mut screen = host_screen(640, 452)?;
     let mut frame = screen
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
@@ -2647,7 +2782,7 @@ fn check_cockpit_frame(
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
-        let mut screen = new(w, h)?;
+        let mut screen = host_screen(w, h)?;
         let mini = screen
             .mini(state, model.recolhido)
             .ok_or("cockpit: não desenhou o mini-HUD no host")?;
@@ -2655,6 +2790,20 @@ fn check_cockpit_frame(
         for (y, line) in mini.chunks(w).enumerate() {
             let at = (452 - h + y) * 640 + 640 - w;
             frame[at..at + w].copy_from_slice(line);
+        }
+    }
+    // O cursor do `displayd` fica por cima de tudo (T-745).
+    if let Some((px, py)) = pointer {
+        use displayd::cursor::{PIXELS, WIDTH};
+        for (i, p) in PIXELS.iter().enumerate() {
+            let i = i32::try_from(i).map_err(|e| e.to_string())?;
+            let width = i32::try_from(WIDTH).map_err(|e| e.to_string())?;
+            let (x, y) = (px + i % width, py + i / width - 28);
+            if p[3] != 0
+                && let (Ok(x @ 0..640), Ok(y @ 0..452)) = (usize::try_from(x), usize::try_from(y))
+            {
+                frame[y * 640 + x] = u32::from_le_bytes(*p);
+            }
         }
     }
     let expected: Vec<u8> = frame
@@ -2771,6 +2920,30 @@ fn memory_pressure(opts: &Options) -> Result {
             "okernel: root terminou",
         ],
         forbidden: &["okernel: FALTA", "PÂNICO", "memcli: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+fn ai(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Ai,
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no dublê",
+        markers: &[
+            "oie-teste: Infer@1 ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
         rounds: None,
         hello: false,
         key: None,
@@ -3041,14 +3214,19 @@ fn check_dma_faults(serial: &str) -> Result {
 }
 
 /// `cargo xtask test iommu`: os aceites do kernel e do `devmgr` com VT-d e
-/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), e o `virtio-rng` com
-/// AMD-Vi (T-754).
+/// com AMD-Vi (T-403, T-404, T-422, T-510, T-511), o `devmgr` morto à
+/// força (T-856) e o `virtio-rng` com AMD-Vi (T-754).
 fn iommu(opts: &Options) -> Result {
     let vtd = Options {
         devices: vec!["intel-iommu", EDU],
         ..opts.clone()
     };
     smoke(&vtd, &[IOMMU_SCENARIO, DRIVER_SCENARIO])?;
+    let killed = Options {
+        kill: Some(DEVMGR_KILL.into()),
+        ..vtd.clone()
+    };
+    smoke(&killed, &[DEVMGR_KILLED_SCENARIO])?;
     let amd = Options {
         devices: vec!["amd-iommu", EDU],
         ..opts.clone()
@@ -3908,6 +4086,12 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;
     }
+    if matches!(opts.suite.as_str(), "fs" | "all") {
+        fs_suite::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "ai" | "all") {
+        ai(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
     }
@@ -4737,7 +4921,14 @@ fn check_fuzz(serial: &str, exit: std::result::Result<Option<i32>, ()>, seed: u6
 /// Formatação, clippy em cada alvo e a regra de `unsafe` da seção 17.1.
 fn check() -> Result {
     status(cargo().args(["fmt", "--all", "--check"]))?;
-    for tool in ["xtask", "mkobfs", "oidlc", "mkmanifest", "mkroots"] {
+    for tool in [
+        "xtask",
+        "mkobfs",
+        "oidlc",
+        "mkmanifest",
+        "mkroots",
+        "mkunicode",
+    ] {
         status(cargo().args([
             "clippy",
             "--package",
@@ -5070,7 +5261,8 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
-                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: optfs em Running\r\n\
+                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

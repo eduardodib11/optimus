@@ -24,14 +24,15 @@ use kabi::vm::{USER_END, USER_START};
 use kabi::{Error, Handle, ObjectType, Rights, Syscall};
 
 use crate::cap::space::Revoke;
-use crate::cap::{Cap, Object, SharedCapSpace, default_rights, xcdt};
+use crate::cap::{Cap, MemoryQuota, Object, SharedCapSpace, default_rights, xcdt};
 use crate::futex::FUTEXES;
 use crate::notify::Wait;
+use crate::platform;
 use crate::process::{self, Record};
 use crate::sched::Params;
 use crate::thread::Thread;
 use crate::timer;
-use crate::vm::{vm_map, vm_protect, vm_unmap};
+use crate::vm::{MemoryObject, vm_map, vm_protect, vm_unmap};
 
 /// Valores devolvidos em `rdx`, `r10` e `r8`.
 pub type Values = [u64; 3];
@@ -190,7 +191,7 @@ pub fn invoke(
                 info.badge,
             ])
         }
-        Syscall::ObjCreate => obj_create(space, a),
+        Syscall::ObjCreate => obj_create(space, a, env),
         Syscall::VmMap => {
             let object = space.lock().get(handle(a[1])?)?.clone();
             let aspace = aspace_of(space, a[0], env)?;
@@ -248,7 +249,11 @@ pub fn invoke(
 
 /// `obj_create(quota, tipo, args)`, com as formas da cota de dispositivo:
 /// `Interrupt` de MSI ou de IRQ ISA, `IoPortRange` e MMIO.
-fn obj_create(space: &SharedCapSpace, a: [u64; 6]) -> Result<Values, Error> {
+///
+/// Um `MemoryObject` da cota de páginas grandes é zerado em fatias de
+/// [`MEM_OP_SLICE`] páginas, sem a trava do `CapSpace`, com um ponto de
+/// preempção entre elas (ADR 0082, item 5).
+fn obj_create(space: &SharedCapSpace, a: [u64; 6], env: &mut dyn Env) -> Result<Values, Error> {
     let ty = ObjectType::try_from(a[1]).map_err(|_| Error::InvalidArgument)?;
     if ty == ObjectType::Interrupt && a[2..4] == [0, 0] {
         let source = match a[4] {
@@ -265,6 +270,12 @@ fn obj_create(space: &SharedCapSpace, a: [u64; 6]) -> Result<Values, Error> {
         let (h, address, data) = space.lock().obj_create_msi(handle(a[0])?, source)?;
         return Ok([u64::from(h.raw()), address, data]);
     }
+    if ty == ObjectType::MemoryObject && a[3] == 0 {
+        let pages = space.lock().pages_quota(handle(a[0])?)?;
+        if let Some(quota) = pages {
+            return obj_create_large(space, &quota, a[2], env);
+        }
+    }
     let h = if ty == ObjectType::IoPortRange {
         if a[4..] != [0, 0] {
             return Err(Error::InvalidArgument);
@@ -277,6 +288,24 @@ fn obj_create(space: &SharedCapSpace, a: [u64; 6]) -> Result<Values, Error> {
             .lock()
             .obj_create_with(handle(a[0])?, ty, a[2], a[3])?
     };
+    Ok([u64::from(h.raw()), 0, 0])
+}
+
+/// `MemoryObject` de `bytes` em blocos de 2 MiB da reserva: só entra em
+/// `space` depois de todo zerado.
+fn obj_create_large(
+    space: &SharedCapSpace,
+    quota: &Arc<MemoryQuota>,
+    bytes: u64,
+    env: &mut dyn Env,
+) -> Result<Values, Error> {
+    let platform = platform::get().ok_or(Error::NotSupported)?;
+    let mut draft = MemoryObject::new_large(quota, bytes, platform)?;
+    while !draft.step(MEM_OP_SLICE)? {
+        env.preempt();
+    }
+    let memory = Arc::new(draft.finish()?);
+    let h = space.lock().insert_large(memory)?;
     Ok([u64::from(h.raw()), 0, 0])
 }
 

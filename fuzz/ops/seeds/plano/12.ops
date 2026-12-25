@@ -1,0 +1,4 @@
+plan "só existe len" {
+    let x = "a"
+    let y = x.upper.upper()
+}

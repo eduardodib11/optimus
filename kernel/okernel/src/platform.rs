@@ -34,6 +34,12 @@ pub trait Platform: Sync {
     /// Zera um frame de [`alloc_frame`](Self::alloc_frame) que ainda é de
     /// quem chama (`mem_op(ZERO)`, ADR 0038).
     fn zero_frame(&self, frame: PhysAddr);
+    /// Um bloco de 2 MiB da reserva (ADR 0082, item 2), com o conteúdo de
+    /// quem o usou antes. Só para quem já o cobrou de uma cota de páginas
+    /// grandes, o que garante que há um livre.
+    fn alloc_large(&self) -> Option<PhysAddr>;
+    /// Devolve blocos de [`alloc_large`](Self::alloc_large) à reserva.
+    fn free_large(&self, blocks: &[PhysAddr]);
     /// Invalida as traduções de `pages` páginas a partir de `start` no
     /// espaço com PML4 `root`, em toda CPU que as possa ter em cache (TLB
     /// shootdown, T-326), e só volta depois. Quem chama libera o que saiu

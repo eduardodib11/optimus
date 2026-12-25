@@ -1,0 +1,3 @@
+plan "esquema inventado" {
+    let r = reader.extract("x", schema: Comandos)
+}
