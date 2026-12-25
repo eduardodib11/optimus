@@ -1,6 +1,6 @@
 # `cockpit` (T-718; ADR 0041 e 0074): a interface do sistema. Fala com o
-# `displayd` (camada `shell`, só dele) e lê o estado da rede do `netd`, só
-# leitura (ADR 0041, item 9). Entra no boot de sempre (T-740). A prioridade
+# `displayd` (camada `shell`, só dele) e lê o estado do sistema no `Feed` do
+# `statd`, só leitura (ADR 0089; T-819). Entra no boot de sempre (T-740). A prioridade
 # é a do `displayd`: serviços e drivers abaixo dela sondam uns aos outros
 # cedendo a CPU, e o `cockpit` não chegaria ao `ready` no prazo (ele só
 # dorme, então não atrasa ninguém). A cota cobre a superfície e o quadro de
@@ -13,7 +13,7 @@ priority = 125
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:12MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.net.Socket@1?"]
+needs = ["mem:quota:12MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.sys.Status@1?"]
 provides = ["optimus.hud.Hud@1"]
 
 [limits]

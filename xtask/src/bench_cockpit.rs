@@ -43,6 +43,7 @@ const MODOS: [Modo; 7] = [
 /// O retrato fixo de todo quadro medido.
 const ESTADO: Estado = Estado {
     cpus: 4,
+    cpu: 37,
     ram: 37,
     rede: Rede::Segura,
     dma_isolado: true,

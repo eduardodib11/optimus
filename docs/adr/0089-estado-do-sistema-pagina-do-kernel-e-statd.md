@@ -54,3 +54,4 @@ O kernel tem 34 syscalls estáveis (SDD 14). `sys_info` já devolve memória e C
 - O disco sai zerado, que quer dizer desconhecido, até o `optfs` informar o espaço livre.
 - As linhas de pressão de memória não entraram: os números vêm do `sys_info`.
 - A cota do `statd` é de 512 KiB, sem heap.
+- O `cockpit` lê o `Feed` a cada segundo e perde o `netd`. Sem o `statd`, mostra a memória e o isolamento que o kernel diz, a rede como desconectada e carga zero. O anel do processador passa a mostrar a carga.

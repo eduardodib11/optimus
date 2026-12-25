@@ -100,7 +100,6 @@ impl Tela {
     /// A legenda dos anéis, de dentro para fora, e o aviso de isolamento.
     fn legenda(&self, e: &Estado) -> ([(String, Color); 4], Color) {
         let t = self.tema;
-        let cpus = if e.cpus == 1 { "CPU" } else { "CPUs" };
         let seguranca = if e.dma_isolado {
             ("Segurança em ordem", t.ok)
         } else {
@@ -112,7 +111,7 @@ impl Tela {
             Rede::SemDns | Rede::EmClaro => t.alert,
         };
         let itens = [
-            (format!("{} {cpus}", e.cpus), t.accent),
+            (format!("CPU {}%", e.cpu), t.accent),
             (format!("RAM {}%", e.ram), t.accent_2),
             (String::from(e.rede.texto()), rede),
             (String::from(seguranca.0), seguranca.1),
@@ -128,7 +127,7 @@ impl Tela {
             larguras.max().unwrap_or(0)
         };
         [
-            maior(&["64 CPUs"]),
+            maior(&["CPU 100%"]),
             maior(&["RAM 100%"]),
             maior(&Rede::TODAS.map(Rede::texto)),
             maior(&["Segurança em ordem", "Segurança: atenção"]),
@@ -289,6 +288,7 @@ mod tests {
 
     const BASE: Estado = Estado {
         cpus: 1,
+        cpu: 10,
         ram: 25,
         rede: Rede::Segura,
         dma_isolado: true,
@@ -305,7 +305,7 @@ mod tests {
         let base = quadro(&BASE);
         assert_eq!(base, quadro(&BASE), "determinístico");
         for outro in [
-            Estado { cpus: 2, ..BASE },
+            Estado { cpu: 90, ..BASE },
             Estado { ram: 90, ..BASE },
             Estado {
                 rede: Rede::EmClaro,
@@ -327,6 +327,7 @@ mod tests {
     /// O pior caso de texto: tudo com as frases mais longas.
     const LONGO: Estado = Estado {
         cpus: 64,
+        cpu: 100,
         ram: 100,
         rede: Rede::EmClaro,
         dma_isolado: false,
@@ -362,7 +363,7 @@ mod tests {
     #[test]
     fn o_estado_nao_move_o_nucleo() {
         let curto = Estado {
-            cpus: 1,
+            cpu: 0,
             ram: 0,
             ..BASE
         };

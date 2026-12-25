@@ -284,6 +284,7 @@ mod tests {
 
     const E: Estado = Estado {
         cpus: 1,
+        cpu: 10,
         ram: 25,
         rede: Rede::Segura,
         dma_isolado: true,

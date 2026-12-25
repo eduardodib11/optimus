@@ -213,7 +213,7 @@ impl Hud for Atende<'_> {
 }
 
 /// `ler(cursor)` no `Feed`: o cursor novo e os dados (vazios se nada mudou).
-fn ler(s: &mut Session, ep: Handle, cursor: u64) -> Option<(u64, Vec<u8>)> {
+pub(crate) fn ler(s: &mut Session, ep: Handle, cursor: u64) -> Option<(u64, Vec<u8>)> {
     let msg = ipc::monta(
         &mut s.buffer,
         u64::from(ID_FEED) << 32,

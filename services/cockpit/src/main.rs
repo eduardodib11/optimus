@@ -10,9 +10,7 @@ extern crate alloc;
 
 mod hud;
 mod hud_servidor;
-// Stubs do `oidlc` que já existem nos clientes dos dois contratos.
-#[path = "../../netcli/src/netconfig_cliente.rs"]
-mod netconfig_cliente;
+// Stubs do `oidlc` que já existem no cliente do contrato.
 #[path = "../../surfcli/src/surface_cliente.rs"]
 mod surface_cliente;
 
@@ -21,7 +19,8 @@ use cockpit::modo::{Cockpit, Modo, PASSOS_BOOT};
 use cockpit::modos::MINI;
 use cockpit::repouso::Tela;
 use cockpit::rolagem::Mapa;
-use netconfig_cliente::ConfigCliente;
+use ohud::Rows;
+use ohud::token::{self, Snapshot};
 use oinput::client::{self, Input};
 use ostd::kabi::{Handle, ObjectType, Rights};
 use ostd::ring::Consumer;
@@ -66,33 +65,70 @@ fn connect(s: &mut Session, interface: &[u8]) -> Option<Handle> {
     }
 }
 
-/// O retrato de agora, só com leituras locais.
-fn ler(s: &mut Session, rede: Option<&ConfigCliente>, boot: Option<(i64, u64)>) -> Estado {
+/// O `Feed` do `statd` e a última linha que veio dele.
+#[derive(Default)]
+struct Statd {
+    ep: Option<Handle>,
+    cursor: u64,
+    linha: Option<Rows>,
+    /// Fora do manifesto: não adianta insistir.
+    ausente: bool,
+}
+
+impl Statd {
+    /// A linha de agora; uma falha solta o endpoint, para ligar de novo.
+    fn ler(&mut self, s: &mut Session) -> Option<&Rows> {
+        if self.ep.is_none() && !self.ausente {
+            let until = now_ns().saturating_add(CALL_NS);
+            match s.connect_svc_until(hash(b"optimus.sys.Status@1"), 0, until) {
+                Ok(Ok(h)) => (self.ep, self.cursor) = (Some(h), 0),
+                Ok(Err(SvcError::NotInManifest)) => self.ausente = true,
+                _ => {}
+            }
+        }
+        let ep = self.ep?;
+        if let Some((cursor, dados)) = hud::ler(s, ep, self.cursor) {
+            self.cursor = cursor;
+            if let Ok(Snapshot::Table(t)) = token::decode(&dados) {
+                if self.linha.is_none() {
+                    // O `xtask` confere que o Repouso lê do `statd`.
+                    ostd::debug::print("cockpit: estado do statd");
+                }
+                self.linha = Some(t);
+            }
+        } else {
+            let _ = ostd::cap::delete(ep);
+            (self.ep, self.linha) = (None, None);
+        }
+        self.linha.as_ref()
+    }
+}
+
+/// O retrato de agora, só com leituras locais. A carga, a memória, a rede e a
+/// segurança vêm do `statd` (ADR 0089); sem ele ficam a memória e o
+/// isolamento que o kernel diz, e a rede como desconectada.
+fn ler(s: &mut Session, statd: &mut Statd, boot: Option<(i64, u64)>) -> Estado {
     let cpus = ostd::thread::cpus().map_or(1, |(n, _)| u32::try_from(n).unwrap_or(u32::MAX));
     let ram = ostd::mem::stats().map_or(0, |m| {
         let usados = m.total.saturating_sub(m.free);
         u8::try_from(usados.saturating_mul(100) / m.total.max(1)).unwrap_or(100)
     });
-    let rede = rede.map_or(Rede::Desconectada, |r| {
-        let ip = matches!(r.status(&mut s.buffer), Ok(Ok(n)) if n.ip != 0);
-        match r.dns_mode(&mut s.buffer) {
-            _ if !ip => Rede::Desconectada,
-            Ok(Ok(0)) => Rede::Segura,
-            Ok(Ok(2)) => Rede::EmClaro,
-            _ => Rede::SemDns,
-        }
-    });
     let minuto = boot.and_then(|(wall, at)| {
         let wall = wall.checked_add(i64::try_from(now_ns().checked_sub(at)?).ok()?)?;
         u16::try_from(wall.div_euclid(MINUTO_NS).rem_euclid(24 * 60)).ok()
     });
-    Estado {
+    let mut estado = Estado {
         cpus,
+        cpu: 0,
         ram,
-        rede,
+        rede: Rede::Desconectada,
         dma_isolado: ostd::dev::dma_isolated().unwrap_or(false),
         minuto,
+    };
+    if let Some(linha) = statd.ler(s) {
+        estado.aplicar(linha);
     }
+    estado
 }
 
 /// Espera o buffer ser liberado e o próximo quadro (bits 0 e 1).
@@ -282,14 +318,14 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let mut overlay = display.camada(MINI_VA, mini_l, mini_a)?;
     let mut teclado = display.teclado(s)?;
 
-    let rede = connect(s, b"optimus.net.Socket@1").map(ConfigCliente::new);
+    let mut statd = Statd::default();
     let boot = ostd::time::boot_wall().ok().flatten();
     let mut cockpit = Cockpit::default();
     let mut hud = hud::Servidor::new(s, quota)?;
     let tamanho = (largura, altura, Role::Shell);
     for passo in 1..=PASSOS_BOOT {
         cockpit.passo = passo;
-        let e = ler(s, rede.as_ref(), boot);
+        let e = ler(s, &mut statd, boot);
         let pixels = tela.desenhar_modo(&cockpit, &e)?;
         display.mostrar(s, &mut shell, tamanho, pixels)?;
         *mostrou = true;
@@ -303,7 +339,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
         let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa) || mudou_hud;
         mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
-            let e = ler(s, rede.as_ref(), boot);
+            let e = ler(s, &mut statd, boot);
             mudou |= estado != Some(e);
             estado = Some(e);
             let antes = cockpit.modo;
