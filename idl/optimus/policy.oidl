@@ -9,9 +9,10 @@
 // item 5), e nela zero quer dizer que o passo não está dentro de um `if` ou
 // `for` sobre dado com etiqueta: quem pede tem de preencher. `request` é o pedido do usuário a que o passo pertence.
 //
-// `authorize` responde na hora. Com `waiting`, a Faixa de Confiança está
-// perguntando ao usuário, e o número só vale depois que `status` devolver
-// `waiting` falso. `auth` zero é um passo R0 ou R1, que não se resgata.
+// `authorize` não espera o usuário, mas pode levar uns 8 s se o `displayd` está
+// parado: quem desiste antes perde o número, e o pedido é desfeito. Com
+// `waiting`, a Faixa de Confiança está perguntando ao usuário, e o número só
+// vale depois que `status` devolver `waiting` falso. `auth` zero é um passo R0 ou R1, que não se resgata.
 //
 // A autorização vale 60 s e um `redeem` só, certo ou errado: o errado também a
 // gasta. `caller` é o badge de quem chamou a ferramenta.

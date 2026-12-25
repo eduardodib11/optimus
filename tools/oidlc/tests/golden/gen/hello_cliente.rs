@@ -69,13 +69,16 @@ fn enc_seis(w: &mut Writer<'_>, v: &Seis, base: usize) -> Result<(), Error> {
 pub struct HelloCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl HelloCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `saudacao` (ordinal 0).
     pub fn saudacao(
@@ -92,7 +95,7 @@ impl HelloCliente {
             0x0C5F05E300000000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_hello_0(&saida[..m]).map_err(erro_oidl)?))
@@ -114,7 +117,7 @@ impl HelloCliente {
     ) -> Result<Result<Seis, u8>, ostd::kabi::Error> {
         let _ = buf;
         let (rotulo, w) =
-            ostd::ipc::call_palavras(self.ep, 0x0C5F05E300000001, [a, b, c, d, e, f], 0)?;
+            ostd::ipc::call_palavras(self.ep, 0x0C5F05E300000001, [a, b, c, d, e, f], self.prazo)?;
         if rotulo >> 62 == 0 {
             Ok(Ok(Seis {
                 w0: w[0],
@@ -137,8 +140,12 @@ impl HelloCliente {
         erros: u64,
     ) -> Result<Result<(), u8>, ostd::kabi::Error> {
         let _ = buf;
-        let (rotulo, w) =
-            ostd::ipc::call_palavras(self.ep, 0x0C5F05E300000002, [voltas, erros, 0, 0, 0, 0], 0)?;
+        let (rotulo, w) = ostd::ipc::call_palavras(
+            self.ep,
+            0x0C5F05E300000002,
+            [voltas, erros, 0, 0, 0, 0],
+            self.prazo,
+        )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(()))
         } else {

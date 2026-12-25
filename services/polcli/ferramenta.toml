@@ -1,0 +1,14 @@
+# O serviço que executa (T-835), no papel do `optfs` e do `fetchd`: resgata a
+# autorização antes de agir. O `policyd` é opcional para o cenário sem ele.
+[service]
+name = "ferramenta"
+binary = "polcli"
+priority = 110
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.policy.Redeem@1?"]
+provides = ["optimus.test.Tool@1.0"]
+
+[limits]
+max_threads = 1

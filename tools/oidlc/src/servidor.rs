@@ -869,7 +869,7 @@ impl Gen<'_> {
             }
             let _ = writeln!(
                 self.out,
-                "/// Cliente da interface `{nome}` (T-345).\npub struct {nome}Cliente {{\n    /// Endpoint para onde as chamadas vão.\n    pub ep: ostd::kabi::Handle,\n}}\n\nimpl {nome}Cliente {{\n    /// Cliente para `ep`.\n    #[must_use]\n    pub const fn new(ep: ostd::kabi::Handle) -> Self {{\n        Self {{ ep }}\n    }}\n{metodos}}}\n"
+                "/// Cliente da interface `{nome}` (T-345).\npub struct {nome}Cliente {{\n    /// Endpoint para onde as chamadas vão.\n    pub ep: ostd::kabi::Handle,\n    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é\n    /// sem prazo.\n    pub prazo: u64,\n}}\n\nimpl {nome}Cliente {{\n    /// Cliente para `ep`, sem prazo.\n    #[must_use]\n    pub const fn new(ep: ostd::kabi::Handle) -> Self {{\n        Self {{ ep, prazo: 0 }}\n    }}\n{metodos}}}\n"
             );
             self.out.push_str(&auxiliares);
         }
@@ -1025,11 +1025,11 @@ impl Gen<'_> {
             .max(tamanho_buffer(cab_err.tamanho, cab_err.pior_caso));
         let chamada_ipc = if caps_pedido.is_empty() {
             format!(
-                "ostd::ipc::call_corpo(self.ep, buf, {rotulo:#018X}, &pedido[..n], &mut saida, 0)?"
+                "ostd::ipc::call_corpo(self.ep, buf, {rotulo:#018X}, &pedido[..n], &mut saida, self.prazo)?"
             )
         } else {
             format!(
-                "ostd::ipc::call_corpo_caps(self.ep, buf, {rotulo:#018X}, &pedido[..n], &[{}], &mut saida, 0)?",
+                "ostd::ipc::call_corpo_caps(self.ep, buf, {rotulo:#018X}, &pedido[..n], &[{}], &mut saida, self.prazo)?",
                 caps_pedido.join(", ")
             )
         };
@@ -1166,7 +1166,7 @@ impl Gen<'_> {
         let rotulo = crate::ids::rotulo_pedido(id, minor, ordinal);
         let _ = writeln!(
             metodos,
-            "    /// Método `{nome}` (ordinal {ordinal}), pelo caminho de registradores.\n    pub fn {nome}(&self, buf: &mut ostd::ipc::Buffer{assinatura}) -> Result<Result<{ok_rust}, {err_rust}>, ostd::kabi::Error> {{\n        let _ = buf;\n        let (rotulo, w) = ostd::ipc::call_palavras(self.ep, {rotulo:#018X}, [{}], 0)?;\n        if rotulo >> 62 == 0 {{\n            Ok(Ok({ok_val}))\n        }} else {{\n            Ok(Err({err_val}))\n        }}\n    }}\n",
+            "    /// Método `{nome}` (ordinal {ordinal}), pelo caminho de registradores.\n    pub fn {nome}(&self, buf: &mut ostd::ipc::Buffer{assinatura}) -> Result<Result<{ok_rust}, {err_rust}>, ostd::kabi::Error> {{\n        let _ = buf;\n        let (rotulo, w) = ostd::ipc::call_palavras(self.ep, {rotulo:#018X}, [{}], self.prazo)?;\n        if rotulo >> 62 == 0 {{\n            Ok(Ok({ok_val}))\n        }} else {{\n            Ok(Err({err_val}))\n        }}\n    }}\n",
             args.join(", ")
         );
     }

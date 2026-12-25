@@ -553,7 +553,7 @@ impl State {
                         corpo,
                         caps,
                     };
-                    trusted_servidor::despacha_trusted(&mut server, 0, &call, &mut out, &mut [])
+                    trusted_servidor::despacha_trusted(&mut server, MINOR, &call, &mut out, &mut [])
                         .map(|d| (d.rotulo, d.corpo))
                 });
                 (done, server.kept)

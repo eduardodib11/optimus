@@ -143,6 +143,8 @@ pub trait Trusted {
     fn answer(&mut self, ctx: &Contexto, request: u32) -> Result<Answer, TrustedError>;
     /// Método `password` (ordinal 3).
     fn password(&mut self, ctx: &Contexto, request: u32) -> Result<&[u8], TrustedError>;
+    /// Método `withdraw` (ordinal 4).
+    fn withdraw(&mut self, ctx: &Contexto, kind: Kind) -> Result<(), TrustedError>;
 }
 
 fn pedido_trusted_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64,), Error> {
@@ -255,6 +257,26 @@ fn resp_err_trusted_3(saida: &mut [u8], v: &TrustedError) -> Result<usize, Error
     Ok(escritor.finish())
 }
 
+fn pedido_trusted_4<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(Kind,), Error> {
+    let _ = caps;
+    Ok((Kind::from_raw(r.u8()?).ok_or(Error::BadMessage)?,))
+}
+
+fn resp_ok_trusted_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_trusted_4(saida: &mut [u8], v: &TrustedError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Trusted`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_trusted<S: Trusted>(
@@ -270,6 +292,9 @@ pub fn despacha_trusted<S: Trusted>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 0 {
                 return protocolo(5);
             }
@@ -305,6 +330,9 @@ pub fn despacha_trusted<S: Trusted>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 656 {
                 return protocolo(5);
             }
@@ -340,6 +368,9 @@ pub fn despacha_trusted<S: Trusted>(
             }
         }
         2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -375,6 +406,9 @@ pub fn despacha_trusted<S: Trusted>(
             }
         }
         3 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -400,6 +434,44 @@ pub fn despacha_trusted<S: Trusted>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_trusted_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 1) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_kind,) = match pedido_trusted_4(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.withdraw(&ctx, p_kind) {
+                Ok(()) => match resp_ok_trusted_4(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_trusted_4(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

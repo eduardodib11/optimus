@@ -1,0 +1,14 @@
+# Um `ai-exec` tomado (T-835): tem `Policy@1` e a ferramenta, e mais nada. O
+# `policyd` é opcional para o cenário sem ele.
+[service]
+name = "hostil"
+binary = "polcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.policy.Policy@1?", "svc:optimus.test.Tool@1"]
+provides = []
+
+[limits]
+max_threads = 1
