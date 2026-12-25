@@ -32,6 +32,8 @@ const LARGE: u64 = 300_000;
 const SMALL_MACHINE: u64 = (128 << 20) / 4096;
 /// Metade dos blocos do cache do `optfs`.
 const HALF_CACHE: u64 = 32;
+/// Perguntas, de 100 em 100 ms, até desistir de o volume abrir.
+const MOUNT_TRIES: u32 = 100;
 
 /// Aloca até os quadros livres passarem do limiar baixo (1/8) e espera o
 /// `memd` tirar pelo menos metade do cache do `optfs`; depois solta tudo.
@@ -213,7 +215,16 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
     if other.msg.label != (2 << 62) | 1 {
         return Err("interface alheia devia dar UnknownInterface");
     }
-    let stat = dir.stat(&mut s.buffer, "").map_err(|_| "chamada stat")?;
+    // O volume pode ainda estar esperando a senha: até lá o `optfs` diz
+    // `Locked`.
+    let mut stat = dir.stat(&mut s.buffer, "").map_err(|_| "chamada stat")?;
+    for _ in 0..MOUNT_TRIES {
+        if !matches!(stat, Err(FsError::Locked)) {
+            break;
+        }
+        ostd::time::sleep(Duration::from_millis(100));
+        stat = dir.stat(&mut s.buffer, "").map_err(|_| "chamada stat")?;
+    }
     match stat {
         Err(FsError::Locked) => locked(s, &dir),
         Ok(st) if st.is_dir => mounted(s, &dir),

@@ -215,9 +215,24 @@ pub fn run(opts: &Options) -> Result {
         ],
         ..locked
     };
+    // Com volume e sem senha digitada, o `optfs` atende e diz `Locked`.
+    let pending = Scenario {
+        name: "optfs: senha pendente responde Locked",
+        markers: &[
+            "optfs: esperando a senha",
+            "fscli: trancado: Locked",
+            "optfs: encerrado",
+            "okernel: root terminou",
+        ],
+        ..locked
+    };
     DISK_MODE.store(DISK_FS, Ordering::SeqCst);
-    CONSOLE_MODE.store(3, Ordering::SeqCst);
-    let r = boot_scenario(&plain, &mounted).and_then(|_| {
+    CONSOLE_MODE.store(4, Ordering::SeqCst);
+    let r = boot_scenario(&plain, &pending).and_then(|_| {
+        CONSOLE_MODE.store(3, Ordering::SeqCst);
+        boot_scenario(&plain, &mounted)
+    });
+    let r = r.and_then(|_| {
         let small = Options {
             bootfs: Bootfs::FilesPressure,
             mem: "80M".into(),

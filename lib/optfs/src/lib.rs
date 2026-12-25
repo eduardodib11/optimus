@@ -33,7 +33,7 @@ pub use io::{BlockIo, IoError};
 pub use path::{list_packed, resolve};
 pub use tree::{MAX_VALUE, Tx};
 pub use txg::{Mounted, commit, mount};
-pub use volume::{Volume, VolumeError, VolumeKeys, mount_volume, read_header, sign};
+pub use volume::{Volume, VolumeError, VolumeKeys, mount_volume, read_headers, sign};
 
 #[cfg(test)]
 mod sim;

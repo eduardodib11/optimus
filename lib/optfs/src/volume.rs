@@ -3,6 +3,7 @@
 //! devolve o superbloco e a cifra. Criar o volume é da T-815.
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use optcrypt::block::{Algo, SALT_LEN};
 use optcrypt::hmac::{hmac_sha256, verify};
@@ -24,7 +25,7 @@ const _: () = assert!(MAC_AT == optfs_format::SB_HMAC_OFFSET);
 /// Chaves que o `keyd` entrega para montar.
 pub struct VolumeKeys {
     /// `K_cab`: HMAC do cabeçalho, do superbloco e da tabela de épocas.
-    pub header: [u8; 32],
+    pub header: Secret<32>,
     /// `K_meta`: nós.
     pub meta: Secret<32>,
     /// `K_ds` do dataset montado: dados.
@@ -35,8 +36,11 @@ pub struct VolumeKeys {
 pub struct Volume {
     /// Superbloco em vigor.
     pub sb: Superblock,
-    /// Cifra com todas as épocas usadas, para o [`crate::Tx`].
+    /// Cifra com todas as épocas usadas, para o [`crate::Tx`]. Só abre: selar
+    /// pede uma época nova (ADR 0093).
     pub cipher: VolumeCipher,
+    /// O outro superbloco está inválido (ADR 0052, item 6).
+    pub other_invalid: bool,
 }
 
 /// Por que o volume não monta.
@@ -91,13 +95,31 @@ fn header_where(
     Err(failed.map_or(VolumeError::Header, VolumeError::Io))
 }
 
-/// Cabeçalho do volume, ainda sem conferir o HMAC: dele saem o UUID e os
-/// keyslots que o `keyd` abre.
+/// Cabeçalhos que decodificam, o do bloco 0 antes do da cópia, ainda sem
+/// conferir o HMAC: deles saem o UUID e os keyslots que o `keyd` abre. A cópia
+/// só entra se difere, porque um bit trocado num keyslot do bloco 0 passa na
+/// decodificação.
 ///
 /// # Errors
 /// [`VolumeError::Header`] ou [`VolumeError::Io`].
-pub fn read_header(io: &mut impl BlockIo) -> Result<VolumeHeader, VolumeError> {
-    header_where(io, |_, _| true)
+pub fn read_headers(io: &mut impl BlockIo) -> Result<Vec<VolumeHeader>, VolumeError> {
+    let (mut found, mut failed) = (Vec::new(), None);
+    for at in [0, io.blocks().saturating_sub(1)] {
+        match block(io, at) {
+            Ok(b) => {
+                if let Ok(h) = VolumeHeader::decode(&b[..])
+                    && !found.contains(&h)
+                {
+                    found.push(h);
+                }
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    if found.is_empty() {
+        return Err(failed.map_or(VolumeError::Header, VolumeError::Io));
+    }
+    Ok(found)
 }
 
 /// Bloco `index` da tabela de épocas, com pelo menos `need` sais.
@@ -137,18 +159,17 @@ pub fn mount_volume(
     dataset: u64,
     keys: VolumeKeys,
 ) -> Result<Volume, VolumeError> {
-    let k_cab = &keys.header;
+    let k_cab = keys.header.expose();
     let header = header_where(io, |b, hd| hd.uuid == uuid && signed(b, k_cab))?;
     let algo = match header.aead {
         HeaderAead::ChaCha20Poly1305 => Algo::ChaCha20Poly1305,
         HeaderAead::Aes256Gcm => Algo::Aes256Gcm,
     };
-    let sb = mount_with(io, h, |b| signed(b, k_cab))
-        .map_err(|e| match e {
-            IoError::Integrity => VolumeError::Superblock,
-            e => VolumeError::Io(e),
-        })?
-        .sb;
+    let mounted = mount_with(io, h, |b| signed(b, k_cab)).map_err(|e| match e {
+        IoError::Integrity => VolumeError::Superblock,
+        e => VolumeError::Io(e),
+    })?;
+    let sb = mounted.sb;
     // Um superbloco sem cifra ou de outro volume não é deste cabeçalho.
     if sb.uuid != uuid
         || sb.integrity != Integrity::Aead
@@ -173,7 +194,12 @@ pub fn mount_volume(
                 .map_err(|_| VolumeError::Unsupported)?;
         }
     }
-    Ok(Volume { sb, cipher })
+    cipher.seal_off();
+    Ok(Volume {
+        sb,
+        cipher,
+        other_invalid: mounted.other_invalid,
+    })
 }
 
 #[cfg(test)]
@@ -184,13 +210,13 @@ mod tests {
     use optcrypt::secret::Secret;
     use optfs_format::{
         BLOCK_SIZE, BlockPtr, EPOCH_BLOCKS, EPOCH_COPY, EPOCH_PRIMARY, EpochBlock, HeaderAead,
-        Integrity, KEYSLOT_LEN, MAX_KEYSLOTS, SALTS_PER_BLOCK, SUPERBLOCKS, Sha256, Superblock,
-        VolumeHeader,
+        Integrity, KEYSLOT_LEN, MAX_KEYSLOTS, PtrKind, SALTS_PER_BLOCK, SUPERBLOCKS, Sha256,
+        Superblock, VolumeHeader,
     };
 
-    use super::{VolumeError, VolumeKeys, mount_volume, read_header, sign};
+    use super::{VolumeError, VolumeKeys, mount_volume, read_headers, sign};
     use crate::sim::Sim;
-    use crate::{Allocator, BlockIo, Fs, Tx, VolumeCipher};
+    use crate::{Allocator, BlockCipher, BlockIo, Fs, Tx, VolumeCipher};
 
     struct Sha;
     impl Sha256 for Sha {
@@ -210,7 +236,7 @@ mod tests {
 
     fn keys() -> VolumeKeys {
         VolumeKeys {
-            header: CAB,
+            header: secret(1),
             meta: secret(2),
             data: secret(3),
         }
@@ -319,19 +345,58 @@ mod tests {
     #[test]
     fn cabecalho_para_os_keyslots_vem_da_copia_se_o_principal_sumiu() {
         let mut d = volume(1);
-        assert_eq!(read_header(&mut d).unwrap().uuid, UUID);
+        // Iguais: um só, para a senha não ser pedida duas vezes.
+        assert_eq!(read_headers(&mut d).unwrap().len(), 1);
         d.write(0, &[0; BLOCK_SIZE]).unwrap();
-        assert_eq!(read_header(&mut d).unwrap().uuid, UUID);
+        assert_eq!(read_headers(&mut d).unwrap()[0].uuid, UUID);
         assert_eq!(ler(&mut d).unwrap(), b"conteudo");
         d.write(N - 1, &[0; BLOCK_SIZE]).unwrap();
-        assert_eq!(read_header(&mut d), Err(VolumeError::Header));
+        assert_eq!(read_headers(&mut d), Err(VolumeError::Header));
+    }
+
+    #[test]
+    fn keyslot_trocado_no_principal_ainda_oferece_o_da_copia() {
+        let mut d = volume(1);
+        let good = read_headers(&mut d).unwrap()[0];
+        let mut bad = good;
+        bad.keyslots[0][0] ^= 1;
+        // Decodifica bem; só o HMAC, que pede a chave, o acusaria.
+        d.write(0, &bad.encode()).unwrap();
+        assert_eq!(read_headers(&mut d).unwrap(), [bad, good]);
+        assert_eq!(ler(&mut d).unwrap(), b"conteudo");
+    }
+
+    #[test]
+    fn a_cifra_da_montagem_nao_sela() {
+        let mut d = volume(1);
+        let mut v = mount_volume(&mut d, &Sha, UUID, 1, keys()).unwrap();
+        // Selar pede uma época nova (ADR 0093): a primeira escrita pela cifra
+        // da montagem repetiria o nonce da época 1.
+        let mut b = [0; BLOCK_SIZE];
+        assert!(v.cipher.seal(PtrKind::Data, 9, 3, &mut b).is_err());
+    }
+
+    #[test]
+    fn avisa_que_o_outro_superbloco_nao_vale() {
+        let mut d = volume(1);
+        assert!(
+            !mount_volume(&mut d, &Sha, UUID, 1, keys())
+                .unwrap()
+                .other_invalid
+        );
+        estragar(&mut d, SUPERBLOCKS[1]);
+        assert!(
+            mount_volume(&mut d, &Sha, UUID, 1, keys())
+                .unwrap()
+                .other_invalid
+        );
     }
 
     #[test]
     fn chave_errada_ou_cabecalho_adulterado_nos_dois_nao_monta() {
         let mut d = volume(1);
         let mut k = keys();
-        k.header = [8; 32];
+        k.header = secret(8);
         assert_eq!(
             mount_volume(&mut d, &Sha, UUID, 1, k).err(),
             Some(VolumeError::Header)

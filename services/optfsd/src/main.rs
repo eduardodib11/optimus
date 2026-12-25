@@ -2,9 +2,9 @@
 //! contratos `Directory` e `File` de `idl/optimus/fs.oidl`, no mesmo
 //! endpoint.
 //!
-//! Na partida monta o volume, se houver um na partição (ADR 0093), pedindo a
-//! chave ao `keyd`. Sem volume ou sem chave fica trancado e toda chamada
-//! devolve `Locked`. Os pedidos que chegam durante a montagem esperam.
+//! Na partida pede ao `keyd` a chave do volume, se houver um na partição
+//! (ADR 0093), e monta quando ela chega. Sem volume, sem chave ou enquanto a
+//! senha não é digitada, fica trancado e toda chamada devolve `Locked`.
 
 #![no_std]
 #![no_main]
@@ -23,6 +23,7 @@ mod serve;
 mod storage_cliente;
 
 use fs_servidor::{Entrada, ID_DIRECTORY, ID_FILE, despacha_directory, despacha_file};
+use mount::{Pending, WAKE_BADGE};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
@@ -37,6 +38,8 @@ const KIND_KERNEL: u8 = 5;
 const MAX_BODY: usize = 1040;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
+/// Prioridade do processo (a do manifesto), também a da thread da senha.
+const PRIORITY: u8 = 120;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -44,7 +47,13 @@ fn hash(text: &[u8]) -> u32 {
 }
 
 /// Atende `Directory` e `File` em `ep` até o endpoint ser revogado.
-fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Server) -> Error {
+fn serve(
+    ep: Handle,
+    quota: Handle,
+    s: &mut Session,
+    svc: &mut Server,
+    pending: &mut Option<Pending>,
+) -> Error {
     let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
         Ok(r) => r,
         Err(e) => return e,
@@ -56,6 +65,16 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Server) -> Error 
             Ok(rec) => rec,
             Err(e) => return e,
         };
+        // A thread da senha terminou: monta e volta a ouvir. É um `send`, sem
+        // resposta.
+        if rec.badge == WAKE_BADGE {
+            if let Some(p) = pending.take() {
+                svc.volume = p.finish(s, quota);
+                log_state(svc.volume.as_ref());
+            }
+            got = ipc::recv(ep, reply, 0);
+            continue;
+        }
         // Capabilities de um pedido (a região do `attach`) não se acumulam.
         let n_caps = usize::from(rec.msg.info.caps).min(MSG_MAX_CAPS);
         let received = s.buffer.get().caps;
@@ -107,6 +126,13 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Server) -> Error 
     }
 }
 
+fn log_state(volume: Option<&mount::Volume>) {
+    match volume {
+        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg)),
+        None => ostd::debug::print("optfs: volume trancado"),
+    }
+}
+
 fn main(start: Start) -> ! {
     let Ok(mut s) = Session::start(start.args) else {
         ostd::thread::exit()
@@ -125,16 +151,21 @@ fn main(start: Start) -> ! {
         ostd::thread::exit()
     };
     let _ = s.ready();
-    let volume = mount::open(&mut s, quota);
-    match &volume {
-        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg)),
-        None => ostd::debug::print("optfs: volume trancado"),
+    let mut pending = mount::start(&mut s, quota, ep, PRIORITY);
+    match &pending {
+        Some(_) => ostd::debug::print("optfs: esperando a senha"),
+        None => log_state(None),
     }
-    let mut server = Server::new(ep, volume);
-    let e = serve(ep, quota, &mut s, &mut server);
+    let mut server = Server::new(ep, None);
+    let e = serve(ep, quota, &mut s, &mut server, &mut pending);
     if let Some(v) = server.volume.take() {
         v.io.into_inner().release(&mut s.buffer);
     }
+    if let Some(p) = pending.take() {
+        p.release(&mut s.buffer);
+    }
     ostd::debug::print_fmt(format_args!("optfs: encerrado ({e:?})"));
+    // A thread da senha pode estar presa no `keyd`: sai o processo inteiro.
+    let _ = ostd::thread::exit_group(0);
     ostd::thread::exit()
 }

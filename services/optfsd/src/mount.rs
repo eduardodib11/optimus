@@ -1,16 +1,25 @@
 //! A abertura do volume `data` (T-814): a partição pelo `storaged`, a chave
 //! pelo `keyd` e o cache de blocos registrado no `memd`.
+//!
+//! A chave espera o usuário digitar a senha, sem prazo. Essa chamada vai numa
+//! thread própria, para o laço continuar respondendo `Locked` (ADR 0083,
+//! item 1); quando ela termina, avisa o laço com [`WAKE_BADGE`].
 
 use core::time::Duration;
+
+use ostd::vec::Vec;
 
 use memd::cache::LazySlots;
 use obcache::BlockCache;
 use optcrypt::keyring::{SLOT_LEN, to_hex};
 use optcrypt::secret::{Secret, wipe};
-use optfs::{Allocator, CachedIo, Fs, VolumeKeys, mount_volume, read_header};
-use optfs_format::{BLOCK_SIZE, Sha256};
-use ostd::kabi::{Error, Handle};
+use optfs::{Allocator, CachedIo, Fs, VolumeKeys, mount_volume, read_headers};
+use optfs_format::{BLOCK_SIZE, Sha256, VolumeHeader};
+use ostd::ipc::{self, Message};
+use ostd::kabi::{Error, Handle, Rights};
 use ostd::svc::{Session, SvcError};
+use ostd::thread::{self, JoinHandle};
+use ostd::vm::SELF;
 
 use crate::disk::Disk;
 use crate::keyd_cliente::KeyringCliente;
@@ -27,6 +36,10 @@ const CACHE_VA: u64 = 0x31_0000_0000;
 /// Quanto esperar um provedor subir.
 const WAIT_NS: u64 = 8_000_000_000;
 const CALL_NS: u64 = 200_000_000;
+/// Buffer de IPC da thread da senha.
+const ASK_VA: u64 = 0x30_0030_0000;
+/// Badge do aviso da thread da senha; o `svcmgr` e os arquivos não o usam.
+pub const WAKE_BADGE: u64 = 1 << 62;
 
 /// SHA-256 do `optcrypt` para o `optfs`.
 pub struct Sha;
@@ -47,6 +60,15 @@ pub struct Volume {
     pub alloc: Allocator,
     pub fs: Fs,
     pub txg: u64,
+}
+
+/// As chaves de um volume, a chave de nomes e o UUID do cabeçalho que abriu.
+type Unlocked = (VolumeKeys, [u8; 32], [u8; 16]);
+
+/// Volume à espera da senha.
+pub struct Pending {
+    disk: Disk,
+    asking: JoinHandle<Option<Unlocked>>,
 }
 
 fn hash(text: &[u8]) -> u32 {
@@ -82,32 +104,47 @@ fn hex<'a>(bytes: &[u8], out: &'a mut [u8]) -> Option<&'a str> {
     core::str::from_utf8(&out[..n]).ok()
 }
 
-/// As chaves do volume, pedidas ao `keyd` (que pede a senha ao usuário).
-fn unlock(s: &mut Session, uuid: &[u8; 16], slots: &[u8]) -> Option<(VolumeKeys, [u8; 32])> {
-    let keyring = KeyringCliente::new(connect(s, b"optimus.keyd.Keyring@1")?);
+/// As chaves do volume de `header`, pedidas ao `keyd` (que pede a senha ao
+/// usuário).
+fn unlock(
+    buf: &mut ipc::Buffer,
+    keyring: &KeyringCliente,
+    header: &VolumeHeader,
+) -> Option<Unlocked> {
     let (mut uuid_hex, mut slots_hex) = ([0u8; 32], [0u8; 8 * SLOT_LEN * 2]);
-    let uuid_hex = hex(uuid, &mut uuid_hex)?;
+    let uuid_hex = hex(&header.uuid, &mut uuid_hex)?;
+    let slots = &header.keyslots.as_flattened()[..usize::from(header.used) * SLOT_LEN];
     let keys = keyring
-        .unlock(&mut s.buffer, uuid_hex, hex(slots, &mut slots_hex)?)
+        .unlock(buf, uuid_hex, hex(slots, &mut slots_hex)?)
         .ok()?
         .ok()?;
-    let data = keyring
-        .dataset_key(&mut s.buffer, uuid_hex, DATASET)
-        .ok()?
-        .ok()?;
+    let data = keyring.dataset_key(buf, uuid_hex, DATASET).ok()?.ok()?;
     let part = |b: &[u8], at: usize| -> Option<[u8; 32]> { b.get(at..at + 32)?.try_into().ok() };
-    let header = part(keys.as_slice(), 0)?;
+    let mut cab = part(keys.as_slice(), 0)?;
     let mut meta = part(keys.as_slice(), 32)?;
     let name = part(keys.as_slice(), 64)?;
     let mut ds = part(data.as_slice(), 0)?;
     let k = VolumeKeys {
-        header,
+        header: Secret::take(&mut cab),
         meta: Secret::take(&mut meta),
         data: Secret::take(&mut ds),
     };
+    wipe(&mut cab);
     wipe(&mut meta);
     wipe(&mut ds);
-    Some((k, name))
+    Some((k, name, header.uuid))
+}
+
+/// O corpo da thread da senha: tenta os cabeçalhos em ordem. As respostas do
+/// `keyd` ficam na pilha desta thread, que some no `join`, e no buffer de
+/// IPC, que é zerado aqui (ADR 0053).
+fn ask(quota: Handle, keyd: Handle, headers: &[VolumeHeader]) -> Option<Unlocked> {
+    let mut buf = ipc::Buffer::new(quota, SELF, thread::SELF, ASK_VA).ok()?;
+    let keyring = KeyringCliente::new(keyd);
+    let found = headers.iter().find_map(|h| unlock(&mut buf, &keyring, h));
+    buf.get().words.fill(0);
+    core::hint::black_box(&buf.get().words);
+    found
 }
 
 /// Registra o cache no `memd`, que passa a tratar as faltas deste processo e a
@@ -135,10 +172,10 @@ fn refuse<T>(why: &str) -> Option<T> {
     refuse_fmt(format_args!("{why}"))
 }
 
-/// Monta o volume. `None`: sem disco, sem cabeçalho (partição em branco), sem
-/// a chave ou com o volume adulterado; o serviço segue trancado, e o motivo vai
-/// para o log.
-pub fn open(s: &mut Session, quota: Handle) -> Option<Volume> {
+/// Abre a partição, lê o cabeçalho e parte a thread que pede a chave.
+/// `None`: sem disco, sem cabeçalho (partição em branco) ou sem o `keyd`; o
+/// serviço segue trancado, e o motivo vai para o log.
+pub fn start(s: &mut Session, quota: Handle, ep: Handle, priority: u8) -> Option<Pending> {
     let Some(storage) = connect(s, b"optimus.storage.Storage@1") else {
         return refuse("sem o storaged");
     };
@@ -149,41 +186,81 @@ pub fn open(s: &mut Session, quota: Handle) -> Option<Volume> {
     let Some(mut disk) = Disk::open(&mut s.buffer, quota, part) else {
         return refuse("a fila da partição não abriu");
     };
-    let opened = volume(s, &mut disk);
-    let Some((v, name)) = opened else {
-        disk.release(&mut s.buffer);
-        return None;
-    };
-    let alloc = Allocator::new(v.sb.volume_blocks);
-    let Some(cache) = cache(s, quota) else {
-        disk.release(&mut s.buffer);
-        return refuse("sem o memd para o cache");
-    };
-    Some(Volume {
-        io: CachedIo::with_cache(disk, cache),
-        cipher: v.cipher,
-        alloc,
-        fs: Fs::from_root(v.sb.root, name),
-        txg: v.sb.txg,
-    })
+    if let Some(asking) = asking(s, quota, ep, priority, &mut disk) {
+        return Some(Pending { disk, asking });
+    }
+    disk.release(&mut s.buffer);
+    None
 }
 
-/// O superbloco e a cifra do volume em `disk`, com a chave de nomes.
-fn volume(s: &mut Session, disk: &mut Disk) -> Option<(optfs::Volume, [u8; 32])> {
-    let header = match read_header(disk) {
+fn asking(
+    s: &mut Session,
+    quota: Handle,
+    ep: Handle,
+    priority: u8,
+    disk: &mut Disk,
+) -> Option<JoinHandle<Option<Unlocked>>> {
+    let headers: Vec<VolumeHeader> = match read_headers(disk) {
         Ok(h) => h,
         Err(e) => return refuse_fmt(format_args!("sem volume na partição ({e:?})")),
     };
-    let slots = header.keyslots.as_flattened();
-    let Some((keys, name)) = unlock(
-        s,
-        &header.uuid,
-        &slots[..usize::from(header.used) * SLOT_LEN],
-    ) else {
-        return refuse("sem a chave");
+    let Some(keyd) = connect(s, b"optimus.keyd.Keyring@1") else {
+        return refuse("sem o keyd");
     };
-    match mount_volume(disk, &Sha, header.uuid, u64::from(DATASET), keys) {
-        Ok(v) => Some((v, name)),
-        Err(e) => refuse_fmt(format_args!("o volume não monta ({e:?})")),
+    let Ok(wake) = ostd::cap::mint(ep, Rights::SEND, WAKE_BADGE, None) else {
+        return refuse("sem o aviso da senha");
+    };
+    let spawned = thread::Builder::new().priority(priority).spawn(move || {
+        let found = ask(quota, keyd, &headers);
+        // O laço recebe, junta esta thread e monta.
+        let _ = ipc::send(wake, &Message::new(0, &[]), 0);
+        found
+    });
+    match spawned {
+        Ok(h) => Some(h),
+        Err(e) => refuse_fmt(format_args!("a thread da senha não partiu ({e:?})")),
+    }
+}
+
+impl Pending {
+    /// Fecha a fila da partição.
+    pub fn release(mut self, buf: &mut ipc::Buffer) {
+        self.disk.release(buf);
+    }
+
+    /// Monta o volume com o que a thread da senha trouxe. `None`: sem a chave
+    /// ou com o volume adulterado; o serviço segue trancado.
+    pub fn finish(self, s: &mut Session, quota: Handle) -> Option<Volume> {
+        let Pending { mut disk, asking } = self;
+        let Some((keys, name, uuid)) = asking.join().ok().flatten() else {
+            disk.release(&mut s.buffer);
+            return refuse("sem a chave");
+        };
+        let v = match mount_volume(&mut disk, &Sha, uuid, u64::from(DATASET), keys) {
+            Ok(v) => v,
+            Err(e) => {
+                disk.release(&mut s.buffer);
+                return refuse_fmt(format_args!("o volume não monta ({e:?})"));
+            }
+        };
+        let Some(cache) = cache(s, quota) else {
+            disk.release(&mut s.buffer);
+            return refuse("sem o memd para o cache");
+        };
+        if v.other_invalid {
+            ostd::debug::print_fmt(format_args!(
+                "optfs: o outro superbloco é inválido (txg {})",
+                v.sb.txg
+            ));
+        }
+        Some(Volume {
+            io: CachedIo::with_cache(disk, cache),
+            cipher: v.cipher,
+            // Só leitura: o mapa de blocos livres, um bit por bloco do volume,
+            // não cabe na cota de um volume grande e fica para a escrita.
+            alloc: Allocator::new(0),
+            fs: Fs::from_root(v.sb.root, name),
+            txg: v.sb.txg,
+        })
     }
 }

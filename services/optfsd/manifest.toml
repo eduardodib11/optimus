@@ -21,4 +21,4 @@ needs = [
 provides = ["optimus.fs.Directory@1.0"]
 
 [limits]
-max_threads = 1
+max_threads = 2

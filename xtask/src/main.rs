@@ -1233,6 +1233,8 @@ impl ConsoleFeed {
                     1 => PERSIST_FIRST_INPUT,
                     2 => PERSIST_NEXT_INPUT,
                     3 => FS_INPUT,
+                    // Ninguém digita a senha (T-814).
+                    4 => "",
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),
