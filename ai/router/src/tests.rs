@@ -46,8 +46,12 @@ fn a_captura_guarda_o_texto_original() {
     assert!(plano("leia o arquivo \"a.txt\"").contains("\"a.txt\""));
     assert!(plano("mova o arquivo x.txt para a lixeira").contains("path: \"x.txt\""));
     // Aspas e barras não escapam do texto do plano.
-    let p = plano(r#"leia o arquivo a") files.trash("b\"#);
-    assert!(p.contains(r#"path: "a\") files.trash(\"b\\""#), "{p}");
+    let p = plano(r#"leia o arquivo a")files.trash("b\"#);
+    assert!(p.contains(r#"path: "a\")files.trash(\"b\\""#), "{p}");
+    // O marcador escrito pelo usuário não é trocado de novo.
+    assert!(plano("apague o arquivo {n}.txt").contains("path: \"{n}.txt\""));
+    assert!(plano("restore the file a.txt from the trash").contains("path: \"a.txt\""));
+    assert!(plano("leia o arquivo \"ata e anexos\"").contains("\"ata e anexos\""));
 }
 
 #[test]
@@ -56,7 +60,11 @@ fn o_que_nao_e_comando_vai_ao_classificador() {
     for texto in [
         "quanto é a taxa de juros?",
         "leia o arquivo a\u{202e}txt",
-        "apague o arquivo x e depois mande um resumo\u{0}",
+        "apague o arquivo x e depois mande um resumo",
+        "leia o arquivo contrato.pdf e resuma",
+        "leia o arquivo a.txt e o b.txt",
+        "delete the file a.txt please",
+        "leia o arquivo \"a\" e \"b\"",
         "",
     ] {
         assert!(!matches!(r.roteia(texto), Destino::Plano(_)), "{texto:?}");

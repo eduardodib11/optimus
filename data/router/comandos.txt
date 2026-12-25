@@ -118,6 +118,7 @@ plan "mover um arquivo para a lixeira" {
 [restaurar]
 > (restaure|restaurar|recupere|recuperar) [o] arquivo {x} [da] [lixeira]
 > (restore|recover) [the] file {x}
+> (restore|recover) [the] file {x} from [the] trash
 plan "tirar um arquivo da lixeira" {
     files.restore(path: "{x}")
 }

@@ -99,7 +99,7 @@ impl Servico {
         let cliente = ExecCliente::new(h);
         if let Some([anel, sinal]) = self.anel {
             let r = cliente.anexar(&mut self.s.buffer, anel, sinal);
-            self.resposta(r)?;
+            self.anexado(r)?;
         }
         Ok(cliente)
     }
@@ -112,6 +112,16 @@ impl Servico {
             self.solta();
             Err(AiError::Unavailable)
         }
+    }
+
+    /// A resposta de um `anexar`: se ele falhou, o `ai-exec` ficou sem o
+    /// anel e é solto, para o próximo pedido anexar de novo.
+    fn anexado(&mut self, r: Result<Result<(), ErroExec>, Error>) -> Result<(), AiError> {
+        let r = self.resposta(r);
+        if r.is_err() {
+            self.solta();
+        }
+        r
     }
 
     fn numero(&mut self) -> u32 {
@@ -132,7 +142,7 @@ impl Chat for Servico {
         match self.exec {
             Some(h) => {
                 let r = ExecCliente::new(h).anexar(&mut self.s.buffer, novo[0], novo[1]);
-                self.resposta(r)
+                self.anexado(r)
             }
             None => self.liga().map(drop),
         }

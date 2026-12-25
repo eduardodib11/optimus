@@ -5,6 +5,10 @@
 //! opcional e `{x}` pega uma ou mais palavras do pedido, que entram no plano
 //! no lugar de `{x}` escapadas como texto do OPS. `{n}` é o mesmo, mas só
 //! pega uma conta (dígitos e operadores): "quanto é a taxa?" não é conta.
+//!
+//! Sem aspas, `{x}` é um nome só: uma palavra, ou várias sem conectivo que
+//! terminem numa extensão. "leia o arquivo a.txt e resuma" tem mais de um
+//! passo e vai ao planejador.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -48,8 +52,14 @@ fn peca(p: &str) -> Option<Peca> {
     (!vazia).then_some(Peca::Palavra(palavras, opcional))
 }
 
-/// Uma frase que casou: o trecho de `{x}`, se ela tem captura.
-struct Casou(Option<(usize, usize)>);
+/// Palavras que, num nome sem aspas, dizem que o pedido continua.
+const CONECTIVOS: [&str; 14] = [
+    "e", "ou", "depois", "entao", "mas", "para", "pra", "por", "and", "or", "then", "but", "from",
+    "please",
+];
+
+/// Uma frase que casou: o trecho da captura, se ela tem uma, e se é conta.
+struct Casou(Option<(usize, usize, bool)>);
 
 /// Casa `pecas` com as palavras inteiras.
 fn casa(pecas: &[Peca], palavras: &[String], de: usize) -> Option<Casou> {
@@ -72,8 +82,25 @@ fn casa(pecas: &[Peca], palavras: &[String], de: usize) -> Option<Casou> {
         // A captura mais curta que deixa o resto casar. Só há uma por frase.
         Peca::Captura(conta) => (de + 1..=palavras.len())
             .filter(|&ate| !conta || palavras.get(de..ate).is_some_and(e_conta))
-            .find_map(|ate| casa(resto, palavras, ate).map(|_| Casou(Some((de, ate))))),
+            .find_map(|ate| casa(resto, palavras, ate).map(|_| Casou(Some((de, ate, *conta))))),
     }
+}
+
+/// `valor` (original) e `palavras` (dobradas) são um nome só?
+fn um_nome(valor: &str, palavras: &[String]) -> bool {
+    if valor.starts_with('"') {
+        // Um par de aspas, em volta de tudo.
+        return valor.len() > 2 && valor.ends_with('"') && valor.matches('"').count() == 2;
+    }
+    let extensao = |p: &String| {
+        p.rsplit_once('.').is_some_and(|(nome, ext)| {
+            !nome.is_empty() && !ext.is_empty() && ext.chars().all(char::is_alphanumeric)
+        })
+    };
+    palavras.len() == 1
+        || (palavras.last().is_some_and(extensao)
+            && !valor.contains([',', ';'])
+            && !palavras.iter().any(|p| CONECTIVOS.contains(&p.as_str())))
 }
 
 fn e_conta(palavras: &[String]) -> bool {
@@ -104,20 +131,34 @@ fn escapa(valor: &str) -> Option<String> {
     Some(s)
 }
 
-/// O trecho original das palavras `de..ate`, sem a pontuação do fim da frase
-/// nem aspas em volta.
+/// O trecho original das palavras `de..ate`, sem a pontuação do fim da frase.
 fn trecho<'a>(texto: &'a str, originais: &[&'a str], de: usize, ate: usize) -> Option<&'a str> {
     let inicio = originais.get(de)?.as_ptr() as usize - texto.as_ptr() as usize;
     let ultima = originais.get(ate.checked_sub(1)?)?;
     let fim = ultima.as_ptr() as usize - texto.as_ptr() as usize + ultima.len();
-    let t = texto
-        .get(inicio..fim)?
-        .trim_end_matches(['?', '!', '.', ',']);
-    let t = t
+    Some(
+        texto
+            .get(inicio..fim)?
+            .trim_end_matches(['?', '!', '.', ',']),
+    )
+}
+
+/// O plano com a captura no lugar do marcador; `None` se ela não serve.
+fn preenche(plano: &str, valor: &str, palavras: &[String], conta: bool) -> Option<String> {
+    let marcador = if conta {
+        "{n}"
+    } else if um_nome(valor, palavras) {
+        "{x}"
+    } else {
+        return None;
+    };
+    let valor = valor
         .strip_prefix('"')
-        .and_then(|t| t.strip_suffix('"'))
-        .unwrap_or(t);
-    (!t.is_empty()).then_some(t)
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(valor);
+    // Uma troca só: o texto do usuário nunca é relido como marcador.
+    (!valor.is_empty()).then_some(())?;
+    Some(plano.replace(marcador, &escapa(valor)?))
 }
 
 impl Gramatica {
@@ -166,11 +207,14 @@ impl Gramatica {
                 let Some(Casou(captura)) = casa(frase, &palavras, 0) else {
                     continue;
                 };
-                let Some((de, ate)) = captura else {
+                let Some((de, ate, conta)) = captura else {
                     return Some(comando.plano.clone());
                 };
-                let valor = escapa(trecho(texto, &originais, de, ate)?)?;
-                return Some(comando.plano.replace("{x}", &valor).replace("{n}", &valor));
+                let valor = trecho(texto, &originais, de, ate)?;
+                let palavras = palavras.get(de..ate)?;
+                if let Some(plano) = preenche(&comando.plano, valor, palavras, conta) {
+                    return Some(plano);
+                }
             }
         }
         None
