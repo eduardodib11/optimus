@@ -12,8 +12,9 @@
 //! hinting leve vertical e cache de glifos sobre o `ofont`.
 //!
 //! Primitivas: retângulo, caminho de linhas e curvas quadráticas e cúbicas,
-//! traço (junções chanfradas, pontas retas), preenchimento par-ímpar e não
-//! nulo, recorte retangular e gradiente linear e radial.
+//! setor de anel, traço (junções chanfradas, pontas retas), preenchimento
+//! par-ímpar e não nulo, recorte retangular e gradiente linear e radial. A
+//! parte de um quadro que não muda é guardada uma vez numa [`Layer`].
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -30,23 +31,29 @@
 
 extern crate alloc;
 
+mod arc;
 mod canvas;
 mod color;
 mod fixed;
+mod layer;
 mod paint;
 mod path;
 mod raster;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_anel;
+#[cfg(test)]
 mod tests_texto;
 mod text;
 
+pub use arc::{TURN, sin_cos};
 #[cfg(feature = "contagem")]
 pub use canvas::MISTURADOS;
 pub use canvas::{Canvas, Command, FillRule, Target, checksum};
 pub use color::Color;
 pub use fixed::{Fx, ONE, from_px, isqrt};
+pub use layer::Layer;
 pub use paint::{Paint, Stop};
 pub use path::{Path, Point, Rect};
 pub use text::{

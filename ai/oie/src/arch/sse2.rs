@@ -4,12 +4,12 @@ pub mod float;
 
 use core::arch::asm;
 
-use crate::quant::{Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
+use crate::quant::{Q4_K_BYTES, Q5_K_BYTES, Q6_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
 
 /// Constantes dos blocos, em linhas de 16 bytes (o deslocamento está ao
 /// lado).
 #[repr(C, align(16))]
-struct Table([[u32; 4]; 7]);
+struct Table([[u32; 4]; 8]);
 
 static TABLE: Table = Table([
     [0x0f0f_0f0f; 4], // 0: metade baixa de cada byte
@@ -19,6 +19,7 @@ static TABLE: Table = Table([
     [0x7f80_0000; 4], // 64: expoente de infinito e NaN
     [0x0101_0101; 4], // 80: um bit por byte
     [0xff81_ff81; 4], // 96: -127 em 16 bits
+    [0x3030_3030; 4], // 112: bits 4 e 5 de cada byte
 ]);
 
 /// Os `F16` nas palavras de 32 bits de `xmm12` viram `f32`: a mantissa e o
@@ -44,7 +45,7 @@ macro_rules! f16_to_f32 {
 
 /// Soma em `xmm9` os 16 pesos sem sinal de `$w`, vezes a escala em `xmm8`,
 /// vezes os 16 valores da ativação em `$x`. Destrói `$w` e `xmm4` a `xmm7`.
-/// Peso vezes escala vai no máximo a 31 * 63 e cabe em 16 bits.
+/// Peso vezes escala vai no máximo a 63 * 128 (`Q6_K`) e cabe em 16 bits.
 macro_rules! madd16 {
     ($w:literal, $x:literal) => {
         concat!(
@@ -268,6 +269,153 @@ macro_rules! madd16_signed {
             "paddd xmm9, xmm1\n",
         )
     };
+}
+
+/// Soma em `xmm9` os 32 pesos de `Q6_K` (0 a 63) com os bits baixos a partir
+/// de `$ql`, vezes a ativação em `[{x} + 4 + $x + $off]` e as duas escalas
+/// seguintes de `xmm11`. `$low` (com os registradores `xmm0` e `xmm1`) e
+/// `$high` (`xmm2` e `xmm3`, cópias de `xmm10` e `xmm13`) põem os bits no
+/// lugar.
+macro_rules! madd32_q6k {
+    ($ql:literal, $low:expr, $high:expr, $x:literal, $off:literal) => {
+        concat!(
+            "movdqu xmm0, [{w} + ",
+            $ql,
+            "]\n",
+            "movdqu xmm1, [{w} + 16 + ",
+            $ql,
+            "]\n",
+            $low,
+            "movdqa xmm2, xmm10\n",
+            "movdqa xmm3, xmm13\n",
+            $high,
+            "pand xmm0, [{t}]\n",
+            "pand xmm1, [{t}]\n",
+            "pand xmm2, [{t} + 112]\n",
+            "pand xmm3, [{t} + 112]\n",
+            "por xmm0, xmm2\n",
+            "por xmm1, xmm3\n",
+            next_scale!(),
+            "\n",
+            "movdqu xmm2, [{x} + 4 + ",
+            $x,
+            " + ",
+            $off,
+            "]\n",
+            madd16!("xmm0", "xmm2"),
+            next_scale!(),
+            "\n",
+            "movdqu xmm3, [{x} + 20 + ",
+            $x,
+            " + ",
+            $off,
+            "]\n",
+            madd16!("xmm1", "xmm3"),
+        )
+    };
+}
+
+/// Metade de um bloco `Q6_K` (128 valores): os bits baixos em `$ql0` e
+/// `$ql1`, os altos em `$qh`, as oito escalas em `$s` e a ativação a partir
+/// do valor `$x`.
+macro_rules! half_q6k {
+    ($ql0:literal, $ql1:literal, $qh:literal, $s:literal, $x:literal) => {
+        concat!(
+            "movq xmm11, qword ptr [{w} + ",
+            $s,
+            "]\n",
+            "punpcklbw xmm11, xmm11\n",
+            "psraw xmm11, 8\n",
+            "movdqu xmm10, [{w} + ",
+            $qh,
+            "]\n",
+            "movdqu xmm13, [{w} + 16 + ",
+            $qh,
+            "]\n",
+            madd32_q6k!($ql0, "", "psllw xmm2, 4\npsllw xmm3, 4\n", $x, "0"),
+            madd32_q6k!($ql1, "", "psllw xmm2, 2\npsllw xmm3, 2\n", $x, "32"),
+            madd32_q6k!($ql0, "psrlw xmm0, 4\npsrlw xmm1, 4\n", "", $x, "64"),
+            madd32_q6k!(
+                $ql1,
+                "psrlw xmm0, 4\npsrlw xmm1, 4\n",
+                "psrlw xmm2, 2\npsrlw xmm3, 2\n",
+                $x,
+                "96"
+            ),
+        )
+    };
+}
+
+/// Produto de uma linha `Q6_K` pela ativação.
+#[must_use]
+pub fn dot_q6k(row: &[u8], x: &[Q8K]) -> f32 {
+    let n = (row.len() / Q6_K_BYTES).min(x.len());
+    let mut acc = 0.0f32;
+    if n == 0 {
+        return acc;
+    }
+    // SAFETY: SSE2 existe em toda CPU x86-64. O bloco dá `n` voltas e cada
+    // uma lê um bloco de pesos (210 bytes de `row`) e um `Q8K` de `x` (292
+    // bytes, `repr(C)`), e `n` cabe nos dois; lê também `TABLE`, alinhada a
+    // 16. Só grava `acc`. Os registradores que escreve vão declarados.
+    unsafe {
+        asm!(
+            "pxor xmm15, xmm15",
+            "pxor xmm14, xmm14",
+            "2:",
+            "prefetcht0 [{w} + 2048]",
+            "prefetcht0 [{w} + 2112]",
+            "prefetcht0 [{w} + 2176]",
+            "prefetcht0 [{w} + 2240]",
+            // A soma começa em -32 * escala * soma da ativação: os pesos
+            // entram sem sinal, 32 acima do valor.
+            "movdqu xmm0, [{w} + 192]",
+            "movdqa xmm1, xmm0",
+            "punpcklbw xmm0, xmm0",
+            "punpckhbw xmm1, xmm1",
+            "psraw xmm0, 8",
+            "psraw xmm1, 8",
+            "movdqu xmm2, [{x} + 260]",
+            "movdqu xmm3, [{x} + 276]",
+            "pmaddwd xmm0, xmm2",
+            "pmaddwd xmm1, xmm3",
+            "paddd xmm0, xmm1",
+            "pslld xmm0, 5",
+            "pxor xmm9, xmm9",
+            "psubd xmm9, xmm0",
+            half_q6k!("0", "32", "128", "192", "0"),
+            half_q6k!("64", "96", "160", "200", "128"),
+            // acc += d * soma * x.d
+            "movzx eax, word ptr [{w} + 208]",
+            "movd xmm12, eax",
+            f16_to_f32!(),
+            "pshufd xmm1, xmm9, 0xee",
+            "paddd xmm9, xmm1",
+            "pshufd xmm1, xmm9, 0x55",
+            "paddd xmm9, xmm1",
+            "cvtdq2ps xmm0, xmm9",
+            "mulss xmm0, xmm12",
+            "mulss xmm0, dword ptr [{x}]",
+            "addss xmm15, xmm0",
+            "add {w}, 210",
+            "add {x}, 292",
+            "dec {n}",
+            "jnz 2b",
+            "movss dword ptr [{acc}], xmm15",
+            w = inout(reg) row.as_ptr() => _,
+            x = inout(reg) x.as_ptr() => _,
+            n = inout(reg) n => _,
+            t = in(reg) &raw const TABLE,
+            acc = in(reg) &raw mut acc,
+            out("rax") _,
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _,
+            out("xmm4") _, out("xmm5") _, out("xmm6") _, out("xmm7") _,
+            out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+            out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _,
+            options(nostack),
+        );
+    }
+    acc
 }
 
 /// Produto de uma linha `Q8_0` pela ativação.

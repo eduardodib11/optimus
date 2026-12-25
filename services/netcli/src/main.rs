@@ -471,6 +471,25 @@ fn dns_seguro(
     }
     ostd::debug::print("netcli: dns: resposta falsa recusada, DNS seguro indisponível");
     let _ = cli.close(&mut s.buffer, sock.id);
+    // T-854: o registro adulterado de uma zona assinada não conecta.
+    let mut sock = open(cli, s, quota, 1, 22)?;
+    if !matches!(
+        cli.connect_name(
+            &mut s.buffer,
+            sock.id,
+            "adulterada.optimus.test",
+            TCP_ECHO_PORT
+        ),
+        Ok(Ok(()))
+    ) {
+        return Err("connect_name com assinatura inválida");
+    }
+    let until = ostd::time::now_ns().saturating_add(DNS_WAIT_NS);
+    if dns_event(&mut sock, until)? != (EV_ERROR, EV_ERR_NAME) {
+        return Err("a assinatura inválida foi aceita");
+    }
+    ostd::debug::print("netcli: dns: assinatura DNSSEC inválida recusada");
+    let _ = cli.close(&mut s.buffer, sock.id);
     Ok(())
 }
 

@@ -24,7 +24,7 @@ use crate::netconfig_servidor::{
 use crate::probe::Probes;
 use crate::rings::SockRings;
 use crate::socket_servidor::{DnsUpstream, ID_SOCKET, Socket, SocketError, despacha_socket};
-use crate::{FRAME_KIND, LIVE_EVERY_NS, Nic, TxLink};
+use crate::{FRAME_KIND, LIVE_EVERY_NS, Nic, TxLink, interface_id};
 
 /// Versão menor que o `netd` serve em `Socket@1` e `Config@1` (T-730; ADR
 /// 0076; `Socket@1.2`, ADR 0080): o servidor gerado recusa o método de uma versão acima desta.
@@ -44,12 +44,24 @@ const QUIET_AFTER: u32 = 20;
 /// para a pilha; a volta seguinte pergunta de novo).
 const SWEEP_NS: u64 = 500_000_000;
 const SWEEP_CALL_NS: u64 = 20_000_000;
+/// Prazo da pergunta da hora ao `timed` (e ao `svcmgr`, para religar).
+const CLOCK_NS: u64 = 100_000_000;
+/// De quanto em quanto a hora guardada é perguntada de novo.
+const CLOCK_REFRESH_NS: u64 = 60_000_000_000;
 
 /// As decisões de política vão para o log do kernel, que o `logd` guarda
 /// (ADR 0068, item 8): cliente, destino e motivo, nunca os dados.
 struct Printer;
 
 impl Audit for Printer {
+    fn dnssec(&mut self, name: &[u8], verdict: &str) {
+        // O motivo antes do nome: o log do kernel corta a linha em 64 bytes.
+        ostd::debug::print_fmt(format_args!(
+            "netd: dns: {verdict}: {}",
+            core::str::from_utf8(name).unwrap_or("?")
+        ));
+    }
+
     fn decision(&mut self, client: u32, proto: Proto, ip: [u8; 4], port: u16, ok: bool, why: &str) {
         let p = match proto {
             Proto::Tcp => "tcp",
@@ -120,6 +132,12 @@ pub struct Net<'a> {
     ntfy: Handle,
     ep: Handle,
     reply: Handle,
+    /// `optimus.time.Clock@1`, para as validades do DNSSEC (T-854).
+    clock: Option<Handle>,
+    /// Hora do `timed` menos o relógio monotônico, em ns.
+    wall_offset: Option<u64>,
+    /// Quando perguntar a hora de novo.
+    next_clock: u64,
     /// Voltas seguidas sem quadro recebido nem chamada de cliente.
     quiet: u32,
     /// O driver de rede caiu e o `netd` tenta religar (T-731).
@@ -154,6 +172,46 @@ fn grant(h: Handle, rights: Rights) -> Result<u64, SocketError> {
 }
 
 impl<'a> Net<'a> {
+    /// Pergunta a hora ao `timed`, em ns Unix. Serve a do RTC, mesmo sem
+    /// sincronização: as assinaturas do DNSSEC valem por dias.
+    fn ask_clock(&mut self) -> Option<u64> {
+        let iface = interface_id(b"optimus.time.Clock");
+        let deadline = ostd::time::now_ns().saturating_add(CLOCK_NS);
+        let clock = match self.clock {
+            Some(c) => c,
+            None => self.s.connect_svc_until(iface, 0, deadline).ok()?.ok()?,
+        };
+        self.clock = Some(clock);
+        let msg = Message::new(u64::from(iface) << 32, &[]);
+        let unix = ipc::call(clock, &msg, deadline).ok().and_then(|r| {
+            match (r.msg.label == osvc::REPLY_OK, r.msg.payload()) {
+                (true, &[unix_ns, ..]) => Some(unix_ns),
+                _ => None,
+            }
+        });
+        if unix.is_none() {
+            // O `timed` reiniciado revoga o endpoint: religa na próxima.
+            let _ = ostd::cap::delete(clock);
+            self.clock = None;
+        }
+        unix
+    }
+
+    /// Hora de parede em segundos: a do `timed` levada pelo relógio
+    /// monotônico. Enquanto o `timed` não responde vale a última resposta,
+    /// para uma falha dele não derrubar as resoluções em curso.
+    fn wall_secs(&mut self) -> Option<u32> {
+        let now = ostd::time::now_ns();
+        if self.wall_offset.is_none() || now >= self.next_clock {
+            if let Some(unix) = self.ask_clock() {
+                self.wall_offset = Some(unix.saturating_sub(now));
+            }
+            self.next_clock = now.saturating_add(CLOCK_REFRESH_NS);
+        }
+        let unix = now.saturating_add(self.wall_offset?);
+        u32::try_from(unix / 1_000_000_000).ok()
+    }
+
     /// Junta as partes. `ep` é o endpoint provido (`Socket@1`).
     pub fn new(
         s: &'a mut Session,
@@ -175,6 +233,8 @@ impl<'a> Net<'a> {
         let mut table = Box::new(Table::new());
         // O resolvedor só fala por DoT: sem `netd.dns`, nada sai em claro.
         table.set_dns(dns.dot.map(|d| (d.ip, d.port)), dns.plain);
+        // Toda resposta passa pelo DNSSEC (T-854; ADR 0090, item 8).
+        table.set_dnssec(dns.anchor);
         Ok(Self {
             s,
             nic,
@@ -186,6 +246,9 @@ impl<'a> Net<'a> {
             ntfy,
             ep,
             reply,
+            clock: None,
+            wall_offset: None,
+            next_clock: 0,
             quiet: 0,
             down: false,
             next_live: 0,
@@ -574,7 +637,9 @@ impl Socket for Net<'_> {
         name: &str,
         port: u16,
     ) -> Result<(), SocketError> {
+        let wall = self.wall_secs();
         let now = ostd::time::now_ns();
+        self.table.set_wall(wall);
         self.table
             .connect_name(
                 &mut self.stack,
