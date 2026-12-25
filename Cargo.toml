@@ -251,9 +251,11 @@ debug = 0
 # O `optfs` (T-814) entra no bootfs; o `fscli`, só no do cenário dele.
 [profile.dev.package.optfsd]
 debug = 0
+opt-level = 2
 
 [profile.dev.package.fscli]
 debug = 0
+opt-level = 2
 
 [profile.dev.package.oinput]
 debug = 0

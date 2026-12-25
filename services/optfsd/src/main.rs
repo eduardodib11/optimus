@@ -2,23 +2,33 @@
 //! contratos `Directory` e `File` de `idl/optimus/fs.oidl`, no mesmo
 //! endpoint.
 //!
-//! O volume ainda não é montado: está trancado e toda chamada devolve
-//! `Locked`. A montagem vem com o cabeçalho de chaves (ADR 0093).
+//! Na partida pede ao `keyd` a chave do volume, se houver um na partição
+//! (ADR 0093), e monta quando ela chega. Sem volume, sem chave ou enquanto a
+//! senha não é digitada, fica trancado e toda chamada devolve `Locked`.
 
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]
+#![allow(clippy::cast_possible_truncation)]
 
+mod disk;
 mod fs_servidor;
+#[path = "../../drvcli/src/keyd_cliente.rs"]
+mod keyd_cliente;
+#[path = "../../memcli/src/mem_cliente.rs"]
+mod mem_cliente;
+mod mount;
+mod serve;
+#[path = "../../drvcli/src/storage_cliente.rs"]
+mod storage_cliente;
 
-use fs_servidor::{
-    Contexto, Directory, Entrada, File, FsError, ID_DIRECTORY, ID_FILE, Stat, despacha_directory,
-    despacha_file,
-};
+use fs_servidor::{Entrada, ID_DIRECTORY, ID_FILE, despacha_directory, despacha_file};
+use mount::{Pending, WAKE_BADGE};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::Session;
+use serve::Server;
 
 ostd::entry!(main);
 
@@ -28,45 +38,22 @@ const KIND_KERNEL: u8 = 5;
 const MAX_BODY: usize = 1040;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
+/// Prioridade do processo (a do manifesto), também a da thread da senha.
+const PRIORITY: u8 = 120;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
-/// O volume trancado.
-struct Locked;
-
-impl Directory for Locked {
-    fn stat(&mut self, _: &Contexto, _: &str) -> Result<Stat, FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn list(&mut self, _: &Contexto, _: &str, _: u32) -> Result<&[u8], FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn open(&mut self, _: &Contexto, _: &str) -> Result<u64, FsError> {
-        Err(FsError::Locked)
-    }
-}
-
-impl File for Locked {
-    fn attach(&mut self, _: &Contexto, _: u64, _: u32) -> Result<(), FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn read(&mut self, _: &Contexto, _: u64, _: u32) -> Result<u32, FsError> {
-        Err(FsError::Locked)
-    }
-
-    fn close(&mut self, _: &Contexto) -> Result<(), FsError> {
-        Err(FsError::Locked)
-    }
-}
-
 /// Atende `Directory` e `File` em `ep` até o endpoint ser revogado.
-fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error {
+fn serve(
+    ep: Handle,
+    quota: Handle,
+    s: &mut Session,
+    svc: &mut Server,
+    pending: &mut Option<Pending>,
+) -> Error {
     let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
         Ok(r) => r,
         Err(e) => return e,
@@ -78,6 +65,16 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
             Ok(rec) => rec,
             Err(e) => return e,
         };
+        // A thread da senha terminou: monta e volta a ouvir. É um `send`, sem
+        // resposta.
+        if rec.badge == WAKE_BADGE {
+            if let Some(p) = pending.take() {
+                svc.volume = p.finish(s, quota);
+                log_state(svc.volume.as_ref());
+            }
+            got = ipc::recv(ep, reply, 0);
+            continue;
+        }
         // Capabilities de um pedido (a região do `attach`) não se acumulam.
         let n_caps = usize::from(rec.msg.info.caps).min(MSG_MAX_CAPS);
         let received = s.buffer.get().caps;
@@ -85,6 +82,7 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
         for (dst, c) in caps.iter_mut().zip(received).take(n_caps) {
             *dst = u64::from(c);
         }
+        let mut caps_out = [0u64; 1];
         let dispatched = ipc::copia(&mut s.buffer, &rec.msg, &mut body)
             .ok()
             .and_then(|n| {
@@ -96,16 +94,22 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
                 };
                 match (rec.msg.label >> 32) as u32 {
                     ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
-                    // Outra interface: o `despacha_directory` responde
-                    // `UnknownInterface`.
-                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut [0]),
+                    // O `Directory`; para outra interface, o mesmo despacho
+                    // responde `UnknownInterface`.
+                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
                 }
             });
         for c in received.into_iter().take(n_caps) {
             let _ = ostd::cap::delete(Handle::from_raw(c));
         }
         let resp = match dispatched {
-            Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &out[..d.corpo]),
+            Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &out[..d.corpo]).map(|mut m| {
+                if d.caps == 1 {
+                    s.buffer.get().caps[0] = caps_out[0] as u32;
+                    m.info.caps = 1;
+                }
+                m
+            }),
             None => Ok(Message::new(osvc::REPLY_BAD_MESSAGE, &[])),
         };
         let resp = match resp {
@@ -119,6 +123,13 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
             Err(Error::PeerClosed) => ipc::recv(ep, reply, 0),
             other => other,
         };
+    }
+}
+
+fn log_state(volume: Option<&mount::Volume>) {
+    match volume {
+        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg)),
+        None => ostd::debug::print("optfs: volume trancado"),
     }
 }
 
@@ -140,8 +151,21 @@ fn main(start: Start) -> ! {
         ostd::thread::exit()
     };
     let _ = s.ready();
-    ostd::debug::print("optfs: volume trancado");
-    let e = serve(ep, quota, &mut s, &mut Locked);
+    let mut pending = mount::start(&mut s, quota, ep, PRIORITY);
+    match &pending {
+        Some(_) => ostd::debug::print("optfs: esperando a senha"),
+        None => log_state(None),
+    }
+    let mut server = Server::new(ep, None);
+    let e = serve(ep, quota, &mut s, &mut server, &mut pending);
+    if let Some(v) = server.volume.take() {
+        v.io.into_inner().release(&mut s.buffer);
+    }
+    if let Some(p) = pending.take() {
+        p.release(&mut s.buffer);
+    }
     ostd::debug::print_fmt(format_args!("optfs: encerrado ({e:?})"));
+    // A thread da senha pode estar presa no `keyd`: sai o processo inteiro.
+    let _ = ostd::thread::exit_group(0);
     ostd::thread::exit()
 }

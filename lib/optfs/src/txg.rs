@@ -20,12 +20,22 @@ pub struct Mounted {
 /// [`IoError::Integrity`] se nenhum dos dois é válido; [`IoError::Io`]
 /// se a leitura falha em ambos.
 pub fn mount(io: &mut impl BlockIo, h: &impl Sha256) -> Result<Mounted, IoError> {
+    mount_with(io, h, |_| true)
+}
+
+/// Como [`mount`], mas só vale o superbloco cujos bytes `accept` aceita (o
+/// HMAC, num volume cifrado).
+pub(crate) fn mount_with(
+    io: &mut impl BlockIo,
+    h: &impl Sha256,
+    accept: impl Fn(&[u8; BLOCK_SIZE]) -> bool,
+) -> Result<Mounted, IoError> {
     let mut found: [Option<Superblock>; 2] = [None, None];
     let mut io_err = 0;
     for (i, slot) in SUPERBLOCKS.iter().enumerate() {
         let mut b = [0u8; BLOCK_SIZE];
         match io.read(*slot, &mut b) {
-            Ok(()) => found[i] = Superblock::decode(&b, h).ok(),
+            Ok(()) => found[i] = Superblock::decode(&b, h).ok().filter(|_| accept(&b)),
             Err(_) => io_err += 1,
         }
     }
