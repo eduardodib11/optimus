@@ -80,6 +80,7 @@ members = [
     "services/tlsd",
     "services/keyd",
     "services/policyd",
+    "services/polcli",
     "services/logd",
     "fuzz/okfuzz",
     "tools/mkobfs",
@@ -360,6 +361,23 @@ opt-level = 2
 
 # Só no bootfs do cenário de pressão (T-749).
 [profile.dev.package.memcli]
+debug = 0
+opt-level = 2
+
+# `policyd` e o que ele linka (T-835), e os serviços de teste dele.
+[profile.dev.package.policyd]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.opl]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.catalogo]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.polcli]
 debug = 0
 opt-level = 2
 

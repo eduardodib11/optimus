@@ -25,6 +25,7 @@ mod fs_suite;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
+mod politica;
 mod senha_faixa;
 mod sintetico;
 mod unsafe_budget;
@@ -99,6 +100,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
     ("hudcli", "services/hudcli/src/main.rs", USER_TARGET),
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
+    ("polcli", "services/polcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
@@ -116,7 +118,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
-    ("policyd", "services/policyd/src/lib.rs", USER_TARGET),
+    ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -210,9 +212,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: pcid em Running",
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
+    "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 12 serviços em Running",
+    "svcmgr: 13 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -298,11 +301,16 @@ enum Bootfs {
     Pages,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
+    /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
+    /// vizinho.
+    Policy,
+    /// Como o `Policy`, sem o `policyd`.
+    NoPolicy,
 }
 
 impl Bootfs {
     /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
-    /// de teste, em `services/surfcli/`.
+    /// de teste, em `services/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             Self::Default => (&["cockpit"], &[]),
@@ -315,11 +323,29 @@ impl Bootfs {
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
-                &["app.toml", "shell.toml", "negado.toml"],
+                &[
+                    "surfcli/app.toml",
+                    "surfcli/shell.toml",
+                    "surfcli/negado.toml",
+                ],
             ),
-            Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
-            Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
-            Self::Password => (&["surfcli-s"], &["senha.toml"]),
+            Self::DisplayCaos => (
+                &["surfcli-c"],
+                &["surfcli/caos-app.toml", "surfcli/caos-shell.toml"],
+            ),
+            Self::Trusted => (
+                &["surfcli-p", "surfcli-t"],
+                &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
+            ),
+            Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            Self::Policy | Self::NoPolicy => (
+                &["polcli"],
+                &[
+                    "polcli/hostil.toml",
+                    "polcli/ferramenta.toml",
+                    "polcli/vizinho.toml",
+                ],
+            ),
         }
     }
 }
@@ -455,7 +481,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -587,7 +613,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" => &["-C", "relocation-model=static"],
+        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -702,6 +728,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("ps2mouse", "ps2mouse"),
     ("drvcli", "drvcli"),
     ("displayd", "displayd"),
+    ("policyd", "policyd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -744,8 +771,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        let dir = root().join("services/surfcli");
+        let dir = root().join("services");
         inputs.extend(clients.iter().map(|m| dir.join(m)));
+    }
+    if bootfs == Bootfs::NoPolicy {
+        inputs.retain(|p| !p.ends_with("policyd/manifest.toml"));
     }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
@@ -2156,6 +2186,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut cockpit_walk = CockpitWalk::default();
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
+    // As confirmações do `policyd` (T-835).
+    let mut policy_walk = politica::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2189,7 +2221,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::Files | Bootfs::Ai => {}
+            Bootfs::Pressure | Bootfs::Pages | Bootfs::NoPolicy | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2198,6 +2230,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2209,6 +2242,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         // captura conferida.
         let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
             && gpu_shot.is_none())
+            || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
@@ -2639,6 +2673,7 @@ fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
     trusted_strip(opts)?;
     senha_faixa::scenario(opts)?;
+    politica::scenarios(opts)?;
     cockpit_rest(opts).map(drop)
 }
 
@@ -4211,6 +4246,9 @@ fn test(opts: &Options) -> Result {
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;
     }
+    if opts.suite == "policyd" {
+        politica::scenarios(opts)?;
+    }
     if opts.suite == "storage" {
         storage()?;
     }
@@ -5231,6 +5269,8 @@ fn check_unsafe() -> Result {
             "tools/mkobfs/src/main.rs",
             "tools/oidlc/src/main.rs",
             "tools/mkroots/src/main.rs",
+            // As decisões do `policyd` (TCB) ficam na biblioteca dele.
+            "services/policyd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)
@@ -5373,9 +5413,10 @@ mod tests {
                   info  [7376636d] svcmgr: pcid em Running\r\n\
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
+                  info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

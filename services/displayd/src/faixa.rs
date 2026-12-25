@@ -278,9 +278,18 @@ impl Strip {
     /// Uma chamada de `owner` prova que as gerações antigas do serviço dele
     /// morreram (como em [`crate::compositor::Compositor::reap`]).
     pub fn reap(&mut self, owner: u64) {
+        self.keep(|r| r.owner == owner || r.owner & 0xFFFF_FFFF != owner & 0xFFFF_FFFF);
+    }
+
+    /// Tira todos os pedidos `kind` de `owner`, também os que ele não sabe o
+    /// número por ter desistido de esperar a resposta de [`Strip::request`].
+    pub fn withdraw(&mut self, owner: u64, kind: Kind) {
+        self.keep(|r| (r.owner, r.kind) != (owner, kind));
+    }
+
+    fn keep(&mut self, keep: impl Fn(&Request) -> bool) {
         let open = self.open().map(|r| r.id);
-        self.requests
-            .retain(|r| r.owner == owner || r.owner & 0xFFFF_FFFF != owner & 0xFFFF_FFFF);
+        self.requests.retain(keep);
         if self.open().map(|r| r.id) != open {
             self.turn();
         }

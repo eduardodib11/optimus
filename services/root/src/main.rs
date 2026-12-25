@@ -70,10 +70,12 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// heap; o heap do kernel passa a 78 MiB) e
 /// 55 MiB com o `memd` em 3 MiB (T-749: os registros de páginas ficam no
 /// heap) junto da imagem do cockpit com os tokens (T-746); o heap do kernel
-/// passa a 92 MiB e
-/// 56 MiB com o `optfs` (T-814, 512 KiB; o heap do kernel passa a 94 MiB).
+/// passa a 92 MiB,
+/// 56 MiB com o `optfs` (T-814, 512 KiB; o heap do kernel passa a 94 MiB) e
+/// 57 MiB com o `policyd` (T-835, 768 KiB; o heap do kernel fica em 94 MiB,
+/// porque a imagem sem depuração, da T-859, deixou folga na cota raiz).
 // Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 56 << 20;
+const SVCMGR_QUOTA: u64 = 57 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.

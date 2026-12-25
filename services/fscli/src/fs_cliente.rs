@@ -81,13 +81,16 @@ fn enc_stat(w: &mut Writer<'_>, v: &Stat, base: usize) -> Result<(), Error> {
 pub struct DirectoryCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl DirectoryCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `stat` (ordinal 0).
     pub fn stat(
@@ -104,7 +107,7 @@ impl DirectoryCliente {
             0xA17CD8BB00000000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(
@@ -133,7 +136,7 @@ impl DirectoryCliente {
             0xA17CD8BB00000001,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(
@@ -161,7 +164,7 @@ impl DirectoryCliente {
             0xA17CD8BB00000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             let h = buf.get().caps[0];
@@ -249,13 +252,16 @@ fn decodifica_err_directory_2(corpo: &[u8]) -> Result<FsError, Error> {
 pub struct FileCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl FileCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `attach` (ordinal 0).
     pub fn attach(
@@ -274,7 +280,7 @@ impl FileCliente {
             &pedido[..n],
             &[region],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_file_0(&saida[..m]).map_err(erro_oidl)?))
@@ -299,7 +305,7 @@ impl FileCliente {
             0x7467284300000001,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_file_1(&saida[..m]).map_err(erro_oidl)?))
@@ -322,7 +328,7 @@ impl FileCliente {
             0x7467284300000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_file_2(&saida[..m]).map_err(erro_oidl)?))

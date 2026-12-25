@@ -29,6 +29,14 @@ fn wire(e: faixa::Error) -> TrustedError {
     }
 }
 
+const fn local(kind: Kind) -> faixa::Kind {
+    match kind {
+        Kind::Confirm => faixa::Kind::Confirm,
+        Kind::Password => faixa::Kind::Password,
+        _ => faixa::Kind::Alert,
+    }
+}
+
 impl Trusted for Server<'_> {
     fn set_notify(&mut self, ctx: &Contexto, notify: u64) -> Result<(), TrustedError> {
         if !register(self.notify, ctx.badge, notify) {
@@ -48,13 +56,8 @@ impl Trusted for Server<'_> {
             .ok()
             .and_then(|n| core::str::from_utf8(&name[..n]).ok())
             .ok_or(TrustedError::BadRequest)?;
-        let kind = match kind {
-            Kind::Confirm => faixa::Kind::Confirm,
-            Kind::Password => faixa::Kind::Password,
-            _ => faixa::Kind::Alert,
-        };
         self.strip
-            .request(ctx.badge, name, kind, summary)
+            .request(ctx.badge, name, local(kind), summary)
             .map_err(wire)
     }
 
@@ -64,6 +67,11 @@ impl Trusted for Server<'_> {
             faixa::Answer::Accepted => Ok(Answer::Accepted),
             faixa::Answer::Refused => Ok(Answer::Refused),
         }
+    }
+
+    fn withdraw(&mut self, ctx: &Contexto, kind: Kind) -> Result<(), TrustedError> {
+        self.strip.withdraw(ctx.badge, local(kind));
+        Ok(())
     }
 
     fn password(&mut self, ctx: &Contexto, request: u32) -> Result<&[u8], TrustedError> {
