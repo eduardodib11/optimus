@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::cap::Charge;
+use crate::cap::quota::MAX_SPLITS;
 
 const OVERHEAD: u64 = object_bytes::<MemoryQuota>();
 
@@ -161,11 +162,16 @@ fn cobranca_concorrente_nunca_passa_do_limite() {
     assert_eq!(root.used(), 0);
 }
 
+/// Cota filha de `mother` sem o teto de `SPLIT`s (ADR 0094).
+fn filha(mother: &Arc<MemoryQuota>, limit: u64) -> Arc<MemoryQuota> {
+    MemoryQuota::child_uncounted(limit, mother.charge(OVERHEAD + limit).unwrap())
+}
+
 /// `n` cotas, cada uma filha da anterior: devolve a última, que mantém as
 /// outras vivas.
 fn cadeia(root: &Arc<MemoryQuota>, n: u64) -> Arc<MemoryQuota> {
     (0..n).rev().fold(Arc::clone(root), |mother, left| {
-        quota_of(&obj_create(&mother, ObjectType::MemoryQuota, left * OVERHEAD).unwrap())
+        filha(&mother, left * OVERHEAD)
     })
 }
 
@@ -199,7 +205,7 @@ fn cobranca_solta_a_cadeia_que_mantinha() {
         // A última cota tem 8 bytes, todos num `Charge` avulso.
         let q = (1..=N).rev().fold(Arc::clone(&root), |mother, left| {
             let limit = (left - 1) * OVERHEAD + 8;
-            quota_of(&obj_create(&mother, ObjectType::MemoryQuota, limit).unwrap())
+            filha(&mother, limit)
         });
         q.charge(8).unwrap()
     };
@@ -211,7 +217,7 @@ fn cobranca_solta_a_cadeia_que_mantinha() {
 #[test]
 fn soltar_para_na_cota_ainda_em_uso() {
     let root = MemoryQuota::root(1 << 20);
-    let middle = quota_of(&obj_create(&root, ObjectType::MemoryQuota, 10 * OVERHEAD).unwrap());
+    let middle = filha(&root, 10 * OVERHEAD);
     let last = cadeia(&middle, 10);
     assert_eq!(middle.available(), 0);
     drop(last);
@@ -229,7 +235,7 @@ fn irmas_soltas_ao_mesmo_tempo_devolvem_tudo() {
         let root = MemoryQuota::root((TRUNK + 1 + 2 * BRANCH) * OVERHEAD);
         let trunk = (0..=TRUNK).rev().fold(Arc::clone(&root), |mother, left| {
             let limit = (left + 2 * BRANCH) * OVERHEAD;
-            quota_of(&obj_create(&mother, ObjectType::MemoryQuota, limit).unwrap())
+            filha(&mother, limit)
         });
         let (a, b) = (cadeia(&trunk, BRANCH), cadeia(&trunk, BRANCH));
         drop(trunk);
@@ -246,6 +252,32 @@ fn irmas_soltas_ao_mesmo_tempo_devolvem_tudo() {
         }
         assert_eq!(root.used(), 0);
         assert_eq!(Arc::strong_count(&root), 1);
+    }
+}
+
+#[test]
+fn split_para_no_teto_sem_cobrar() {
+    let root = MemoryQuota::root(1 << 20);
+    let device = MemoryQuota::device(&root, 1 << 16).unwrap();
+    // A de dispositivo já é filha da raiz: dela para baixo cabe um a menos.
+    for (top, levels) in [(root, MAX_SPLITS), (device, MAX_SPLITS - 1)] {
+        let used = top.used();
+        let mut q = Arc::clone(&top);
+        for left in (0..levels).rev() {
+            let limit = (u64::from(left) + 1) * OVERHEAD;
+            q = quota_of(&obj_create(&q, ObjectType::MemoryQuota, limit).unwrap());
+        }
+        assert_eq!(
+            obj_create(&q, ObjectType::MemoryQuota, 0).unwrap_err(),
+            Error::InvalidArgument
+        );
+        assert_eq!(q.used(), 0);
+        // Só cotas novas têm teto: outro objeto ainda cabe no fim.
+        assert!(
+            obj_create(&q, ObjectType::SchedContext, 0).is_err_and(|e| e == Error::QuotaExceeded)
+        );
+        drop(q);
+        assert_eq!(top.used(), used);
     }
 }
 

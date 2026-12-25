@@ -321,3 +321,12 @@ Mudanças em relação à proposta:
 O `vm_map` de um objeto `LAZY` passa a exigir a flag `kabi::vm::LAZY` ou
 `RAW` (item 1); sem elas, dá `NotSupported`. Quem mapeia declara que aceita
 páginas ausentes.
+
+## Nota de implementação (T-855, 2026-12-24)
+
+As regiões de um cliente morto não esperam mais o serviço registrar de novo.
+A cada 500 ms o `memd` pergunta ao `svcmgr`, só pelos donos de regiões, a
+geração da instância viva (`Supervisor.instance(id)`, 1.6, o mecanismo da
+T-736), com prazo de 20 ms; geração diferente da registrada solta as regiões
+e as capabilities dos objetos. O `svcmgr` responde `instance` a quem provê
+`optimus.mem.Mem@1`, além de quem provê `optimus.net.Socket@1`.

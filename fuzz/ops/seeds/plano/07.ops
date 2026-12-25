@@ -1,0 +1,3 @@
+plan "ferramenta inventada" {
+    shell.run("rm -rf /")
+}
