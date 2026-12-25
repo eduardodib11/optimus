@@ -390,27 +390,42 @@ impl Charge {
         compact(v);
         self.shrink((before - v.capacity()) as u64 * item);
     }
+
+    /// Desfaz um [`reserve`](Self::reserve) que não foi usado: `v` volta à
+    /// capacidade `capacity`, de antes dele.
+    pub(crate) fn unreserve<T>(&mut self, v: &mut Vec<T>, capacity: usize, item: u64) {
+        let before = v.capacity();
+        shrink_to(v, capacity);
+        self.shrink((before - v.capacity()) as u64 * item);
+    }
 }
 
 /// Capacidade abaixo da qual [`compact`] não encolhe um vetor com itens.
 const MIN_COMPACT: usize = 8;
 
 /// Devolve ao heap a memória que sobra em `v` depois de tirar itens: vazio,
-/// toda; com um quarto ocupado ou menos, metade. Sem memória para o vetor
-/// menor, fica o de antes.
+/// toda; com um quarto ocupado ou menos, deixa de duas a quatro vezes o
+/// ocupado. A folga fica sempre abaixo de quatro lugares por item.
 pub(crate) fn compact<T>(v: &mut Vec<T>) {
-    let mut smaller = Vec::new();
-    if !v.is_empty() {
-        let before = v.capacity();
-        if before < MIN_COMPACT || v.len() > before / 4 {
-            return;
-        }
-        if smaller.try_reserve_exact(before / 2).is_err() {
-            return;
-        }
-        smaller.append(v);
+    let (len, before) = (v.len(), v.capacity());
+    if len == 0 {
+        shrink_to(v, 0);
+    } else if before >= MIN_COMPACT && len <= before / 4 {
+        shrink_to(v, (2 * len).max(MIN_COMPACT / 2).next_power_of_two());
     }
-    *v = smaller;
+}
+
+/// Troca o vetor por um de `capacity` lugares, se couber e for menor. Sem
+/// memória para ele, fica o de antes.
+fn shrink_to<T>(v: &mut Vec<T>, capacity: usize) {
+    if capacity >= v.capacity() || capacity < v.len() {
+        return;
+    }
+    let mut smaller = Vec::new();
+    if smaller.try_reserve_exact(capacity).is_ok() {
+        smaller.append(v);
+        *v = smaller;
+    }
 }
 
 impl Drop for Charge {

@@ -16,6 +16,7 @@
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::mem::size_of;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering, fence};
 
@@ -49,9 +50,16 @@ pub(super) struct Lazy {
     /// Por página: zero (ausente) ou o frame com [`COMMITTED`] e, se
     /// visível, [`PRESENT`].
     pub(super) slots: Vec<u64>,
-    /// Os espaços com região do objeto, em ordem de `id`. Cada entrada é
-    /// paga pela região (`Region::BYTES`).
+    /// Os espaços com região do objeto, em ordem de `id`. As regiões pagam
+    /// as entradas e a folga do vetor ([`Listed::BYTES`]).
     spaces: Vec<Listed>,
+}
+
+impl Listed {
+    /// O que cada região paga pela lista: o vetor dobra ao crescer e
+    /// encolhe com um quarto ocupado, então há até quatro lugares por
+    /// entrada.
+    pub(super) const BYTES: usize = 4 * size_of::<Self>();
 }
 
 impl Lazy {
@@ -84,7 +92,14 @@ impl Lazy {
 
     /// Garante lugar para mais um espaço na lista.
     pub(super) fn reserve_space(&mut self) -> Result<(), Error> {
-        self.spaces.try_reserve(1).map_err(|_| Error::QuotaExceeded)
+        if self.spaces.len() < self.spaces.capacity() {
+            return Ok(());
+        }
+        let double = self.spaces.capacity().max(1);
+        self.spaces
+            .try_reserve_exact(double)
+            .or_else(|_| self.spaces.try_reserve_exact(1))
+            .map_err(|_| Error::QuotaExceeded)
     }
 
     /// Põe na lista (com lugar já reservado) o espaço `id`, que acaba de
@@ -163,7 +178,9 @@ impl SharedLazy {
         if let Some(mut lazy) = self.lock.try_lock() {
             lazy.unlist(id, u64::MAX);
         } else {
-            self.dead.store(true, Ordering::Release);
+            // Troca, e não só grava: quem limpar vê a morte de todos os que
+            // avisaram, não só a do último.
+            self.dead.swap(true, Ordering::Release);
         }
         self.settle();
     }

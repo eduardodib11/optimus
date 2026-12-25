@@ -9,6 +9,12 @@ use crate::cap::Object;
 use crate::vm::tests::{Fake, KERNEL_ENTRY, P, platform};
 
 const U: u64 = 0x40_0000;
+
+std::thread_local! {
+    /// Nesta thread, `Gone::reserve` falha, como sem memória no heap.
+    pub(crate) static NO_MEMORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 const RW: Perms = Perms {
     write: true,
     exec: false,
@@ -193,7 +199,7 @@ fn vetor_de_regioes_encolhe_e_e_cobrado_pela_capacidade() {
     space.unmap(U + 10 * P, 480 * P).unwrap();
     paid(&mut space);
     assert_eq!(space.regions(), 20);
-    assert!(space.regions.capacity() < 500);
+    assert_eq!(space.regions.capacity(), 64, "folga abaixo de 4 por região");
     assert_eq!(space.query(U + 9 * P).unwrap().1, RW);
     assert_eq!(space.query(U + 10 * P), None);
     assert_eq!(space.query(U + 490 * P).unwrap().1, RW);
@@ -218,7 +224,7 @@ fn falta_de_frame_no_meio_desfaz_tudo() {
         Err(Error::QuotaExceeded)
     );
     assert_eq!(space.query(far), None);
-    assert_eq!(space.regions(), 0);
+    assert_eq!((space.regions(), space.regions.capacity()), (0, 0));
     // Tabelas que sobraram vazias continuam cobradas, como as vivas.
     let tables = space.live_tables();
     assert_eq!(quota.used(), before.0 + (tables - 1) * P);

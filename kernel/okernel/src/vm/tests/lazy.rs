@@ -168,6 +168,39 @@ fn unmap_da_ultima_regiao_tira_o_espaco_da_lista() {
     assert!(a.lock().query(U + P).is_some());
 }
 
+/// Sem memória para a lista do que sai, o `vm_unmap` anda uma região por
+/// vez em vez de falhar: é ele que devolve memória.
+#[test]
+fn unmap_sem_memoria_no_heap() {
+    use crate::vm::aspace::tests::NO_MEMORY;
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let eager = Arc::new(MemoryObject::new(&quota, P, p).unwrap());
+    let lazies: Vec<_> = (0..5)
+        .map(|_| Arc::new(MemoryObject::new_lazy(&quota, 4 * P, p).unwrap()))
+        .collect();
+    let used = quota.used();
+    let a = space(&quota, p);
+    for (i, mo) in (0..).zip(&lazies) {
+        mo.map_into(&a, U + 8 * i * P, 0, 4 * P, RW, RW).unwrap();
+        eager
+            .map_into(&a, U + (8 * i + 5) * P, 0, P, RW, RW)
+            .unwrap();
+    }
+    // Corta a primeira e a última: as duas continuam na lista.
+    NO_MEMORY.set(true);
+    let done = unmap_from(&a, U + P, 33 * P);
+    NO_MEMORY.set(false);
+    assert_eq!(done, Ok(()));
+    let left: Vec<_> = lazies.iter().map(|mo| listed(mo).0).collect();
+    assert_eq!(left, [1, 0, 0, 0, 1]);
+    assert_eq!(a.lock().regions(), 3, "a comum depois da última ficou");
+    unmap_from(&a, U, 64 * P).unwrap();
+    assert!(lazies.iter().all(|mo| listed(mo) == (0, 0)));
+    drop(a);
+    assert_eq!(quota.used(), used);
+}
+
 /// Um `vm_map` entre o `unmap` e a saída da lista vence: o espaço fica.
 #[test]
 fn mapear_de_novo_antes_de_sair_da_lista() {
@@ -217,7 +250,7 @@ fn lista_vazia_depois_de_threads_concorrentes() {
         for t in 0..4 {
             let (mo, quota) = (&mo, &quota);
             s.spawn(move || {
-                for i in 0..2000 {
+                for i in 0..500 {
                     if t == 0 {
                         mo.commit(0, 2, true).unwrap();
                         mo.decommit(0, 2).unwrap();

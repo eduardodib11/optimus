@@ -62,7 +62,7 @@ struct Region {
 impl Region {
     /// A região e a entrada que ela pode ocupar na lista de espaços de um
     /// objeto `LAZY` (ADR 0038, item 1: cobrada da cota do espaço).
-    const BYTES: u64 = (size_of::<Self>() + size_of::<Listed>()) as u64;
+    const BYTES: u64 = (size_of::<Self>() + Listed::BYTES) as u64;
 
     const fn end(&self) -> u64 {
         self.start + self.pages * PAGE_SIZE
@@ -362,6 +362,7 @@ impl AddressSpace {
         }
         let needed = self.tables.tables_needed(start, end, size);
         self.charge.grow(needed * PAGE_SIZE)?;
+        let room = self.regions.capacity();
         if let Err(e) = self.reserve_regions(1) {
             self.charge.shrink(needed * PAGE_SIZE);
             return Err(e);
@@ -393,7 +394,8 @@ impl AddressSpace {
             if clear(&mut self.tables, start, stop, size) {
                 self.flush(start, stop);
             }
-            self.release_regions();
+            self.charge
+                .unreserve(&mut self.regions, room, Region::BYTES);
             return Err(map_error(e));
         }
         let at = self.regions.partition_point(|r| r.start < start);
@@ -480,14 +482,15 @@ impl AddressSpace {
     /// Desmapeia as páginas de `[start, start + len)`; páginas sem
     /// mapeamento são ignoradas. Os objetos sem outras referências morrem.
     /// Quem chama solta a trava do espaço e tira das listas dos objetos
-    /// `LAZY` o que saiu ([`Gone::unlist`]), como faz [`unmap_from`].
+    /// `LAZY` o que saiu ([`Gone::unlist`]), como faz [`unmap_from`]. Sem
+    /// memória para a lista do que sai, só uma parte sai, até
+    /// [`Gone::end`]: liberar memória não pode depender de ter memória.
     ///
     /// # Errors
     ///
     /// [`Error::InvalidArgument`] para faixa inválida ou que corte uma
     /// página de 2 MiB; [`Error::QuotaExceeded`] sem cota para partir uma
-    /// região em duas ou sem memória para a lista do que saiu. Nada muda em
-    /// caso de erro.
+    /// região em duas. Nada muda em caso de erro.
     pub(super) fn unmap(&mut self, start: u64, len: u64) -> Result<Gone, Error> {
         let end = user_range(start, len)?;
         if self.cuts_page(start) || self.cuts_page(end) {
@@ -506,7 +509,17 @@ impl AddressSpace {
         } else {
             first + usize::from(head)..last - usize::from(tail)
         };
-        let mut gone = Gone::reserve(self, &self.regions[whole.clone()])?;
+        let mut lazy = self.regions[whole.clone()]
+            .iter()
+            .filter(|r| r.object.is_lazy());
+        let second = lazy.nth(1).map(|r| r.start);
+        let mut gone = Gone::new(self, end);
+        if let Some(second) = second
+            && !gone.reserve(2 + lazy.count())
+        {
+            // Uma região `LAZY` por vez: a lista de uma não usa o heap.
+            return self.unmap(start, second - start);
+        }
         if splits {
             self.reserve_regions(1)?;
         }
@@ -529,7 +542,7 @@ impl AddressSpace {
             self.regions[last - 1] = r.sub(end, r.end());
         }
         gone.take(self.regions.drain(whole));
-        gone.drop_shown(&self.regions);
+        gone.mark_shown(&self.regions);
         self.release_regions();
         Ok(gone)
     }
@@ -607,64 +620,83 @@ impl AddressSpace {
 /// espaço. A trava do objeto vem antes da do espaço, então as listas só
 /// mudam depois de soltar a do espaço (ADR 0038, item 1).
 pub(super) struct Gone {
+    /// Fim do que saiu.
+    end: u64,
     space: u64,
     /// [`AddressSpace::lazy_maps`] na hora do `unmap`.
     maps: u64,
-    /// Cada objeto e se o espaço ainda o mostra noutra região.
-    objects: Vec<(Arc<MemoryObject>, bool)>,
+    /// Cada objeto e se o espaço ainda o mostra noutra região. Um só fica
+    /// em `one`, sem usar o heap.
+    one: Option<(Arc<MemoryObject>, bool)>,
+    many: Vec<(Arc<MemoryObject>, bool)>,
 }
 
 impl Gone {
-    /// Lista vazia, com lugar para os objetos `LAZY` de `regions`, que vão
-    /// sair de `space`.
-    fn reserve(space: &AddressSpace, regions: &[Region]) -> Result<Self, Error> {
-        let mut objects = Vec::new();
-        let lazy = regions.iter().filter(|r| r.object.is_lazy()).count();
-        objects
-            .try_reserve_exact(lazy)
-            .map_err(|_| Error::QuotaExceeded)?;
-        Ok(Self {
+    /// Lista vazia, com lugar para um objeto, do que sai de `space` até
+    /// `end`.
+    const fn new(space: &AddressSpace, end: u64) -> Self {
+        Self {
+            end,
             space: space.id,
             maps: space.lazy_maps,
-            objects,
-        })
+            one: None,
+            many: Vec::new(),
+        }
+    }
+
+    /// Garante lugar para `count` objetos; falso sem memória.
+    fn reserve(&mut self, count: usize) -> bool {
+        #[cfg(test)]
+        if tests::NO_MEMORY.get() {
+            return false;
+        }
+        self.many.try_reserve_exact(count).is_ok()
     }
 
     /// Guarda os objetos `LAZY` das regiões que saíram, um de cada.
     fn take(&mut self, regions: impl Iterator<Item = Region>) {
-        self.objects.extend(
-            regions
-                .filter(|r| r.object.is_lazy())
-                .map(|r| (r.object, false)),
-        );
-        self.objects
+        let mut objects = regions
+            .filter(|r| r.object.is_lazy())
+            .map(|r| (r.object, false));
+        if self.many.capacity() == 0 {
+            self.one = objects.next();
+            // O resto, só de objetos comuns, morre aqui.
+            debug_assert!(objects.next().is_none());
+            return;
+        }
+        self.many.extend(objects);
+        self.many
             .sort_unstable_by_key(|(o, _)| Arc::as_ptr(o).addr());
-        self.objects.dedup_by(|(a, _), (b, _)| Arc::ptr_eq(a, b));
+        self.many.dedup_by(|(a, _), (b, _)| Arc::ptr_eq(a, b));
     }
 
-    /// Descarta os objetos que `regions`, as que ficaram, ainda mostram.
-    fn drop_shown(&mut self, regions: &[Region]) {
-        if self.objects.is_empty() {
+    /// Marca os objetos que `regions`, as que ficaram, ainda mostram.
+    fn mark_shown(&mut self, regions: &[Region]) {
+        let objects = if self.many.is_empty() {
+            self.one.as_mut_slice()
+        } else {
+            &mut self.many
+        };
+        if objects.is_empty() {
             return;
         }
         for r in regions {
             let at = Arc::as_ptr(&r.object).addr();
-            if let Ok(i) = self
-                .objects
-                .binary_search_by_key(&at, |(o, _)| Arc::as_ptr(o).addr())
-            {
-                self.objects[i].1 = true;
+            if let Ok(i) = objects.binary_search_by_key(&at, |(o, _)| Arc::as_ptr(o).addr()) {
+                objects[i].1 = true;
             }
         }
-        self.objects.retain(|(_, shown)| !shown);
     }
 
-    /// Tira o espaço das listas dos objetos. Só sem a trava de nenhum
-    /// espaço na mão.
-    pub(super) fn unlist(self) {
-        for (object, _) in &self.objects {
-            object.unlist(self.space, self.maps);
+    /// Tira o espaço das listas dos objetos que ele deixou de mostrar e
+    /// devolve o fim do que saiu. Só sem a trava de nenhum espaço na mão.
+    pub(super) fn unlist(self) -> u64 {
+        for (object, shown) in self.one.iter().chain(&self.many) {
+            if !shown {
+                object.unlist(self.space, self.maps);
+            }
         }
+        self.end
     }
 }
 
@@ -725,11 +757,15 @@ pub fn vm_map(
 /// # Errors
 ///
 /// [`Error::InvalidArgument`] para faixa inválida ou que corte uma página
-/// de 2 MiB; [`Error::QuotaExceeded`] sem cota ou memória. Nada muda em caso
-/// de erro.
+/// de 2 MiB; [`Error::QuotaExceeded`] sem cota para partir uma região em
+/// duas. Nada muda em caso de erro.
 pub fn unmap_from(space: &SharedAddressSpace, start: u64, len: u64) -> Result<(), Error> {
-    let gone = space.lock().unmap(start, len)?;
-    gone.unlist();
+    let end = user_range(start, len)?;
+    let mut at = start;
+    while at < end {
+        let gone = space.lock().unmap(at, end - at)?;
+        at = gone.unlist();
+    }
     Ok(())
 }
 
@@ -768,4 +804,4 @@ pub fn vm_protect(aspace: &Cap, start: u64, len: u64, flags: u64) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

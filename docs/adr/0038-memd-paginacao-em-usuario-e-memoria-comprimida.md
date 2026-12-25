@@ -340,5 +340,6 @@ espaço da lista quando sai a última região do objeto, depois de soltar a
 trava do `AddressSpace`. Um espaço pode morrer com qualquer trava na mão, até
 a do objeto, então o `Drop` dele só tenta a trava do objeto; se ela estiver
 ocupada, deixa um aviso, e quem a segura limpa a lista ao soltá-la. A entrada
-continua cobrada da cota do espaço, junto com a região, e o vetor de regiões
-passa a ser cobrado pela capacidade e a encolher.
+continua cobrada da cota do espaço, junto com a região, agora com a folga que
+o vetor da lista pode ter, e o vetor de regiões passa a ser cobrado pela
+capacidade e a encolher.
