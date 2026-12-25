@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use kabi::{Error, ObjectType, Rights};
 use okernel::cap::object::object_bytes;
 use okernel::cap::quota::MAX_SPLITS;
-use okernel::cap::{CapSpace, MemoryQuota, obj_create, xcdt};
+use okernel::cap::{Cap, CapSpace, MemoryQuota, obj_create, xcdt};
 
 use okernel::cap::space::Revoke;
 
@@ -35,6 +35,10 @@ pub const TESTS: &[Test] = &[
         run: cotas_em_cadeia,
     },
     Test {
+        name: "cap.tabelas_em_cadeia_soltam_sem_pilha",
+        run: tabelas_em_cadeia,
+    },
+    Test {
         name: "cap.capspace_cresce_e_devolve_a_cota",
         run: capspace_cresce,
     },
@@ -44,6 +48,8 @@ pub const TESTS: &[Test] = &[
     },
 ];
 
+/// Elos do teste da cadeia de tabelas, que custam cerca de 230 KiB cada.
+const SPACE_CHAIN: u64 = 200;
 /// Capabilities derivadas no teste de revogação (aceite do T-204).
 const REVOKE_CAPS: usize = 100_000;
 /// Maior fatia aceita com KVM ou em hardware real (aceite do T-204).
@@ -155,6 +161,38 @@ fn cotas_em_cadeia() -> Outcome {
     ensure!(root.used() == quota0);
     ensure!(kheap::live_blocks() == live0);
     info!("ktest: · cadeia de {MAX_SPLITS} cotas solta em {elapsed} ns");
+    Ok(())
+}
+
+/// Soltar a última tabela de uma cadeia de `CapSpace`s, cada um com a única
+/// capability do anterior, solta todas: como nas cotas, sem gastar pilha por
+/// elo (T-858).
+fn tabelas_em_cadeia() -> Outcome {
+    let root = root_quota().ok_or("sem cota raiz")?;
+    let (quota0, live0) = (root.used(), kheap::live_blocks());
+    let mut last = obj_create(&root, ObjectType::CapSpace, 0).map_err(|_| "obj_create falhou")?;
+    for _ in 0..SPACE_CHAIN {
+        let next = obj_create(&root, ObjectType::CapSpace, 0).map_err(|_| "obj_create falhou")?;
+        let cap = Cap {
+            object: last,
+            rights: Rights::MANAGE,
+            badge: 0,
+        };
+        let space = Arc::clone(next.as_cap_space().map_err(|_| "tipo")?);
+        ensure!(space.lock().insert(cap).is_ok());
+        last = next;
+    }
+    let bytes = root.used() - quota0;
+    let t0 = now_ns();
+    drop(last);
+    let elapsed = now_ns() - t0;
+    ensure!(root.used() == quota0);
+    ensure!(kheap::live_blocks() == live0);
+    info!(
+        "ktest: · cadeia de {SPACE_CHAIN} tabelas ({} KiB) solta em {} µs",
+        bytes >> 10,
+        elapsed / 1000
+    );
     Ok(())
 }
 
