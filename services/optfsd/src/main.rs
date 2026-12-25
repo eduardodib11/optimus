@@ -3,7 +3,7 @@
 //! endpoint.
 //!
 //! O volume ainda não é montado: está trancado e toda chamada devolve
-//! `Locked`. A montagem vem com o cabeçalho de chaves (ADR 0093, proposta).
+//! `Locked`. A montagem vem com o cabeçalho de chaves (ADR 0093).
 
 #![no_std]
 #![no_main]
@@ -95,9 +95,10 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
                     caps: &caps[..n_caps],
                 };
                 match (rec.msg.label >> 32) as u32 {
-                    ID_DIRECTORY => despacha_directory(svc, 0, &entry, &mut out, &mut [0]),
                     ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
-                    _ => None,
+                    // Outra interface: o `despacha_directory` responde
+                    // `UnknownInterface`.
+                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut [0]),
                 }
             });
         for c in received.into_iter().take(n_caps) {
@@ -111,7 +112,13 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Locked) -> Error 
             Ok(m) => m,
             Err(e) => return e,
         };
-        got = ipc::reply_recv(ep, reply, &resp, 0);
+        got = match ipc::reply_recv(ep, reply, &resp, 0) {
+            // O chamador sumiu enquanto a resposta ia (prazo vencido ou
+            // morte): isso não encerra o serviço. Se o endpoint caiu, o
+            // `recv` falha e o laço sai.
+            Err(Error::PeerClosed) => ipc::recv(ep, reply, 0),
+            other => other,
+        };
     }
 }
 

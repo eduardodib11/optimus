@@ -44,6 +44,7 @@ enum Papel : u8 { Sistema, Usuario, Assistente, Dado }
 interface Infer {
     // `contexto` em tokens. A sessão é do badge que a abriu (ADR 0084, item 9).
     abrir(modelo: string<64>, contexto: u32) -> result<u32, AiError>;
+    // Se falhar, a sessão fica sem anel.
     anexar(sessao: u32, anel: handle<MemoryObject>, sinal: handle<Notification>) -> result<(), AiError>;
     // `fim` falso: o texto continua na próxima chamada, com o mesmo papel.
     acrescentar(sessao: u32, papel: Papel, fim: bool, texto: string<3968>) -> result<(), AiError>;
@@ -76,7 +77,8 @@ interface Exec {
     // O anel do `cockpit`, que o `ai-router` repassa.
     anexar(anel: handle<MemoryObject>, sinal: handle<Notification>) -> result<(), AiError>;
     pedir(numero: u32, rota: Rota, texto: string<3968>) -> result<(), AiError>;
-    // Pedido que a gramática do roteador já resolveu num plano OPS.
+    // Pedido que a gramática do roteador já resolveu num plano OPS. Se o
+    // texto passa do limite, o roteador usa `pedir`.
     executar(numero: u32, texto: string<1024>, plano: string<2900>) -> result<(), AiError>;
     formulario(numero: u32, id: string<256>, valores: handle<MemoryObject>, len: u32) -> result<(), AiError>;
     cancelar(numero: u32) -> result<(), AiError>;

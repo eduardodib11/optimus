@@ -24,8 +24,12 @@
 #![deny(unsafe_code)]
 
 mod arch;
+mod float;
 mod kernels;
 pub mod quant;
 mod scalar;
 
+#[doc(hidden)]
+pub use arch::{Avx2, probe};
+pub use float::store_f16;
 pub use kernels::{Kernels, Level, ShapeError};

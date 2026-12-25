@@ -5,6 +5,8 @@
 //! poucas contas de `f32` de cada bloco. Os níveis SIMD fazem essas contas na
 //! mesma ordem, então o resultado deles é igual a este bit a bit.
 
+pub mod float;
+
 use crate::quant::{
     K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80, half_at, unpack_scales,
 };
