@@ -397,16 +397,27 @@ impl Gen<'_> {
                 let campos = s.fields.clone();
                 let mut partes = Vec::new();
                 for c in &campos {
+                    so_direto(&c.ty)?;
                     partes.push(format!("{}: {}", c.name.name, self.dec(&c.ty)?));
                 }
                 Ok(format!("{simples} {{ {} }}", partes.join(", ")))
             }
             Some(Decl::Alias(a)) => {
                 let ty = a.ty.clone();
+                so_direto(&ty)?;
                 self.dec(&ty)
             }
             _ => Err(format!("tipo '{nome}' sem decodificação")),
         }
+    }
+}
+
+/// `vec` só é lido direto no parâmetro: dentro de uma `struct` ou de um
+/// apelido, o cliente devolveria uma fatia do buffer local dele.
+fn so_direto(t: &Type) -> Result<(), String> {
+    match t {
+        Type::Vec(..) => Err("parâmetro com vec".into()),
+        _ => Ok(()),
     }
 }
 

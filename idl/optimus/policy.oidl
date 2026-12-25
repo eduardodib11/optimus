@@ -6,7 +6,8 @@
 // corpo que chegou, com `auth` zerado, e o entrega em `redeem`. `labels` tem um
 // byte por parâmetro que o plano preenche, na ordem do contrato; zero, a origem
 // que falta, vale `External`. `context` é a etiqueta do contexto (ADR 0085,
-// item 5). `request` é o pedido do usuário a que o passo pertence.
+// item 5), e nela zero quer dizer que o passo não está dentro de um `if` ou
+// `for` sobre dado com etiqueta: quem pede tem de preencher. `request` é o pedido do usuário a que o passo pertence.
 //
 // `authorize` responde na hora. Com `waiting`, a Faixa de Confiança está
 // perguntando ao usuário, e o número só vale depois que `status` devolver

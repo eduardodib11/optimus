@@ -68,6 +68,24 @@ fn template(tool: &str) -> &'static [Part] {
     }
 }
 
+/// O modelo do registro: o mesmo, sem o conteúdo de arquivos (ADR 0086, item
+/// 9).
+fn logged(tool: &str) -> &'static [Part] {
+    match tool {
+        "files.write" => &[Say("Trocar o conteúdo de "), Text("path"), Say(".")],
+        _ => template(tool),
+    }
+}
+
+/// Quem lê o resumo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// O usuário, na Faixa.
+    User,
+    /// O registro de auditoria.
+    Log,
+}
+
 /// Os argumentos que o modelo de `tool` mostra.
 #[cfg(test)]
 pub fn shown(tool: &str) -> Vec<&'static str> {
@@ -132,6 +150,25 @@ pub fn legible(tool: &str, args: &Args<'_>) -> bool {
         Url(name) => text(args, name).is_some_and(|t| server_end(t).is_some()),
         _ => true,
     })
+}
+
+/// O texto de um pedaço para quem lê e quanto do começo dele tem de aparecer.
+/// De uma URL, o servidor. Se ela leva dado `LOCAL`, o usuário a vê inteira
+/// (ADR 0090, item 5) e o registro só guarda o servidor.
+fn shown_text<'a>(part: &Part, args: &Args<'a>, reader: Reader) -> Option<(&'a str, usize)> {
+    match part {
+        Text(name) => Some((text(args, name)?, 0)),
+        Url(name) => {
+            let url = text(args, name)?;
+            let server = server_end(url)?;
+            Some(match reader {
+                _ if !args.taint.contains(Labels::LOCAL) => (url, server),
+                Reader::User => (url, width(url)),
+                Reader::Log => (&url[..server], server),
+            })
+        }
+        Say(_) | Number(_) => None,
+    }
 }
 
 fn text<'a>(args: &Args<'a>, name: &str) -> Option<&'a str> {
@@ -210,6 +247,7 @@ fn render(
     w: &mut dyn Write,
     parts: &[Part],
     args: &Args<'_>,
+    reader: Reader,
     rooms: Option<[usize; MAX_TEXTS]>,
     risk: &str,
     warns: &mut dyn Iterator<Item = &str>,
@@ -222,12 +260,8 @@ fn render(
                 Some(Value::Number(v)) if v.scale == 0 => write!(w, "{}", v.mantissa)?,
                 _ => return Err(fmt::Error),
             },
-            Text(name) | Url(name) => {
-                let text = text(args, name).ok_or(fmt::Error)?;
-                let head = match part {
-                    Url(_) => server_end(text).ok_or(fmt::Error)?,
-                    _ => 0,
-                };
+            Text(_) | Url(_) => {
+                let (text, head) = shown_text(part, args, reader).ok_or(fmt::Error)?;
                 match rooms {
                     Some(rooms) => quoted(w, text, *rooms.get(n).ok_or(fmt::Error)?, head)?,
                     None => w.write_str("\"\"")?,
@@ -256,26 +290,31 @@ fn render(
     write!(w, ". Risco {risk}.")
 }
 
-/// Monta o resumo de um passo; `None` se ele não pode ser mostrado inteiro.
+/// Monta o resumo de um passo para `reader`; `None` se ele não pode ser
+/// mostrado.
 pub fn build<'r, I: Iterator<Item = &'r str>>(
     tool: &str,
     risk: &str,
     args: &Args<'_>,
+    reader: Reader,
     warns: impl Fn() -> I,
 ) -> Option<Summary> {
-    let parts = template(tool);
+    let parts = match reader {
+        Reader::User => template(tool),
+        Reader::Log => logged(tool),
+    };
     if parts.is_empty() {
         return None;
     }
     let mut fixed = Count(0);
-    render(&mut fixed, parts, args, None, risk, &mut warns()).ok()?;
+    render(&mut fixed, parts, args, reader, None, risk, &mut warns()).ok()?;
     let mut free = MAX_SUMMARY.checked_sub(fixed.0)?;
     // O que sobra se divide entre os textos; o que um não usa vai ao outro.
     let mut wants = [0; MAX_TEXTS];
     let mut n = 0;
     for part in parts {
-        if let Text(name) | Url(name) = part {
-            *wants.get_mut(n)? = width(text(args, name)?);
+        if let Text(_) | Url(_) = part {
+            *wants.get_mut(n)? = width(shown_text(part, args, reader)?.0);
             n += 1;
         }
     }
@@ -286,6 +325,15 @@ pub fn build<'r, I: Iterator<Item = &'r str>>(
         free -= rooms[i];
     }
     let mut out = Summary::EMPTY;
-    render(&mut out, parts, args, Some(rooms), risk, &mut warns()).ok()?;
+    render(
+        &mut out,
+        parts,
+        args,
+        reader,
+        Some(rooms),
+        risk,
+        &mut warns(),
+    )
+    .ok()?;
     Some(out)
 }

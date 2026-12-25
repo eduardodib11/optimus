@@ -113,3 +113,18 @@ fn vec_de_outros_tipos_no_pedido_continua_recusado() {
     assert!(gera_cliente(&file).is_err());
     assert!(oidlc::servidor::gera_servidor(&file).is_err());
 }
+
+#[test]
+fn vec_de_bytes_dentro_de_struct_ou_apelido_continua_recusado() {
+    // O cliente devolveria uma fatia do buffer local dele.
+    for ty in [
+        "struct R { n: u32, dados: vec<u8, 64> }",
+        "type R = vec<u8, 64>;",
+    ] {
+        let src = format!(
+            "package optimus.t @1.0;\nenum E : u8 {{ A }}\n{ty}\ninterface S {{ ler(n: u8) -> result<R, E>; }}\n"
+        );
+        let file = parse(&src).expect("analisa");
+        assert!(gera_cliente(&file).is_err(), "{ty}");
+    }
+}

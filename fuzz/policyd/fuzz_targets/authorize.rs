@@ -44,9 +44,9 @@ fuzz_target!(|data: &[u8]| {
     }
     let mut other = args_hash(args).expect("todo R2 e R3 tem `auth`");
     if args.len() % 16 == 0 {
-        assert!(core.redeem(1, 9, tool.nome, &other, 7));
+        assert!(core.redeem(1, 9, tool.nome, &other, 7, &mut Log));
     } else {
         other[0] ^= 1;
     }
-    assert!(!core.redeem(1, 9, tool.nome, &other, 7));
+    assert!(!core.redeem(1, 9, tool.nome, &other, 7, &mut Log));
 });

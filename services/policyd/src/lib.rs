@@ -111,6 +111,10 @@ pub enum Verdict {
     Granted,
     /// Negado.
     Denied(Denial),
+    /// Alguém tentou resgatar uma autorização com outros argumentos, outra
+    /// ferramenta, outro serviço ou fora do prazo. O registro leva o que
+    /// chegou no resgate.
+    Misused,
 }
 
 /// Um registro de auditoria (ADR 0086, item 9).
@@ -128,7 +132,7 @@ pub struct Record<'a> {
     pub labels: Labels,
     /// BLAKE3 dos argumentos.
     pub hash: [u8; 32],
-    /// O resumo, ou vazio se não há.
+    /// O resumo sem conteúdo de arquivo, ou vazio se não há.
     pub summary: &'a str,
 }
 
@@ -147,7 +151,9 @@ struct Bound {
     tool: &'static Ferramenta,
     hash: [u8; 32],
     labels: Labels,
+    /// O que o usuário vê e o que fica no registro.
     summary: Summary,
+    log: Summary,
 }
 
 impl Bound {
@@ -159,7 +165,7 @@ impl Bound {
             verdict,
             labels: self.labels,
             hash: self.hash,
-            summary: self.summary.text(),
+            summary: self.log.text(),
         })
     }
 }
@@ -169,8 +175,10 @@ impl Bound {
 struct Grant {
     auth: u64,
     caller: u64,
+    request: u64,
     tool: &'static str,
     hash: [u8; 32],
+    labels: Labels,
     until: u64,
 }
 
@@ -239,16 +247,15 @@ impl<'p> Core<'p> {
         auth: u64,
         audit: &mut dyn Audit,
     ) -> Result<Outcome, Denial> {
-        let hash = args_hash(step.args).unwrap_or_default();
-        let checked = catalogo::ferramenta(step.tool)
-            .ok_or(Denial::UnknownTool)
-            .and_then(|tool| {
-                Labels::from_bits(step.context)
-                    .and_then(|context| args::decode(tool, step.args, step.labels, context))
-                    .filter(|args| summary::legible(tool.nome, args))
-                    .map(|args| (tool, args))
-                    .ok_or(Denial::BadArgs)
-            });
+        let known = catalogo::ferramenta(step.tool);
+        let hash = args::record_hash(known, step.args);
+        let checked = known.ok_or(Denial::UnknownTool).and_then(|tool| {
+            Labels::from_bits(step.context)
+                .and_then(|context| args::decode(tool, step.args, step.labels, context))
+                .filter(|args| summary::legible(tool.nome, args))
+                .map(|args| (tool, args))
+                .ok_or(Denial::BadArgs)
+        });
         let (tool, args) = match checked {
             Ok(c) => c,
             Err(denial) => {
@@ -272,6 +279,7 @@ impl<'p> Core<'p> {
             hash,
             labels: args.taint,
             summary: Summary::EMPTY,
+            log: Summary::EMPTY,
         };
         let verdict = self.decide(now, step, &args, &mut bound);
         let recorded = bound.record(
@@ -324,7 +332,7 @@ impl<'p> Core<'p> {
             tool: bound.tool.nome,
             risk,
             args: args.plan(),
-            context: Labels::from_bits(step.context).ok_or(Denial::BadArgs)?,
+            context: args.context,
         };
         let decision = base.max(self.policy.evaluate(&request, &NoState));
         if decision == Decision::Deny {
@@ -334,7 +342,9 @@ impl<'p> Core<'p> {
             return Ok(Outcome::Free);
         }
         let warns = || self.policy.matches(&request, &NoState).map(|r| r.warn);
-        let summary = summary::build(bound.tool.nome, name, args, warns);
+        let build = |reader| summary::build(bound.tool.nome, name, args, reader, warns);
+        let summary = build(summary::Reader::User);
+        bound.log = build(summary::Reader::Log).unwrap_or(Summary::EMPTY);
         bound.summary = summary.unwrap_or(Summary::EMPTY);
         // Zero nunca é um número válido, e um repetido trocaria a autorização
         // de outro passo.
@@ -414,6 +424,17 @@ impl<'p> Core<'p> {
         });
     }
 
+    /// A Faixa não chegou a mostrar a confirmação aberta: nega e devolve a
+    /// pergunta aos tetos, que contam as que o usuário viu.
+    pub fn not_shown(&mut self, now: u64, audit: &mut dyn Audit) {
+        if self.open() {
+            // Com uma aberta não entra outra: a última pergunta é a dela.
+            self.next = (self.next + MAX_PER_HOUR - 1) % MAX_PER_HOUR;
+            self.asked[self.next] = None;
+            self.answered(now, Err(Denial::NoDisplay), audit);
+        }
+    }
+
     fn grant(&mut self, now: u64, step: &Bound) -> Result<(), Denial> {
         let free = self
             .grants
@@ -422,8 +443,10 @@ impl<'p> Core<'p> {
         *free.ok_or(Denial::Busy)? = Some(Grant {
             auth: step.auth,
             caller: step.caller,
+            request: step.request,
             tool: step.tool.nome,
             hash: step.hash,
+            labels: step.labels,
             until: now.saturating_add(TTL_NS),
         });
         Ok(())
@@ -452,15 +475,38 @@ impl<'p> Core<'p> {
 
     /// O serviço que executa `tool` recebeu a autorização `auth` de `caller`,
     /// com argumentos de hash `hash`: pode agir? `true` uma vez só. Quem erra
-    /// qualquer coisa com o número certo também o gasta.
-    pub fn redeem(&mut self, now: u64, auth: u64, tool: &str, hash: &[u8], caller: u64) -> bool {
+    /// qualquer coisa com o número certo também o gasta, e isso vai para o
+    /// registro.
+    pub fn redeem(
+        &mut self,
+        now: u64,
+        auth: u64,
+        tool: &str,
+        hash: &[u8],
+        caller: u64,
+        audit: &mut dyn Audit,
+    ) -> bool {
         let slot = self
             .grants
             .iter_mut()
             .find(|g| g.is_some_and(|g| g.auth == auth));
-        slot.and_then(Option::take).is_some_and(|g| {
-            now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller
-        })
+        let Some(g) = slot.and_then(Option::take) else {
+            return false;
+        };
+        let ok = now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller;
+        if !ok {
+            // Negado de todo jeito: o registro aqui não decide nada.
+            audit.record(&Record {
+                caller,
+                request: g.request,
+                tool,
+                verdict: Verdict::Misused,
+                labels: g.labels,
+                hash: hash.try_into().unwrap_or_default(),
+                summary: "",
+            });
+        }
+        ok
     }
 }
 

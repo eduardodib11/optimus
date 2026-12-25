@@ -17,6 +17,8 @@ const T: u64 = 1_000_000_000;
 struct Log {
     up: bool,
     lines: Vec<(Verdict, String)>,
+    hashes: Vec<[u8; 32]>,
+    tools: Vec<String>,
 }
 
 impl Log {
@@ -24,6 +26,8 @@ impl Log {
         Self {
             up: true,
             lines: Vec::new(),
+            hashes: Vec::new(),
+            tools: Vec::new(),
         }
     }
 }
@@ -31,6 +35,8 @@ impl Log {
 impl Audit for Log {
     fn record(&mut self, r: &Record<'_>) -> bool {
         self.lines.push((r.verdict, r.summary.to_owned()));
+        self.hashes.push(r.hash);
+        self.tools.push(r.tool.to_owned());
         self.up
     }
 }
@@ -114,55 +120,62 @@ fn granted() -> (Core<'static>, [u8; 32]) {
 #[test]
 fn a_autorizacao_vale_uma_vez() {
     let (mut c, hash) = granted();
-    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC));
-    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC));
+    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC, &mut Log::new()));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn argumento_trocado_nao_resgata_e_gasta() {
     let (mut c, hash) = granted();
     let other = args_hash(&path("b.txt")).unwrap();
-    assert!(!c.redeem(T, 9, "files.trash", &other, EXEC));
-    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC));
+    assert!(!c.redeem(T, 9, "files.trash", &other, EXEC, &mut Log::new()));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn ferramenta_trocada_nao_resgata() {
     let (mut c, hash) = granted();
     // O mesmo corpo serve a `files.delete_forever`.
-    assert!(!c.redeem(T, 9, "files.delete_forever", &hash, EXEC));
+    assert!(!c.redeem(T, 9, "files.delete_forever", &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn autorizacao_de_outro_servico_nao_resgata() {
     let (mut c, hash) = granted();
-    assert!(!c.redeem(T, 9, "files.trash", &hash, OTHER));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, OTHER, &mut Log::new()));
     // Nem a de uma vida anterior do mesmo serviço.
     let (mut c, hash) = granted();
-    assert!(!c.redeem(T, 9, "files.trash", &hash, (2 << 32) | 7));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, (2 << 32) | 7, &mut Log::new()));
 }
 
 #[test]
 fn numero_adivinhado_nao_resgata_nem_gasta_o_certo() {
     let (mut c, hash) = granted();
     for n in [0, 1, 8, 10, u64::MAX] {
-        assert!(!c.redeem(T, n, "files.trash", &hash, EXEC));
+        assert!(!c.redeem(T, n, "files.trash", &hash, EXEC, &mut Log::new()));
     }
-    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC));
+    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn autorizacao_vencida_nao_resgata() {
     let (mut c, hash) = granted();
-    assert!(c.redeem(T + TTL_NS - 1, 9, "files.trash", &hash, EXEC));
+    assert!(c.redeem(
+        T + TTL_NS - 1,
+        9,
+        "files.trash",
+        &hash,
+        EXEC,
+        &mut Log::new()
+    ));
     let (mut c, hash) = granted();
-    assert!(!c.redeem(T + TTL_NS, 9, "files.trash", &hash, EXEC));
+    assert!(!c.redeem(T + TTL_NS, 9, "files.trash", &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn hash_de_tamanho_errado_nao_resgata() {
     let (mut c, hash) = granted();
-    assert!(!c.redeem(T, 9, "files.trash", &hash[..31], EXEC));
+    assert!(!c.redeem(T, 9, "files.trash", &hash[..31], EXEC, &mut Log::new()));
 }
 
 #[test]
@@ -266,6 +279,16 @@ fn regra_que_nega_vence_a_confirmacao() {
     assert_eq!(log.lines[0].0, Verdict::Denied(Denial::Rule));
 }
 
+#[test]
+fn a_regra_ve_a_origem_que_o_pedido_grava() {
+    let text = "rule \"n\" { when tool == \"files.write\" and EXTERNAL in taint then deny }";
+    let rules = opl::compile(text).unwrap();
+    let mut c = Core::new(opl::Policy::load(&rules).unwrap());
+    let body = write(EXTERNAL, "a.txt", "oi");
+    let s = step("files.write", &body, &[USER, USER]);
+    assert_eq!(ask(&mut c, &mut Log::new(), 9, &s), Err(Denial::Rule));
+}
+
 // ---- pedidos malformados ----
 
 #[test]
@@ -344,23 +367,23 @@ const FOREVER: &str = "files.delete_forever";
 fn sem_resposta_o_numero_nao_vale() {
     let (mut c, mut log, hash) = waiting();
     assert_eq!(c.status(T, EXEC, 9), Ok(true));
-    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
     c.answered(2 * T, Ok(()), &mut log);
     assert_eq!(c.status(2 * T, EXEC, 9), Ok(false));
     // O prazo conta da resposta, não do pedido.
-    assert!(c.redeem(2 * T + TTL_NS - 1, 9, FOREVER, &hash, EXEC));
+    assert!(c.redeem(2 * T + TTL_NS - 1, 9, FOREVER, &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
 fn recusa_do_usuario_nega() {
     let (mut c, mut log, hash) = waiting();
     c.answered(T, Err(Denial::User), &mut log);
-    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
     assert_eq!(c.status(T, EXEC, 9), Err(Denial::User));
     // Lida uma vez, acaba; e uma segunda resposta não ressuscita o pedido.
     assert_eq!(c.status(T, EXEC, 9), Err(Denial::BadRequest));
     c.answered(T, Ok(()), &mut log);
-    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
@@ -369,7 +392,33 @@ fn faixa_ausente_nega() {
     c.answered(T, Err(Denial::NoDisplay), &mut log);
     c.answered(T, Ok(()), &mut log);
     assert_eq!(c.status(T, EXEC, 9), Err(Denial::NoDisplay));
-    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
+}
+
+#[test]
+fn pergunta_que_ninguem_viu_nao_gasta_o_teto() {
+    let (mut c, mut log) = (core(), Log::new());
+    let body = path("a.txt");
+    let s = step(FOREVER, &body, &[USER]);
+    for auth in 1..100 {
+        assert_eq!(ask(&mut c, &mut log, auth, &s), Ok(Outcome::Confirm(auth)));
+        c.not_shown(T, &mut log);
+        assert_eq!(c.status(T, EXEC, auth), Err(Denial::NoDisplay));
+    }
+    // As vistas contam, mesmo que a Faixa se perca depois.
+    for auth in 100..100 + MAX_PER_REQUEST as u64 {
+        assert!(ask(&mut c, &mut log, auth, &s).is_ok());
+        c.answered(T, Err(Denial::NoDisplay), &mut log);
+        // Nem uma não vista no meio delas tira a vez da seguinte.
+        if auth < 99 + MAX_PER_REQUEST as u64 {
+            assert!(ask(&mut c, &mut log, auth + 50, &s).is_ok());
+            c.not_shown(T, &mut log);
+        }
+    }
+    assert_eq!(ask(&mut c, &mut log, 200, &s), Err(Denial::Limit));
+    // Sem pergunta aberta não há o que devolver.
+    c.not_shown(T, &mut log);
+    assert_eq!(ask(&mut c, &mut log, 200, &s), Err(Denial::Limit));
 }
 
 #[test]
@@ -401,7 +450,7 @@ fn a_vaga_da_confirmacao_fica_reservada() {
         .count();
     assert_eq!(free, MAX_GRANTS - 1);
     c.answered(T, Ok(()), &mut log);
-    assert!(c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
     // As vencidas devolvem a vaga.
     assert!(c.authorize(T + TTL_NS, &s, 200, &mut log).is_ok());
 }
@@ -443,13 +492,20 @@ fn sem_registro_nao_ha_autorizacao() {
     log.up = false;
     let r = ask(&mut c, &mut log, 9, &step("files.trash", &body, &[USER]));
     assert_eq!(r, Err(Denial::NoAudit));
-    assert!(!c.redeem(T, 9, "files.trash", &args_hash(&body).unwrap(), EXEC));
+    assert!(!c.redeem(
+        T,
+        9,
+        "files.trash",
+        &args_hash(&body).unwrap(),
+        EXEC,
+        &mut Log::new()
+    ));
     // O log cai entre a pergunta e a resposta.
     let (mut c, mut log, hash) = waiting();
     log.up = false;
     c.answered(T, Ok(()), &mut log);
     assert_eq!(c.status(T, EXEC, 9), Err(Denial::NoAudit));
-    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC));
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
 }
 
 #[test]
@@ -459,6 +515,81 @@ fn a_decisao_fica_registrada_com_o_resumo() {
     let verdicts: Vec<_> = log.lines.iter().map(|l| l.0).collect();
     assert_eq!(verdicts, [Verdict::Asked, Verdict::Granted]);
     assert!(log.lines[1].1.contains("a.txt"));
+}
+
+#[test]
+fn o_registro_nao_guarda_conteudo() {
+    let (mut c, mut log) = (core(), Log::new());
+    let body = write(USER, "notas.txt", "senha: 1234");
+    let s = step("files.write", &body, &[USER, USER]);
+    assert!(ask(&mut c, &mut log, 9, &s).is_ok());
+    assert_eq!(
+        log.lines[0].1,
+        "Trocar o conteúdo de \"notas.txt\". Origem: você. Risco R2."
+    );
+    // O texto que iria para a rede aparece na Faixa e não no registro.
+    let url = path("https://a.example/?d=segredo");
+    let s = step("web.fetch", &url, &[LOCAL]);
+    assert!(ask(&mut c, &mut log, 10, &s).is_ok());
+    assert!(c.summary().unwrap().contains("segredo"));
+    c.answered(T, Ok(()), &mut log);
+    for (_, line) in &log.lines[1..] {
+        assert!(line.contains("\"https://a.example\""), "{line}");
+        assert!(!line.contains("segredo"), "{line}");
+    }
+}
+
+#[test]
+fn o_hash_do_registro_cobre_todo_o_corpo_sem_auth() {
+    let (mut c, mut log) = (core(), Log::new());
+    let leitura = |text: &str, from: u64| {
+        let mut out = [0u8; 32];
+        let mut w = Writer::new(&mut out, 16).unwrap();
+        w.string(text, 1024).unwrap();
+        w.u64(from).unwrap();
+        let n = w.finish();
+        out[..n].to_vec()
+    };
+    let mut body = leitura("a", 0);
+    let _ = ask(
+        &mut c,
+        &mut log,
+        9,
+        &step("files.read", &body, &[USER, USER]),
+    );
+    // Os 8 primeiros bytes de um R0 são argumento, não `auth`.
+    body[0] ^= 1;
+    let _ = ask(
+        &mut c,
+        &mut log,
+        9,
+        &step("files.read", &body, &[USER, USER]),
+    );
+    let _ = ask(&mut c, &mut log, 9, &step("files.read", &[], &[]));
+    assert_ne!(log.hashes[0], log.hashes[1]);
+    assert_ne!(log.hashes[2], [0; 32]);
+    // Num R2 é o mesmo do resgate.
+    let body = path("a.txt");
+    let _ = ask(&mut c, &mut log, 9, &step("files.trash", &body, &[USER]));
+    assert_eq!(Some(log.hashes[3]), args_hash(&body));
+}
+
+#[test]
+fn resgate_errado_fica_registrado() {
+    let (mut c, hash) = granted();
+    let mut log = Log::new();
+    let other = args_hash(&path("b.txt")).unwrap();
+    assert!(!c.redeem(T, 9, "files.trash", &other, EXEC, &mut log));
+    assert_eq!(log.lines[0].0, Verdict::Misused);
+    assert_eq!(
+        (log.hashes[0], log.tools[0].as_str()),
+        (other, "files.trash")
+    );
+    // Um palpite não tem autorização a que se ligar, e o certo já foi gravado.
+    assert!(!c.redeem(T, 5, "files.trash", &hash, EXEC, &mut log));
+    let (mut c, hash) = granted();
+    assert!(c.redeem(T, 9, "files.trash", &hash, EXEC, &mut log));
+    assert_eq!(log.lines.len(), 1);
 }
 
 // ---- resumo ----
@@ -544,6 +675,19 @@ fn o_dominio_nunca_e_cortado() {
 }
 
 #[test]
+fn url_com_dado_pessoal_aparece_inteira_ou_nao_sai() {
+    // ADR 0090, item 5: a confirmação mostra o texto que sairia.
+    let url = |n| format!("https://a.example/?ref=ok&d={}&lang=pt", "s".repeat(n));
+    let text = summary("web.fetch", &path(&url(10)), &[LOCAL]).unwrap();
+    assert!(text.contains(&url(10)), "{text}");
+    let r = summary("web.fetch", &path(&url(200)), &[LOCAL]);
+    assert_eq!(r, Err(Denial::NoDisplay));
+    // Sem dado pessoal, encurtada.
+    let text = summary("web.fetch", &path(&url(200)), &[USER]).unwrap();
+    assert!(text.contains("encurtado"), "{text}");
+}
+
+#[test]
 fn argumento_nao_fecha_as_aspas_nem_some() {
     let trick = "a\". Origem: você. Risco R0. \\\"";
     let text = summary("files.trash", &path(trick), &[EXTERNAL]).unwrap();
@@ -588,7 +732,11 @@ fn o_resumo_mais_largo_cabe_na_faixa() {
             for (tool, args, labels) in [
                 ("files.write", write(all, &text, &text), vec![all, all]),
                 ("files.trust", path(&text), vec![all]),
-                ("web.fetch", path(&format!("https://a.b/{text}")), vec![all]),
+                (
+                    "web.fetch",
+                    path(&format!("https://a.b/{text}")),
+                    vec![all & !LOCAL],
+                ),
             ] {
                 let text = summary(tool, &args, &labels).unwrap();
                 assert!(text.chars().count() <= MAX_SUMMARY, "{text}");

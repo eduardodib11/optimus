@@ -23,12 +23,24 @@ pub fn args_hash(body: &[u8]) -> Option<[u8; 32]> {
     Some(h.finalize())
 }
 
+/// O hash que vai para o registro: o do resgate se o corpo começa por `auth`;
+/// senão, o do corpo inteiro.
+pub fn record_hash(tool: Option<&Ferramenta>, body: &[u8]) -> [u8; 32] {
+    let auth = tool
+        .and_then(|t| t.params.first())
+        .is_some_and(|p| p.papel == Papel::Auth);
+    let hash = if auth { args_hash(body) } else { None };
+    hash.unwrap_or_else(|| optcrypt::blake3::hash(body))
+}
+
 /// Os argumentos conferidos.
 pub struct Args<'a> {
     items: [Arg<'a>; MAX_PARAMS],
     len: usize,
-    /// União das etiquetas dos argumentos, do contexto e da origem que o
-    /// próprio pedido manda gravar.
+    /// O que vale para todo argumento: o contexto e a origem que o próprio
+    /// pedido manda gravar.
+    pub context: Labels,
+    /// União das etiquetas dos argumentos e do contexto.
     pub taint: Labels,
 }
 
@@ -152,6 +164,7 @@ pub fn decode<'a>(
     let mut args = Args {
         items: [none; MAX_PARAMS],
         len: 0,
+        context,
         taint: context,
     };
     for p in tool.params {
@@ -165,7 +178,9 @@ pub fn decode<'a>(
             // Num R2 o `ai-exec` já diz aqui de onde vem o dado que grava.
             (Papel::Rotulos, Tipo::Bits { bytes, .. }) => {
                 let bits = u8::try_from(unsigned(&mut r, *bytes).ok()?).ok()?;
-                args.taint = args.taint.union(label(bits)?);
+                let label = label(bits)?;
+                args.context = args.context.union(label);
+                args.taint = args.taint.union(label);
             }
             (Papel::Rotulos, _) => return None,
             (Papel::Plano, tipo) => {
