@@ -23,5 +23,8 @@ ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 optcrypt = { path = "../../lib/optcrypt" }
 
+[dev-dependencies]
+ogbnf = { path = "../../lib/ogbnf" }
+
 [lints]
 workspace = true

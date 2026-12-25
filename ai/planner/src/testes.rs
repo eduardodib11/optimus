@@ -714,3 +714,20 @@ fn todo_plano_da_gramatica_o_ops_le() {
         }
     }
 }
+
+/// O leitor de gramática do `oie` (`lib/ogbnf`) aceita as duas gramáticas e
+/// toda frase que o gerador deste arquivo tira delas.
+#[test]
+fn o_oie_le_as_gramaticas_do_planejador() {
+    for texto in [gramatica::completa(), gramatica::so_plano()] {
+        let gramatica = ogbnf::Grammar::parse(texto.as_bytes()).unwrap();
+        let mut g = Gbnf::new(&texto, 0x0826);
+        for _ in 0..200 {
+            let mut s = String::new();
+            g.gera("root", &mut s);
+            let mut leitor = ogbnf::Matcher::new(&gramatica).unwrap();
+            assert!(leitor.accept(s.as_bytes()).unwrap(), "{s}");
+            assert!(leitor.complete(), "{s}");
+        }
+    }
+}
