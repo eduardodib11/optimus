@@ -1,13 +1,13 @@
 # Benchmarks do Cockpit (2026-12-25)
 
-- Commit: `8fe91ed-sujo`
+- Commit: `1d72315`
 - Comando: `cargo xtask bench-cockpit`
-- CPU do host: Intel(R) Xeon(R) Processor @ 2.10GHz
+- CPU do host: Intel(R) Xeon(R) Processor @ 2.30GHz
 - QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
 
 Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 24 MiB, falha.
 
-Na T-874 (ADR 0091) a base foi medida de novo, porque o Repouso mudou de cara: `repouso_misturados` passou de 66237 para 789926 (fundo, halo e moldura em tela cheia, desenhados uma vez e depois copiados), e `superficies_bytes` ganhou a cópia dessa parte fixa. `tarefa_misturados` não mudou.
+Na T-874 (ADR 0091) a base foi medida de novo, porque o desenho mudou: `repouso_misturados` passou de 66237 para 789926 (fundo, halo e moldura em tela cheia, desenhados uma vez e depois copiados), `boot_misturados` de 7218 para 10900 e `conversa_misturados` de 6423 para 9264 (a esfera com meridianos), e `superficies_bytes` ganhou a cópia da parte fixa. `tarefa_misturados` não mudou.
 
 | Métrica | Valor |
 |---|---:|
@@ -36,35 +36,34 @@ Do cenário `cockpit: modos` (TCG, build de teste em depuração). Não valem pa
 
 | Modo | Desenho | Entrega |
 |---|---:|---:|
-| repouso | 383803 µs | 276280 µs |
-| repouso | 49596 µs | 269282 µs |
-| repouso | 223482 µs | 820915 µs |
-| repouso | 119154 µs | 765341 µs |
-| repouso | 52734 µs | 423130 µs |
-| repouso | 56259 µs | 282228 µs |
-| repouso | 121518 µs | 887899 µs |
-| repouso | 148988 µs | 796560 µs |
-| tarefa | 146761 µs | 396780 µs |
-| repouso | 55204 µs | 300010 µs |
-| repouso | 114998 µs | 723954 µs |
-| conversa | 60090 µs | 707992 µs |
-| conversa | 30607 µs | 372036 µs |
-| tarefa | 93639 µs | 400865 µs |
-| tarefa | 94994 µs | 343607 µs |
-| tarefa | 88793 µs | 269149 µs |
-| tarefa | 120074 µs | 291301 µs |
-| tarefa | 122455 µs | 325252 µs |
-| tarefa | 129840 µs | 325519 µs |
-| tarefa | 97510 µs | 278455 µs |
-| tarefa | 160134 µs | 288300 µs |
-| tarefa | 93845 µs | 281262 µs |
-| tarefa | 99694 µs | 281155 µs |
-| foco | 6639 µs | 279966 µs |
-| foco | 3140 µs | 429053 µs |
-| foco | 1811 µs | 268231 µs |
-| alerta | 23226 µs | 277149 µs |
-| resgate | 16758 µs | 306144 µs |
-| repouso | 63422 µs | 305682 µs |
+| repouso | 296168 µs | 215182 µs |
+| repouso | 38465 µs | 198435 µs |
+| repouso | 32441 µs | 219272 µs |
+| repouso | 35251 µs | 324434 µs |
+| repouso | 43111 µs | 295345 µs |
+| repouso | 57475 µs | 286622 µs |
+| repouso | 36072 µs | 257129 µs |
+| tarefa | 111263 µs | 248472 µs |
+| repouso | 71927 µs | 308478 µs |
+| repouso | 42849 µs | 319381 µs |
+| conversa | 16745 µs | 263822 µs |
+| conversa | 14063 µs | 263113 µs |
+| conversa | 26648 µs | 323600 µs |
+| tarefa | 141601 µs | 433139 µs |
+| tarefa | 147946 µs | 487597 µs |
+| tarefa | 160020 µs | 446244 µs |
+| tarefa | 106674 µs | 238944 µs |
+| tarefa | 135963 µs | 291255 µs |
+| tarefa | 130563 µs | 321397 µs |
+| tarefa | 135629 µs | 351031 µs |
+| tarefa | 86725 µs | 250528 µs |
+| tarefa | 140665 µs | 419191 µs |
+| foco | 13109 µs | 259831 µs |
+| foco | 8911 µs | 386424 µs |
+| alerta | 19214 µs | 248667 µs |
+| resgate | 18544 µs | 403532 µs |
+| repouso | 136487 µs | 353979 µs |
+| repouso | 51137 µs | 250526 µs |
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 8 MiB, `displayd` 2 MiB.
 
