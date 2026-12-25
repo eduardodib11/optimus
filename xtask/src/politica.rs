@@ -122,7 +122,7 @@ fn attack(
 /// Os três cenários: com tudo, sem tela e sem `policyd`.
 pub(super) fn scenarios(opts: &Options) -> Result {
     let full = Options {
-        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        devices: vec![VGPU],
         bootfs: Bootfs::Policy,
         // As confirmações e os 60 s de uma autorização que vence.
         window: Some(180_000),
