@@ -1,0 +1,28 @@
+[package]
+name = "modeld"
+description = "modeld: confere os pacotes da partição models e entrega os pesos em páginas grandes (T-827; ADR 0084, item 7)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "modeld"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+omdl = { path = "../../lib/omdl" }
+optcrypt = { path = "../../lib/optcrypt" }
+optfs = { path = "../../lib/optfs" }
+optfs-format = { path = "../../lib/optfs-format" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

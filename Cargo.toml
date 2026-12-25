@@ -74,6 +74,7 @@ members = [
     "services/memcli",
     "services/storaged",
     "services/optfsd",
+    "services/modeld",
     "services/fscli",
     "services/netd",
     "services/netcli",
@@ -389,6 +390,12 @@ opt-level = 2
 # O `.omdl` e o empacotador (T-820) calculam BLAKE3 e SHA-256 de gigabytes.
 [profile.dev.package.omdl]
 debug = 0
+
+# O `modeld` (T-827) entra no bootfs; o BLAKE3 e o SHA-256 dos pesos pedem
+# otimização.
+[profile.dev.package.modeld]
+debug = 0
+opt-level = 2
 
 # Só no bootfs do cenário de IA (T-829).
 [profile.dev.package.oai]

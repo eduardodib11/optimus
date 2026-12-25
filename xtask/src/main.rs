@@ -104,6 +104,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("modeld", "services/modeld/src/main.rs", USER_TARGET),
     ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
@@ -144,6 +145,7 @@ const HOST_TESTED: &[&str] = &[
     "omdl",
     "optcrypt",
     "oie",
+    "modeld",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -215,7 +217,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 13 serviços em Running",
+    "svcmgr: modeld em Running",
+    "svcmgr: 14 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -613,7 +616,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
+        | "oie-teste" | "policyd" | "polcli" | "modeld" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -735,6 +738,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
     ("optfsd", "optfsd"),
+    ("modeld", "modeld"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -5416,7 +5420,8 @@ mod tests {
                   info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: modeld em Running\r\n\
+                  info  [7376636d] svcmgr: 14 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

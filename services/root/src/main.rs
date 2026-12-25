@@ -73,9 +73,10 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// passa a 92 MiB,
 /// 56 MiB com o `optfs` (T-814, 512 KiB; o heap do kernel passa a 94 MiB) e
 /// 57 MiB com o `policyd` (T-835, 768 KiB; o heap do kernel fica em 94 MiB,
-/// porque a imagem sem depuração, da T-859, deixou folga na cota raiz).
+/// porque a imagem sem depuração, da T-859, deixou folga na cota raiz) e
+/// 61 MiB com o `modeld` (T-827, 4 MiB; o heap do kernel passa a 99 MiB).
 // Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 57 << 20;
+const SVCMGR_QUOTA: u64 = 61 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.
