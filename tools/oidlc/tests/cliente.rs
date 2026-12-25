@@ -91,3 +91,40 @@ fn vec_de_bytes_na_resposta_vira_oidl_rt_bytes() {
     assert!(g.contains("Result<oidl_rt::Bytes<64>, E>"), "{g}");
     assert!(g.contains("r.bytes(64)?"));
 }
+
+#[test]
+fn vec_de_bytes_no_pedido_vai_como_fatia() {
+    let src = "package optimus.t @1.0;\nenum E : u8 { A }\ninterface S { por(n: u8, dados: vec<u8, 64>) -> result<u8, E>; }\n";
+    let file = parse(src).expect("analisa");
+    assert!(oidlc::analyze(&file).is_empty());
+    let cliente = formata(&gera_cliente(&file).expect("gera o cliente"));
+    assert!(cliente.contains("dados: &[u8]"), "{cliente}");
+    // Cabeça de 12 bytes (`n` e o ponteiro) e 64 de cauda, a partir do 16.
+    assert!(cliente.contains("let mut pedido = [0u8; 80]"), "{cliente}");
+    let servidor = formata(&oidlc::servidor::gera_servidor(&file).expect("gera o servidor"));
+    assert!(servidor.contains("dados: &[u8]"), "{servidor}");
+    assert!(servidor.contains("r.bytes(64)?"), "{servidor}");
+}
+
+#[test]
+fn vec_de_outros_tipos_no_pedido_continua_recusado() {
+    let src = "package optimus.t @1.0;\nenum E : u8 { A }\ninterface S { por(dados: vec<u32, 4>) -> result<u8, E>; }\n";
+    let file = parse(src).expect("analisa");
+    assert!(gera_cliente(&file).is_err());
+    assert!(oidlc::servidor::gera_servidor(&file).is_err());
+}
+
+#[test]
+fn vec_de_bytes_dentro_de_struct_ou_apelido_continua_recusado() {
+    // O cliente devolveria uma fatia do buffer local dele.
+    for ty in [
+        "struct R { n: u32, dados: vec<u8, 64> }",
+        "type R = vec<u8, 64>;",
+    ] {
+        let src = format!(
+            "package optimus.t @1.0;\nenum E : u8 {{ A }}\n{ty}\ninterface S {{ ler(n: u8) -> result<R, E>; }}\n"
+        );
+        let file = parse(&src).expect("analisa");
+        assert!(gera_cliente(&file).is_err(), "{ty}");
+    }
+}

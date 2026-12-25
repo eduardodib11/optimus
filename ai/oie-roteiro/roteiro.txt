@@ -1,0 +1,13 @@
+# Roteiro do dublê na imagem de teste (formato em `src/lib.rs`).
+se memória livre
+diga Há 
+diga 12 MiB
+diga  livres.
+se plano
+diga let n = 1\n
+diga ui.show(n)
+se demorado
+diga começando
+espere
+se fora do ar
+erro indisponivel

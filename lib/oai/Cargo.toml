@@ -1,0 +1,17 @@
+[package]
+name = "oai"
+description = "oai: o fio de optimus.ai (idl/optimus/ai.oidl, T-829): cliente e servidor gerados, os registros do anel de texto e os itens da memória."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+oidl-rt = { path = "../oidl-rt" }
+ostd = { path = "../ostd" }
+
+[lints]
+workspace = true

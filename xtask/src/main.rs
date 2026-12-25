@@ -21,9 +21,12 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod fs_suite;
+mod modelos;
 mod paginas_grandes;
 mod perfil;
 mod senha_faixa;
+mod sintetico;
 mod unsafe_budget;
 
 /// Alvo do kernel no lugar de `x86_64-optimus-kernel`: alvos próprios em JSON
@@ -39,6 +42,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("kabi", "kernel/kabi/src/lib.rs", KERNEL_TARGET),
     ("okernel", "kernel/okernel/src/main.rs", KERNEL_TARGET),
     ("oelf", "lib/oelf/src/lib.rs", KERNEL_TARGET),
+    ("omdl", "lib/omdl/src/lib.rs", KERNEL_TARGET),
     ("optcrypt", "lib/optcrypt/src/lib.rs", KERNEL_TARGET),
     ("oie", "ai/oie/src/lib.rs", USER_TARGET),
     ("obfs", "lib/obfs/src/lib.rs", KERNEL_TARGET),
@@ -97,6 +101,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
+    ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
@@ -104,13 +110,19 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
     ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
+    ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
+    ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("policyd", "services/policyd/src/lib.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
     ("utest", "services/utest/src/main.rs", USER_TARGET),
+    ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
+    ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
+    ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -126,6 +138,7 @@ const HOST_TESTED: &[&str] = &[
     "ocoll",
     "olz4",
     "oelf",
+    "omdl",
     "optcrypt",
     "oie",
     "oidl-rt",
@@ -147,14 +160,19 @@ const HOST_TESTED: &[&str] = &[
     "ohttp",
     "ops",
     "ofont",
+    "otoken",
     "forge",
     "holo",
+    "ogguf",
     "opl",
+    "policyd",
     "gpu-hal",
     "displayd",
     "cockpit",
     "hudcli",
     "memcli",
+    "oai",
+    "oie-roteiro",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -191,7 +209,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: cockpit em Running",
-    "svcmgr: 11 serviços em Running",
+    "svcmgr: optfs em Running",
+    "svcmgr: 12 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -266,6 +285,12 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Arquivos (T-814): o `fscli` no lugar do `drvcli`, que usa a `data`
+    /// como disco cru.
+    Files,
+    /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
+    /// e os dois.
+    Ai,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
@@ -283,6 +308,8 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
+            Self::Files => (&["fscli"], &[]),
+            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -341,6 +368,8 @@ struct Options {
     /// Redirecionamentos da rede de usuário (`hostfwd`) do host para o
     /// convidado: o `HostScan` varre portas por eles.
     hostfwd: Vec<String>,
+    /// `modelos --modelo <nome>`: quais empacotar; vazio: todos.
+    modelos: Vec<String>,
 }
 
 impl Default for Options {
@@ -367,6 +396,7 @@ impl Default for Options {
             devices: Vec::new(),
             objects: Vec::new(),
             hostfwd: Vec::new(),
+            modelos: Vec::new(),
         }
     }
 }
@@ -385,6 +415,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "--profile" => opts.profile = value("--profile")?,
             "--release" => opts.release = true,
             "--gdb" => opts.gdb = true,
+            "--modelo" => opts.modelos.push(value("--modelo")?),
             "--smp" => {
                 opts.smp = value("--smp")?
                     .parse()
@@ -422,7 +453,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "all" => {
+            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -448,7 +479,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -464,6 +495,7 @@ fn main() -> ExitCode {
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
+        "modelos" => modelos::modelos(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
         other => Err(format!("subcomando desconhecido: {other}")),
     });
@@ -552,7 +584,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
+        | "oie-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -626,7 +659,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 55 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 56 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -672,6 +705,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("netcli", "netcli"),
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
+    ("optfsd", "optfsd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -701,7 +735,10 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if !clients.is_empty() {
+    if bootfs == Bootfs::Files {
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        inputs.push(root().join("services/fscli/teste.toml"));
+    } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -711,15 +748,19 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages) {
-        // A cota do `memcli` não cabe junto com os outros serviços.
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
+        // Só o essencial: a cota do `memcli` não cabe junto com os outros
+        // serviços, e o cenário de IA não precisa deles.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
         let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Pages {
+        if bootfs == Bootfs::Ai {
+            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
+            inputs.push(root().join("ai/oie-teste/teste.toml"));
+        } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
             inputs.push(dir.join("teste.toml"));
@@ -879,15 +920,16 @@ fn qemu_bin(opts: &Options) -> Result<String> {
     Ok(bin)
 }
 
-/// Setores do disco de teste (16 MiB de setores de 512 bytes).
-const DISK_SECTORS: u64 = 32768;
+/// Setores do disco de teste (25 MiB de setores de 512 bytes).
+const DISK_SECTORS: u64 = 51200;
 /// Partições do disco de teste (SDD 9.1): nome, primeiro e último setor.
-/// Alinhadas a 1 MiB, como a GPT padrão; a última vai até o fim da área
-/// utilizável.
+/// Alinhadas a 1 MiB, como a GPT padrão. A `models` (8 MiB; ADR 0083, item
+/// 8) leva o volume com o modelo sintético.
 const DISK_PARTS: &[(&str, u64, u64)] = &[
     ("sys-a", 2048, 10239),
     ("sys-b", 10240, 18431),
     ("data", 18432, 32734),
+    ("models", 32768, 49151),
 ];
 
 /// CRC32 (IEEE) da GPT.
@@ -917,7 +959,7 @@ fn crc32(data: &[u8]) -> u32 {
 /// Os setores entre a tabela e a primeira partição ficam livres para os
 /// autotestes dos drivers.
 #[allow(clippy::cast_possible_truncation)]
-fn gpt_disk(renamed: Option<&str>) -> Vec<u8> {
+fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
     const SS: usize = 512;
     let total = DISK_SECTORS;
     let mut d = vec![0u8; total as usize * SS];
@@ -965,7 +1007,15 @@ fn gpt_disk(renamed: Option<&str>) -> Vec<u8> {
         let at = table as usize * SS;
         d[at..at + ents.len()].copy_from_slice(&ents);
     }
-    d
+    let (_, first, last) = DISK_PARTS[3];
+    let pacote = modelos::pacote_sintetico()?;
+    let volume = modelos::volume(
+        (last + 1 - first) * SS as u64 / 4096,
+        &[("sintetico.omdl", &pacote)],
+    )?;
+    let at = first as usize * SS;
+    d[at..at + volume.len()].copy_from_slice(&volume);
+    Ok(d)
 }
 
 fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
@@ -993,7 +1043,7 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed))
+            fs::write(&disk, gpt_disk(renamed)?)
                 .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
@@ -1413,11 +1463,11 @@ macro_rules! m4_markers {
             "1af4:1044 ",
             "1af4:1043 ",
             "svcmgr: virtio-blk em Running",
-            "virtio-blk: 32768 setores",
+            "virtio-blk: 51200 setores",
             "virtio-blk: setor escrito e lido com BLAKE3 igual",
             // T-520: o `storaged` lê a GPT pelo `BlockDevice` e serve as
             // partições; o `drvcli` escreve e lê blocos pelo contrato.
-            "storaged: 3 partições: sys-a sys-b data",
+            "storaged: 4 partições: sys-a sys-b data models",
             "storaged: contrato BlockStore pronto",
             "virtio-rng: bytes do dispositivo variam",
             "virtio-console: texto enviado",
@@ -2140,7 +2190,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages => {}
+            Bootfs::Pressure | Bootfs::Pages | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2987,6 +3037,30 @@ fn check_orphan_release(serial: &str) -> Result {
         took / 1_000_000
     );
     Ok(())
+}
+
+/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+fn ai(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Ai,
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no dublê",
+        markers: &[
+            "oie-teste: Infer@1 ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
+    };
+    boot_scenario(&plain, &sc).map(drop)
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
@@ -4133,6 +4207,12 @@ fn test(opts: &Options) -> Result {
         memory_pressure(opts)?;
         paginas_grandes::run(opts)?;
     }
+    if matches!(opts.suite.as_str(), "fs" | "all") {
+        fs_suite::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "ai" | "all") {
+        ai(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
     }
@@ -4962,7 +5042,14 @@ fn check_fuzz(serial: &str, exit: std::result::Result<Option<i32>, ()>, seed: u6
 /// Formatação, clippy em cada alvo e a regra de `unsafe` da seção 17.1.
 fn check() -> Result {
     status(cargo().args(["fmt", "--all", "--check"]))?;
-    for tool in ["xtask", "mkobfs", "oidlc", "mkmanifest", "mkroots"] {
+    for tool in [
+        "xtask",
+        "mkobfs",
+        "oidlc",
+        "mkmanifest",
+        "mkroots",
+        "mkunicode",
+    ] {
         status(cargo().args([
             "clippy",
             "--package",
@@ -5295,7 +5382,8 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
-                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: optfs em Running\r\n\
+                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

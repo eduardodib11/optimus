@@ -1,0 +1,34 @@
+# Modelos do M8 (ADR 0088, item 3). Os arquivos ficam fora do git:
+# `cargo xtask modelos` baixa a revisão fixa, confere o SHA-256 e empacota em
+# `.omdl` em target/modelos/. O Granite Embedding 97M entra com a conversão
+# (T-828). Mudar um modelo pede revisão de licença.
+
+# Lite
+[[modelo]]
+nome = "granite-4.0-350m"
+url = "https://huggingface.co/ibm-granite/granite-4.0-350m-GGUF/resolve/e9eb7109c8415b16669bb0a2207c151babc4d18a/granite-4.0-350m-Q4_K_M.gguf"
+sha256 = "771c588a49607f274a2bba3185733607ebe6f74b996ab90e2d6bee0d98bcec52"
+licenca = "Apache-2.0"
+arquitetura = "granite"
+quantizacao = "Q4_K_M"
+ram_minima_mib = 512
+
+# desenvolvimento e testes noturnos
+[[modelo]]
+nome = "granite-4.0-1b"
+url = "https://huggingface.co/ibm-granite/granite-4.0-1b-GGUF/resolve/638f3dd95f5183fadecdc7b57064b5f7eb6f8b87/granite-4.0-1b-Q4_K_M.gguf"
+sha256 = "22ec0f9cc99a90185312de3c882c84e7bd6789bdd050389844380a01a831d7f1"
+licenca = "Apache-2.0"
+arquitetura = "granite"
+quantizacao = "Q4_K_M"
+ram_minima_mib = 4096
+
+# Básico
+[[modelo]]
+nome = "granite-4.2-3b"
+url = "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/c40945d71cd90f249a56985e8155551a9188dc30/granite-4.2-3b-Q4_K_M.gguf"
+sha256 = "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5"
+licenca = "Apache-2.0"
+arquitetura = "granite"
+quantizacao = "Q4_K_M"
+ram_minima_mib = 8192
