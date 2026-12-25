@@ -103,6 +103,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
+    ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -143,6 +144,7 @@ const HOST_TESTED: &[&str] = &[
     "ofont",
     "forge",
     "holo",
+    "opl",
     "gpu-hal",
     "displayd",
     "cockpit",
@@ -2573,7 +2575,8 @@ fn last_feed(raw: &[u8]) -> Option<u8> {
 
 /// Os passos da troca de modos (T-719): as teclas do `sendkey` e os códigos
 /// que o `cockpit` recebe por elas. O primeiro é a Tarefa que a spec do
-/// `hudcli` abre.
+/// `hudcli` abre. `("clique", n)` leva o mouse à linha do item `n` do
+/// formulário e clica.
 const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[],
     &[("esc", 0x01)],
@@ -2588,6 +2591,11 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
         ("spc", 0x39),
         ("ret", 0x1c),
     ],
+    // A spec passa da tela (T-847): volta ao começo, vai ao fim e clica no
+    // primeiro campo.
+    &[("pgup", 0x149), ("pgup", 0x149)],
+    &[("pgdn", 0x151), ("pgdn", 0x151)],
+    &[("clique", 0)],
     &[("f4", 0x3e)],
     &[("f4", 0x3e)],
     &[("f5", 0x3f)],
@@ -2601,6 +2609,8 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
 struct CockpitWalk {
     step: usize,
     model: cockpit::modo::Cockpit,
+    /// Onde o mouse está, na tela, depois do primeiro clique.
+    pointer: Option<(i32, i32)>,
 }
 
 impl CockpitWalk {
@@ -2627,8 +2637,12 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
-        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state) {
+        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state, self.pointer) {
             println!("xtask: cockpit: {e}");
+            return;
+        }
+        if let Err(e) = self.settle(&state) {
+            *shot = Some(Err(e));
             return;
         }
         println!("xtask: cockpit: {nome} conferido ({})", state.linha());
@@ -2638,12 +2652,69 @@ impl CockpitWalk {
             return;
         };
         for &(key, code) in *keys {
-            monitor_command(monitor, &format!("sendkey {key}"));
-            self.model.tecla(code, true);
-            self.model.tecla(code, false);
+            if key == "clique" {
+                if let Err(e) = self.click(monitor, usize::from(code), &state) {
+                    *shot = Some(Err(e));
+                    return;
+                }
+            } else {
+                monitor_command(monitor, &format!("sendkey {key}"));
+                self.model.tecla(code, true);
+                self.model.tecla(code, false);
+            }
+            // O convidado desenha entre uma entrada e outra; o modelo também.
+            if let Err(e) = self.settle(&state) {
+                *shot = Some(Err(e));
+                return;
+            }
             thread::sleep(Duration::from_millis(200));
         }
     }
+
+    /// Desenha o modelo e guarda a rolagem, como o `cockpit` a cada quadro.
+    fn settle(&mut self, state: &cockpit::estado::Estado) -> Result<cockpit::rolagem::Mapa> {
+        let mut screen = host_screen(640, 452)?;
+        screen
+            .desenhar_modo(&self.model, state)
+            .ok_or("cockpit: não desenhou no host")?;
+        self.model.assentar(&screen.mapa);
+        Ok(screen.mapa)
+    }
+
+    /// Leva o mouse ao meio da linha do item `item` e clica.
+    fn click(&mut self, monitor: &Path, item: usize, state: &cockpit::estado::Estado) -> Result {
+        let map = self.settle(state)?;
+        let (r, _) = map
+            .alvos
+            .iter()
+            .find(|a| a.1 == item)
+            .ok_or("cockpit: a spec de teste não tem o item")?;
+        let (x, y) = (i32::midpoint(r.x0, r.x1), i32::midpoint(r.y0, r.y1));
+        // O `displayd` parte o ponteiro do meio da tela.
+        let (mut px, mut py) = self.pointer.unwrap_or((320, 240));
+        while (px, py) != (x, y + 28) {
+            let (dx, dy) = ((x - px).clamp(-100, 100), (y + 28 - py).clamp(-100, 100));
+            monitor_command(monitor, &format!("mouse_move {dx} {dy}"));
+            (px, py) = (px + dx, py + dy);
+            thread::sleep(Duration::from_millis(200));
+        }
+        self.pointer = Some((px, py));
+        let (x, y) = (
+            u16::try_from(x).map_err(|e| e.to_string())?,
+            u16::try_from(y).map_err(|e| e.to_string())?,
+        );
+        for buttons in [1, 0] {
+            monitor_command(monitor, &format!("mouse_button {buttons}"));
+            self.model.ponteiro(x, y, buttons, &map);
+            thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+}
+
+fn host_screen(w: u16, h: u16) -> Result<cockpit::repouso::Tela> {
+    cockpit::repouso::Tela::new(w, h, holo::Scale::default())
+        .ok_or_else(|| "cockpit: sem tela no host".into())
 }
 
 /// Confere o quadro pixel a pixel (T-718, T-719): abaixo da faixa, o que o
@@ -2652,12 +2723,10 @@ fn check_cockpit_frame(
     monitor: &Path,
     model: &cockpit::modo::Cockpit,
     state: &cockpit::estado::Estado,
+    pointer: Option<(i32, i32)>,
 ) -> Result {
     const STRIP: usize = 28;
-    let new = |w, h| {
-        cockpit::repouso::Tela::new(w, h, holo::Scale::default()).ok_or("cockpit: sem tela no host")
-    };
-    let mut screen = new(640, 452)?;
+    let mut screen = host_screen(640, 452)?;
     let mut frame = screen
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
@@ -2665,7 +2734,7 @@ fn check_cockpit_frame(
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
-        let mut screen = new(w, h)?;
+        let mut screen = host_screen(w, h)?;
         let mini = screen
             .mini(state, model.recolhido)
             .ok_or("cockpit: não desenhou o mini-HUD no host")?;
@@ -2673,6 +2742,20 @@ fn check_cockpit_frame(
         for (y, line) in mini.chunks(w).enumerate() {
             let at = (452 - h + y) * 640 + 640 - w;
             frame[at..at + w].copy_from_slice(line);
+        }
+    }
+    // O cursor do `displayd` fica por cima de tudo (T-745).
+    if let Some((px, py)) = pointer {
+        use displayd::cursor::{PIXELS, WIDTH};
+        for (i, p) in PIXELS.iter().enumerate() {
+            let i = i32::try_from(i).map_err(|e| e.to_string())?;
+            let width = i32::try_from(WIDTH).map_err(|e| e.to_string())?;
+            let (x, y) = (px + i % width, py + i / width - 28);
+            if p[3] != 0
+                && let (Ok(x @ 0..640), Ok(y @ 0..452)) = (usize::try_from(x), usize::try_from(y))
+            {
+                frame[y * 640 + x] = u32::from_le_bytes(*p);
+            }
         }
     }
     let expected: Vec<u8> = frame
