@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fscli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "gpu-hal"
 version = "0.1.0"
 
@@ -532,6 +542,16 @@ dependencies = [
 [[package]]
 name = "optfs-format"
 version = "0.1.0"
+
+[[package]]
+name = "optfsd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "ostd"

@@ -21,6 +21,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod fs_suite;
 mod paginas_grandes;
 mod perfil;
 mod senha_faixa;
@@ -98,6 +99,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
+    ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
@@ -201,7 +204,8 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: cockpit em Running",
-    "svcmgr: 11 serviços em Running",
+    "svcmgr: optfs em Running",
+    "svcmgr: 12 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -276,6 +280,9 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Arquivos (T-814): o `fscli` no lugar do `drvcli`, que usa a `data`
+    /// como disco cru.
+    Files,
     /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
     /// e os dois.
     Ai,
@@ -296,6 +303,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
+            Self::Files => (&["fscli"], &[]),
             Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
@@ -440,7 +448,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -570,9 +578,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "oie-roteiro" | "oie-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
+        | "oie-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -646,7 +653,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 120 MiB), de onde saem também os 94 MiB do `svcmgr`: perto de 20 MiB o
+/// de 122 MiB), de onde saem também os 95 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -692,6 +699,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("netcli", "netcli"),
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
+    ("optfsd", "optfsd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -721,7 +729,10 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if !clients.is_empty() {
+    if bootfs == Bootfs::Files {
+        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+        inputs.push(root().join("services/fscli/teste.toml"));
+    } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
@@ -2161,7 +2172,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai => {}
+            Bootfs::Pressure | Bootfs::Pages | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -4206,6 +4217,9 @@ fn test(opts: &Options) -> Result {
         memory_pressure(opts)?;
         paginas_grandes::run(opts)?;
     }
+    if matches!(opts.suite.as_str(), "fs" | "all") {
+        fs_suite::run(opts)?;
+    }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
     }
@@ -5371,7 +5385,8 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
-                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: optfs em Running\r\n\
+                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";
