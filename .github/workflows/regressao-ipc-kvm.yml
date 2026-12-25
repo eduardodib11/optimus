@@ -1,13 +1,18 @@
 name: Regressão de IPC do hello em KVM
 
-# T-345 parte 3 (SDD v1.0, backlog M3): a linha de base (antes da migração
-# para o OIDL gerado, 4f5160e^) e o código gerado medidos no mesmo runner,
-# com KVM. A métrica é o ns por ida e volta do `hello` com o `root`
-# (`cargo xtask test hello`). Limite: no máximo 5% acima da linha de base.
+# A linha de base e o código novo medidos no mesmo runner, com KVM (T-345
+# parte 3; SDD v1.0, backlog M3). Num PR, a base é a da main; à mão, é o
+# commit de `base` (a T-345 usou 4f5160e^, de antes do OIDL gerado). A
+# métrica é o ns por ida e volta do `hello` com o `root` (`cargo xtask test
+# hello`). Limite: no máximo 5% acima da linha de base.
 # Roda nos PRs que mudam este arquivo e à mão.
 
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit da linha de base
+        default: origin/main
   pull_request:
     paths:
       - .github/workflows/regressao-ipc-kvm.yml
@@ -26,9 +31,13 @@ jobs:
           fetch-depth: 0
           path: base
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Linha de base (antes da migração)
+      - name: Linha de base
         working-directory: base
-        run: git checkout --quiet 4f5160e^
+        env:
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+        run: |
+          git checkout --quiet --detach "$BASE"
+          git log -1 --oneline
       - name: KVM no runner
         run: |
           grep -m1 "model name" /proc/cpuinfo
@@ -58,7 +67,7 @@ jobs:
           echo "## Regressão de IPC do hello (KVM)" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Base: $(echo $base) ns (mediana $mb)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Gerado: $(echo $novo) ns (mediana $mn)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Novo: $(echo $novo) ns (mediana $mn)" >> "$GITHUB_STEP_SUMMARY"
           pct=$(awk -v b="$mb" -v n="$mn" 'BEGIN{printf "%.1f", (n-b)*100/b}')
           echo "Variação: ${pct}%" >> "$GITHUB_STEP_SUMMARY"
           if awk -v p="$pct" 'BEGIN{exit (p>5)?1:0}'; then

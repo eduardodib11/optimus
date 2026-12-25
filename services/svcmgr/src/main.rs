@@ -138,6 +138,9 @@ fn spawn(
             pool.push(("mem-pressure", line));
         }
     }
+    if boot.stats.raw() != 0 {
+        pool.push(("stats", boot.stats));
+    }
     let kernel = &mut svcmgr::kernel::Kernel;
     let started = deliver_and_start(plan, id, &child, pages, control, &pool, devices, kernel);
     match started {
@@ -1267,6 +1270,9 @@ struct Boot {
     /// A cota de páginas grandes (ADR 0082, item 6), na palavra seguinte; 0
     /// se não houver reserva.
     pages: Handle,
+    /// `kernel:stats`: a página de contadores do kernel (ADR 0089, item 2),
+    /// que o `root` manda na palavra seguinte; 0 se não vier.
+    stats: Handle,
 }
 
 fn main(start: Start) -> ! {
@@ -1285,6 +1291,7 @@ fn main(start: Start) -> ! {
         acpi: Handle::from_raw(0),
         pressure: [Handle::from_raw(0); 2],
         pages: Handle::from_raw(0),
+        stats: Handle::from_raw(0),
     };
     let mut boot = boot;
     if boot.log.raw() != 0 {
@@ -1325,6 +1332,9 @@ fn main(start: Start) -> ! {
                     .map(|w| Handle::from_raw(u32::try_from(w).unwrap_or(0)));
                 boot.pressure = [low, critical];
                 boot.pages = pages;
+            }
+            if r.msg.info.words >= 4 {
+                boot.stats = Handle::from_raw(u32::try_from(r.msg.words[3]).unwrap_or(0));
             }
             ostd::debug::print("svcmgr: o root aceitou o anúncio");
         }
