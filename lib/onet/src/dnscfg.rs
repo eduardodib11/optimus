@@ -12,12 +12,16 @@
 //!   O servidor precisa de `nome` ou de `pin`, senão não há como autenticá-lo;
 //! - `claro=nega` (padrão) ou `claro=permite`: o que o resolvedor faz sem
 //!   enlace seguro. Com `nega`, nada sai em claro e `connect_name` falha;
-//!   com `permite`, o resolvedor volta ao UDP e TCP do DNS do DHCP.
+//!   com `permite`, o resolvedor volta ao UDP e TCP do DNS do DHCP;
+//! - `ancora=<etiqueta>:<algoritmo>:<64 hex>`: o `DS` SHA-256 em que o
+//!   DNSSEC confia no lugar das âncoras da raiz da IANA (T-854; só a imagem
+//!   de teste, que tem a própria raiz assinada).
 //!
 //! O parser trata o texto como entrada não confiável: nunca entra em pânico.
 
 use crate::arp::Ip4;
 use crate::dns::Name;
+use crate::dnssec::RootKey;
 
 /// Por que o texto não vale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub struct DnsConfig {
     pub dot: Option<Upstream>,
     /// `claro=permite`: sem enlace, o resolvedor usa o DNS do DHCP.
     pub plain: bool,
+    /// Âncora do DNSSEC no lugar da raiz da IANA.
+    pub anchor: Option<RootKey>,
 }
 
 impl DnsConfig {
@@ -55,6 +61,7 @@ impl DnsConfig {
     pub const DEFAULT: Self = Self {
         dot: None,
         plain: false,
+        anchor: None,
     };
 
     /// Lê o texto de `netd.dns`.
@@ -78,6 +85,7 @@ impl DnsConfig {
                         name = Some(Name::new(value.as_bytes()).ok_or(ParseError::Syntax)?);
                     }
                     "pin" => pin = Some(hex32(value)?),
+                    "ancora" => cfg.anchor = Some(root_key(value)?),
                     "claro" => {
                         cfg.plain = match value {
                             "nega" => false,
@@ -102,6 +110,22 @@ impl DnsConfig {
         }
         Ok(cfg)
     }
+}
+
+fn root_key(s: &str) -> Result<RootKey, ParseError> {
+    let mut it = s.split(':');
+    let mut next = || it.next().ok_or(ParseError::Syntax);
+    let key_tag = next()?.parse().map_err(|_| ParseError::Syntax)?;
+    let alg = next()?.parse().map_err(|_| ParseError::Syntax)?;
+    let digest = hex32(next()?)?;
+    if it.next().is_some() {
+        return Err(ParseError::Syntax);
+    }
+    Ok(RootKey {
+        key_tag,
+        alg,
+        digest,
+    })
 }
 
 fn socket_addr(s: &str) -> Result<(Ip4, u16), ParseError> {
@@ -174,6 +198,16 @@ mod tests {
             Err(ParseError::Unauthenticated)
         );
         assert!(DnsConfig::parse("dot=1.1.1.1:853 nome=one.one.one.one").is_ok());
+    }
+
+    #[test]
+    fn le_a_ancora_de_teste() {
+        let c = DnsConfig::parse(&format!("ancora=49957:13:{PIN}")).unwrap();
+        let a = c.anchor.unwrap();
+        assert_eq!((a.key_tag, a.alg, a.digest[0]), (49957, 13, 0xd9));
+        for t in ["ancora=1:13", "ancora=1:13:00", "ancora=x:13:00:1"] {
+            assert!(DnsConfig::parse(t).is_err(), "{t}");
+        }
     }
 
     #[test]

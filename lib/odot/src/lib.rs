@@ -14,8 +14,9 @@
 
 use onet::dns::{self, MAX_NAME, Name, ParseError, Reply};
 
-/// Maior mensagem DNS aceita (sem o prefixo): o `tlsd` entrega os dados em
-/// pedaços de até 4 KiB e uma resposta `A` cabe folgada em 1 KiB.
+/// Maior mensagem DNS aceita (sem o prefixo) por quem só pede `A`: o `tlsd`
+/// entrega os dados em pedaços de até 4 KiB e a resposta cabe folgada em
+/// 1 KiB. Quem pede a cadeia do DNSSEC usa um [`Reader`] maior.
 pub const MAX_MSG: usize = 1024;
 
 /// Uma consulta `A` pronta para a conexão.
@@ -74,25 +75,30 @@ pub enum FrameError {
     BadLength,
 }
 
-/// Junta os bytes de uma mensagem com prefixo de tamanho.
+/// O leitor de quem só pede `A`.
+pub type Reader = FrameReader<{ 2 + MAX_MSG }>;
+
+/// Junta os bytes de uma mensagem com prefixo de tamanho. `N` é o tamanho do
+/// buffer, o prefixo incluído.
 #[derive(Debug)]
-pub struct Reader {
-    buf: [u8; 2 + MAX_MSG],
+pub struct FrameReader<const N: usize> {
+    buf: [u8; N],
     len: usize,
 }
 
-impl Default for Reader {
+impl<const N: usize> Default for FrameReader<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Reader {
+impl<const N: usize> FrameReader<N> {
     /// Leitor vazio.
     #[must_use]
     pub const fn new() -> Self {
+        const { assert!(N > 2, "o buffer precisa passar do prefixo") };
         Self {
-            buf: [0; 2 + MAX_MSG],
+            buf: [0; N],
             len: 0,
         }
     }
@@ -107,13 +113,14 @@ impl Reader {
     ///
     /// # Errors
     ///
-    /// [`FrameError::BadLength`] se o prefixo for zero ou grande demais.
+    /// [`FrameError::BadLength`] se o prefixo for zero ou grande demais para
+    /// o buffer.
     pub fn feed(&mut self, data: &[u8]) -> Result<usize, FrameError> {
         let mut used = 0;
         while used < data.len() {
             let want = match self.declared() {
                 None => 2 - self.len,
-                Some(n) if n == 0 || n > MAX_MSG => return Err(FrameError::BadLength),
+                Some(n) if n == 0 || n > N - 2 => return Err(FrameError::BadLength),
                 Some(n) => 2 + n - self.len,
             };
             if want == 0 {
@@ -124,7 +131,7 @@ impl Reader {
             self.len += take;
             used += take;
             if let Some(n) = self.declared()
-                && (n == 0 || n > MAX_MSG)
+                && (n == 0 || n > N - 2)
             {
                 return Err(FrameError::BadLength);
             }

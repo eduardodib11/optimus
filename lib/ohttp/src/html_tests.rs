@@ -46,6 +46,55 @@ fn script_vazio_dentro_de_svg_nao_engole_o_resto() {
 }
 
 #[test]
+fn texto_cru_de_title_textarea_e_xmp() {
+    let html = "<title>Usar <iframe> &amp; <!-- no site</title><p>um</p>\
+        <textarea><script> &lt;</textarea><xmp><style> &lt;</xmp>fim";
+    assert_eq!(
+        text(html),
+        "Usar <iframe> & <!-- no site\n\num\n\n<script> <<style> &lt;fim"
+    );
+    // Dentro de `template` continua pulado, e o fim certo é achado.
+    assert_eq!(
+        text("<template><title></template></title></template>a"),
+        "a"
+    );
+}
+
+#[test]
+fn barra_no_fim_nao_fecha_elemento_html() {
+    assert_eq!(text("<template/>oculto</template>a"), "a");
+    assert_eq!(text("<template data-u=/a/>x</template>a"), "a");
+    assert_eq!(text("<template><template />t</template>u</template>a"), "a");
+    assert_eq!(text("<script/>x</script>a"), "a");
+    assert_eq!(text("<svg x=/>v</svg>a<svg x=y />b"), "ab");
+}
+
+#[test]
+fn comentario_com_exclamacao() {
+    assert_eq!(text("a<!-- x --!><p>texto</p>"), "a\n\ntexto");
+    assert_eq!(text("a<!--!>b-->c"), "ac");
+}
+
+#[test]
+fn marca_de_html_sai_do_svg() {
+    assert_eq!(text("<div><svg><path></div><p>artigo</p>"), "artigo");
+    assert_eq!(text("<svg><g><text>v</text></g></svg>a<svg><div>b"), "a\nb");
+}
+
+#[test]
+fn marcador_de_lista_so_com_conteudo() {
+    let html = "<ul><li><p>um</p></li><li><img src=x></li><li> <div>dois</div></li></ul>fim";
+    assert_eq!(text(html), "- um\n\n- dois\n\nfim");
+    assert_eq!(text("<ul><li></ul>a"), "a");
+}
+
+#[test]
+fn bom_vale_mais_que_o_charset_declarado() {
+    let data = "\u{feff}ação".as_bytes();
+    assert_eq!(text_as(data, Charset::Windows1252), "ação");
+}
+
+#[test]
 fn atributo_com_maior_nao_fecha_a_marca() {
     let html = "<a title=\"x>y\" data-z='>' href=/x>link</a> <p hidden=a>ok</p>";
     assert_eq!(text(html), "link\n\nok");
@@ -85,8 +134,8 @@ fn entidades() {
 
 #[test]
 fn controles_e_invisiveis_somem() {
-    let html = "a\x1b[31m\x00b\u{202e}c\u{200b}d\u{feff}e\u{e0041}f&#x2066;g&#27;h\u{9b}i";
-    assert_eq!(text(html), "a[31mbcdefghi");
+    let html = "a\x1b[31m\x00b\u{202e}c\u{200b}d\u{feff}e\u{e0041}f&#x2066;g&#27;h\u{9b}i\u{180b}\u{180f}\u{fff0}\u{1bca0}&#x1D173;\u{1d17a}j";
+    assert_eq!(text(html), "a[31mbcdefghij");
 }
 
 #[test]

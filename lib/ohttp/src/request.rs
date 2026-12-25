@@ -93,6 +93,9 @@ pub fn write_request(r: &Request<'_>, out: &mut [u8]) -> Result<usize, Error> {
             body.len()
         )
         .map_err(|_| Error::NoSpace)?;
+    } else if r.method == Method::Post {
+        // Há servidor que responde 411 a um `POST` sem tamanho.
+        o.bytes(b"Content-Length: 0\r\n")?;
     }
     if r.close {
         o.bytes(b"Connection: close\r\n")?;

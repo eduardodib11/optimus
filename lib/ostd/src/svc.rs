@@ -244,8 +244,8 @@ impl Session {
 
     /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
     /// 0 se não há nenhuma (morreu e não voltou). Com prazo, para quem
-    /// pergunta em laço (o `netd`). Só quem provê `optimus.net.Socket`
-    /// recebe.
+    /// pergunta em laço (o `netd` e o `memd`). Só quem provê
+    /// `optimus.net.Socket` ou `optimus.mem.Mem` recebe.
     ///
     /// # Errors
     ///
