@@ -22,16 +22,20 @@ pub fn pause() {
     }
 }
 
+/// A capability `kernel:<name>` que o manifesto deu ao processo.
+pub fn kernel_cap(s: &Session, name: &[u8]) -> Option<Handle> {
+    s.boot
+        .caps()
+        .iter()
+        .find(|c| c.kind == KIND_KERNEL && c.name_hash == hash(name))
+        .map(|c| Handle::from_raw(c.handle))
+}
+
 /// Sessão com o `svcmgr`, o log ligado e `ready` dado.
 pub fn start(start: &Start) -> Option<Session> {
     let mut s = Session::start(start.args).ok()?;
-    if let Some(c) = s
-        .boot
-        .caps()
-        .iter()
-        .find(|c| c.kind == KIND_KERNEL && c.name_hash == hash(b"debug"))
-    {
-        ostd::debug::set_log(Handle::from_raw(c.handle));
+    if let Some(log) = kernel_cap(&s, b"debug") {
+        ostd::debug::set_log(log);
     }
     s.ready().ok()?;
     Some(s)
