@@ -37,7 +37,7 @@ use ostd::process::{self, Spec};
 use ostd::rt::Start;
 use ostd::vm::{Mapping, SELF};
 use osvc::{Method, SvcError};
-use svcmgr::broker::{Boot as Desc, interface_id};
+use svcmgr::broker::{Boot as Desc, Quotas, interface_id};
 use svcmgr::plan::Plan;
 use svcmgr::supervisor::{Action, Exit, Policy, Supervisor};
 
@@ -81,12 +81,19 @@ fn plan(fs: &obfs::Image<'_>) -> Result<Plan, Error> {
 struct Started {
     desc: Desc,
     child: process::Child,
+    /// A cota de `mem:pages:`, se o manifesto a pede.
+    pages: Option<Handle>,
     /// Recursos de dispositivo que o `devmgr` deu (só num driver): as
     /// cópias do `svcmgr` ficam até o fim da instância.
     devices: Vec<(Handle, u32)>,
 }
 
-/// Parte o serviço `id`: carrega, entrega as capabilities e inicia.
+/// Parte o serviço `id`: carrega, entrega as capabilities e inicia. `pages`
+/// é a cota de `mem:pages:`, que em caso de erro continua com quem chama.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "o plano, a origem e o que o filho recebe"
+)]
 fn spawn(
     plan: &mut Plan,
     fs: &obfs::Image<'_>,
@@ -95,19 +102,15 @@ fn spawn(
     control: Handle,
     devices: Option<&[(Handle, u32)]>,
     reuse: Option<Handle>,
+    pages: Option<Handle>,
 ) -> Result<Started, Error> {
     let m = plan.broker.manifest(id).ok_or(Error::InvalidArgument)?;
     let elf = fs.find(&m.binary).ok_or(Error::InvalidArgument)?;
-    let bytes = m
-        .needs
-        .iter()
-        .find(|n| n.kind == oman::NeedKind::Mem)
-        .map_or(0, |n| n.value);
     let child = process::load_in(
         &Spec {
             elf: elf.data,
             quota: boot.quota,
-            quota_bytes: bytes,
+            quota_bytes: m.quota_bytes(),
             own_aspace: SELF,
             scratch_va: SCRATCH_VA,
             priority: m.priority,
@@ -136,11 +139,12 @@ fn spawn(
         }
     }
     let kernel = &mut svcmgr::kernel::Kernel;
-    let started = deliver_and_start(plan, id, &child, control, &pool, devices, kernel);
+    let started = deliver_and_start(plan, id, &child, pages, control, &pool, devices, kernel);
     match started {
         Ok(desc) => Ok(Started {
             desc,
             child,
+            pages,
             devices: Vec::new(),
         }),
         Err(e) => {
@@ -149,6 +153,34 @@ fn spawn(
             discard(child);
             Err(e)
         }
+    }
+}
+
+/// A cota de `mem:pages:` de `m`, tirada da do `svcmgr` com `SPLIT` (ADR
+/// 0082, item 6). `None` se o manifesto não a pede ou se a pede com `?` e a
+/// reserva não a cobre.
+fn split_pages(m: &oman::Oman, boot: &Boot) -> Result<Option<Handle>, Error> {
+    let Some(need) = m.pages() else {
+        return Ok(None);
+    };
+    let split = if boot.pages.raw() == 0 {
+        Err(Error::QuotaExceeded)
+    } else {
+        ostd::cap::create(boot.pages, ObjectType::MemoryQuota, need.value)
+    };
+    split.map(Some).or_else(|e| {
+        ostd::debug::print_fmt(format_args!(
+            "svcmgr: {}: sem {} MiB em páginas de 2 MiB",
+            m.name,
+            need.value >> 20
+        ));
+        if need.optional { Ok(None) } else { Err(e) }
+    })
+}
+
+fn drop_quota(quota: Option<Handle>) {
+    if let Some(h) = quota {
+        let _ = ostd::cap::delete(h);
     }
 }
 
@@ -163,24 +195,30 @@ fn discard(child: process::Child) {
 }
 
 /// Entrega as capabilities a `child` e o inicia.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "o `deliver` do corretor mais o filho"
+)]
 fn deliver_and_start(
     plan: &mut Plan,
     id: u32,
     child: &process::Child,
+    pages: Option<Handle>,
     control: Handle,
     pool: &[(&str, Handle)],
     devices: Option<&[(Handle, u32)]>,
     kernel: &mut svcmgr::kernel::Kernel,
 ) -> Result<svcmgr::broker::Boot, Error> {
+    let cs = child.cspace;
+    let quotas = Quotas {
+        common: child.quota,
+        pages,
+    };
     let delivered = match devices {
-        Some(d) => {
-            let (cs, q) = (child.cspace, child.quota);
-            plan.broker
-                .deliver_driver(id, cs, control, q, pool, d, kernel)
-        }
-        None => plan
+        Some(d) => plan
             .broker
-            .deliver(id, child.cspace, control, child.quota, pool, kernel),
+            .deliver_driver(id, cs, control, quotas, pool, d, kernel),
+        None => plan.broker.deliver(id, cs, control, quotas, pool, kernel),
     };
     let desc = delivered.map_err(|e| {
         ostd::debug::print_fmt(format_args!("svcmgr: entrega recusada: {e:?}"));
@@ -259,6 +297,13 @@ struct Svcmgr<'a> {
     /// reaproveita, pois objetos do morto que outro processo ainda segura
     /// (anéis que o cliente ou o `netd` mapeiam) a prendem (T-732).
     kept_quota: Vec<(u32, Handle)>,
+    /// O mesmo para a cota de `mem:pages:`, que os pesos de um modelo
+    /// prendem. Só sai daqui quando o serviço parte: uma tentativa que falha
+    /// não a perde (T-812).
+    kept_pages: Vec<(u32, Handle)>,
+    /// Quem não partiu porque a reserva de páginas grandes não cobre o que
+    /// pede, e quem depende dele.
+    without_pages: Vec<u32>,
     /// `CapSpace`s de quem não saiu no prazo do desligamento.
     stragglers: Vec<Handle>,
     /// Recursos que o `devmgr` deu a cada driver, até o `driver_start`.
@@ -319,6 +364,53 @@ impl Svcmgr<'_> {
         Some(self.kept_quota.swap_remove(i).1)
     }
 
+    fn take_pages(&mut self, id: u32) -> Option<Handle> {
+        let i = self.kept_pages.iter().position(|(d, _)| *d == id)?;
+        Some(self.kept_pages.swap_remove(i).1)
+    }
+
+    /// [`spawn`] com a cota de `mem:pages:`: a guardada, se houver, ou uma
+    /// nova da reserva. Se o serviço não parte, a guardada volta para a
+    /// lista e a nova se apaga.
+    fn spawn_with_pages(
+        &mut self,
+        id: u32,
+        devices: Option<&[(Handle, u32)]>,
+        reuse: Option<Handle>,
+    ) -> Result<Started, Error> {
+        let kept = self.take_pages(id);
+        let manifest = self.plan.broker.manifest(id);
+        let pages = match (kept, manifest) {
+            (Some(h), _) => Some(h),
+            (None, Some(m)) => match split_pages(m, &self.boot) {
+                Ok(pages) => pages,
+                Err(e) => {
+                    self.without_pages.push(id);
+                    drop_quota(reuse);
+                    return Err(e);
+                }
+            },
+            (None, None) => None,
+        };
+        let started = spawn(
+            &mut self.plan,
+            &self.fs,
+            id,
+            &self.boot,
+            self.control,
+            devices,
+            reuse,
+            pages,
+        );
+        if started.is_err() {
+            match kept {
+                Some(h) => self.kept_pages.push((id, h)),
+                None => drop_quota(pages),
+            }
+        }
+        started
+    }
+
     /// Como [`Svcmgr::launch`]; um driver leva os recursos `devices`, que
     /// ficam com a instância (ou são apagados se ela não partir).
     fn launch_with(
@@ -327,15 +419,7 @@ impl Svcmgr<'_> {
         devices: Option<&[(Handle, u32)]>,
         reuse: Option<Handle>,
     ) -> bool {
-        let r = spawn(
-            &mut self.plan,
-            &self.fs,
-            id,
-            &self.boot,
-            self.control,
-            devices,
-            reuse,
-        );
+        let r = self.spawn_with_pages(id, devices, reuse);
         let handles: Vec<(Handle, u32)> = devices.unwrap_or(&[]).to_vec();
         match r {
             Ok(mut s) => {
@@ -379,9 +463,9 @@ impl Svcmgr<'_> {
         let _ = self.retire_keep(id, false, SHUTDOWN_GRACE_NS);
     }
 
-    /// Como [`Svcmgr::retire`]; com `keep` devolve a cota do filho em vez de
-    /// apagá-la.
-    fn retire_keep(&mut self, id: u32, keep: bool, grace_ns: u64) -> Option<Handle> {
+    /// Como [`Svcmgr::retire`]; com `keep` devolve as cotas do filho em vez
+    /// de apagá-las.
+    fn retire_keep(&mut self, id: u32, keep: bool, grace_ns: u64) -> Option<Quotas> {
         let s = usize::try_from(id)
             .ok()
             .and_then(|i| self.live.get_mut(i))
@@ -425,11 +509,15 @@ impl Svcmgr<'_> {
             }
         }
         if keep && c.quota.raw() != 0 {
-            return Some(c.quota);
+            return Some(Quotas {
+                common: c.quota,
+                pages: s.pages,
+            });
         }
         if c.quota.raw() != 0 {
             let _ = ostd::cap::delete(c.quota);
         }
+        drop_quota(s.pages);
         None
     }
 
@@ -462,7 +550,8 @@ impl Svcmgr<'_> {
             }
             if let Some(q) = quota {
                 self.kept_quota.retain(|(d, _)| *d != id);
-                self.kept_quota.push((id, q));
+                self.kept_quota.push((id, q.common));
+                self.kept_pages.extend(q.pages.map(|h| (id, h)));
             }
             let now = ostd::time::now_ns();
             let n = name(&self.plan, id);
@@ -506,9 +595,8 @@ impl Svcmgr<'_> {
         if let Some(i) = self.kept.iter().position(|(d, _)| *d == id) {
             delete_all(&self.kept.swap_remove(i).1);
         }
-        if let Some(q) = self.take_quota(id) {
-            let _ = ostd::cap::delete(q);
-        }
+        drop_quota(self.take_quota(id));
+        drop_quota(self.take_pages(id));
     }
 
     /// Resposta de `bootstrap`: o descritor de `id`.
@@ -678,13 +766,14 @@ impl Svcmgr<'_> {
     }
 
     /// Resposta de `instance(who)`: o `netd` pergunta se o cliente dos
-    /// sockets abertos ainda vive (ADR 0068, item 6).
+    /// sockets abertos ainda vive (ADR 0068, item 6), e o `memd`, se o dono
+    /// das regiões registradas vive (T-855).
     fn instance_answer(&self, id: u32, req: &[u8], body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
         let Ok(who) = osvc::decode_name_of(req) else {
             return (osvc::REPLY_BAD_MESSAGE, 0);
         };
-        if !self.plan.broker.is_net_server(id) {
+        if !(self.plan.broker.is_net_server(id) || self.plan.broker.is_memory_server(id)) {
             return err(SvcError::NotInManifest, body);
         }
         // A geração é a metade alta do badge; serviço não partido (morto ou
@@ -858,13 +947,26 @@ impl Svcmgr<'_> {
         ready
     }
 
-    /// Parte um nível e espera todos em `Running` até [`READY_NS`].
-    fn start_level(&mut self, level: &[u32]) -> usize {
-        let here: Vec<u32> = level
-            .iter()
-            .copied()
-            .filter(|&id| self.launch(id))
-            .collect();
+    /// Parte um nível e espera todos em `Running` até [`READY_NS`]. Devolve
+    /// quantos chegaram lá e se o nível está completo. Quem ficou sem páginas
+    /// grandes, e quem depende dele, não segura os níveis seguintes: é o que
+    /// se espera de uma máquina de pouca RAM ou com `paginas=0` (ADR 0082).
+    fn start_level(&mut self, level: &[u32]) -> (usize, bool) {
+        let mut here: Vec<u32> = Vec::new();
+        let mut failed = false;
+        for &id in level {
+            if self.plan.broker.depends_on(id, &self.without_pages) {
+                ostd::debug::print_fmt(format_args!(
+                    "svcmgr: {} não partiu: sem a dependência",
+                    name(&self.plan, id)
+                ));
+                self.without_pages.push(id);
+            } else if self.launch(id) {
+                here.push(id);
+            } else {
+                failed |= !self.without_pages.contains(&id);
+            }
+        }
         let deadline = ostd::time::now_ns().saturating_add(READY_NS);
         let mut ready: Vec<u32> = Vec::new();
         while ready.len() < here.len() && ostd::time::now_ns() < deadline {
@@ -875,7 +977,7 @@ impl Svcmgr<'_> {
                 ready.push(id);
             }
         }
-        ready.len()
+        (ready.len(), !failed && ready.len() == here.len())
     }
 
     /// Supervisiona até `until`: atende o canal de controle e reinicia.
@@ -1022,8 +1124,12 @@ impl Svcmgr<'_> {
             }
             self.retire(id);
         }
-        for (_, q) in core::mem::take(&mut self.kept_quota) {
-            let _ = ostd::cap::delete(q);
+        let common = core::mem::take(&mut self.kept_quota);
+        for (_, q) in common
+            .into_iter()
+            .chain(core::mem::take(&mut self.kept_pages))
+        {
+            drop_quota(Some(q));
         }
         for (_, res) in core::mem::take(&mut self.kept) {
             held.extend(res);
@@ -1079,6 +1185,8 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
         escrevendo: false,
         kept: Vec::new(),
         kept_quota: Vec::new(),
+        kept_pages: Vec::new(),
+        without_pages: Vec::new(),
         stragglers: Vec::new(),
         pending: Vec::new(),
     };
@@ -1086,9 +1194,9 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
     let t0 = ostd::time::now_ns();
     let mut running = 0;
     for level in &levels {
-        let k = s.start_level(level);
-        running += k;
-        if k < level.len() {
+        let (ready, complete) = s.start_level(level);
+        running += ready;
+        if !complete {
             break;
         }
     }
@@ -1156,6 +1264,9 @@ struct Boot {
     /// `kernel:mem-pressure`: as linhas baixa e crítica (ADR 0038, item 5),
     /// que o `root` manda nas palavras da resposta; 0 se não vierem.
     pressure: [Handle; 2],
+    /// A cota de páginas grandes (ADR 0082, item 6), na palavra seguinte; 0
+    /// se não houver reserva.
+    pages: Handle,
 }
 
 fn main(start: Start) -> ! {
@@ -1173,6 +1284,7 @@ fn main(start: Start) -> ! {
         device: Handle::from_raw(0),
         acpi: Handle::from_raw(0),
         pressure: [Handle::from_raw(0); 2],
+        pages: Handle::from_raw(0),
     };
     let mut boot = boot;
     if boot.log.raw() != 0 {
@@ -1208,9 +1320,11 @@ fn main(start: Start) -> ! {
             if r.msg.info.caps >= 3 {
                 boot.acpi = Handle::from_raw(caps[2]);
             }
-            if r.msg.info.words >= 2 {
-                boot.pressure = [r.msg.words[0], r.msg.words[1]]
+            if r.msg.info.words >= 3 {
+                let [low, critical, pages] = [r.msg.words[0], r.msg.words[1], r.msg.words[2]]
                     .map(|w| Handle::from_raw(u32::try_from(w).unwrap_or(0)));
+                boot.pressure = [low, critical];
+                boot.pages = pages;
             }
             ostd::debug::print("svcmgr: o root aceitou o anúncio");
         }

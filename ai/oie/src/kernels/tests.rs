@@ -1,7 +1,7 @@
 //! Cada nível contra o escalar, e o escalar contra os formatos do GGUF.
 
 use super::*;
-use crate::quant::{dequantize_q4k, dequantize_q5k, dequantize_q80};
+use crate::quant::{dequantize_q4k, dequantize_q5k, dequantize_q6k, dequantize_q80};
 
 /// Gerador congruente, o mesmo do roteiro que tirou os resumos abaixo.
 pub(crate) struct Lcg(pub(crate) u64);
@@ -29,12 +29,21 @@ impl Lcg {
 /// `blocks` blocos de bytes ao acaso, com os `F16` do começo trocados pelas
 /// escalas 0,0123 e 0,0456 vezes 1, 2 e 3.
 fn weights(seed: u64, blocks: usize, bytes: usize, halves: usize) -> Vec<u8> {
+    weights_at(seed, blocks, bytes, 0, halves)
+}
+
+/// Como [`weights`], em `Q6_K`, que tem um `F16` só, no fim do bloco.
+fn weights_q6k(seed: u64, blocks: usize) -> Vec<u8> {
+    weights_at(seed, blocks, Q6_K_BYTES, Q6_K_BYTES - 2, 1)
+}
+
+fn weights_at(seed: u64, blocks: usize, bytes: usize, at: usize, halves: usize) -> Vec<u8> {
     const HALVES: [[u16; 2]; 3] = [[0x224c, 0x29d6], [0x264c, 0x2dd6], [0x28b9, 0x3061]];
     let mut rng = Lcg(seed);
     let mut out: Vec<u8> = (0..blocks * bytes).map(|_| rng.byte()).collect();
     for (k, block) in out.chunks_exact_mut(bytes).enumerate() {
         for (h, v) in HALVES[k % 3][..halves].iter().enumerate() {
-            block[2 * h..2 * h + 2].copy_from_slice(&v.to_le_bytes());
+            block[at + 2 * h..at + 2 * h + 2].copy_from_slice(&v.to_le_bytes());
         }
     }
     out
@@ -58,6 +67,8 @@ fn formatos_iguais_aos_do_gguf() {
     assert_eq!(fnv(&out), 0xa214_2c37_12e0_94ec);
     dequantize_q5k(&weights(7, 3, Q5_K_BYTES, 2), &mut out).unwrap();
     assert_eq!(fnv(&out), 0xf15e_18dc_b135_48f5);
+    dequantize_q6k(&weights_q6k(7, 3), &mut out).unwrap();
+    assert_eq!(fnv(&out), 0xc368_9bd7_8b1e_2294);
     let out = &mut out[..96];
     dequantize_q80(&weights(7, 3, Q8_0_BYTES, 1), out).unwrap();
     assert_eq!(fnv(out), 0x2f64_9216_f852_d615);
@@ -126,6 +137,10 @@ fn produto_de_referencia_e_o_dos_valores() {
     dequantize_q5k(&rows, &mut w).unwrap();
     scalar().mul_q5k(&rows, &q, &mut out).unwrap();
     near(out[0], &w, 1.0 / 127.0);
+    let rows = weights_q6k(3, 3);
+    dequantize_q6k(&rows, &mut w).unwrap();
+    scalar().mul_q6k(&rows, &q, &mut out).unwrap();
+    near(out[0], &w, 1.0 / 127.0);
     let rows = weights(3, 24, Q8_0_BYTES, 1);
     dequantize_q80(&rows, &mut w).unwrap();
     scalar()
@@ -159,11 +174,24 @@ fn produtos_quantizados_iguais_ao_escalar() {
             };
             let (q4, q5) = (rows(4 * 5, Q4_K_BYTES, 2), rows(4 * 5, Q5_K_BYTES, 2));
             let q8 = rows(32 * 5, Q8_0_BYTES, 1);
+            let mut q6 = weights_q6k(9, 4 * 5);
+            for b in q6.chunks_exact_mut(Q6_K_BYTES) {
+                if let Some(v) = fill {
+                    // As escalas (192 a 207) ficam ao acaso ou em -128, a
+                    // de maior módulo.
+                    b[..192].fill(v);
+                    if v != 0x80 {
+                        b[192..208].fill(0x80);
+                    }
+                }
+            }
+            q6.insert(0, 0);
             let run = |k: Kernels| {
-                let mut out = [[0.0; 5]; 3];
+                let mut out = [[0.0; 5]; 4];
                 k.mul_q4k(&q4[1..], &qk, &mut out[0]).unwrap();
                 k.mul_q5k(&q5[1..], &qk, &mut out[1]).unwrap();
                 k.mul_q80(&q8[1..], &q80, &mut out[2]).unwrap();
+                k.mul_q6k(&q6[1..], &qk, &mut out[3]).unwrap();
                 bits(out.as_flattened())
             };
             let want = run(scalar());
@@ -181,15 +209,18 @@ fn toda_escala_f16_igual_ao_escalar() {
     let (qk, q80) = (quantized_k(&x), quantized_80(&x[..32]));
     let mut q4 = weights(1, 1, Q4_K_BYTES, 2);
     let mut q8 = weights(1, 1, Q8_0_BYTES, 1);
+    let mut q6 = weights_q6k(1, 1);
     for h in 0..=u16::MAX {
         for at in [0, 2] {
             q4[at..at + 2].copy_from_slice(&h.rotate_left(u32::from(at == 2)).to_le_bytes());
         }
         q8[..2].copy_from_slice(&h.to_le_bytes());
+        q6[208..].copy_from_slice(&h.to_le_bytes());
         let run = |k: Kernels| {
-            let mut out = [0.0; 2];
+            let mut out = [0.0; 3];
             k.mul_q4k(&q4, &qk, &mut out[..1]).unwrap();
-            k.mul_q80(&q8, &q80, &mut out[1..]).unwrap();
+            k.mul_q80(&q8, &q80, &mut out[1..2]).unwrap();
+            k.mul_q6k(&q6, &qk, &mut out[2..]).unwrap();
             // O sinal e a carga de um NaN dependem da ordem dos operandos.
             out.map(|v| if v.is_nan() { u32::MAX } else { v.to_bits() })
         };
@@ -323,6 +354,8 @@ fn tamanhos_que_nao_combinam_sao_recusados() {
     assert_eq!(k.mul_q4k(&[0; 144 * 6 - 1], &x, &mut out), Err(ShapeError));
     assert_eq!(k.mul_q5k(&[0; 144 * 6], &x, &mut out), Err(ShapeError));
     assert_eq!(k.mul_q80(&[0; 34 * 7], &x80, &mut out), Err(ShapeError));
+    assert!(k.mul_q6k(&[0; 210 * 6], &x, &mut out).is_ok());
+    assert_eq!(k.mul_q6k(&[0; 144 * 6], &x, &mut out), Err(ShapeError));
     assert_eq!(k.mul_q4k(&[], &[], &mut out), Err(ShapeError));
     assert_eq!(k.quantize_k(&[0.0; 255], &mut [Q8K::ZERO]), Err(ShapeError));
     assert_eq!(k.quantize_80(&[0.0; 33], &mut [Q80::ZERO]), Err(ShapeError));

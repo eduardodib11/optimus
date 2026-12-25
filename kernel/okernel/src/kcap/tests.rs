@@ -1,9 +1,11 @@
 //! Testes de kernel de objetos e capabilities.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use kabi::{Error, ObjectType, Rights};
 use okernel::cap::object::object_bytes;
+use okernel::cap::quota::MAX_SPLITS;
 use okernel::cap::{CapSpace, MemoryQuota, obj_create, xcdt};
 
 use okernel::cap::space::Revoke;
@@ -27,6 +29,10 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "cap.handle_antigo_retorna_invalid_handle",
         run: handle_antigo,
+    },
+    Test {
+        name: "cap.cotas_em_cadeia_param_no_teto_e_voltam",
+        run: cotas_em_cadeia,
     },
     Test {
         name: "cap.capspace_cresce_e_devolve_a_cota",
@@ -125,6 +131,30 @@ fn capspace_cresce() -> Outcome {
     ensure!(handles.len() == 10_000);
     drop(space);
     ensure!(root.used() == before);
+    Ok(())
+}
+
+/// A maior cadeia de `SPLIT`s: um nível além do teto é recusado sem cobrar
+/// (ADR 0094), e soltar só a última cota devolve as mães todas (T-857).
+fn cotas_em_cadeia() -> Outcome {
+    let root = root_quota().ok_or("sem cota raiz")?;
+    let (quota0, live0) = (root.used(), kheap::live_blocks());
+    let per_object = object_bytes::<MemoryQuota>();
+    let mut last = Arc::clone(&root);
+    for left in (1..=u64::from(MAX_SPLITS)).rev() {
+        let child = obj_create(&last, ObjectType::MemoryQuota, left * per_object)
+            .map_err(|_| "obj_create falhou")?;
+        last = Arc::clone(child.as_quota().map_err(|_| "tipo")?);
+    }
+    ensure!(obj_create(&last, ObjectType::MemoryQuota, 0).err() == Some(Error::InvalidArgument));
+    ensure!(last.used() == 0);
+    ensure!(root.used() == quota0 + (u64::from(MAX_SPLITS) + 1) * per_object);
+    let t0 = now_ns();
+    drop(last);
+    let elapsed = now_ns() - t0;
+    ensure!(root.used() == quota0);
+    ensure!(kheap::live_blocks() == live0);
+    info!("ktest: · cadeia de {MAX_SPLITS} cotas solta em {elapsed} ns");
     Ok(())
 }
 

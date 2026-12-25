@@ -74,6 +74,31 @@ pub const ROOT_ANCHORS: &[Anchor<'static>] = &[
     },
 ];
 
+/// Outra âncora para a raiz, no lugar de [`ROOT_ANCHORS`]: o `DS` com
+/// SHA-256 que o `netd.dns` traz (imagem de teste).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootKey {
+    /// Etiqueta da chave.
+    pub key_tag: u16,
+    /// Algoritmo da chave.
+    pub alg: u8,
+    /// SHA-256 do nome raiz e do `DNSKEY`.
+    pub digest: [u8; 32],
+}
+
+impl RootKey {
+    /// A delegação em que confiar.
+    #[must_use]
+    pub const fn anchor(&self) -> Anchor<'_> {
+        Anchor {
+            key_tag: self.key_tag,
+            alg: self.alg,
+            digest_type: 2,
+            digest: &self.digest,
+        }
+    }
+}
+
 /// Por que a resposta foi recusada.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -91,6 +116,22 @@ pub enum Reason {
     BadDenial,
     /// Passou de um dos tetos de trabalho.
     Limit,
+}
+
+impl Reason {
+    /// Texto para o registro do sistema.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Parse => "resposta fora do formato",
+            Self::BadSignature => "assinatura inválida",
+            Self::Expired => "assinatura vencida",
+            Self::Unsigned => "assinatura ausente",
+            Self::NoKey => "chave não confere com a delegação",
+            Self::BadDenial => "negação de existência falsa",
+            Self::Limit => "resposta acima dos limites",
+        }
+    }
 }
 
 /// O próximo passo de uma validação.
@@ -455,6 +496,14 @@ impl Validator {
     #[must_use]
     pub fn pending(&self) -> (&[u8], u16) {
         (&self.pending.0, self.pending.1)
+    }
+
+    /// `msg` é a resposta à consulta pendente e veio cortada (`TC`): o
+    /// transporte a repete por outro caminho.
+    #[must_use]
+    pub fn truncated(&self, msg: &[u8], id: u16) -> bool {
+        wire::answers(msg, id, &self.pending.0, self.pending.1)
+            && wire::be16(msg, 2).is_some_and(|f| f & 0x0200 != 0)
     }
 
     /// Guarda a resposta à consulta pendente, feita com `id`. `false`: não é

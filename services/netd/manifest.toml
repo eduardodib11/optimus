@@ -5,7 +5,8 @@
 # o controlador SMBus do q35 (`8086:2930`), que existe em toda VM do teste e
 # não tem outro driver. Casar por classe de rede fica para quando o `devmgr`
 # souber. O `netd` religa o dispositivo quando o `svcmgr` o reinicia (ADR
-# 0068, item 6; reanexo como o da ADR 0067).
+# 0068, item 6; reanexo como o da ADR 0067). A hora do `timed` é a das
+# validades do DNSSEC (T-854; ADR 0090, item 8).
 [service]
 name = "netd"
 binary = "netd"
@@ -13,7 +14,7 @@ priority = 150
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.net.NetDevice@1?"]
+needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.net.NetDevice@1?", "svc:optimus.time.Clock@1?"]
 provides = ["optimus.net.Socket@1.0"]
 
 [match]
