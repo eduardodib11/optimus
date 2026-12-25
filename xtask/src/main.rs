@@ -21,6 +21,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod paginas_grandes;
 mod perfil;
 mod senha_faixa;
 mod unsafe_budget;
@@ -101,6 +102,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
+    ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
@@ -144,6 +146,7 @@ const HOST_TESTED: &[&str] = &[
     "ojson",
     "ohud",
     "ohttp",
+    "ops",
     "ofont",
     "forge",
     "holo",
@@ -265,6 +268,9 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
+    /// pedir `mem:pages:`.
+    Pages,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
 }
@@ -278,7 +284,7 @@ impl Bootfs {
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
-            Self::Pressure => (&["memcli"], &[]),
+            Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -650,14 +656,19 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if bootfs == Bootfs::Pressure {
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages) {
         // A cota do `memcli` não cabe junto com os outros serviços.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
-        inputs.push(root().join("services/memcli/teste.toml"));
+        let dir = root().join("services/memcli");
+        if bootfs == Bootfs::Pages {
+            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
+        } else {
+            inputs.push(dir.join("teste.toml"));
+        }
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1419,6 +1430,12 @@ macro_rules! m4_markers {
             "netd: dns: enlace seguro 1 no ar",
             "netcli: dns: nome resolvido por DoT e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
+            // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
+            // zona de teste até a âncora do `netd.dns`.
+            "netd: dns: DNSSEC com a âncora do netd.dns",
+            "netd: dns: DNSSEC ok: eco.optimus.test",
+            "netd: dns: assinatura inválida: adulterada.optimus.test",
+            "netcli: dns: assinatura DNSSEC inválida recusada",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -2061,7 +2078,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure => {}
+            Bootfs::Pressure | Bootfs::Pages => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2852,7 +2869,8 @@ fn trusted_strip(opts: &Options) -> Result {
 
 /// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
 /// memória está acabando. A máquina leva pouca memória para o lastro do
-/// `memcli` (até 40 MiB) bastar.
+/// `memcli` (até 40 MiB) bastar. No fim o `memcli` sai com uma região
+/// registrada, que o `memd` solta em até 1 s (T-855).
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pressure,
@@ -2866,6 +2884,7 @@ fn memory_pressure(opts: &Options) -> Result {
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
             "memcli: despejo sob pressão ok",
+            "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -2875,7 +2894,35 @@ fn memory_pressure(opts: &Options) -> Result {
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_orphan_release(&boot_scenario(&plain, &sc)?)
+}
+
+/// Prazo para o `memd` soltar as regiões de um cliente morto (T-855).
+const ORPHAN_DEADLINE_NS: u64 = 1_000_000_000;
+
+/// Do `t=` que o `memcli` imprime antes de sair ao `t=` da soltura no
+/// `memd`, os dois no relógio do sistema.
+fn check_orphan_release(serial: &str) -> Result {
+    let stamp = |mark: &str| {
+        serial
+            .lines()
+            .find(|l| l.contains(mark))
+            .and_then(|l| l.split_once("(t="))
+            .and_then(|(_, t)| t.split_once(')'))
+            .and_then(|(t, _)| t.parse::<u64>().ok())
+            .ok_or_else(|| format!("sem o t= de \"{mark}\""))
+    };
+    let exit = stamp("memcli: saindo com uma região registrada")?;
+    let released = stamp("região(ões) solta(s)")?;
+    let took = released.saturating_sub(exit);
+    if took > ORPHAN_DEADLINE_NS {
+        return Err(format!("o memd levou {took} ns para soltar a região"));
+    }
+    println!(
+        "xtask: região de cliente morto solta em {} ms",
+        took / 1_000_000
+    );
+    Ok(())
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
@@ -3847,9 +3894,11 @@ fn net_options(opts: &Options) -> Options {
 /// O `netd.dns` da imagem de teste (T-730; ADR 0076, item 9): o servidor `DoT`
 /// do `tlshost` (porta base + 3), autenticado pelo `pin` do SPKI dele, e
 /// `claro=nega`, o padrão: nada do que o `netd` resolve sai em claro. O
-/// `pin` é o de `tlshost::P256_PIN_HEX`.
+/// `pin` é o de `tlshost::P256_PIN_HEX`. A `ancora` é a raiz das zonas
+/// assinadas que o `tlshost` serve (`lib/onet/testdata/dnssec/gerar.py`).
 const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
-    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega";
+    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
+    ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
 /// Pacotes de rede e TLS testados no host.
 const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
@@ -4011,6 +4060,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;
+        paginas_grandes::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

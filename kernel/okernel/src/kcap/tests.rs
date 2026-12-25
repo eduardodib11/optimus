@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use kabi::{Error, ObjectType, Rights};
 use okernel::cap::object::object_bytes;
+use okernel::cap::quota::MAX_SPLITS;
 use okernel::cap::{CapSpace, MemoryQuota, obj_create, xcdt};
 
 use okernel::cap::space::Revoke;
@@ -30,7 +31,7 @@ pub const TESTS: &[Test] = &[
         run: handle_antigo,
     },
     Test {
-        name: "cap.cotas_em_cadeia_longa_soltam_sem_pilha",
+        name: "cap.cotas_em_cadeia_param_no_teto_e_voltam",
         run: cotas_em_cadeia,
     },
     Test {
@@ -43,9 +44,6 @@ pub const TESTS: &[Test] = &[
     },
 ];
 
-/// Elos do teste da cadeia de cotas: com um quadro de pilha por elo, 400 já
-/// estouravam a pilha (T-857).
-const QUOTA_CHAIN: u64 = 10_000;
 /// Capabilities derivadas no teste de revogação (aceite do T-204).
 const REVOKE_CAPS: usize = 100_000;
 /// Maior fatia aceita com KVM ou em hardware real (aceite do T-204).
@@ -136,29 +134,27 @@ fn capspace_cresce() -> Outcome {
     Ok(())
 }
 
-/// Soltar a última cota de uma cadeia de `SPLIT`s solta todas as mães. Um
-/// serviço monta a cadeia guardando só a capability da última, a poucas
-/// dezenas de bytes por elo: soltar não pode gastar pilha por elo (T-857).
+/// A maior cadeia de `SPLIT`s: um nível além do teto é recusado sem cobrar
+/// (ADR 0094), e soltar só a última cota devolve as mães todas (T-857).
 fn cotas_em_cadeia() -> Outcome {
     let root = root_quota().ok_or("sem cota raiz")?;
     let (quota0, live0) = (root.used(), kheap::live_blocks());
     let per_object = object_bytes::<MemoryQuota>();
     let mut last = Arc::clone(&root);
-    for left in (0..QUOTA_CHAIN).rev() {
+    for left in (1..=u64::from(MAX_SPLITS)).rev() {
         let child = obj_create(&last, ObjectType::MemoryQuota, left * per_object)
             .map_err(|_| "obj_create falhou")?;
         last = Arc::clone(child.as_quota().map_err(|_| "tipo")?);
     }
-    ensure!(root.used() == quota0 + QUOTA_CHAIN * per_object);
+    ensure!(obj_create(&last, ObjectType::MemoryQuota, 0).err() == Some(Error::InvalidArgument));
+    ensure!(last.used() == 0);
+    ensure!(root.used() == quota0 + (u64::from(MAX_SPLITS) + 1) * per_object);
     let t0 = now_ns();
     drop(last);
     let elapsed = now_ns() - t0;
     ensure!(root.used() == quota0);
     ensure!(kheap::live_blocks() == live0);
-    info!(
-        "ktest: · cadeia de {QUOTA_CHAIN} cotas ({per_object} bytes cada) solta em {} µs",
-        elapsed / 1000
-    );
+    info!("ktest: · cadeia de {MAX_SPLITS} cotas solta em {elapsed} ns");
     Ok(())
 }
 

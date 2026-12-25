@@ -12,6 +12,7 @@
 extern crate alloc;
 
 mod mem_cliente;
+mod paginas;
 // A partida dos clientes de teste do `displayd` serve aqui também.
 #[path = "../../surfcli/src/sessao.rs"]
 mod sessao;
@@ -29,6 +30,8 @@ use ostd::svc::Session;
 ostd::entry!(main);
 
 const CACHE_VA: u64 = 0x30_0000_0000;
+/// A região que o `memcli` deixa registrada ao sair (T-855).
+const ORPHAN_VA: u64 = 0x31_0000_0000;
 /// Blocos do cache (1 MiB).
 const BLOCKS: usize = 256;
 /// Cada pedaço do lastro.
@@ -144,6 +147,27 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
         "memcli: despejo sob pressão ok (páginas {} -> {left}; {ok} blocos certos, {lost} perdidos, 0 errados)",
         low.lazy_committed
     ));
+    orphan(s, &mem, quota)
+}
+
+/// T-855: sai com uma região registrada e sem `unmanage`; o `memd` tem de
+/// soltá-la sozinho (o `xtask` confere o prazo pelos dois `t=`).
+fn orphan(s: &mut Session, mem: &MemCliente, quota: Handle) -> Result<(), &'static str> {
+    let slots = LazySlots::new(quota, ORPHAN_VA, 1).map_err(|_| "LazySlots")?;
+    mem.manage(
+        &mut s.buffer,
+        slots.object(),
+        ORPHAN_VA,
+        BLOCK_SIZE as u64,
+        RegionKind::Anon,
+        0,
+    )
+    .map_err(|_| "chamada manage")?
+    .map_err(|_| "manage recusado")?;
+    ostd::debug::print_fmt(format_args!(
+        "memcli: saindo com uma região registrada (t={})",
+        ostd::time::now_ns()
+    ));
     Ok(())
 }
 
@@ -151,7 +175,12 @@ fn main(start: Start) -> ! {
     let Some(mut s) = sessao::start(&start) else {
         ostd::thread::exit()
     };
-    if let Err(e) = run(&mut s) {
+    // Com `mem:pages:` no manifesto, o teste é o das páginas de 2 MiB (T-812).
+    let done = match s.boot.pages() {
+        Some(h) => paginas::run(Handle::from_raw(h)),
+        None => run(&mut s),
+    };
+    if let Err(e) = done {
         ostd::debug::print_fmt(format_args!("memcli: falhou: {e}"));
     }
     ostd::thread::exit()

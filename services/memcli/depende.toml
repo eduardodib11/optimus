@@ -1,0 +1,14 @@
+# Depende do `memcli-demais`, que não parte (T-812): fica de fora também, sem
+# contar como falha da partida.
+[service]
+name = "memcli-depende"
+binary = "memcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:768KiB", "kernel:debug", "svc:optimus.test.Paginas@1"]
+provides = []
+
+[limits]
+max_threads = 1
