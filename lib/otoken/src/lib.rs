@@ -78,6 +78,10 @@ impl Tokenizer {
 
     /// Acrescenta a `out` os tokens de `text`. Sem BOS: o Granite não o usa.
     ///
+    /// A memória de trabalho cresce com a maior palavra (algumas dezenas de
+    /// bytes por byte dela). Quem recebe texto de fora limita o tamanho
+    /// antes de chamar.
+    ///
     /// # Errors
     /// Texto de 4 GiB ou mais.
     pub fn encode(&self, text: &str, out: &mut Vec<u32>) -> Result<(), Error> {
@@ -100,10 +104,10 @@ impl Tokenizer {
         self.index.bytes(id)
     }
 
-    /// Id de um token de controle, pelo nome exato.
+    /// Id de um token de controle, pelo nome exato; repetido, vale o último.
     #[must_use]
     pub fn control_id(&self, name: &str) -> Option<u32> {
-        let found = self.index.controls.iter().find(|(_, n)| n == name);
+        let found = self.index.controls.iter().rev().find(|(_, n)| n == name);
         found.map(|&(id, _)| id)
     }
 

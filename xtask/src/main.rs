@@ -4903,7 +4903,14 @@ fn check_fuzz(serial: &str, exit: std::result::Result<Option<i32>, ()>, seed: u6
 /// Formatação, clippy em cada alvo e a regra de `unsafe` da seção 17.1.
 fn check() -> Result {
     status(cargo().args(["fmt", "--all", "--check"]))?;
-    for tool in ["xtask", "mkobfs", "oidlc", "mkmanifest", "mkroots"] {
+    for tool in [
+        "xtask",
+        "mkobfs",
+        "oidlc",
+        "mkmanifest",
+        "mkroots",
+        "mkunicode",
+    ] {
         status(cargo().args([
             "clippy",
             "--package",

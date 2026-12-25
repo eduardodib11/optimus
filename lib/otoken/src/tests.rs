@@ -278,3 +278,17 @@ fn long_words_stay_fast() {
     let ids = encode(&t, &text);
     assert_eq!(decode(&t, &ids), text.as_bytes());
 }
+
+/// Como no `llama.cpp` e nos tokens comuns: nome repetido vale o último id.
+#[test]
+fn repeated_control_name_means_the_last_id() {
+    let mut tokens = byte_tokens();
+    let mut types = vec![NORMAL; 256];
+    for _ in 0..2 {
+        tokens.push("<|fim|>".into());
+        types.push(3);
+    }
+    let t = build("gpt2", "dbrx", &tokens, &types, &[]).unwrap();
+    assert_eq!(t.control_id("<|fim|>"), Some(257));
+    assert_eq!(t.control_name(256), Some("<|fim|>"));
+}

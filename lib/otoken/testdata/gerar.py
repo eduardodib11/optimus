@@ -68,6 +68,14 @@ def main(small, large):
     types = fields["tokenizer.ggml.token_type"].contents()
     merges = fields["tokenizer.ggml.merges"].contents()
 
+    # O recorte sai do modelo pequeno e serve aos dois: no grande só mudam
+    # os nomes de tokens especiais, que não são comuns (tipo 1).
+    other = gguf.GGUFReader(large).fields
+    assert other["tokenizer.ggml.token_type"].contents() == types
+    assert other["tokenizer.ggml.merges"].contents() == merges
+    others = other["tokenizer.ggml.tokens"].contents()
+    assert all(kind != 1 or a == b for a, b, kind in zip(tokens, others, types))
+
     decode = byte_decoder()
     subs = set()
     for case in CASES:
