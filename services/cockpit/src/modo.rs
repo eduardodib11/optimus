@@ -106,6 +106,8 @@ pub struct Cockpit {
     /// O próximo quadro rola até o foco aparecer.
     pub seguir_foco: bool,
     aperto: Option<Aperto>,
+    /// Onde o ponteiro está, se já se mexeu.
+    cursor: Option<(i32, i32)>,
     shift: [bool; 2],
     visto: Option<Estado>,
 }
@@ -240,22 +242,33 @@ impl Cockpit {
     /// O ponteiro em (`x`, `y`) da superfície, sobre o quadro de `mapa`.
     /// `true` se a tela pode ter mudado.
     pub fn ponteiro(&mut self, x: u16, y: u16, botoes: u8, mapa: &Mapa) -> bool {
+        let sobre = |s: &Self| mapa.cartao.is_some_and(|r| s.sobre(r));
+        let antes = sobre(self);
+        self.cursor = Some((x.into(), y.into()));
         if self.modo != Modo::Tarefa {
             self.aperto = None;
             return false;
         }
-        match gesto(&mut self.aperto, x.into(), y.into(), botoes & 1 != 0) {
-            Gesto::Nenhum => false,
-            Gesto::Rolar(d) => {
-                let antes = self.rolagem;
-                self.rolagem = antes.saturating_add(d).clamp(0, mapa.maximo);
-                antes != self.rolagem
+        let mudou = antes != sobre(self);
+        mudou
+            | match gesto(&mut self.aperto, x.into(), y.into(), botoes & 1 != 0) {
+                Gesto::Nenhum => false,
+                Gesto::Rolar(d) => {
+                    let antes = self.rolagem;
+                    self.rolagem = antes.saturating_add(d).clamp(0, mapa.maximo);
+                    antes != self.rolagem
+                }
+                Gesto::Clique(x, y) => mapa.item(x, y).is_some_and(|i| {
+                    let efeito = self.formularios.clicar(i);
+                    self.formulario(efeito)
+                }),
             }
-            Gesto::Clique(x, y) => mapa.item(x, y).is_some_and(|i| {
-                let efeito = self.formularios.clicar(i);
-                self.formulario(efeito)
-            }),
-        }
+    }
+
+    /// `true` se o ponteiro está em `r`.
+    pub(crate) fn sobre(&self, r: forge::Rect) -> bool {
+        self.cursor
+            .is_some_and(|(x, y)| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
     }
 
     /// Guarda a rolagem que o quadro de `mapa` usou, já dentro dos limites.

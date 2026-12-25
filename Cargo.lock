@@ -575,8 +575,12 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "memd",
+ "obcache",
  "oidl-rt",
  "optcrypt",
+ "optfs",
+ "optfs-format",
  "ostd",
  "osvc",
 ]
