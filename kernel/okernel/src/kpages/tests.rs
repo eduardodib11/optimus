@@ -212,10 +212,12 @@ fn tipo_errado() -> Outcome {
     Ok(())
 }
 
-/// Pela syscall: o objeto nasce sem `EXEC`, `vm_map` ainda o recusa e
-/// apagar a capability devolve os blocos. O tempo de cada fatia vai ao log.
+/// Pela syscall: o objeto nasce sem `EXEC`, `vm_map` só o aceita em
+/// múltiplos de 2 MiB e apagar as capabilities devolve os blocos. O tempo de
+/// cada fatia vai ao log.
 fn syscall_em_fatias() -> Outcome {
-    use kabi::Syscall::{CapDelete, ObjCreate, VmMap};
+    use kabi::Syscall::{CapDelete, ObjCreate, VmMap, VmUnmap};
+    use kabi::vm::{EXEC, WRITE};
     let q = quota().ok_or("sem cota de páginas grandes")?;
     let (space, common) = root_cap_space().map_err(|_| "cspace")?;
     let pages = space
@@ -236,8 +238,16 @@ fn syscall_em_fatias() -> Outcome {
     ensure!(q.used() == 2 * B);
     let ty = ObjectType::AddressSpace.to_raw();
     let [a, ..] = call(ObjCreate, [raw(common), ty, 0, 0, 0, 0]).map_err(|_| "AddressSpace")?;
-    ensure!(call(VmMap, [a, m, B, 0, B, 0]) == Err(Error::NotSupported));
+    let map = |va, off, len, flags| call(VmMap, [a, m, va, off, len, flags]).err();
+    ensure!(map(B, 0, B, EXEC) == Some(Error::AccessDenied));
+    ensure!(map(B, 0, 4096, 0) == Some(Error::InvalidArgument));
+    ensure!(map(B + 4096, 0, B, 0) == Some(Error::InvalidArgument));
+    ensure!(map(B, B, B, WRITE).is_none());
+    ensure!(call(VmUnmap, [a, B, 4096, 0, 0, 0]) == Err(Error::InvalidArgument));
+    // A região guarda o objeto depois que a capability some.
     ensure!(call(CapDelete, [m, 0, 0, 0, 0, 0]).is_ok());
+    ensure!(q.used() == 2 * B);
+    ensure!(call(VmUnmap, [a, B, B, 0, 0, 0]).is_ok());
     ensure!(q.used() == 0 && stats().0 == stats().1);
     // Fatias medidas à parte, sem as trocas de thread no meio.
     let platform = platform::get().ok_or("plataforma")?;

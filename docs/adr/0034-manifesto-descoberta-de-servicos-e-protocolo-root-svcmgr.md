@@ -167,6 +167,7 @@ leitor é um alvo de fuzzing, 17.3), inclusive a ausência de ciclo.
 |---|---|---|---|
 | `svc:optimus.log.Log@1` (ou `.2` = menor mínima) | 1 | `Endpoint` com `SEND`, badge do cliente (item 8) | `svcmgr` (derivado do endpoint do provedor) |
 | `mem:quota:32MiB` | 2 | `MemoryQuota` com `CREATE|SPLIT` e esse orçamento; é a cota do processo, **obrigatória e única** (o `mkmanifest` recusa zero ou mais de uma) | `root`, pedido pelo `svcmgr` |
+| `mem:pages:512MiB` (ADR 0082) | 2 | `MemoryQuota` da reserva de páginas de 2 MiB, com `CREATE|SPLIT`; no máximo uma | `svcmgr`, com `SPLIT` da que o `root` lhe passou |
 | `dev:net/*` | 3 | MMIO, `Interrupt` e `DmaDomain` do padrão | `devmgr` (**não existe no M3**) |
 | `fs:<dir>[:ro|:rw]` | 4 | `Endpoint` de diretório (ADR 0011) | `storaged`/`optfs` (**fora do M3**) |
 | `kernel:debug`, `kernel:mem-pressure` | 5 | capability de origem do kernel (`DebugLog`, `Interrupt` de pressão; ADRs 0036 e 0038) | `root` (do kernel pool, entregue pela tabela de partida da ADR 0036) |
