@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicU64;
 
-use oie::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
+use oie::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q6_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
 use oie::{Avx2, Kernels, Level, probe};
 use ostd::arch::{cpu, simd_reset};
 
@@ -31,11 +31,12 @@ fn bytes(n: usize) -> Vec<u8> {
     core::iter::repeat_with(next).take(n).collect()
 }
 
-/// Linhas de blocos ao acaso com escalas pequenas (`F16` 0,0123).
-fn rows(blocks: usize, size: usize, halves: usize) -> Vec<u8> {
+/// Linhas de blocos ao acaso com escalas pequenas (`F16` 0,0123): `halves`
+/// delas a partir do byte `at` de cada bloco.
+fn rows(blocks: usize, size: usize, at: usize, halves: usize) -> Vec<u8> {
     let mut out = bytes(ROWS * blocks * size);
     for block in out.chunks_exact_mut(size) {
-        for half in block[..2 * halves].chunks_exact_mut(2) {
+        for half in block[at..at + 2 * halves].chunks_exact_mut(2) {
             half.copy_from_slice(&0x224c_u16.to_le_bytes());
         }
     }
@@ -51,10 +52,11 @@ fn run(k: Kernels, x: &[f32]) -> Result<(Vec<u32>, Vec<f32>), oie::ShapeError> {
     );
     k.quantize_k(x, &mut qk)?;
     k.quantize_80(x, &mut q80)?;
-    let mut out = [[0.0f32; ROWS]; 3];
-    k.mul_q4k(&rows(qk.len(), Q4_K_BYTES, 2), &qk, &mut out[0])?;
-    k.mul_q5k(&rows(qk.len(), Q5_K_BYTES, 2), &qk, &mut out[1])?;
-    k.mul_q80(&rows(q80.len(), Q8_0_BYTES, 1), &q80, &mut out[2])?;
+    let mut out = [[0.0f32; ROWS]; 4];
+    k.mul_q4k(&rows(qk.len(), Q4_K_BYTES, 0, 2), &qk, &mut out[0])?;
+    k.mul_q5k(&rows(qk.len(), Q5_K_BYTES, 0, 2), &qk, &mut out[1])?;
+    k.mul_q80(&rows(q80.len(), Q8_0_BYTES, 0, 1), &q80, &mut out[2])?;
+    k.mul_q6k(&rows(qk.len(), Q6_K_BYTES, 208, 1), &qk, &mut out[3])?;
     let exact = out.as_flattened().iter().map(|v| v.to_bits()).collect();
     // Um tamanho com resto, e em `F16` na volta.
     let x = &x[..77];
