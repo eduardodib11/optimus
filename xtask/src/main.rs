@@ -111,6 +111,9 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
     ("utest", "services/utest/src/main.rs", USER_TARGET),
+    ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
+    ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
+    ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -155,6 +158,8 @@ const HOST_TESTED: &[&str] = &[
     "cockpit",
     "hudcli",
     "memcli",
+    "oai",
+    "oie-roteiro",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -266,6 +271,9 @@ enum Bootfs {
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
+    /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
+    /// e os dois.
+    Ai,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
@@ -283,6 +291,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
+            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -422,7 +431,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "all" => {
+            | "caos-display" | "pressure" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -552,7 +561,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "oie-roteiro" | "oie-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -711,15 +722,19 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages) {
-        // A cota do `memcli` não cabe junto com os outros serviços.
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
+        // Só o essencial: a cota do `memcli` não cabe junto com os outros
+        // serviços, e o cenário de IA não precisa deles.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
         let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Pages {
+        if bootfs == Bootfs::Ai {
+            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
+            inputs.push(root().join("ai/oie-teste/teste.toml"));
+        } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
             inputs.push(dir.join("teste.toml"));
@@ -2137,7 +2152,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages => {}
+            Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2984,6 +2999,30 @@ fn check_orphan_release(serial: &str) -> Result {
         took / 1_000_000
     );
     Ok(())
+}
+
+/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+fn ai(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Ai,
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no dublê",
+        markers: &[
+            "oie-teste: Infer@1 ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
+    };
+    boot_scenario(&plain, &sc).map(drop)
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
@@ -4122,6 +4161,9 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;
         paginas_grandes::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "ai" | "all") {
+        ai(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
