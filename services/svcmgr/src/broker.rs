@@ -61,6 +61,7 @@ pub const TRUSTED: &str = "optimus.display.Trusted";
 pub const HUD: &str = "optimus.hud.Hud";
 /// A interface do `memd` (ADR 0038, item 4): o `manage` leva o objeto.
 pub const MEM: &str = "optimus.mem.Mem";
+const STATUS: &str = "optimus.sys.Status";
 
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
@@ -300,6 +301,15 @@ impl Broker {
     pub fn is_memory_server(&self, id: u32) -> bool {
         let mem = interface_id(MEM, 1);
         self.entry(id).is_some_and(|e| e.provide_ids.contains(&mem))
+    }
+
+    /// `id` é o `statd`: provê `optimus.sys.Status@1` e lê o `health`
+    /// (T-819).
+    #[must_use]
+    pub fn is_status_server(&self, id: u32) -> bool {
+        let status = interface_id(STATUS, 1);
+        self.entry(id)
+            .is_some_and(|e| e.provide_ids.contains(&status))
     }
 
     /// O texto da política `net:access:` de `id`, se o manifesto tem.

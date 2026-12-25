@@ -1,0 +1,15 @@
+# `statd` (T-819; ADR 0089): o único provedor do estado do sistema. Serve
+# `optimus.sys.Status@1` e, no mesmo endpoint, o `optimus.hud.Feed@1` que o
+# `cockpit` lê a cada segundo. Não usa o heap: por isso a cota pequena.
+[service]
+name = "statd"
+binary = "statd"
+priority = 130
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "kernel:stats", "svc:optimus.net.Socket@1?"]
+provides = ["optimus.sys.Status@1.0"]
+
+[limits]
+max_threads = 1

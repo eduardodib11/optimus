@@ -65,6 +65,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("svcmgr", "services/svcmgr/src/main.rs", USER_TARGET),
     ("memd", "services/memd/src/main.rs", USER_TARGET),
     ("timed", "services/timed/src/main.rs", USER_TARGET),
+    ("statd", "services/statd/src/main.rs", USER_TARGET),
     ("logd", "services/logd/src/main.rs", USER_TARGET),
     ("pcid", "services/pcid/src/main.rs", USER_TARGET),
     ("acpid", "services/acpid/src/main.rs", USER_TARGET),
@@ -135,6 +136,7 @@ const HOST_TESTED: &[&str] = &[
     "opci",
     "svcmgr",
     "timed",
+    "statd",
     "virtio-core",
     "acpid",
     "mktz",
@@ -191,7 +193,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: cockpit em Running",
-    "svcmgr: 11 serviços em Running",
+    "svcmgr: statd em Running",
+    "svcmgr: 12 serviços em Running",
+    // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
+    "statd: cpu=",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -548,11 +553,13 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "okernel" => &["-C", "code-model=kernel", "-C", "relocation-model=pie"],
         // Binários de usuário: ET_EXEC no endereço de `lib/ostd/user.ld`
         // (o kernel ainda não reloca processos; ASLR de usuário depois).
-        "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
-        | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
-        | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" => &["-C", "relocation-model=static"],
+        "root" | "hello" | "svcmgr" | "timed" | "statd" | "logd" | "memd" | "pcid" | "acpid"
+        | "devmgr" | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console"
+        | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
+        | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
+        | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -592,6 +599,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("hello", "hello"),
     ("svcmgr", "svcmgr"),
     ("timed", "timed"),
+    ("statd", "statd"),
     ("logd", "logd"),
     ("memd", "memd"),
     ("pcid", "pcid"),

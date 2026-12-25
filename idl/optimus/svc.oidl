@@ -1,12 +1,13 @@
 // Protocolo entre os serviços e o `svcmgr` (ADR 0034, item 6). O código
 // à mão em lib/osvc segue esta especificação até os stubs gerados.
-package optimus.svc @1.5;
+package optimus.svc @1.7;
 
 struct CapDesc { kind: u8, index: u16, handle: u32, name_hash: u32 }
 struct Boot { caps: vec<CapDesc, 96>, generation: u16 }
 enum SvcError : u8 { NotInManifest, NotRunning, VersionTooOld, Busy }
 // Um driver do conjunto compilado (ADR 0042, item 3): `rules` são os nomes
 // das necessidades `dev:` (as regras de `[match]`).
+struct Health { restarted: u32, dma_faults: u32 }
 struct DriverInfo { id: u32, total: u16, name: string<31>, rules: vec<string<63>, 16> }
 
 interface Supervisor {
@@ -33,4 +34,10 @@ interface Supervisor {
     // `optimus.net.Socket`: o texto da entrada `netd.dns` do bootfs (o
     // servidor DoT e a política de queda); vazio se a imagem não a traz.
     net_dns() -> result<string<480>, SvcError>;
+    // Nasce na 1.6 (ADR 0068, item 6; T-855), para quem provê
+    // `optimus.net.Socket` ou `optimus.mem.Mem`: a geração da instância viva.
+    instance(id: u32) -> result<u16, SvcError>;
+    // Nasce na 1.7 (T-819; ADR 0089, item 3), só para quem provê
+    // `optimus.sys.Status` (o `statd`): serviços reiniciados e faltas de DMA.
+    health() -> result<Health, SvcError>;
 }
