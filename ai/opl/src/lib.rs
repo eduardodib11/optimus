@@ -92,6 +92,13 @@ impl Labels {
         ("AI", Self::AI),
     ];
 
+    /// O conjunto do byte `Origin` do OIDL (os mesmos bits). `None` com bit que
+    /// não existe.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        if bits < 32 { Some(Self(bits)) } else { None }
+    }
+
     /// União dos dois conjuntos.
     #[must_use]
     pub const fn union(self, other: Self) -> Self {
