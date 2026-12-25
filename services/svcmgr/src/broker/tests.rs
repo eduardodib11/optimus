@@ -503,3 +503,19 @@ fn paginas_grandes_so_para_quem_pede() {
     // Quem não pede não recebe, mesmo que o `svcmgr` se engane.
     assert_eq!(tenta(2, Some(PAGES)), Ok(vec![QUOTA_INDEX]));
 }
+
+#[test]
+fn depende_so_pelo_svc_obrigatorio() {
+    let b = Broker::new(vec![
+        manifest("modeld", &["mem:pages:64MiB"], &["optimus.ai.Model@1"]),
+        manifest("oie", &["svc:optimus.ai.Model@1"], &["optimus.ai.Infer@1"]),
+        manifest("router", &["svc:optimus.ai.Infer@1?"], &[]),
+        manifest("timed", &[], &[]),
+    ])
+    .expect("corretor");
+    assert!(b.depends_on(1, &[0]));
+    assert!(!b.depends_on(1, &[2, 3]));
+    assert!(!b.depends_on(2, &[1]));
+    assert!(!b.depends_on(3, &[0, 1]));
+    assert!(!b.depends_on(1, &[]));
+}

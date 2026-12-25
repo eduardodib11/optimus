@@ -1,6 +1,8 @@
 # `mem:pages:` atendido (T-812; ADR 0082, item 6). A cota pega a maior parte da
 # reserva da máquina de 512 MiB, para o reinício só caber se ela voltar.
 # Os 3 MiB de cota comum cobrem o segmento de 2 MiB do heap, que o `sleep` usa.
+# A dependência do `memd` o põe num nível depois do `memcli-demais`, que não
+# parte: a falta de páginas de um não pode segurar os outros.
 [service]
 name = "memcli"
 binary = "memcli"
@@ -8,7 +10,7 @@ priority = 100
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:3MiB", "kernel:debug", "mem:pages:200MiB"]
+needs = ["mem:quota:3MiB", "kernel:debug", "mem:pages:200MiB", "svc:optimus.mem.Mem@1"]
 provides = []
 
 [limits]

@@ -59,5 +59,9 @@ Há mais dois custos. Cada página de 4 KiB de um `MemoryObject` leva 8 bytes de
   serviço, com `?` se for opcional. No `Boot` é um `CapDesc` de `kind` 2 com a
   posição dele em `needs`. Sem reserva que chegue, o serviço não parte e o
   `svcmgr` diz quanto faltou; com `?`, parte sem a cota.
+- **Partida sem reserva.** Quem não parte por falta de páginas grandes, e quem
+  depende dele, fica de fora sem segurar os níveis seguintes: uma máquina de
+  pouca RAM ou com `paginas=0` parte com o resto.
 - **Reinício.** O serviço que cai recebe a mesma cota de volta, como a comum:
-  se outro processo ainda mapeia os pesos, eles seguem cobrados dela.
+  se outro processo ainda mapeia os pesos, eles seguem cobrados dela. Uma
+  tentativa de reinício que falha não perde a cota.

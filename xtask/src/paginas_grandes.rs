@@ -2,13 +2,13 @@
 
 use super::*;
 
-/// Os manifestos de teste, em `services/memcli/`: um que a reserva atende e
-/// um que ela não cobre.
-pub(super) const MANIFESTS: [&str; 2] = ["paginas.toml", "demais.toml"];
+/// Os manifestos de teste, em `services/memcli/`: um que a reserva atende,
+/// um que ela não cobre e um que depende deste.
+pub(super) const MANIFESTS: [&str; 3] = ["paginas.toml", "demais.toml", "depende.toml"];
 
 /// O `memcli` recebe a cota de páginas grandes do `svcmgr` e a usa inteira;
 /// morto, volta com ela. O serviço que pede mais do que a reserva não parte,
-/// com o motivo no log.
+/// com o motivo no log, e só leva junto quem depende dele.
 pub(super) fn run(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pages,
@@ -23,6 +23,7 @@ pub(super) fn run(opts: &Options) -> Result {
             "memcli: 200 MiB em páginas de 2 MiB ok",
             "svcmgr: memcli-demais: sem 1048576 MiB em páginas de 2 MiB",
             "svcmgr: memcli-demais não partiu: QuotaExceeded",
+            "svcmgr: memcli-depende não partiu: sem a dependência",
             "svcmgr: mata: memcli voltou",
             "svcmgr: serviços encerrados",
             "okernel: root terminou",

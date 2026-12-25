@@ -8,7 +8,7 @@ restart = "never"
 
 [capabilities]
 needs = ["mem:quota:768KiB", "kernel:debug", "mem:pages:1024GiB"]
-provides = []
+provides = ["optimus.test.Paginas@1"]
 
 [limits]
 max_threads = 1

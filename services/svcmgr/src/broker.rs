@@ -322,6 +322,23 @@ impl Broker {
         })
     }
 
+    /// Verdadeiro se um `svc:` obrigatório de `id` é provido por um dos
+    /// serviços de `absent`.
+    #[must_use]
+    pub fn depends_on(&self, id: u32, absent: &[u32]) -> bool {
+        let needs = self.entry(id).map_or(&[][..], |e| &e.manifest.needs);
+        needs
+            .iter()
+            .filter(|n| n.kind == NeedKind::Svc && !n.optional)
+            .map(|n| interface_id(&n.name, n.major))
+            .any(|iid| {
+                absent
+                    .iter()
+                    .filter_map(|&a| self.entry(a))
+                    .any(|e| e.provide_ids.contains(&iid))
+            })
+    }
+
     /// Marca `id` como `Running` (`Supervisor.ready`) ou não.
     pub fn set_running(&mut self, id: u32, running: bool) {
         if let Some(e) = usize::try_from(id).ok().and_then(|i| self.svcs.get_mut(i)) {
