@@ -7,6 +7,10 @@
 //! criação e voltam quando a filha morre. A cota raiz é do kernel e não tem
 //! mãe.
 //!
+//! Uma cota mantém a mãe viva, e a cadeia de mães não tem teto na classe
+//! comum. Por isso soltar uma cota percorre a cadeia num laço, com pilha
+//! constante, e nunca pela destruição de um campo dentro do outro (T-857).
+//!
 //! Há três classes de cota: a comum; a de dispositivo (ADR 0043), que só o
 //! kernel cria; e a de páginas grandes (ADR 0082; T-811), que conta blocos
 //! de 2 MiB da reserva do boot e só cria `MemoryObject` deles. Nenhuma paga
@@ -49,9 +53,19 @@ enum Class {
 pub struct MemoryQuota {
     limit: u64,
     used: AtomicU64,
-    /// O que esta cota custa à mãe (nada na raiz); devolvido ao morrer.
-    parent: Option<Charge>,
+    /// A mãe e o que esta cota custa a ela (nada na raiz); devolvido ao
+    /// morrer.
+    parent: Option<Parent>,
     class: Class,
+}
+
+/// Ligação de uma cota com a mãe. Não é um [`Charge`] para que só o `Drop`
+/// de [`MemoryQuota`] a desfaça: o de `Charge` recairia nele, um nível de
+/// pilha por mãe.
+#[derive(Debug)]
+struct Parent {
+    quota: Arc<MemoryQuota>,
+    bytes: u64,
 }
 
 impl MemoryQuota {
@@ -90,7 +104,7 @@ impl MemoryQuota {
         Ok(Arc::new(Self {
             limit,
             used: AtomicU64::new(0),
-            parent: Some(parent.charge(limit)?),
+            parent: Some(parent.charge(limit)?.into_parent()),
             class: Class::Device,
         }))
     }
@@ -138,7 +152,7 @@ impl MemoryQuota {
         Ok(Self {
             limit,
             used: AtomicU64::new(0),
-            parent: Some(charge),
+            parent: Some(charge.into_parent()),
             class,
         })
     }
@@ -164,7 +178,7 @@ impl MemoryQuota {
     /// Bytes que esta cota custa à mãe (zero na raiz).
     #[must_use]
     pub fn parent_charge(&self) -> u64 {
-        self.parent.as_ref().map_or(0, Charge::bytes)
+        self.parent.as_ref().map_or(0, |p| p.bytes)
     }
 
     /// Reserva `bytes` sem passar do limite.
@@ -224,6 +238,22 @@ impl MemoryQuota {
     }
 }
 
+impl Drop for MemoryQuota {
+    /// Devolve à mãe o que esta cota custou e, se era a última referência a
+    /// ela, segue para a avó: um laço, com a mesma pilha para qualquer
+    /// comprimento de cadeia.
+    fn drop(&mut self) {
+        let mut parent = self.parent.take();
+        while let Some(Parent { quota, bytes }) = parent {
+            quota.give_back(bytes);
+            // `into_inner` só entrega a cota a quem solta a última
+            // referência. A mãe sai daqui já sem a dela, então o `Drop` dela
+            // não tem o que percorrer.
+            parent = Arc::into_inner(quota).and_then(|mut q| q.parent.take());
+        }
+    }
+}
+
 /// Bytes cobrados de uma cota, devolvidos quando o `Charge` é destruído.
 ///
 /// Mantém a cota viva enquanto houver cobrança pendente, mesmo sem
@@ -245,6 +275,15 @@ impl Charge {
     #[must_use]
     pub const fn quota(&self) -> &Arc<MemoryQuota> {
         &self.quota
+    }
+
+    /// Vira a ligação de uma cota filha com a cobrada; nada é devolvido.
+    fn into_parent(mut self) -> Parent {
+        Parent {
+            quota: Arc::clone(&self.quota),
+            // O `Drop` desta cobrança devolve zero.
+            bytes: core::mem::take(&mut self.bytes),
+        }
     }
 
     /// Cobra mais `extra` bytes da mesma cota (objeto que cresce).
