@@ -19,6 +19,8 @@ const PCLMULQDQ: u32 = 1 << 6;
 const XSAVE: u32 = 1 << 7;
 /// `XGETBV` com ECX = 1 (XINUSE) existe.
 const XINUSE: u32 = 1 << 8;
+/// Com [`XSAVE`], o XCR0 também tem o componente AVX.
+const AVX_STATE: u32 = 1 << 9;
 
 static CACHE: AtomicU32 = AtomicU32::new(0);
 
@@ -67,6 +69,11 @@ impl Features {
     pub fn xsave(self) -> bool {
         self.0 & XSAVE != 0
     }
+    /// O kernel ligou o componente AVX do XCR0: os YMM existem e são salvos.
+    #[must_use]
+    pub fn avx_state(self) -> bool {
+        self.0 & AVX_STATE != 0
+    }
     /// A CPU informa o XINUSE (`XGETBV` com ECX = 1).
     #[must_use]
     pub fn xinuse(self) -> bool {
@@ -101,6 +108,9 @@ fn probe() -> u32 {
     // CPUID.1:ECX.OSXSAVE espelha o CR4.OSXSAVE que o kernel ligou.
     if (c >> 27) & 1 == 1 && xgetbv(0) & 0b11 == 0b11 {
         bits |= XSAVE;
+        if xgetbv(0) & 0b100 != 0 {
+            bits |= AVX_STATE;
+        }
         if __cpuid(0).eax >= 0xd && (core::arch::x86_64::__cpuid_count(0xd, 1).eax >> 2) & 1 == 1 {
             bits |= XINUSE;
         }

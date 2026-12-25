@@ -761,6 +761,7 @@ dependencies = [
  "memd",
  "obcache",
  "obfs",
+ "oie",
  "optcrypt",
  "ostd",
  "timed",
