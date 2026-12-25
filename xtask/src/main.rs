@@ -103,13 +103,19 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
     ("ojson", "lib/ojson/src/lib.rs", KERNEL_TARGET),
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
+    ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
+    ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
+    ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
     ("utest", "services/utest/src/main.rs", USER_TARGET),
+    ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
+    ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
+    ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -143,14 +149,19 @@ const HOST_TESTED: &[&str] = &[
     "odot",
     "ojson",
     "ohud",
+    "ohttp",
+    "ops",
     "ofont",
     "forge",
     "holo",
+    "opl",
     "gpu-hal",
     "displayd",
     "cockpit",
     "hudcli",
     "memcli",
+    "oai",
+    "oie-roteiro",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -266,6 +277,9 @@ enum Bootfs {
     /// Arquivos (T-814): o `fscli` no lugar do `drvcli`, que usa a `data`
     /// como disco cru.
     Files,
+    /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
+    /// e os dois.
+    Ai,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
 }
@@ -281,6 +295,7 @@ impl Bootfs {
             // Os manifestos entram por `manifests`.
             Self::Pressure => (&["memcli"], &[]),
             Self::Files => (&["fscli"], &[]),
+            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -420,7 +435,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "fs" | "all" => {
+            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -550,9 +565,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
+        | "oie-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -658,14 +672,20 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if bootfs == Bootfs::Pressure {
-        // A cota do `memcli` não cabe junto com os outros serviços.
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Ai) {
+        // Só o essencial: a cota do `memcli` não cabe junto com os outros
+        // serviços, e o cenário de IA não precisa deles.
         inputs.retain(|p| {
             ["memd", "logd", "timed"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
-        inputs.push(root().join("services/memcli/teste.toml"));
+        if bootfs == Bootfs::Pressure {
+            inputs.push(root().join("services/memcli/teste.toml"));
+        } else {
+            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
+            inputs.push(root().join("ai/oie-teste/teste.toml"));
+        }
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2069,7 +2089,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Files => {}
+            Bootfs::Pressure | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2878,6 +2898,30 @@ fn memory_pressure(opts: &Options) -> Result {
             "okernel: root terminou",
         ],
         forbidden: &["okernel: FALTA", "PÂNICO", "memcli: falhou"],
+        rounds: None,
+        hello: false,
+        key: None,
+        ..SCENARIOS[0]
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+fn ai(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Ai,
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no dublê",
+        markers: &[
+            "oie-teste: Infer@1 ok",
+            "memd: encerrado",
+            "okernel: root terminou",
+        ],
+        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
         rounds: None,
         hello: false,
         key: None,
@@ -4022,6 +4066,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "fs" | "all") {
         fs_suite::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "ai" | "all") {
+        ai(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

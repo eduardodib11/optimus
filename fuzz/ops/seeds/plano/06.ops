@@ -1,0 +1,4 @@
+plan "o nome some no fim do bloco" {
+    if true { let x = 1 }
+    ui.show("texto", x)
+}

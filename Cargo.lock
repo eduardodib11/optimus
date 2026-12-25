@@ -343,6 +343,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oai"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "ostd",
+]
+
+[[package]]
 name = "oalloc"
 version = "0.1.0"
 dependencies = [
@@ -392,6 +400,10 @@ name = "ogpt"
 version = "0.1.0"
 
 [[package]]
+name = "ohttp"
+version = "0.1.0"
+
+[[package]]
 name = "ohud"
 version = "0.1.0"
 dependencies = [
@@ -413,6 +425,26 @@ dependencies = [
 [[package]]
 name = "oie"
 version = "0.1.0"
+
+[[package]]
+name = "oie-roteiro"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "oie-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "oinput"
@@ -472,6 +504,17 @@ dependencies = [
 [[package]]
 name = "opci"
 version = "0.1.0"
+
+[[package]]
+name = "opl"
+version = "0.1.0"
+
+[[package]]
+name = "ops"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+]
 
 [[package]]
 name = "optboot"

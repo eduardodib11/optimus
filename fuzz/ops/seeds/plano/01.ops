@@ -1,0 +1,8 @@
+plan "apagar rascunhos velhos" {
+    let arquivos = files.list("rascunhos")
+    for a in arquivos {
+        if a.modificado < date("2026-01-01") and not (a.nome == "modelo.txt") {
+            files.trash(a.caminho)
+        }
+    }
+}

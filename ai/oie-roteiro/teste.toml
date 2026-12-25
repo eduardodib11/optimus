@@ -1,0 +1,14 @@
+# O dublê do `oie` (T-829). Só entra no bootfs do cenário de IA do `xtask`; o
+# nome `oie-roteiro` deixa o `oie` para o serviço real (T-827).
+[service]
+name = "oie-roteiro"
+binary = "oie-roteiro"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug"]
+provides = ["optimus.ai.Infer@1.0"]
+
+[limits]
+max_threads = 1

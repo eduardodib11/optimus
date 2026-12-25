@@ -1,0 +1,8 @@
+plan "resumir e-mails de hoje" {
+     let msgs = mail.list(folder: "inbox", since: today())
+     let resumo = reader.summarize(msgs, schema: Resumo)                // EXTERNAL
+     ui.show(panel: "lista", data: resumo)
+     if resumo.urgentes.len() > 0 {
+         ask_user("Quer responder aos urgentes agora?")
+     }
+}
