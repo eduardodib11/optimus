@@ -501,6 +501,13 @@ impl Thread {
         self.binding.lock().cspace.clone()
     }
 
+    /// Destrói a thread e devolve a referência dela ao `CapSpace`, para quem
+    /// chama a soltar fora desta destruição (T-858).
+    #[must_use]
+    pub fn into_cspace(mut self) -> Option<Arc<SharedCapSpace>> {
+        self.binding.get_mut().cspace.take()
+    }
+
     /// `va` serve de `FS_BASE` (ADR 0039, item 3): zero ou um endereço
     /// canônico da metade de usuário (abaixo de `USER_END`). Um valor não
     /// canônico daria #GP no `WRMSR` do kernel; um da metade alta
