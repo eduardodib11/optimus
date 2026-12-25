@@ -101,7 +101,7 @@ pub(super) fn scenario(opts: &Options) -> Result {
         devices: vec![
             "virtio-serial-pci,disable-legacy=on",
             "virtconsole,chardev=vcon",
-            "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+            VGPU,
         ],
         bootfs: Bootfs::Password,
         window: Some(120_000),

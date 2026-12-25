@@ -4,9 +4,10 @@
 # é a do `displayd`: serviços e drivers abaixo dela sondam uns aos outros
 # cedendo a CPU, e o `cockpit` não chegaria ao `ready` no prazo (ele só
 # dorme, então não atrasa ninguém). A cota é a da tela de 1920x1080 (T-872):
-# a superfície (7,7 MiB), o heap com o quadro de trás (12 MiB), a fonte e a
-# imagem. Em 1280x720 o uso fica perto da metade, dentro dos 24 MiB que o Lite
-# dá ao `displayd` e ao `cockpit` (ADR 0091, item 12).
+# a superfície (7,7 MiB), o quadro de trás (7,7 MiB), o acumulador que o
+# `forge` aloca do tamanho do que preenche (até outros 7,7 MiB num cartão de
+# tela cheia), o resto do heap, a fonte e a imagem. Com o `displayd`, fecha os
+# 48 MiB da ADR 0091, item 12; os 24 MiB do Lite valem até 1280x720.
 [service]
 name = "cockpit"
 binary = "cockpit"
@@ -14,7 +15,7 @@ priority = 125
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:28MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.net.Socket@1?"]
+needs = ["mem:quota:40MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.net.Socket@1?"]
 provides = ["optimus.hud.Hud@1"]
 
 [limits]

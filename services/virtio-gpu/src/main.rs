@@ -60,6 +60,7 @@ const COLOR: [u8; 3] = [0x20, 0x80, 0xe0];
 /// Tipos de comando e as respostas de sucesso.
 const CMD_GET_DISPLAY_INFO: u32 = 0x100;
 const CMD_CREATE_2D: u32 = 0x101;
+const CMD_UNREF: u32 = 0x102;
 const CMD_SET_SCANOUT: u32 = 0x103;
 const CMD_FLUSH: u32 = 0x104;
 const CMD_TRANSFER: u32 = 0x105;
@@ -218,11 +219,17 @@ impl Gpu<'_> {
             left -= seg.len as usize;
             count += 1;
         }
-        self.command_with(
+        let attached = self.command_with(
             CMD_ATTACH,
             &le(&[resource, pages(size) as u32])[..8],
             &segs[..count],
-        )
+        );
+        if attached.is_err() {
+            // Sem a memória o recurso não serve, e o próximo `set_mode` o
+            // criaria de novo com o mesmo número.
+            let _ = self.command(CMD_UNREF, &le(&[resource])[..8]);
+        }
+        attached
     }
 
     /// Põe o modo `id` no scanout 0 e manda o quadro ao dispositivo.
