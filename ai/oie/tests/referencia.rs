@@ -2,6 +2,7 @@
 //! `testdata/` (como foram feitos está no `README.md` de lá).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ogguf::Gguf;
 use oie::{Cache, Decoder, Kernels, Level, Model, Serial, Workers};
@@ -90,6 +91,26 @@ fn threads_nao_mudam_o_resultado() {
             assert_eq!(bits(run(&model, kernels, Threads(n), tokens)), want, "{n}");
         }
     }
+}
+
+/// Um `count` que muda depois da criação do decodificador, contra o contrato,
+/// não deixa cabeças sem calcular.
+#[test]
+fn contagem_que_muda_nao_perde_cabecas() {
+    struct Growing(AtomicUsize);
+    impl Workers for Growing {
+        fn count(&self) -> usize {
+            self.0.fetch_add(1, Ordering::Relaxed)
+        }
+        fn each<T: Send>(&self, jobs: &mut [T], f: impl Fn(&mut T) + Sync) {
+            Serial.each(jobs, f);
+        }
+    }
+    let file = sintetico::gguf(sintetico::SEMENTE);
+    let model = Model::load(&Gguf::parse(&file).unwrap()).unwrap();
+    let (k, tokens) = (Kernels::detect(), [5, 9, 77]);
+    let got = run(&model, k, Growing(AtomicUsize::new(1)), &tokens);
+    assert!(got == run(&model, k, Serial, &tokens), "cabeças faltando");
 }
 
 /// O modelo de verdade fica fora do git (ADR 0088): rode com

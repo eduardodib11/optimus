@@ -39,19 +39,25 @@ impl Quantized {
 }
 
 impl<'a> Matrix<'a> {
-    /// O tensor, se tem esta forma. Um vetor é uma matriz de uma linha.
+    /// O tensor, se é uma matriz desta forma. O leitor já recusa `F32` em
+    /// duas dimensões, então todo tipo que chega aqui [`Self::mul`] aceita.
     pub fn new(tensor: &Tensor<'a>, cols: usize, rows: usize) -> Option<Self> {
-        let fits = match *tensor.dims() {
-            [c] => c == cols && rows == 1,
-            [c, r] => c == cols && r == rows,
-            _ => false,
-        };
-        fits.then(|| Self {
+        (*tensor.dims() == [cols, rows]).then(|| Self::shaped(tensor, cols, rows))
+    }
+
+    /// O tensor, se é um vetor de `len` valores: uma matriz de uma linha,
+    /// para [`Self::row`].
+    pub fn vector(tensor: &Tensor<'a>, len: usize) -> Option<Self> {
+        (*tensor.dims() == [len]).then(|| Self::shaped(tensor, len, 1))
+    }
+
+    fn shaped(tensor: &Tensor<'a>, cols: usize, rows: usize) -> Self {
+        Self {
             kind: tensor.kind(),
             data: tensor.data(),
             cols,
             rows,
-        })
+        }
     }
 
     /// Bytes de uma linha.

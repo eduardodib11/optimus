@@ -156,6 +156,9 @@ pub struct Decoder<'m, W> {
     workers: W,
     rope: Rope,
     context: usize,
+    /// Cabeças por trabalho: fixo, porque `Work::scores` tem um contexto para
+    /// cada trabalho.
+    heads: usize,
     work: Work,
 }
 
@@ -184,19 +187,22 @@ struct Work {
 
 impl<'m, W: Workers> Decoder<'m, W> {
     /// Um decodificador para caches de até `context` tokens (limitado ao do
-    /// modelo).
+    /// modelo). Aloca quatro bytes por token do contexto para cada thread:
+    /// o contexto do modelo vem do arquivo, então quem chama escolhe o dele.
     #[must_use]
     pub fn new(model: &'m Model<'m>, kernels: Kernels, workers: W, context: usize) -> Self {
         let context = context.min(model.context);
         let Shape { kv_heads, head, .. } = model.shape;
         let query = model.heads * head;
         let zeros = |n: usize| vec![0.0; n];
-        let parts = model.heads.div_ceil(share(&workers, model.heads));
+        let heads = share(&workers, model.heads);
+        let parts = model.heads.div_ceil(heads);
         Self {
             model,
             kernels,
             rope: Rope::new(model.rope_base, head, context),
             context,
+            heads,
             work: Work {
                 h: zeros(model.width),
                 norm: zeros(model.width),
@@ -226,6 +232,17 @@ impl<'m, W: Workers> Decoder<'m, W> {
     where
         S: AsRef<[u8]> + AsMut<[u8]> + Sync,
     {
+        self.forward(cache, token)?;
+        cache.len += 1;
+        Ok(())
+    }
+
+    /// Passa `token` pelas camadas e deixa o resultado em `h`. O cache só o
+    /// conta quando quem chama aumenta `len`.
+    fn forward<S>(&mut self, cache: &mut Cache<S>, token: u32) -> Result<(), DecodeError>
+    where
+        S: AsRef<[u8]> + AsMut<[u8]> + Sync,
+    {
         let token = token as usize;
         if token >= self.model.vocab {
             return Err(DecodeError::Token);
@@ -244,7 +261,6 @@ impl<'m, W: Workers> Decoder<'m, W> {
             self.attention(cache, i, layer)?;
             self.feed_forward(layer)?;
         }
-        cache.len += 1;
         Ok(())
     }
 
@@ -258,12 +274,13 @@ impl<'m, W: Workers> Decoder<'m, W> {
     where
         S: AsRef<[u8]> + AsMut<[u8]> + Sync,
     {
-        self.push(cache, token)?;
+        self.forward(cache, token)?;
         let (k, model, w) = (self.kernels, self.model, &mut self.work);
         normalize(k, &w.h, &model.output_norm, model.epsilon, &mut w.norm)?;
         let (q, logits) = (&mut w.quantized, &mut w.logits);
         model.output.mul(k, &self.workers, &w.norm, q, logits)?;
         k.scale(logits, 1.0 / model.logit_scale);
+        cache.len += 1;
         Ok(logits)
     }
 
@@ -298,7 +315,7 @@ impl<'m, W: Workers> Decoder<'m, W> {
         // Cada thread leva algumas cabeças e o lugar dos pesos dela.
         let (cache, filled) = (&*cache, cache.len + 1);
         let group = model.heads / model.shape.kv_heads;
-        let heads = share(workers, model.heads);
+        let heads = self.heads;
         let queries = w.query.chunks(heads * head);
         let outs = w.heads.chunks_mut(heads * head);
         let scores = w.scores.chunks_mut(self.context);

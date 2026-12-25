@@ -7,7 +7,8 @@ use crate::ShapeError;
 /// As threads que dividem o cálculo (ADR 0084, item 3). O `oie` do sistema
 /// implementa com as dele; [`Serial`] faz tudo na thread que chama.
 pub trait Workers {
-    /// Em quantas partes dividir cada operação. Zero vale um.
+    /// Em quantas partes dividir cada operação, sempre o mesmo número. Zero
+    /// vale um.
     fn count(&self) -> usize;
 
     /// Chama `f` uma vez para cada trabalho, em qualquer ordem e em qualquer

@@ -291,15 +291,24 @@ struct Weights<'g, 'a> {
 }
 
 impl<'a> Weights<'_, 'a> {
-    fn matrix(&mut self, name: &str, cols: usize, rows: usize) -> Result<Matrix<'a>, ModelError> {
+    /// O tensor de um nome, como `shape` o lê.
+    fn take(
+        &mut self,
+        name: &str,
+        shape: impl FnOnce(&Tensor<'a>) -> Option<Matrix<'a>>,
+    ) -> Result<Matrix<'a>, ModelError> {
         let missing = || ModelError::Tensor(name.into());
         let tensor = self.gguf.tensor(name).ok_or_else(missing)?;
         self.used.push(tensor.name());
-        Matrix::new(tensor, cols, rows).ok_or_else(missing)
+        shape(tensor).ok_or_else(missing)
+    }
+
+    fn matrix(&mut self, name: &str, cols: usize, rows: usize) -> Result<Matrix<'a>, ModelError> {
+        self.take(name, |t| Matrix::new(t, cols, rows))
     }
 
     fn norm(&mut self, name: &str, len: usize) -> Result<Vec<f32>, ModelError> {
-        let weights = self.matrix(name, len, 1)?;
+        let weights = self.take(name, |t| Matrix::vector(t, len))?;
         let mut out = vec![0.0; len];
         match weights.row(0, &mut out) {
             Ok(()) => Ok(out),

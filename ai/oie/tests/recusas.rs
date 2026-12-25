@@ -114,6 +114,15 @@ fn tensores_que_nao_sao_os_do_modelo() {
     // Forma de outra quantidade de cabeças.
     let key = "granite.attention.head_count_kv";
     tensor(with(key, u32::to_le_bytes(1)), "blk.0.attn_k.weight");
+    // Um vetor `F32` no lugar de uma matriz de uma linha: o produto o
+    // recusaria a cada token. Os dois nomes têm o mesmo tamanho.
+    let mut swapped = with("granite.feed_forward_length", u32::to_le_bytes(1));
+    let (gate, norm) = ("blk.0.ffn_gate.weight", "blk.1.ffn_norm.weight");
+    let places = [gate, norm].map(|name| after(&swapped, name));
+    for (end, name) in places.into_iter().zip([norm, gate]) {
+        swapped[end - name.len()..end].copy_from_slice(name.as_bytes());
+    }
+    tensor(swapped, gate);
     for name in [
         "token_embd.weight",
         "output_norm.weight",
