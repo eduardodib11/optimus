@@ -1,0 +1,4 @@
+plan "campo que não existe" {
+    let s = status.get()
+    ui.show("texto", s.senha)
+}

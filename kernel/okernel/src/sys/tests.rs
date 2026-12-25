@@ -1034,6 +1034,7 @@ fn debug_write_exige_debug_log_com_write() {
 
 mod dma;
 mod mem;
+mod pages;
 
 /// `futex_wait` recusa flags diferentes de zero (ADR 0048).
 #[test]

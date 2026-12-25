@@ -1,0 +1,3 @@
+plan "chamada dentro da expressão" {
+    for a in files.list("") { files.trash(a.caminho) }
+}

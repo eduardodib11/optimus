@@ -1,0 +1,10 @@
+// A saída para a rede (ADR 0090, item 5). A URL que veio de conteúdo externo
+// já pede confirmação pela classe R2.
+rule "primeira visita a um domínio" {
+  when tool == "web.fetch" and arg("url").domain not in user.known_domains
+  then confirm(show: [url])
+}
+rule "a URL leva dado pessoal" {
+  when tool == "web.fetch" and LOCAL in arg("url").taint
+  then confirm(warn: "a URL leva dados seus", show: [url, provenance])
+}

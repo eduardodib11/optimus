@@ -1,0 +1,3 @@
+plan "lista vazia" {
+    for x in [] { ui.show("texto", x) }
+}

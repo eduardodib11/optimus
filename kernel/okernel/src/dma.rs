@@ -168,7 +168,8 @@ impl DmaDomain {
     /// [`Error::InvalidArgument`] para faixa desalinhada, vazia, fora do
     /// objeto, fora de [`IOVA_END`], sobre outro mapeamento, num objeto de
     /// MMIO ou não contígua sem IOMMU; [`Error::NotSupported`] num objeto
-    /// `LAZY` (páginas podem sair); [`Error::QuotaExceeded`] sem cota.
+    /// `LAZY` (páginas podem sair) ou de páginas grandes (a ADR 0082 só os
+    /// mapeia em processos); [`Error::QuotaExceeded`] sem cota.
     pub fn map(
         &self,
         object: &Arc<MemoryObject>,
@@ -177,7 +178,7 @@ impl DmaDomain {
         len: u64,
         write: bool,
     ) -> Result<u64, Error> {
-        if object.is_lazy() {
+        if object.is_lazy() || object.is_large() {
             return Err(Error::NotSupported);
         }
         let end = iova.checked_add(len).ok_or(Error::InvalidArgument)?;
