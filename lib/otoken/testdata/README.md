@@ -11,5 +11,4 @@ Origem: `ibm-granite/granite-4.0-350m-GGUF` (revisão `e9eb7109c8415b16669bb0a22
 `ibm-granite/granite-4.2-3b-GGUF` (revisão `c40945d71cd90f249a56985e8155551a9188dc30`), da IBM,
 sob Apache-2.0. Nenhum peso de modelo está aqui.
 
-A ADR 0088 (item 4) diz que só os números da referência entram no repositório. O recorte do
-vocabulário é uma exceção: sem ele a CI não teria como comparar os ids.
+Este recorte é uma exceção à ADR 0088, item 4, anotada lá. Licença e origem: `NOTICE`.
