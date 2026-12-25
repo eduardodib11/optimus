@@ -1,0 +1,14 @@
+# O `fscli` do cenário de pressão (T-814): a cota grande é para o lastro que
+# faz o `memd` tirar o cache do `optfs`.
+[service]
+name = "fscli"
+binary = "fscli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:32MiB", "kernel:debug", "svc:optimus.fs.Directory@1"]
+provides = []
+
+[limits]
+max_threads = 1

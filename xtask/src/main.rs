@@ -302,6 +302,9 @@ enum Bootfs {
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
+    /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
+    /// lastro do `fscli`.
+    FilesPressure,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
     /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
@@ -321,7 +324,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files => (&["fscli"], &[]),
+            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
             Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
@@ -690,7 +693,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 56 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 60 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -769,6 +772,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("services/keyd/console.toml"));
     }
     if bootfs == Bootfs::Files {
+        // Sem tela: a senha é digitada no console.
+        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+        inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/fscli/teste.toml"));
     } else if !clients.is_empty() {
@@ -801,6 +807,27 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         } else {
             inputs.push(dir.join("teste.toml"));
         }
+    }
+    if bootfs == Bootfs::FilesPressure {
+        inputs.retain(|p| {
+            [
+                "memd",
+                "logd",
+                "timed",
+                "devmgr",
+                "pcid",
+                "acpid",
+                "virtio-blk",
+                "virtio-rng",
+                "virtio-console",
+                "storaged",
+                "optfsd",
+            ]
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/fscli/pressao.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -978,6 +1005,8 @@ const DISK_KEEP: u8 = 2;
 const DISK_PERSIST: u8 = 3;
 /// Disco zerado com a partição `caos` (T-541).
 const DISK_CAOS: u8 = 4;
+/// Disco com um volume cifrado gravado na `data` (T-814).
+const DISK_FS: u8 = 5;
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -1079,8 +1108,11 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed)?)
-                .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
+            let mut image = gpt_disk(renamed)?;
+            if DISK_MODE.load(Ordering::SeqCst) == DISK_FS {
+                fs_suite::seed_disk(&mut image)?;
+            }
+            fs::write(&disk, image).map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
             "-drive",
@@ -1221,6 +1253,8 @@ const CONSOLE_INPUT: &str =
 const PERSIST_FIRST_INPUT: &str =
     "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
 const PERSIST_NEXT_INPUT: &str = "optimus-entrada\nsenha-de-teste\n";
+/// Entrada do console no cenário de arquivos (T-814): só o `keyd` lê.
+const FS_INPUT: &str = "senha-de-teste\n";
 /// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 1 e 2 = as
 /// do cenário cifrado.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1258,6 +1292,9 @@ impl ConsoleFeed {
                 match CONSOLE_MODE.load(Ordering::SeqCst) {
                     1 => PERSIST_FIRST_INPUT,
                     2 => PERSIST_NEXT_INPUT,
+                    3 => FS_INPUT,
+                    // Ninguém digita a senha (T-814).
+                    4 => "",
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),
@@ -2228,7 +2265,12 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::NoPolicy | Bootfs::Files | Bootfs::Ai => {}
+            Bootfs::Pressure
+            | Bootfs::Pages
+            | Bootfs::NoPolicy
+            | Bootfs::Files
+            | Bootfs::FilesPressure
+            | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);

@@ -40,6 +40,8 @@ jobs:
             target: superbloco
           - dir: fuzz/optfs
             target: arvore
+          - dir: fuzz/optfs
+            target: cabecalho
           - dir: fuzz/ox509
             target: cert
           - dir: fuzz/onet

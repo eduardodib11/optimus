@@ -11,13 +11,20 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod ep;
 mod node;
 mod ptr;
 mod sb;
+mod vh;
 
+pub use ep::{
+    EP_MAC_OFFSET, EPOCH_BLOCKS, EPOCH_COPY, EPOCH_PRIMARY, EpochBlock, MAX_EPOCHS, SALT_LEN,
+    SALTS_PER_BLOCK,
+};
 pub use node::{Key, KeyKind, NodeHeader};
 pub use ptr::{BlockPtr, Compression, Integrity, PtrKind};
 pub use sb::{SB_HMAC_OFFSET, SB_SHA_OFFSET, Superblock};
+pub use vh::{HeaderAead, KEYSLOT_LEN, MAX_KEYSLOTS, VH_MAC_OFFSET, VolumeHeader};
 
 /// Bytes de um bloco.
 pub const BLOCK_SIZE: usize = 4096;
