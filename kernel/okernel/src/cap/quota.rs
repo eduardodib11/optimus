@@ -312,6 +312,14 @@ impl Charge {
         &self.quota
     }
 
+    /// Passa a cobrança inteira a quem chama; esta fica com zero bytes.
+    pub(super) fn take(&mut self) -> Self {
+        Self {
+            quota: Arc::clone(&self.quota),
+            bytes: core::mem::take(&mut self.bytes),
+        }
+    }
+
     /// Vira a ligação de uma cota filha com a cobrada; nada é devolvido.
     fn into_parent(mut self) -> Parent {
         Parent {

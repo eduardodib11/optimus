@@ -177,7 +177,7 @@ fn cadeia(root: &Arc<MemoryQuota>, n: u64) -> Arc<MemoryQuota> {
 
 /// Roda `f` com a pilha de kernel de uma thread (16 KiB) mais a folga de que
 /// a `std` precisa no host.
-fn com_pilha_pequena(f: impl FnOnce() + Send + 'static) {
+pub(in crate::cap) fn com_pilha_pequena(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(64 << 10)
         .spawn(f)

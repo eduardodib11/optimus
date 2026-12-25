@@ -4,10 +4,11 @@
 # é a do `displayd`: serviços e drivers abaixo dela sondam uns aos outros
 # cedendo a CPU, e o `cockpit` não chegaria ao `ready` no prazo (ele só
 # dorme, então não atrasa ninguém). A cota é a da tela de 1920x1080 (T-872):
-# a superfície (7,7 MiB), o quadro de trás (7,7 MiB), o acumulador que o
-# `forge` aloca do tamanho do que preenche (até outros 7,7 MiB num cartão de
-# tela cheia), o resto do heap, a fonte e a imagem. Com o `displayd`, fecha os
-# 48 MiB da ADR 0091, item 12; os 24 MiB do Lite valem até 1280x720.
+# a superfície, o quadro de trás, a parte fixa do núcleo (7,7 MiB cada), o
+# acumulador que o `forge` aloca do tamanho do que preenche (até outros 7,7 MiB
+# num cartão de tela cheia), o resto do heap, a fonte e a imagem. Com o
+# `displayd`, fecha os 48 MiB da ADR 0091, item 12; os 24 MiB do Lite valem até
+# 1280x720.
 [service]
 name = "cockpit"
 binary = "cockpit"

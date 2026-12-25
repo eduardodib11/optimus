@@ -1,0 +1,13 @@
+[package]
+name = "otoken"
+description = "Tokenizador BPE do oie: vocabulário e regras do GGUF (ADR 0084, T-822)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

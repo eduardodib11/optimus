@@ -1,0 +1,9 @@
+[package]
+name = "mkunicode"
+description = "Ferramenta de host que gera lib/otoken/src/tables.rs do UnicodeData.txt (T-822)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
