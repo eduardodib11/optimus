@@ -1,0 +1,4 @@
+plan "condição que não é logico" {
+    let s = status.get()
+    if s.bateria { ui.show("texto", "x") }
+}

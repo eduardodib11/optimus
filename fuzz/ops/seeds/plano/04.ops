@@ -1,0 +1,3 @@
+plan "laço livre não existe" {
+    while true { status.get() }
+}

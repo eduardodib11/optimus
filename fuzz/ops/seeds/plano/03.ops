@@ -1,0 +1,11 @@
+plan "o primeiro arquivo, se houver" {
+    let arquivos = files.list(folder: "")
+    if arquivos.len() > 0 {
+        let conteudo = files.read(arquivos[0].caminho)
+        ui.show(panel: "texto", data: conteudo)
+    }
+    for pasta in ["a", "b"] {
+        let dentro = files.list(pasta)
+        ui.show("tabela", dentro)
+    }
+}
