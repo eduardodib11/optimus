@@ -1,6 +1,6 @@
 # ADR 0084: `oie`: ponto flutuante por `asm!`, pacote de modelo, sessões e gramática
 
-- Status: aceita (aprovada pelo Eduardo em 2026-12-24)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-24); o item 4 foi ajustado pela ADR 0092
 - Data: 2026-12-24
 - Origem: backlog do M8, T-804 (SDD v1.0, seções 12.12, 12.13, 14.5 e 15.2); pendência da ADR 0025 e do item 9 da ADR 0078
 - Relaciona-se com: ADR 0002, 0021 (motor próprio), 0025 (alvo soft-float), 0078 (SSE por `asm!`), 0018 (assinaturas), 0082 (páginas grandes), 0088 (modelos)

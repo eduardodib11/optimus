@@ -1,0 +1,10 @@
+vocab.txt contém um recorte do vocabulário (tokens e merges) do modelo IBM Granite 4.0 350M,
+copyright IBM, distribuído sob a Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0; o texto está no arquivo LICENSE da raiz).
+
+Origem: https://huggingface.co/ibm-granite/granite-4.0-350m-GGUF,
+revisão e9eb7109c8415b16669bb0a2207c151babc4d18a.
+
+Modificação: só foram mantidos os tokens e merges que os textos de casos.txt consultam, além dos
+256 bytes e dos tokens especiais, em formato de texto (gerar.py). Não há pesos de modelo.
+São dados de teste: não entram na imagem do sistema.
