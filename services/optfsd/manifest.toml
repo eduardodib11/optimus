@@ -11,8 +11,14 @@ priority = 120
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:512KiB", "kernel:debug"]
+needs = [
+  "mem:quota:4MiB",
+  "kernel:debug",
+  "svc:optimus.storage.Storage@1?",
+  "svc:optimus.keyd.Keyring@1?",
+  "svc:optimus.mem.Mem@1?",
+]
 provides = ["optimus.fs.Directory@1.0"]
 
 [limits]
-max_threads = 1
+max_threads = 2

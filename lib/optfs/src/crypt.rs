@@ -52,6 +52,7 @@ pub struct VolumeCipher {
     meta_seal: EpochSealer,
     data_seal: EpochSealer,
     open: Vec<(u32, EpochOpener, EpochOpener)>,
+    read_only: bool,
 }
 
 fn aad(uuid: &[u8; 16], addr: u64, birth: u64, dataset: u64, kind: PtrKind) -> [u8; 41] {
@@ -97,7 +98,14 @@ impl VolumeCipher {
             meta_seal,
             data_seal,
             open,
+            read_only: false,
         })
+    }
+
+    /// A partir daqui só abre: `seal` falha. Quem monta um volume que já foi
+    /// escrito não pode selar com o contador zerado de uma época usada.
+    pub fn seal_off(&mut self) {
+        self.read_only = true;
     }
 
     /// Registra uma época anterior, para ler os blocos dela.
@@ -124,6 +132,9 @@ impl BlockCipher for VolumeCipher {
         birth: u64,
         buf: &mut [u8; BLOCK_SIZE],
     ) -> Result<([u8; 12], [u8; 16]), IoError> {
+        if self.read_only {
+            return Err(IoError::Io);
+        }
         let a = aad(&self.uuid, addr, birth, self.dataset, kind);
         let sealer = if kind == PtrKind::Data {
             &mut self.data_seal

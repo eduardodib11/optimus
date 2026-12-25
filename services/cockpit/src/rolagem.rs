@@ -21,6 +21,9 @@ pub struct Mapa {
     pub rolagem: i32,
     /// O máximo que dá para rolar; zero se a spec cabe na tela.
     pub maximo: i32,
+    /// Onde está o cartão da spec, sem o avanço de quando o ponteiro está
+    /// sobre ele.
+    pub cartao: Option<Rect>,
 }
 
 impl Mapa {
