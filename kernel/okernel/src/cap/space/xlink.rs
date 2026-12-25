@@ -35,6 +35,9 @@ use crate::cap::object::object_bytes;
 use crate::cap::{Charge, Object};
 use crate::sync::SpinLock;
 
+/// Capacidade abaixo da qual um vetor de elos com itens não encolhe.
+const MIN_SHRINK: usize = 8;
+
 /// Um slot de outro `CapSpace`, como o elo o vê.
 pub struct XRef<const N: usize = CAPSPACE_SLOTS_PER_LEVEL, O: CapObject = Object> {
     space: Weak<SpinLock<CapSpace<N, O>>>,
@@ -129,20 +132,43 @@ impl<const N: usize, O: CapObject> XLinks<N, O> {
     }
 }
 
-/// Garante lugar para mais um item em `v`, dobrando a capacidade se faltar
-/// e cobrando a diferença; falha sem mudar nada.
+/// Garante lugar para mais um item em `v`, cobrando o que a capacidade
+/// crescer: o dobro ou, se a cota ou o heap não derem, só mais um. Falha sem
+/// mudar nada.
 fn reserve_one<T>(charge: &mut Charge, v: &mut Vec<T>) -> Result<(), Error> {
     if v.len() < v.capacity() {
         return Ok(());
     }
-    let extra = v.capacity().max(1);
-    let bytes = (extra * size_of::<T>()) as u64;
-    charge.grow(bytes)?;
-    if v.try_reserve_exact(extra).is_err() {
-        charge.shrink(bytes);
-        return Err(Error::QuotaExceeded);
+    for extra in [v.capacity().max(1), 1] {
+        let bytes = (extra * size_of::<T>()) as u64;
+        if charge.grow(bytes).is_ok() {
+            if v.try_reserve_exact(extra).is_ok() {
+                return Ok(());
+            }
+            charge.shrink(bytes);
+        }
     }
-    Ok(())
+    Err(Error::QuotaExceeded)
+}
+
+/// Depois de tirar itens de `v`: vazio, devolve a memória toda; com um
+/// quarto ocupado ou menos, metade. Sem memória para o vetor menor, fica o
+/// de antes, que segue pago.
+fn release_spare<T>(charge: &mut Charge, v: &mut Vec<T>) {
+    let before = v.capacity();
+    let mut smaller = Vec::new();
+    if !v.is_empty() {
+        if before < MIN_SHRINK || v.len() > before / 4 {
+            return;
+        }
+        if smaller.try_reserve_exact(before / 2).is_err() {
+            return;
+        }
+        smaller.append(v);
+    }
+    // O vetor velho volta ao heap antes de os bytes voltarem à cota.
+    *v = smaller;
+    charge.shrink(((before - v.capacity()) * size_of::<T>()) as u64);
 }
 
 impl<const N: usize, O: CapObject> CapSpace<N, O> {
@@ -190,19 +216,14 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
         }
     }
 
-    /// Tira a entrada `at`, com os elos dela, e devolve o que custavam. O
-    /// vetor das entradas só encolhe, e só devolve a cobrança, com a última:
-    /// encolher antes teria de alocar.
+    /// Tira a entrada `at`, com os elos dela, e devolve o que custavam.
     fn xremove(&mut self, at: usize) {
         let entry = self.xlinks.remove(at);
-        let mut bytes = entry.bytes();
+        let bytes = entry.bytes();
         // A memória volta ao heap antes de os bytes voltarem à cota.
         drop(entry);
-        if self.xlinks.is_empty() {
-            bytes += self.xlinks.capacity() as u64 * Self::XENTRY_BYTES;
-            self.xlinks = Vec::new();
-        }
         self.charge.shrink(bytes);
+        release_spare(&mut self.charge, &mut self.xlinks);
     }
 
     /// Índice do slot de `h` (só capabilities, não marcadores).
@@ -324,31 +345,31 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     ///
     /// [`Error::QuotaExceeded`] sem cota ou memória.
     pub fn add_xchild(&mut self, index: u32, child: XRef<N, O>) -> Result<(), Error> {
-        let mut dead = 0;
         if let Ok(at) = self.xfind(index) {
             let children = &mut self.xlinks[at].children;
             let before = children.len();
             children.retain(|c| !c.dead());
-            dead = before - children.len();
+            let dead = (before - children.len()) as u64;
+            self.charge.shrink(dead * Self::PINNED_BYTES);
+            if dead > 0 {
+                release_spare(&mut self.charge, children);
+            }
         }
-        self.charge.shrink(dead as u64 * Self::PINNED_BYTES);
-        self.xentry(index)?;
+        self.charge.grow(Self::PINNED_BYTES)?;
         let added = self.push_xchild(index, child);
         if added.is_err() {
+            self.charge.shrink(Self::PINNED_BYTES);
             self.xprune(index);
         }
         added
     }
 
-    /// Põe `child` na entrada de `index`, que existe.
+    /// Põe `child`, com o bloco dele já pago, na entrada de `index`.
     fn push_xchild(&mut self, index: u32, child: XRef<N, O>) -> Result<(), Error> {
+        self.xentry(index)?;
         let at = self.xfind(index).map_err(|_| Error::InvalidHandle)?;
         let children = &mut self.xlinks[at].children;
-        self.charge.grow(Self::PINNED_BYTES)?;
-        if let Err(e) = reserve_one(&mut self.charge, children) {
-            self.charge.shrink(Self::PINNED_BYTES);
-            return Err(e);
-        }
+        reserve_one(&mut self.charge, children)?;
         children.push(child);
         Ok(())
     }
@@ -371,6 +392,7 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
         };
         children.swap_remove(i);
         self.charge.shrink(Self::PINNED_BYTES);
+        release_spare(&mut self.charge, children);
         self.xprune(index);
         true
     }
@@ -385,8 +407,10 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
                     && c.generation == child.generation
             })
         {
-            self.xlinks[at].children.swap_remove(0);
+            let children = &mut self.xlinks[at].children;
+            children.swap_remove(0);
             self.charge.shrink(Self::PINNED_BYTES);
+            release_spare(&mut self.charge, children);
             self.xprune(index);
         }
     }

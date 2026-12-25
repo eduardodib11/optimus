@@ -394,26 +394,60 @@ fn copia_paga_a_tabela_morta_de_quem_enviou() {
 }
 
 #[test]
-fn elos_sao_pagos_pela_capacidade_e_voltam_com_o_ultimo() {
+fn elos_sao_pagos_pela_capacidade_e_ela_encolhe() {
     let cota = quota();
     let (a, b) = (table(&cota), table(&cota));
     let r = a.lock().insert(cap(&cota)).unwrap();
     let before = (a.lock().charged(), b.lock().charged());
-    let copies: Vec<_> = (0..100).map(|_| transfer(&a, r, &b).unwrap()).collect();
-    check(&[&a, &b]);
+    // `check` compara a cobrança com a capacidade dos vetores.
+    let copies: Vec<_> = (0..100)
+        .map(|_| {
+            let h = transfer(&a, r, &b).unwrap();
+            check(&[&a, &b]);
+            h
+        })
+        .collect();
+    let elo = size_of::<XRef>() as u64;
+    assert!(a.lock().charged() - before.0 >= 100 * (elo + BLOCK));
+    assert!(b.lock().charged() - before.1 >= 100 * (elo + BLOCK));
     for &h in &copies[1..] {
         delete(&b, h).unwrap();
+        check(&[&a, &b]);
     }
-    // Os vetores não encolhem enquanto têm elos: a cobrança também não
-    // (`check` a compara com a capacidade).
-    let elo = size_of::<XRef>() as u64;
-    assert!(a.lock().charged() - before.0 >= 100 * elo);
-    assert!(b.lock().charged() - before.1 >= 100 * elo);
-    check(&[&a, &b]);
+    // Sobrou um elo: a cobrança do pico não fica.
+    assert!(a.lock().charged() - before.0 <= BLOCK + 16 * elo);
+    assert!(b.lock().charged() - before.1 <= BLOCK + 32 * elo);
     delete(&b, copies[0]).unwrap();
     let after = (a.lock().charged(), b.lock().charged());
     assert_eq!(after, before);
     check(&[&a, &b]);
+}
+
+#[test]
+fn com_pouca_cota_os_elos_crescem_de_um_em_um() {
+    let cota = quota();
+    let (a, b) = (table(&cota), table(&cota));
+    let r = a.lock().insert(cap(&cota)).unwrap();
+    let before = cota.used();
+    let first = transfer(&a, r, &b).unwrap();
+    let one = cota.used() - before;
+    // 64 elos enchem os vetores dos dois lados, que cresceram dobrando.
+    for _ in 1..64 {
+        transfer(&a, r, &b).unwrap();
+    }
+    // Cabe um elo de cada vez, mas não o dobro de nenhum dos vetores.
+    for _ in 0..3 {
+        let free = cota.limit() - cota.used();
+        let filler = cota.charge(free - one).unwrap();
+        transfer(&a, r, &b).unwrap();
+        check(&[&a, &b]);
+        assert_eq!(transfer(&a, r, &b), Err(Error::QuotaExceeded));
+        check(&[&a, &b]);
+        drop(filler);
+    }
+    assert!(alive(&b, first));
+    revoke_all(&a, r, 8);
+    assert_eq!(cota.used(), before);
 }
 
 #[test]
