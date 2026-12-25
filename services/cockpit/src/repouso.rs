@@ -15,6 +15,7 @@ use holo::{Align, Dim, Direction, Justify, Kind, NodeId, Scale, Style, Theme, Tr
 use ofont::Font;
 
 use crate::estado::{Estado, Rede};
+use crate::rolagem::Mapa;
 
 const FONTE: &[u8] = include_bytes!("../../../data/fonts/Inter-Regular.ttf");
 const TEMA: &str = include_str!("../../../data/themes/optimus.tema");
@@ -69,6 +70,8 @@ pub struct Tela {
     pub(crate) largura: u16,
     pub(crate) altura: u16,
     pub(crate) pixels: Vec<u32>,
+    /// O que o último [`Tela::desenhar_modo`] pôs na tela.
+    pub mapa: Mapa,
 }
 
 impl Tela {
@@ -87,6 +90,7 @@ impl Tela {
             largura,
             altura,
             pixels: alloc::vec![0; area],
+            mapa: Mapa::default(),
         })
     }
 

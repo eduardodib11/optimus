@@ -16,7 +16,7 @@
 //! caches como livres. Uma liberação dupla só é pega no cache da mesma CPU
 //! (o buddy pega as que chegam a ele).
 
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use kabi::boot::{DIRECT_MAP_START, MemRegion};
 use okernel::mm::buddy::{FrameAllocator, FrameMeta};
@@ -41,6 +41,8 @@ static KERNEL_PT: SpinLock<Option<PageTables<DirectMap>>> =
 /// Faixa física gerida pelo buddy (`[início, fim)`), para conferir o que
 /// entra no cache sem tomar a trava.
 static MANAGED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Frames tirados do buddy para a reserva de páginas grandes ([`set_aside`]).
+static SET_ASIDE: AtomicUsize = AtomicUsize::new(0);
 /// Cache de frames por CPU ligado; desligar serve só para medir o ganho.
 static CACHE_ON: AtomicBool = AtomicBool::new(true);
 
@@ -134,6 +136,14 @@ pub fn alloc_frames(order: usize) -> Option<PhysAddr> {
     FRAMES.lock().as_mut()?.alloc(order)
 }
 
+/// Tira de vez `2^order` frames contíguos do buddy, para a reserva de
+/// páginas grandes: eles saem também do total de [`frame_stats`].
+pub fn set_aside(order: usize) -> Option<PhysAddr> {
+    let block = alloc_frames(order)?;
+    SET_ASIDE.fetch_add(1 << order, Ordering::Relaxed);
+    Some(block)
+}
+
 /// Devolve frames obtidos com [`alloc_frames`].
 pub fn free_frames(addr: PhysAddr, order: usize) {
     if order == 0 && CACHE_ON.load(Ordering::Relaxed) && managed(addr) {
@@ -214,13 +224,16 @@ pub fn kernel_root() -> Option<PhysAddr> {
     Some(KERNEL_PT.lock().as_ref()?.root())
 }
 
-/// Frames livres (no buddy e nos caches das CPUs) e gerenciados.
+/// Frames livres (no buddy e nos caches das CPUs) e gerenciados, estes sem
+/// os da reserva de páginas grandes: senão ela, sempre ocupada no buddy,
+/// pareceria falta de memória (ADR 0082, item 7).
 pub fn frame_stats() -> (usize, usize) {
     let (free, managed) = FRAMES
         .lock()
         .as_ref()
         .map_or((0, 0), |f| (f.free_frames(), f.managed_frames()));
-    (free + cached_frames(), managed)
+    let total = managed - SET_ASIDE.load(Ordering::Relaxed);
+    (free + cached_frames(), total)
 }
 
 fn with_tables<T>(

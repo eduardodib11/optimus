@@ -30,6 +30,7 @@ mod kipc;
 mod kirq;
 mod klogring;
 mod kmem;
+mod kpages;
 mod kpanic;
 mod kpressure;
 mod krand;
@@ -98,6 +99,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
             kvm::init();
             kheap::init(cmdline);
             kcap::init();
+            kpages::init(cmdline);
             ktime::init(info);
             kiommu::init();
             ksmp::init(info, cmdline);

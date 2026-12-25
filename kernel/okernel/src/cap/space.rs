@@ -34,6 +34,7 @@ use super::object::{Object, default_rights, obj_create, object_bytes};
 use super::quota::{Charge, MemoryQuota};
 use crate::process::Process;
 use crate::sync::SpinLock;
+use crate::vm::MemoryObject;
 
 pub mod cdt;
 pub mod xlink;
@@ -407,6 +408,13 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     }
 }
 
+/// Direitos de um `MemoryObject` de páginas grandes: os de sempre sem
+/// `EXEC`, que ele nunca aceita (ADR 0082, item 4).
+fn large_rights() -> Rights {
+    default_rights(ObjectType::MemoryObject)
+        .intersection(Rights::READ | Rights::WRITE | Rights::MAP)
+}
+
 impl<const N: usize> CapSpace<N, Object> {
     /// `obj_create` pela capability `quota` desta tabela: cria o objeto e
     /// guarda a capability dele, com os direitos de [`default_rights`].
@@ -464,6 +472,8 @@ impl<const N: usize> CapSpace<N, Object> {
             // `dma_attach` (`BIND`) só para quem tem a cota de dispositivo:
             // o `devmgr` (ADR 0044, item 3). O driver recebe só `MAP`.
             (obj_create(&q, ty, args)?, default_rights(ty) | Rights::BIND)
+        } else if ty == ObjectType::MemoryObject && q.is_pages() {
+            (obj_create(&q, ty, args)?, large_rights())
         } else {
             (obj_create(&q, ty, args)?, default_rights(ty))
         };
@@ -476,6 +486,39 @@ impl<const N: usize> CapSpace<N, Object> {
 }
 
 impl CapSpace {
+    /// A cota de `quota` se for a de páginas grandes, com `CREATE`
+    /// conferido: a syscall cria o objeto dela em fatias, sem esta tabela
+    /// trancada, e o guarda com [`insert_large`](Self::insert_large).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidHandle`], [`Error::WrongType`] se não for uma cota e
+    /// [`Error::AccessDenied`] sem `CREATE`.
+    pub fn pages_quota(&self, quota: Handle) -> Result<Option<Arc<MemoryQuota>>, Error> {
+        let cap = self.get(quota)?;
+        let q = cap.object.as_quota()?;
+        if !q.is_pages() {
+            return Ok(None);
+        }
+        if !cap.rights.contains(Rights::CREATE) {
+            return Err(Error::AccessDenied);
+        }
+        Ok(Some(Arc::clone(q)))
+    }
+
+    /// Guarda o objeto de páginas grandes `memory`, já zerado.
+    ///
+    /// # Errors
+    ///
+    /// Os de [`insert`](Self::insert).
+    pub fn insert_large(&mut self, memory: Arc<MemoryObject>) -> Result<Handle, Error> {
+        self.insert(Cap {
+            object: Object::MemoryObject(memory),
+            rights: large_rights(),
+            badge: 0,
+        })
+    }
+
     /// `obj_create(quota, MemoryObject, bytes, mem::DEVICE, base)` (ADR
     /// 0043, item 3; T-402): objeto de MMIO sobre `[base, base + bytes)`.
     /// A cota tem de ser a de dispositivo; o objeto nasce sem `EXEC`.
@@ -520,9 +563,10 @@ impl CapSpace {
     ) -> Result<(Handle, u64, u64), Error> {
         let cap = self.get(quota)?;
         let q = Arc::clone(cap.object.as_quota()?);
-        if !cap.rights.contains(Rights::CREATE) || !q.is_device() {
+        if !cap.rights.contains(Rights::CREATE) {
             return Err(Error::AccessDenied);
         }
+        q.require_device()?;
         let platform = crate::platform::get().ok_or(Error::NotSupported)?;
         let (irq, address, data) = platform.msi(&q, source)?;
         let h = self.insert(Cap {
@@ -549,9 +593,10 @@ impl CapSpace {
         }
         let cap = self.get(quota)?;
         let q = Arc::clone(cap.object.as_quota()?);
-        if !cap.rights.contains(Rights::CREATE) || !q.is_device() {
+        if !cap.rights.contains(Rights::CREATE) {
             return Err(Error::AccessDenied);
         }
+        q.require_device()?;
         let platform = crate::platform::get().ok_or(Error::NotSupported)?;
         let object = super::Object::Interrupt(platform.isa_irq(&q, irq)?);
         self.insert(Cap {
@@ -571,9 +616,10 @@ impl CapSpace {
     pub fn obj_create_io(&mut self, quota: Handle, base: u64, count: u64) -> Result<Handle, Error> {
         let cap = self.get(quota)?;
         let q = Arc::clone(cap.object.as_quota()?);
-        if !cap.rights.contains(Rights::CREATE) || !q.is_device() {
+        if !cap.rights.contains(Rights::CREATE) {
             return Err(Error::AccessDenied);
         }
+        q.require_device()?;
         let range = crate::ioport::IoPortRange::new(&q, base, count)?;
         self.insert(Cap {
             object: super::Object::IoPortRange(Arc::new(range)),

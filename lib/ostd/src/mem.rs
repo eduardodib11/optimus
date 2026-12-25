@@ -43,7 +43,7 @@ pub fn commit(object: Handle, offset: u64, len: u64, publish: bool) -> Result<()
 /// Estado global da memória (`sys_info` classe 3), em quadros de 4 KiB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stats {
-    /// Quadros gerenciados pelo kernel.
+    /// Quadros gerenciados pelo kernel, sem a reserva de páginas grandes.
     pub total: u64,
     /// Quadros livres (buddy e caches por CPU).
     pub free: u64,
