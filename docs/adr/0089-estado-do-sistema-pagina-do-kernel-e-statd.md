@@ -37,3 +37,11 @@ O kernel tem 34 syscalls estáveis (SDD 14). `sys_info` já devolve memória e C
 
 1. Página de contadores do kernel entregue por capability, sem syscall nova.
 2. `statd` como único provedor de estado, com resolução de 1 s e 1 %.
+
+## Notas de implementação (T-813, 2026-12-24)
+
+- O layout está em `kabi::stats` e a leitura pronta para o `statd` em `ostd::stats`. Cada registro tem 32 bytes, então a página leva 127 CPUs. As de id maior (o kernel aceita até 256) ficam sem contadores, com aviso no boot.
+- Além dos três contadores, o registro diz se a CPU está ociosa agora. Sem isso, quem lê não distingue uma CPU que dorme desde a última escrita de uma que trabalha desde então.
+- Uma CPU ocupada não escreve, e os campos dela ficam parados até o próximo ocioso. O `statd` deve calcular a carga pelo relógio dele: `1 − Δ idle_at(agora) / Δ agora`, e não por `on_ns`. As trocas de contexto de uma CPU sempre ocupada também só aparecem quando ela volta ao ocioso.
+- O tempo ligado é o relógio do kernel na última escrita, com zero para a CPU que não ligou.
+- O `memcli`, que só entra na imagem do teste de pressão, também pede `kernel:stats`. É a prova de que o `root` e o `svcmgr` a entregam enquanto o `statd` (T-819) não existe.

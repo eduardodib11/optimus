@@ -36,6 +36,7 @@ mod kpressure;
 mod krand;
 mod kroot;
 mod ksmp;
+mod kstats;
 mod ksync;
 mod kthread;
 mod ktime;
@@ -103,6 +104,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
             ktime::init(info);
             kiommu::init();
             ksmp::init(info, cmdline);
+            kstats::init();
             ksmp::start::start_aps();
         }
         None => warn!("okernel: mapa de memória ausente ou inválido"),
