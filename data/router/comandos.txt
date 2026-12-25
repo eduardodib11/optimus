@@ -1,0 +1,131 @@
+# Comandos que o `ai-router` resolve sem modelo (ADR 0081, item 4; T-842).
+# `(a|b)`: uma das palavras; `[a|b]`: opcional; `{x}`: o que vier no lugar, que
+# entra no plano como texto; `{n}`: o mesmo, só se for uma conta. Acentos, maiúsculas e pontuação não contam.
+# A frase tem de casar o pedido inteiro; o primeiro comando que casa vence.
+
+[memoria]
+> quanta memoria [ram] (esta|ta|tem) (livre|disponivel)
+> quanta memoria [ram] [esta|ta|tem] [sendo] (livre|disponivel|usada|ocupada)
+> quanta memoria [ram] livre (ha|tem|existe)
+> (qual|como) (esta|e) [o] [a] uso [de|da] memoria
+> how much [free] memory [is] [free|available|used]
+> how much memory (is|do) [i] [have] (free|available|used)
+> (show|check) [the] memory [usage]
+plan "uso da memória" {
+    let s = status.get()
+    ui.show(panel: "memória usada", data: s.memory_used)
+    ui.show(panel: "memória total", data: s.memory_total)
+}
+
+[disco]
+> quanto (espaco|disco) [em|no] [disco] (esta|ta|tem) (livre|disponivel)
+> quanto espaco [livre] [em|no] [disco] (resta|sobra|tenho|ha)
+> how much (disk|storage) [space] [is] (free|available|left)
+> (show|check) [the] disk [usage|space]
+plan "espaço em disco" {
+    let s = status.get()
+    ui.show(panel: "disco livre", data: s.disk_free)
+    ui.show(panel: "disco total", data: s.disk_total)
+}
+
+[cpu]
+> (qual|como) (e|esta) [o] uso [de|da] cpu
+> quanto [de|da] cpu (esta|ta) [sendo] (usado|usada|em) [uso]
+> (what|how) is [the] cpu (usage|load)
+> (show|check) [the] cpu [usage|load]
+plan "uso da CPU" {
+    let s = status.get()
+    ui.show(panel: "cpu", data: s.cpu_percent)
+}
+
+[rede]
+> (a|o) (rede|internet) (esta|ta) (ligada|ligado|funcionando|ativa|ativo|conectada|conectado)
+> [eu] (estou|to) (conectado|online) [a|na] [rede|internet]
+> (is|am) [the|i] (network|internet|connected|online) [up|online|connected|working]
+plan "estado da rede" {
+    let s = status.get()
+    ui.show(panel: "rede", data: s.network_up)
+}
+
+[estado]
+> (como|qual) (esta|e) [o] (estado|status) [do] [sistema|computador]
+> (como|qual) (esta|e) [o] (sistema|computador)
+> [mostre|mostrar] [o] status [do] [sistema]
+> (show|check) [the] [system] status
+> how is [the] (system|computer) [doing]
+plan "estado do sistema" {
+    let s = status.get()
+    ui.show(panel: "estado", data: s)
+}
+
+[hora]
+> que horas sao [agora]
+> (qual|me) [e] [diga|diz] [a] hora [atual|agora]
+> que dia [e] [hoje]
+> (qual|me) [e] [diga|diz] [a] data [de] [hoje]
+> what time is it [now]
+> what (is) [the] (time|date) [now|today]
+> what day is it [today]
+plan "data e hora" {
+    let agora = time.now()
+    ui.show(panel: "data e hora", data: agora)
+}
+
+[calculo]
+> (calcule|calcula|calculate) {n}
+> quanto (e|da|faz) {n}
+> how much is {n}
+> what is {n}
+plan "conta" {
+    let r = calc.eval(expression: "{n}")
+    ui.show(panel: "resultado", data: r)
+}
+
+[listar]
+> (liste|lista|listar|mostre|mostrar) [os] [meus] arquivos
+> (quais|que) arquivos [eu] (tenho|existem|ha)
+> (list|show) [my|the] files
+> what files (do|are) [i] [there] [have]
+plan "listar arquivos" {
+    let arquivos = files.list(folder: "", cursor: 0)
+    ui.show(panel: "arquivos", data: arquivos)
+}
+
+[procurar]
+> (procure|procurar|busque|buscar|ache|encontre) [o] [os] (arquivo|arquivos) {x}
+> (find|search) [for] [the] (file|files) {x}
+plan "procurar arquivos" {
+    let achados = files.search(query: "{x}", cursor: 0)
+    ui.show(panel: "arquivos", data: achados)
+}
+
+[ler]
+> (leia|ler|abra|abrir|mostre|mostrar) [o] arquivo {x}
+> (read|open|show) [the] file {x}
+plan "ler um arquivo" {
+    let r = files.read(path: "{x}", offset: 0)
+    ui.show(panel: "texto", data: r.text)
+}
+
+[lixeira]
+> (apague|apagar|delete|remova|remover|exclua|excluir) [o] arquivo {x}
+> (mova|move|mande) [o] arquivo {x} (para|pra) [a] lixeira
+> (delete|remove|trash) [the] file {x}
+plan "mover um arquivo para a lixeira" {
+    files.trash(path: "{x}")
+}
+
+[restaurar]
+> (restaure|restaurar|recupere|recuperar) [o] arquivo {x} [da] [lixeira]
+> (restore|recover) [the] file {x}
+plan "tirar um arquivo da lixeira" {
+    files.restore(path: "{x}")
+}
+
+[memoria_listar]
+> o que voce sabe sobre mim
+> what do you know about me
+plan "o que sei sobre você" {
+    let itens = memory.list(cursor: 0)
+    ui.show(panel: "memória", data: itens)
+}

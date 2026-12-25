@@ -128,6 +128,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("ai-planner", "ai/planner/src/main.rs", USER_TARGET),
     ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
+    ("ai-router", "ai/router/src/main.rs", USER_TARGET),
+    ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -180,6 +182,8 @@ const HOST_TESTED: &[&str] = &[
     "oai",
     "oie-roteiro",
     "ai-planner",
+    "ai-router",
+    "router-treino",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -326,7 +330,15 @@ impl Bootfs {
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure => (&["fscli"], &[]),
             Self::Ai => (
-                &["oie-roteiro", "oie-teste", "ai-planner", "planner-teste"],
+                &[
+                    "oie-roteiro",
+                    "oie-teste",
+                    "ai-planner",
+                    "planner-teste",
+                    "ai-router",
+                    "chat-teste",
+                    "exec-teste",
+                ],
                 &[],
             ),
             Self::Drivers => (&[], &[]),
@@ -622,9 +634,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" | "ai-router"
+        | "router-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -808,6 +819,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
             inputs.push(root().join("ai/oie-teste/teste.toml"));
             inputs.push(root().join("ai/planner/teste.toml"));
             inputs.push(root().join("ai/planner-teste/teste.toml"));
+            inputs.push(root().join("ai/router/manifest.toml"));
+            let dir = root().join("ai/router-teste");
+            inputs.extend(["cockpit.toml", "intruso.toml", "exec.toml"].map(|m| dir.join(m)));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
@@ -3128,8 +3142,12 @@ fn check_orphan_release(serial: &str) -> Result {
     Ok(())
 }
 
+/// Teto da pior volta de `Chat@1.perguntar` em KVM (T-842; ADR 0081, item 4).
+const ROUTER_LIMIT_US: u64 = 20_000;
+
 /// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
-/// dublê do `oie`.
+/// dublê do `oie`. T-842: o `ai-router` entrega os pedidos do `cockpit` ao
+/// dublê do `ai-exec`, nega outro nome e responde dentro do prazo.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3138,10 +3156,12 @@ fn ai(opts: &Options) -> Result {
     };
     build_test(&plain)?;
     let sc = Scenario {
-        name: "IA: Infer@1 no dublê",
+        name: "IA: Infer@1 no dublê e Chat@1 no ai-router",
         markers: &[
             "oie-teste: Infer@1 ok",
             "planner-teste: Planner@1 ok",
+            "chat-teste: Chat@1 ok",
+            "chat-teste: negado",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -3150,13 +3170,34 @@ fn ai(opts: &Options) -> Result {
             "PÂNICO",
             "oie-teste: falhou",
             "planner-teste: falhou",
+            "chat-teste: falhou",
         ],
         rounds: None,
         hello: false,
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_router_time(&boot_scenario(&plain, &sc)?)
+}
+
+fn check_router_time(serial: &str) -> Result {
+    let us: u64 = serial
+        .lines()
+        .find_map(|l| l.split_once("chat-teste: pior volta "))
+        .and_then(|(_, r)| r.split_whitespace().next()?.parse().ok())
+        .ok_or("faltou o tempo do chat-teste na serial")?;
+    // Sob TCG o tempo não diz nada sobre a máquina: só se mostra.
+    let kvm = kvm_usable();
+    println!(
+        "xtask: ai-router, pior volta {us} us ({})",
+        if kvm { "KVM" } else { "TCG" }
+    );
+    if kvm && us >= ROUTER_LIMIT_US {
+        return Err(format!(
+            "o ai-router levou {us} us (teto {ROUTER_LIMIT_US})"
+        ));
+    }
+    Ok(())
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os

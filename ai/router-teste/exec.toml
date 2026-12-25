@@ -1,0 +1,13 @@
+# Dublê do `ai-exec` (T-842): anota no anel o que o `ai-router` entregou.
+[service]
+name = "exec-teste"
+binary = "exec-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug"]
+provides = ["optimus.ai.Exec@1.0"]
+
+[limits]
+max_threads = 1

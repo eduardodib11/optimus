@@ -26,6 +26,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-router"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -717,6 +729,23 @@ dependencies = [
  "obfs",
  "oidl-rt",
  "ostd",
+]
+
+[[package]]
+name = "router-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "router-treino"
+version = "0.1.0"
+dependencies = [
+ "ai-router",
 ]
 
 [[package]]

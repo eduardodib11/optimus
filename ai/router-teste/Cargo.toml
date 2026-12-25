@@ -1,0 +1,27 @@
+[package]
+name = "router-teste"
+description = "O cliente de teste do Chat@1 e o dublê do ai-exec, para o cenário de IA (T-842)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "chat-teste"
+path = "src/chat.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "exec-teste"
+path = "src/exec.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true

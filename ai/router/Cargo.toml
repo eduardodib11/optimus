@@ -1,0 +1,29 @@
+[package]
+name = "ai-router"
+description = "ai-router: serve optimus.ai.Chat@1 ao cockpit e entrega cada pedido ao ai-exec, resolvendo comandos por gramática e o resto por um classificador linear (ADR 0081, item 4; T-842)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "ai-router"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[dev-dependencies]
+catalogo = { path = "../catalogo" }
+ops = { path = "../ops" }
+
+[lints]
+workspace = true
