@@ -46,7 +46,8 @@ pub enum Falha {
     Modelo,
     /// O que o modelo escreveu não é o esquema.
     Formato,
-    /// O bloco não cabe no contexto da sessão.
+    /// O bloco não cabe no contexto da sessão, ou a resposta dele não coube
+    /// no limite de tokens: um bloco menor resolve.
     Contexto,
     /// O chamador cancelou.
     Cancelado,
@@ -119,8 +120,12 @@ pub fn extrair<M: Modelo>(
     // Os resumos de vários blocos, juntos, passam do campo: resume de novo.
     if let Some(resumos) = juncao.resumo_longo() {
         let mut outra = Juncao::novo(esquema);
-        ler_blocos(modelo, &mut outra, "", &resumos)?;
-        juncao.troca_resumo(outra);
+        match ler_blocos(modelo, &mut outra, "", &resumos) {
+            Ok(()) => juncao.troca_resumo(outra),
+            Err(Falha::Cancelado) => return Err(Falha::Cancelado),
+            // Os blocos já lidos valem: o texto sai cortado no limite.
+            Err(_) => {}
+        }
     }
     Ok(juncao.escreve())
 }

@@ -53,7 +53,8 @@ fn le(p: &mut Parser<'_>, token: Token<'_>, tipo: Type) -> Result<Option<Valor>,
                     break;
                 }
                 if let Some(v) = le(p, token, *item)?
-                    && itens.len() < MAX_ITENS
+                    // Um a mais fica, para `confere` ver que passou.
+                    && itens.len() <= MAX_ITENS
                 {
                     itens.push(v);
                 }
@@ -143,10 +144,17 @@ impl Juncao {
         self.esquema.name == "Resposta" && self.campos[1] == Valor::Logico(true)
     }
 
-    /// As colunas que a `Tabela` já tem, em JSON; vazio se nenhuma.
+    /// A `Tabela` já tem linhas: as colunas dela valem para o resto.
+    fn tem_linhas(&self) -> bool {
+        matches!(&self.campos.get(1), Some(Valor::Lista(l)) if !l.is_empty())
+    }
+
+    /// As colunas que as linhas da `Tabela` já seguem, em JSON; vazio se
+    /// nenhuma.
     pub(crate) fn colunas(&self) -> String {
         let mut s = String::new();
         if self.esquema.name == "Tabela"
+            && self.tem_linhas()
             && matches!(&self.campos[0], Valor::Lista(c) if !c.is_empty())
         {
             escreve_valor(&mut s, &self.campos[0], self.esquema.fields[0].1);
@@ -181,11 +189,18 @@ impl Juncao {
                 return None;
             };
             let largura = match &self.campos[0] {
-                Valor::Lista(c) if !c.is_empty() => c.len(),
+                Valor::Lista(c) if self.tem_linhas() => c.len(),
                 _ => colunas.len(),
             };
             let mesma = |l: &Valor| matches!(l, Valor::Lista(c) if c.len() == largura);
-            if !(colunas.is_empty() || colunas.len() == largura) || !linhas.iter().all(mesma) {
+            // As colunas saem sempre inteiras: têm de caber com folga.
+            let mut cabecalho = String::new();
+            escreve_valor(&mut cabecalho, &campos[0], self.esquema.fields[0].1);
+            if !(colunas.is_empty() || colunas.len() == largura)
+                || largura > MAX_ITENS
+                || cabecalho.len() > MAX_SAIDA / 4
+                || !linhas.iter().all(mesma)
+            {
                 return None;
             }
         }
@@ -217,13 +232,16 @@ impl Juncao {
             _ => {}
         }
         let tabela = self.esquema.name == "Tabela";
+        let sem_linhas = !self.tem_linhas();
+        let traz_linhas = matches!(novos.get(1), Some(Valor::Lista(l)) if !l.is_empty());
         for (i, (atual, novo)) in self.campos.iter_mut().zip(novos).enumerate() {
             match (atual, novo) {
                 (Valor::Lista(a), Valor::Lista(n)) => {
                     // As colunas vêm de um bloco só, com os nomes repetidos
-                    // que ele tiver.
+                    // que ele tiver; um cabeçalho sem linhas cede ao de um
+                    // bloco que as traga.
                     if tabela && i == 0 {
-                        if a.is_empty() {
+                        if sem_linhas && !n.is_empty() && (a.is_empty() || traz_linhas) {
                             *a = n;
                         }
                         continue;
@@ -260,6 +278,12 @@ impl Juncao {
             self.resumos.truncate(fim);
             self.campos[0] = Valor::Texto(core::mem::take(&mut self.resumos));
         }
+        let mut listas = self
+            .esquema
+            .fields
+            .iter()
+            .filter(|f| matches!(f.1, Type::List(_)))
+            .count();
         let mut s = String::from("{");
         for (i, ((nome, tipo), valor)) in self.esquema.fields.iter().zip(&self.campos).enumerate() {
             if i > 0 {
@@ -270,12 +294,22 @@ impl Juncao {
             // Só as listas do topo param no orçamento: um item sai inteiro.
             match (tipo, valor) {
                 (Type::List(item), Valor::Lista(itens)) => {
+                    // Cada lista tem a sua parte do que sobra, para a primeira
+                    // não calar as outras; as colunas saem inteiras.
+                    let sobra = MAX_SAIDA.saturating_sub(s.len() + 64);
+                    let cota = if self.esquema.name == "Tabela" && i == 0 {
+                        sobra
+                    } else {
+                        sobra / listas.max(1)
+                    };
+                    let teto = s.len() + cota;
+                    listas -= 1;
                     s.push('[');
                     let mut primeiro = true;
                     for v in itens {
                         let mut um = String::new();
                         escreve_valor(&mut um, v, **item);
-                        if s.len() + um.len() + 64 > MAX_SAIDA {
+                        if s.len() + um.len() + 1 > teto {
                             break;
                         }
                         if !primeiro {

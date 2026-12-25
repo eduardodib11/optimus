@@ -140,6 +140,49 @@ fn saida_tem_orcamento() {
 }
 
 #[test]
+fn uma_lista_grande_nao_cala_as_outras() {
+    let pontos: Vec<_> = (0..64)
+        .map(|i| format!(r#""{i:03}{}""#, "a".repeat(900)))
+        .collect();
+    let json = format!(
+        r#"{{"texto":"t","pontos":[{}],"urgentes":["vence hoje"]}}"#,
+        pontos.join(",")
+    );
+    let saida = extrair(&mut Fila::com(&[&json]), 0, "", "x").unwrap();
+    assert!(saida.len() <= MAX_SAIDA);
+    assert!(saida.ends_with(r#""urgentes":["vence hoje"]}"#));
+}
+
+#[test]
+fn tabela_larga_demais_e_recusada() {
+    let colunas = vec![r#""c""#; MAX_ITENS + 1].join(",");
+    let json = format!(r#"{{"colunas":[{colunas}],"linhas":[]}}"#);
+    let mut m = Fila::com(&[&json, &json]);
+    assert_eq!(extrair(&mut m, 4, "", "x"), Err(Falha::Formato));
+}
+
+#[test]
+fn cabecalho_sem_linhas_cede_ao_da_tabela() {
+    let fonte = "linha\n".repeat(BLOCO / 5);
+    let prosa = r#"{"colunas":["item"],"linhas":[]}"#;
+    let mut m = Fila::com(&[prosa, VALIDOS[4]]);
+    assert_eq!(extrair(&mut m, 4, "", &fonte).unwrap(), VALIDOS[4]);
+    assert_eq!(m.colunas[1], "");
+}
+
+#[test]
+fn releitura_que_falha_nao_perde_os_blocos() {
+    let um = format!(
+        r#"{{"texto":"{}","pontos":["p"],"urgentes":[]}}"#,
+        "a".repeat(1500)
+    );
+    let fonte = "palavra ".repeat(BLOCO / 8 + 10);
+    let mut m = Fila::com(&[&um, &um, "ruim", "ruim"]);
+    let saida = extrair(&mut m, 0, "", &fonte).unwrap();
+    assert!(saida.len() > MAX_CAMPO && saida.ends_with(r#""pontos":["p"],"urgentes":[]}"#));
+}
+
+#[test]
 fn divide_sem_perder_nem_estourar() {
     let texto = "Um parágrafo com acento: ção.\nOutra linha. E mais.\n\n".repeat(400);
     for max in [4, 5, 100, BLOCO] {

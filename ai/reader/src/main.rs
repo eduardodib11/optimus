@@ -47,6 +47,8 @@ const LIMITE: u32 = 1024;
 const MAX_GERADO: usize = 32 * 1024;
 /// Bytes por registro e por `acrescentar`.
 const PEDACO: usize = 3968;
+/// Bytes reservados para o `FIM` depois do texto.
+const FOLGA: usize = 64;
 /// De quanto em quanto tempo o anel é olhado enquanto o modelo gera.
 const PASSO_NS: u64 = 2_000_000;
 /// Prazo de uma geração (ADR 0081, item 6) e de o chamador esvaziar o anel.
@@ -124,27 +126,30 @@ fn copia(objeto: Handle, len: usize) -> Result<String, AiError> {
 
 impl Porta {
     fn abrir(&mut self) -> Result<u32, AiError> {
-        let ep = if let Some(ep) = self.infer {
-            ep
-        } else {
-            let prazo = ostd::time::now_ns().saturating_add(LIGAR_NS);
-            let ep = self
-                .s
-                .connect_svc_until(hash(b"optimus.ai.Infer@1"), 0, prazo)
-                .ok()
-                .and_then(Result::ok)
-                .ok_or(AiError::Unavailable)?;
-            *self.infer.insert(ep)
-        };
-        let r = InferCliente::new(ep).abrir(&mut self.s.buffer, MODELO, CONTEXTO);
-        // O leitor não tem o que dizer ao chamador além disto.
-        let Ok(r) = r else {
+        // A segunda volta cobre o `oie` reiniciado desde o último pedido.
+        for _ in 0..2 {
+            let ep = if let Some(ep) = self.infer {
+                ep
+            } else {
+                let prazo = ostd::time::now_ns().saturating_add(LIGAR_NS);
+                let ep = self
+                    .s
+                    .connect_svc_until(hash(b"optimus.ai.Infer@1"), 0, prazo)
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or(AiError::Unavailable)?;
+                *self.infer.insert(ep)
+            };
+            let r = InferCliente::new(ep).abrir(&mut self.s.buffer, MODELO, CONTEXTO);
+            // O leitor não tem o que dizer ao chamador além disto.
+            if let Ok(r) = r {
+                return r.map_err(|_| AiError::Unavailable);
+            }
             // O `oie` caiu: a capability velha não serve mais.
             apaga(ep);
             self.infer = None;
-            return Err(AiError::Unavailable);
-        };
-        r.map_err(|_| AiError::Unavailable)
+        }
+        Err(AiError::Unavailable)
     }
 
     /// Atende um pedido do endpoint, se chegar até `prazo` (0: espera).
@@ -192,7 +197,9 @@ impl Porta {
             let Some(s) = self.saida.as_mut().filter(|s| s.dono == dono) else {
                 return false;
             };
-            if s.producer.fits(carga.len()) {
+            // Depois do texto ainda tem de caber o `FIM`.
+            let folga = if kind == anel::TEXTO { FOLGA } else { 0 };
+            if s.producer.fits(carga.len() + folga) {
                 return s.producer.push(kind, carga).is_ok();
             }
             let agora = ostd::time::now_ns();
@@ -395,8 +402,9 @@ impl Infer<'_> {
                         self.tokens = self.tokens.saturating_add(fim.tokens);
                         return match fim.motivo {
                             Motivo::Fim => String::from_utf8(texto).map_err(|_| Falha::Formato),
-                            // A frase não fechou: não há registro pela metade.
-                            Motivo::Limite | Motivo::Incompleto => Err(Falha::Formato),
+                            // A frase não fechou: não há registro pela metade,
+                            // e um bloco menor dá uma resposta menor.
+                            Motivo::Limite | Motivo::Incompleto => Err(Falha::Contexto),
                             _ => Err(Falha::Modelo),
                         };
                     }
