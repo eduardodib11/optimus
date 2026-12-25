@@ -17,6 +17,8 @@ name = "ai-exec"
 version = "0.1.0"
 dependencies = [
  "catalogo",
+ "oai",
+ "ohud",
  "oidl-rt",
  "ojson",
  "ops",
