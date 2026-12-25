@@ -361,6 +361,14 @@ impl Producer {
         // adiantados: começar `head` em 0 faria `tail - head` passar do
         // tamanho do anel.
         let head = shared.u64_at(OFF_HEAD).load(Ordering::Acquire);
+        // O outro lado escreve os dois campos: valores impossíveis fariam as
+        // contas de `push` estourarem.
+        if tail.wrapping_sub(head) > shared.data_len
+            || !tail.is_multiple_of(8)
+            || !head.is_multiple_of(8)
+        {
+            return Err(Error::InvalidArgument);
+        }
         Ok(Self {
             shared,
             ntfy,

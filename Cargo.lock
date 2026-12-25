@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fscli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "gpu-hal"
 version = "0.1.0"
 
@@ -310,6 +320,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkunicode"
+version = "0.1.0"
+
+[[package]]
 name = "netcli"
 version = "0.1.0"
 dependencies = [
@@ -330,6 +344,14 @@ dependencies = [
  "optcrypt",
  "ostd",
  "osvc",
+]
+
+[[package]]
+name = "oai"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "ostd",
 ]
 
 [[package]]
@@ -378,6 +400,10 @@ name = "ofont"
 version = "0.1.0"
 
 [[package]]
+name = "ogguf"
+version = "0.1.0"
+
+[[package]]
 name = "ogpt"
 version = "0.1.0"
 
@@ -407,6 +433,26 @@ dependencies = [
 [[package]]
 name = "oie"
 version = "0.1.0"
+
+[[package]]
+name = "oie-roteiro"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "oie-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "oinput"
@@ -505,6 +551,16 @@ name = "optfs-format"
 version = "0.1.0"
 
 [[package]]
+name = "optfsd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "ostd"
 version = "0.1.0"
 dependencies = [
@@ -530,6 +586,10 @@ dependencies = [
  "optcrypt",
  "ox509",
 ]
+
+[[package]]
+name = "otoken"
+version = "0.1.0"
 
 [[package]]
 name = "ox509"
