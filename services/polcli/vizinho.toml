@@ -1,0 +1,14 @@
+# Outro serviço com acesso à mesma ferramenta (T-835), para tentar usar a
+# autorização alheia.
+[service]
+name = "vizinho"
+binary = "polcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.test.Tool@1"]
+provides = []
+
+[limits]
+max_threads = 1
