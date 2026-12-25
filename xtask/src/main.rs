@@ -118,6 +118,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
@@ -169,6 +170,7 @@ const HOST_TESTED: &[&str] = &[
     "holo",
     "ogguf",
     "opl",
+    "ogbnf",
     "policyd",
     "gpu-hal",
     "displayd",
@@ -2251,6 +2253,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         // captura conferida.
         let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
             && gpu_shot.is_none())
+            || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
@@ -5284,6 +5287,8 @@ fn check_unsafe() -> Result {
             "tools/mkobfs/src/main.rs",
             "tools/oidlc/src/main.rs",
             "tools/mkroots/src/main.rs",
+            // As decisões do `policyd` (TCB) ficam na biblioteca dele.
+            "services/policyd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)

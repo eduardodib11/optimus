@@ -1,7 +1,7 @@
-//! Modo Repouso (ADR 0041, item 4): a esfera central, os anéis de CPU, RAM,
-//! rede e segurança, o relógio e o indicador de isolamento de DMA. O texto é
-//! uma árvore do `holo`; a esfera e os anéis são desenhados com o `forge` no
-//! espaço que o layout deixa no meio.
+//! Modo Repouso (ADR 0041, item 4; ADR 0091): o núcleo, o relógio, a legenda
+//! dos anéis e o indicador de isolamento de DMA. O texto é uma árvore do
+//! `holo`; o [`Nucleo`](crate::nucleo) é desenhado no espaço que o layout
+//! deixa.
 
 // Coordenadas: `x`, `y`, `w`, `h`, `r`.
 #![allow(clippy::many_single_char_names)]
@@ -10,56 +10,46 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use forge::{Canvas, Color, Face, Fx, Paint, Path, Point, Rect, Stop, Target, from_px};
+use forge::{Canvas, Color, Face, Layer, Rect, Target, from_px};
 use holo::{Align, Dim, Direction, Justify, Kind, NodeId, Scale, Style, Theme, Tree};
 use ofont::Font;
 
 use crate::estado::{Estado, Rede};
+use crate::nucleo::Nucleo;
 use crate::rolagem::Mapa;
 
 const FONTE: &[u8] = include_bytes!("../../../data/fonts/Inter-Regular.ttf");
 const TEMA: &str = include_str!("../../../data/themes/optimus.tema");
 const CACHE: usize = 128 * 1024;
 
-/// Seno do primeiro quadrante em 16 passos, em 16.16.
-const SENO: [i64; 17] = [
-    0, 6424, 12785, 19024, 25080, 30893, 36410, 41576, 46341, 50660, 54491, 57798, 60547, 62714,
-    64277, 65220, 65536,
-];
-/// Passos de uma volta.
-const VOLTA: u32 = 64;
+/// Menor raio do núcleo, em relação à altura, com o texto em cima e embaixo;
+/// abaixo disso o texto vai para o lado.
+const RAIO_EMPILHADO: i32 = 4;
 
-/// Seno e cosseno de `passo`/64 de volta.
-fn seno_cosseno(passo: u32) -> (i64, i64) {
-    let seno = |p: u32| {
-        let p = p % VOLTA;
-        let q = (p % 16) as usize;
-        match p / 16 {
-            0 => SENO[q],
-            1 => SENO[16 - q],
-            2 => -SENO[q],
-            _ => -SENO[16 - q],
-        }
-    };
-    (seno(passo), seno(passo + 16))
+/// Como o texto se arruma em volta do núcleo.
+#[derive(Clone, Copy)]
+enum Disposicao {
+    /// Hora em cima, legenda embaixo em tantas colunas.
+    Empilhada(usize),
+    /// Núcleo à esquerda; hora e legenda numa coluna à direita.
+    Lado,
 }
 
-/// Arco de `por_cento` de volta, do topo, no sentido do relógio.
-fn arco(centro: Point, raio: Fx, por_cento: u8) -> Path {
-    let passos = (u32::from(por_cento.min(100)) * VOLTA + 50) / 100;
-    let mut p = Path::new();
-    for i in 0..=passos {
-        let (s, c) = seno_cosseno(i);
-        let dx = Fx::try_from((i64::from(raio) * s) >> 16).unwrap_or(0);
-        let dy = Fx::try_from((i64::from(raio) * c) >> 16).unwrap_or(0);
-        let (x, y) = (centro.x + dx, centro.y - dy);
-        if i == 0 {
-            p.move_to(x, y);
-        } else {
-            p.line_to(x, y);
-        }
-    }
-    p
+/// O Repouso já disposto: a árvore de texto, o núcleo no espaço que sobrou e
+/// onde cada frase caiu (texto, tamanho em px lógicos, retângulo).
+struct Quadro {
+    arvore: Tree,
+    nucleo: Nucleo,
+    #[cfg_attr(not(test), allow(dead_code))]
+    textos: Vec<(String, i32, Rect)>,
+}
+
+/// A hora do relógio, ou traços sem hora válida.
+fn relogio(e: &Estado) -> String {
+    e.minuto.map_or_else(
+        || String::from("--:--"),
+        |m| format!("{:02}:{:02}", m / 60, m % 60),
+    )
 }
 
 /// O que o cockpit precisa para desenhar o Repouso, numa área fixa.
@@ -70,6 +60,9 @@ pub struct Tela {
     pub(crate) largura: u16,
     pub(crate) altura: u16,
     pub(crate) pixels: Vec<u32>,
+    /// A parte fixa do núcleo, e de qual núcleo ela é.
+    fundo: Layer,
+    fundo_de: Option<Nucleo>,
     /// O que o último [`Tela::desenhar_modo`] pôs na tela.
     pub mapa: Mapa,
 }
@@ -90,46 +83,23 @@ impl Tela {
             largura,
             altura,
             pixels: alloc::vec![0; area],
+            fundo: Layer::default(),
+            fundo_de: None,
             mapa: Mapa::default(),
         })
     }
 
-    /// A árvore em px lógicos e o nó que reserva o lugar da esfera.
-    fn arvore(&self, e: &Estado) -> Option<(Tree, NodeId)> {
+    /// Largura, em px lógicos, de `texto` no tamanho `tamanho`.
+    fn largura_logica(&self, texto: &str, tamanho: i32) -> i32 {
+        let estilo = forge::Style::new(from_px(self.escala.px(tamanho)));
+        let fisica = i64::from(self.face.measure(texto, estilo) >> 8) + 1;
+        let escala = i64::from(self.escala.percent());
+        i32::try_from((fisica * 100 + escala - 1) / escala).unwrap_or(i32::MAX)
+    }
+
+    /// A legenda dos anéis, de dentro para fora, e o aviso de isolamento.
+    fn legenda(&self, e: &Estado) -> ([(String, Color); 4], Color) {
         let t = self.tema;
-        let coluna = Style {
-            direction: Direction::Column,
-            align: Align::Center,
-            width: Dim::Px(i32::from(self.largura) * 100 / i32::from(self.escala.percent())),
-            height: Dim::Px(i32::from(self.altura) * 100 / i32::from(self.escala.percent())),
-            padding: holo::Edges::all(8),
-            gap: 4,
-            ..Style::default()
-        };
-        let mut a = Tree::new(coluna);
-        let raiz = a.root();
-        let texto = |a: &mut Tree, pai: NodeId, text: String, size: i32, color: Color| {
-            a.add(pai, Kind::Text { text, size, color }, Style::default())
-                .ok()
-        };
-        let hora = e.minuto.map_or_else(
-            || String::from("--:--"),
-            |m| format!("{:02}:{:02}", m / 60, m % 60),
-        );
-        texto(&mut a, raiz, hora, 40, t.text)?;
-        texto(&mut a, raiz, String::from("UTC"), 12, t.text_dim)?;
-        let meio = Style {
-            grow: 1,
-            align_self: Some(Align::Stretch),
-            ..Style::default()
-        };
-        let esfera = a.add(raiz, Kind::Box, meio).ok()?;
-        let linha = Style {
-            justify: Justify::Center,
-            gap: 18,
-            ..Style::default()
-        };
-        let legenda = a.add(raiz, Kind::Box, linha).ok()?;
         let cpus = if e.cpus == 1 { "CPU" } else { "CPUs" };
         let seguranca = if e.dma_isolado {
             ("Segurança em ordem", t.ok)
@@ -141,101 +111,175 @@ impl Tela {
             Rede::Desconectada => t.text_dim,
             Rede::SemDns | Rede::EmClaro => t.alert,
         };
-        for (s, cor) in [
+        let itens = [
             (format!("{} {cpus}", e.cpus), t.accent),
             (format!("RAM {}%", e.ram), t.accent_2),
             (String::from(e.rede.texto()), rede),
             (String::from(seguranca.0), seguranca.1),
-        ] {
-            texto(&mut a, legenda, s, 13, cor)?;
-        }
-        // A linha existe sempre, para a esfera não mudar de lugar.
-        let aviso = if e.dma_isolado {
-            " "
-        } else {
-            "Isolamento de DMA ausente"
-        };
-        texto(&mut a, raiz, String::from(aviso), 13, t.alert)?;
-        Some((a, esfera))
+        ];
+        (itens, t.alert)
     }
 
-    /// Desenha o Repouso e devolve os pixels `ARGB8888`, linha a linha.
-    pub fn desenhar(&mut self, e: &Estado) -> Option<&[u32]> {
-        let (logica, esfera) = self.arvore(e)?;
-        let mut arvore = logica.scaled(self.escala);
+    /// A largura de cada item da legenda na maior frase que ele pode ter: a
+    /// disposição não depende das leituras, e o núcleo não muda de lugar.
+    fn larguras_maximas(&self) -> [i32; 4] {
+        let maior = |frases: &[&str]| {
+            let larguras = frases.iter().map(|s| self.largura_logica(s, 13));
+            larguras.max().unwrap_or(0)
+        };
+        [
+            maior(&["64 CPUs"]),
+            maior(&["RAM 100%"]),
+            maior(&Rede::TODAS.map(Rede::texto)),
+            maior(&["Segurança em ordem", "Segurança: atenção"]),
+        ]
+    }
+
+    /// Largura da coluna de texto ao lado do núcleo.
+    fn largura_lateral(&self) -> i32 {
+        let legenda = self.larguras_maximas().into_iter().max().unwrap_or(0);
+        legenda.max(self.largura_logica("00:00 UTC", 20))
+    }
+
+    /// Dispõe o texto como `d` pede.
+    fn montar(&self, e: &Estado, d: Disposicao) -> Option<Quadro> {
+        let t = self.tema;
+        let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
+        let lado = matches!(d, Disposicao::Lado);
+        let (margem, vao) = if lado { (4, 2) } else { (8, 4) };
+        let coluna = |align| Style {
+            direction: Direction::Column,
+            align,
+            gap: vao,
+            ..Style::default()
+        };
+        let tela = Style {
+            width: Dim::Px(logico(self.largura)),
+            height: Dim::Px(logico(self.altura)),
+            padding: holo::Edges::all(margem),
+            direction: if lado {
+                Direction::Row
+            } else {
+                Direction::Column
+            },
+            ..coluna(Align::Center)
+        };
+        let meio = Style {
+            grow: 1,
+            align_self: Some(Align::Stretch),
+            ..Style::default()
+        };
+        let mut a = Tree::new(tela);
+        let raiz = a.root();
+        let mut nos = Vec::new();
+        let mut texto = |a: &mut Tree, pai: NodeId, text: String, size: i32, color: Color| {
+            let kind = Kind::Text {
+                text: text.clone(),
+                size,
+                color,
+            };
+            let no = a.add(pai, kind, Style::default()).ok()?;
+            nos.push((no, text, size));
+            Some(())
+        };
+        let hora = relogio(e);
+        let (itens, alerta) = self.legenda(e);
+        // A linha do aviso existe sempre, para o núcleo não mudar de lugar.
+        let aviso = |falta: &'static str| String::from(if e.dma_isolado { " " } else { falta });
+        let esfera;
+        match d {
+            Disposicao::Empilhada(colunas) => {
+                texto(&mut a, raiz, hora, 40, t.text)?;
+                texto(&mut a, raiz, String::from("UTC"), 12, t.text_dim)?;
+                esfera = a.add(raiz, Kind::Box, meio).ok()?;
+                for grupo in itens.chunks(colunas) {
+                    let linha = Style {
+                        justify: Justify::Center,
+                        gap: 18,
+                        ..Style::default()
+                    };
+                    let linha = a.add(raiz, Kind::Box, linha).ok()?;
+                    for (s, cor) in grupo {
+                        texto(&mut a, linha, s.clone(), 13, *cor)?;
+                    }
+                }
+                let s = aviso("Isolamento de DMA ausente");
+                texto(&mut a, raiz, s, 13, alerta)?;
+            }
+            Disposicao::Lado => {
+                esfera = a.add(raiz, Kind::Box, meio).ok()?;
+                let direita = Style {
+                    justify: Justify::Center,
+                    width: Dim::Px(self.largura_lateral()),
+                    ..coluna(Align::Start)
+                };
+                let direita = a.add(raiz, Kind::Box, direita).ok()?;
+                texto(&mut a, direita, format!("{hora} UTC"), 20, t.text)?;
+                for (s, cor) in itens {
+                    texto(&mut a, direita, s, 13, cor)?;
+                }
+                // Em duas linhas, para não apertar o núcleo.
+                texto(&mut a, direita, aviso("Isolamento de"), 13, alerta)?;
+                texto(&mut a, direita, aviso("DMA ausente"), 13, alerta)?;
+            }
+        }
+        let mut arvore = a.scaled(self.escala);
         holo::layout(
             &mut arvore,
             &self.face,
             i32::from(self.largura),
             i32::from(self.altura),
         );
-        let area = arvore.rect(esfera)?;
+        let nucleo = Nucleo::na_area(arvore.rect(esfera)?);
+        let textos = nos
+            .into_iter()
+            .map(|(no, s, tam)| Some((s, tam, arvore.rect(no)?)))
+            .collect::<Option<_>>()?;
+        Some(Quadro {
+            arvore,
+            nucleo,
+            textos,
+        })
+    }
+
+    /// Escolhe a disposição pela área lógica: a legenda em quantas colunas
+    /// couberem e, se o núcleo ficar pequeno, o texto ao lado.
+    fn dispor(&self, e: &Estado) -> Option<Quadro> {
+        let cabe = i32::from(self.largura) * 100 / i32::from(self.escala.percent()) - 16;
+        let larguras = self.larguras_maximas();
+        let colunas = [4, 2, 1].into_iter().find(|&n| {
+            larguras.chunks(n).all(|g| {
+                g.iter().sum::<i32>() + 18 * (i32::try_from(g.len()).unwrap_or(1) - 1) <= cabe
+            })
+        });
+        let empilhada = self.montar(e, Disposicao::Empilhada(colunas.unwrap_or(1)))?;
+        if empilhada.nucleo.raio_px() >= i32::from(self.altura) / RAIO_EMPILHADO {
+            return Some(empilhada);
+        }
+        self.montar(e, Disposicao::Lado)
+    }
+
+    /// Desenha o Repouso e devolve os pixels `ARGB8888`, linha a linha.
+    pub fn desenhar(&mut self, e: &Estado) -> Option<&[u32]> {
+        let Quadro { arvore, nucleo, .. } = self.dispor(e)?;
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));
+        let toda = Rect::new(0, 0, w, h);
         let mut alvo = Target {
             pixels: &mut self.pixels,
             width: w,
             height: h,
             stride: usize::from(self.largura),
         };
+        // A parte fixa é desenhada uma vez e, depois, só copiada.
+        if self.fundo_de != Some(nucleo) || !self.fundo.restore(&mut alvo, toda) {
+            nucleo.fixo(&mut Canvas::new(&mut alvo), &self.tema, self.escala, toda);
+            self.fundo.save(&alvo);
+            self.fundo_de = Some(nucleo);
+        }
         let mut c = Canvas::new(&mut alvo);
-        c.clear(self.tema.background);
-        aneis(&mut c, &self.tema, self.escala, area, e);
+        nucleo.vivo(&mut c, &self.tema, e);
         holo::paint(&arvore, &mut c, &mut self.face);
         Some(&self.pixels)
-    }
-}
-
-/// A esfera de raio `r`: a representação da IA.
-pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: Fx) {
-    let luz = Paint::Radial {
-        center: Point::new(centro.x - r / 3, centro.y - r / 3),
-        radius: r + r / 2,
-        stops: alloc::vec![
-            Stop {
-                pos: 0,
-                color: t.accent,
-            },
-            Stop {
-                pos: 65536,
-                color: t.surface,
-            },
-        ],
-    };
-    let bola = Path::ellipse(centro.x - r, centro.y - r, 2 * r, 2 * r);
-    c.fill_path(&bola, forge::FillRule::NonZero, &luz);
-}
-
-/// A esfera e, em volta, um anel por leitura: a trilha inteira e o arco.
-fn aneis(c: &mut Canvas<'_, '_>, t: &Theme, escala: Scale, area: Rect, e: &Estado) {
-    let raio = (area.x1 - area.x0).min(area.y1 - area.y0) / 2 - escala.px(4);
-    if raio <= 0 {
-        return;
-    }
-    let centro = Point::new(
-        from_px(i32::midpoint(area.x0, area.x1)),
-        from_px(i32::midpoint(area.y0, area.y1)),
-    );
-    esfera(c, t, centro, from_px(raio) / 2);
-    let rede = match e.rede {
-        Rede::Segura => (100, t.ok),
-        Rede::Desconectada => (0, t.text_dim),
-        Rede::SemDns | Rede::EmClaro => (100, t.alert),
-    };
-    let seguranca = if e.dma_isolado {
-        (100, t.ok)
-    } else {
-        (50, t.alert)
-    };
-    let largura = from_px(escala.px(6));
-    // De dentro para fora, na ordem da legenda.
-    let anel = [(100, t.accent), (e.ram, t.accent_2), rede, seguranca];
-    for (i, (parte, cor)) in (0..).zip(anel) {
-        let raio = from_px(raio) * (64 + 12 * i) / 100;
-        let trilha = arco(centro, raio, 100);
-        c.stroke_path(&trilha, largura, &Paint::Solid(t.surface));
-        if parte > 0 {
-            c.stroke_path(&arco(centro, raio, parte), largura, &Paint::Solid(cor));
-        }
     }
 }
 
@@ -280,6 +324,91 @@ mod tests {
         }
     }
 
+    /// O pior caso de texto: tudo com as frases mais longas.
+    const LONGO: Estado = Estado {
+        cpus: 64,
+        ram: 100,
+        rede: Rede::EmClaro,
+        dma_isolado: false,
+        minuto: Some(23 * 60 + 59),
+    };
+
+    #[test]
+    fn legivel_nas_escalas_de_100_a_300() {
+        for escala in (100..=300).step_by(25) {
+            let t = Tela::new(640, 452, Scale::new(escala)).unwrap();
+            let q = t.dispor(&LONGO).unwrap();
+            let r = q.nucleo.raio_px();
+            assert!(r >= 72, "{escala}: núcleo de {r} px");
+            for (i, (texto, tam, a)) in q.textos.iter().enumerate() {
+                let estilo = forge::Style::new(from_px(t.escala.px(*tam)));
+                let largura = t.face.measure(texto, estilo) >> 8;
+                assert!(a.x1 - a.x0 >= largura, "{escala}: {texto} cortado em {a:?}");
+                assert!(
+                    a.x0 >= 0 && a.y0 >= 0 && a.x1 <= 640 && a.y1 <= 452,
+                    "{escala}: {texto} fora em {a:?}"
+                );
+                assert!(
+                    q.nucleo.area().intersect(*a).is_empty(),
+                    "{escala}: {texto}"
+                );
+                for (outro, _, b) in &q.textos[i + 1..] {
+                    assert!(a.intersect(*b).is_empty(), "{escala}: {texto} e {outro}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn o_estado_nao_move_o_nucleo() {
+        let curto = Estado {
+            cpus: 1,
+            ram: 0,
+            ..BASE
+        };
+        for escala in (100..=300).step_by(5) {
+            let t = Tela::new(640, 452, Scale::new(escala)).unwrap();
+            let nucleo = |e| t.dispor(e).unwrap().nucleo;
+            assert_eq!(nucleo(&curto), nucleo(&LONGO), "{escala}");
+        }
+    }
+
+    #[test]
+    fn quadro_com_parte_guardada_e_igual_ao_novo() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        t.desenhar(&BASE).unwrap();
+        for e in [
+            LONGO,
+            Estado {
+                minuto: None,
+                ..BASE
+            },
+            BASE,
+        ] {
+            let guardado = t.desenhar(&e).unwrap().to_vec();
+            assert_eq!(guardado, quadro(&e), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn alto_contraste_sem_gradiente() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        t.tema = Theme::parse(include_str!("../../../data/themes/contraste.tema")).unwrap();
+        let fundo = t.tema.background.premul();
+        let q = t.desenhar(&BASE).unwrap();
+        // Cantos e a borda do meio, onde o tema padrão tem gradiente e halo.
+        for (x, y) in [
+            (0, 0),
+            (639, 0),
+            (0, 451),
+            (639, 451),
+            (100, 226),
+            (540, 226),
+        ] {
+            assert_eq!(q[y * 640 + x], fundo, "({x}, {y})");
+        }
+    }
+
     #[test]
     fn tudo_opaco_e_cabe_nas_escalas() {
         for escala in [100, 200, 300] {
@@ -288,13 +417,5 @@ mod tests {
             assert!(q.iter().all(|p| p >> 24 == 0xff), "{escala}");
         }
         assert!(Tela::new(0, 452, Scale::default()).is_none());
-    }
-
-    #[test]
-    fn arco_fecha_a_volta() {
-        assert_eq!(seno_cosseno(0), (0, 65536));
-        assert_eq!(seno_cosseno(16), (65536, 0));
-        assert_eq!(seno_cosseno(32), (0, -65536));
-        assert_eq!(seno_cosseno(48), (-65536, 0));
     }
 }

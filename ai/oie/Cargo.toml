@@ -1,6 +1,6 @@
 [package]
 name = "oie"
-description = "Motor de inferência local do Optimus OS: por ora, os kernels de cálculo (ADR 0084, T-823)."
+description = "Motor de inferência local do Optimus OS: kernels de cálculo e decodificador (ADR 0084)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +11,6 @@ bench = false
 
 [lints]
 workspace = true
+
+[dependencies]
+ogguf = { path = "../../lib/ogguf" }

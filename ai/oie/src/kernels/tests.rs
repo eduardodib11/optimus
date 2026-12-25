@@ -37,7 +37,13 @@ fn weights_q6k(seed: u64, blocks: usize) -> Vec<u8> {
     weights_at(seed, blocks, Q6_K_BYTES, Q6_K_BYTES - 2, 1)
 }
 
-fn weights_at(seed: u64, blocks: usize, bytes: usize, at: usize, halves: usize) -> Vec<u8> {
+pub(crate) fn weights_at(
+    seed: u64,
+    blocks: usize,
+    bytes: usize,
+    at: usize,
+    halves: usize,
+) -> Vec<u8> {
     const HALVES: [[u16; 2]; 3] = [[0x224c, 0x29d6], [0x264c, 0x2dd6], [0x28b9, 0x3061]];
     let mut rng = Lcg(seed);
     let mut out: Vec<u8> = (0..blocks * bytes).map(|_| rng.byte()).collect();
