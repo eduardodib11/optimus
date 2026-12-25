@@ -6,6 +6,9 @@
 //! Na Tarefa, sobre a spec na tela: Tab e as setas para cima e para baixo
 //! movem o foco; para os lados trocam a opção; espaço marca ou troca a opção;
 //! Enter envia o formulário com o foco.
+//!
+//! Com o mouse (T-847), o clique numa linha põe o foco nela; no botão,
+//! envia.
 
 use alloc::format;
 use alloc::string::String;
@@ -101,6 +104,10 @@ pub(crate) struct Linha {
     pub texto: String,
     pub foco: bool,
     pub erro: bool,
+    /// O item de foco que o clique nesta linha escolhe.
+    pub item: Option<usize>,
+    /// Entra no trecho que a rolagem mostra quando segue o foco.
+    pub segue: bool,
 }
 
 /// Os formulários das specs vivas e o foco na spec da tela.
@@ -196,6 +203,19 @@ impl Formularios {
         Efeito::Mudou
     }
 
+    /// Um clique no item `item`: o foco vai para ele e, se é um botão, o
+    /// formulário é enviado.
+    pub(crate) fn clicar(&mut self, item: usize) -> Efeito {
+        if item >= self.itens() {
+            return Efeito::Nada;
+        }
+        self.foco = item;
+        match self.focado() {
+            Some((f, i)) if i == f.campos.len() => f.enviar().map_or(Efeito::Mudou, Efeito::Enviou),
+            _ => Efeito::Mudou,
+        }
+    }
+
     /// As linhas do cartão do formulário `painel` da spec `spec`, com o
     /// botão `botao`; cada uma cabe em `colunas` caracteres.
     pub(crate) fn linhas(
@@ -217,6 +237,7 @@ impl Formularios {
         let Some(f) = achado else {
             return Vec::new();
         };
+        let item = |i| (spec == self.ativa).then_some(antes + i);
         let n = f.campos.len();
         let foco = self
             .foco
@@ -243,6 +264,8 @@ impl Formularios {
                 texto: rotulo + &mostrar(campo, valor, foco == Some(i), cabe),
                 foco: foco == Some(i),
                 erro: false,
+                item: item(i),
+                segue: foco == Some(i),
             });
         }
         let mais = if n > VISIVEIS {
@@ -254,12 +277,16 @@ impl Formularios {
             texto: format!("{}[{botao}]{mais}", marca(n)),
             foco: foco == Some(n),
             erro: false,
+            item: item(n),
+            segue: foco == Some(n),
         });
         if let Some((texto, erro)) = &f.aviso {
             linhas.push(Linha {
                 texto: texto.clone(),
                 foco: false,
                 erro: *erro,
+                item: None,
+                segue: foco == Some(n),
             });
         }
         linhas
