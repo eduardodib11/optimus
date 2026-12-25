@@ -69,7 +69,7 @@ pub fn write_request(r: &Request<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let host_ok = !r.host.is_empty()
         && r.host
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b));
     let target_ok = r.target.starts_with('/') && r.target.bytes().all(|b| b.is_ascii_graphic());
     let type_ok = r.body.is_none_or(|(t, _)| is_value(t));
     if !(host_ok && target_ok && type_ok && is_value(r.user_agent) && is_value(r.accept)) {

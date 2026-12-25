@@ -9,14 +9,22 @@
 //! pergunta e cadeia é o resolvedor do `onet`, que trata a resposta como
 //! entrada hostil.
 //!
+//! Com `doh=` no `netd.dns` (T-853; ADR 0090, item 7) os mesmos anéis levam
+//! HTTP/1.1: cada consulta vai num `POST` do `ohttp::doh`, um por vez, e o
+//! `tlsd` segue sem ler nada.
+//!
 //! O `netd` nunca chama o `tlsd`: o grafo de chamadas síncronas tem uma
 //! direção só (ADR 0076, item 1).
 
 use odot::FrameReader;
-use onet::dnscfg::DnsConfig;
+use ohttp::doh;
+use onet::dnscfg::{DnsConfig, DohPath};
 use onet::sock::Table;
+use ostd::boxed::Box;
 use ostd::kabi::{Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, Producer};
+use ostd::vec;
+use ostd::vec::Vec;
 
 use crate::rings::SockRings;
 
@@ -42,6 +50,11 @@ const EV_RESET: u8 = 1;
 const ANSWER_BUF: usize = 2 + 8192;
 /// Maior consulta que o resolvedor monta (um datagrama DNS clássico).
 const MAX_QUERY: usize = onet::dns::MAX_UDP;
+/// Maior `POST` do `DoH`: a consulta e a cabeça HTTP.
+const MAX_REQUEST: usize = MAX_QUERY + 384;
+/// Espera pela resposta de um `POST` antes de refazer a sessão: o tempo em
+/// que o resolvedor desiste da consulta.
+const DOH_WAIT_NS: u64 = 3_000_000_000;
 
 /// Por que o enlace não subiu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,20 +87,117 @@ impl Drop for Link {
     }
 }
 
+/// O lado HTTP do enlace, quando o servidor é `DoH`.
+struct Doh {
+    path: DohPath,
+    host: [u8; 80],
+    host_len: usize,
+    reader: doh::Reader<Box<[u8]>, Box<[u8]>>,
+    /// Prazo do pedido sem resposta; `None` não há pedido em voo.
+    deadline: Option<u64>,
+    /// A consulta em voo.
+    sent: Vec<u8>,
+    /// Uma recusa do servidor vai ao log só uma vez.
+    warned: bool,
+}
+
+impl Doh {
+    fn new(cfg: &DnsConfig) -> Option<Box<Self>> {
+        let up = cfg.upstream?;
+        let mut host = [0; 80];
+        let host_len = up.authority(&mut host)?.len();
+        Some(Box::new(Self {
+            path: up.doh?,
+            host,
+            host_len,
+            // No heap: 12 KiB na pilha derrubam o `netd`.
+            reader: doh::Reader::new(
+                vec![0; doh::MAX_HEAD].into_boxed_slice(),
+                vec![0; doh::MAX_ANSWER].into_boxed_slice(),
+            ),
+            deadline: None,
+            sent: Vec::new(),
+            warned: false,
+        }))
+    }
+
+    /// Enlace novo ou caído: nada em voo.
+    fn reset(&mut self) {
+        self.reader.clear();
+        self.deadline = None;
+    }
+
+    /// Bytes que o servidor mandou. `false`: a conexão não serve mais.
+    fn receive(&mut self, data: &[u8], table: &mut Table<SockRings>) -> bool {
+        // Resposta sem pedido é erro do servidor (ou um aviso de que vai
+        // fechar).
+        if self.deadline.is_none() {
+            return false;
+        }
+        match self.reader.push(data) {
+            Ok(false) => true,
+            Ok(true) => {
+                if let Some(msg) = self.reader.message() {
+                    table.dot_message(msg);
+                    table.dot_out_drop(&self.sent);
+                } else if !self.warned {
+                    self.warned = true;
+                    ostd::debug::print_fmt(format_args!(
+                        "netd: dns: DoH recusou (status {})",
+                        self.reader.status().unwrap_or(0)
+                    ));
+                }
+                let keep = !self.reader.closes();
+                self.reset();
+                keep
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Manda a próxima consulta, se não há outra em voo. `false`: a resposta
+    /// venceu o prazo.
+    fn send(&mut self, table: &mut Table<SockRings>, queries: &mut Producer, now: u64) -> bool {
+        if let Some(at) = self.deadline {
+            return now < at;
+        }
+        let Some(q) = table.dot_out_peek() else {
+            return true;
+        };
+        let host = core::str::from_utf8(&self.host[..self.host_len]).unwrap_or("");
+        let mut frame = [0u8; MAX_REQUEST];
+        // Nome que não cabe num `Host` não é mandado: a consulta vence
+        // sozinha.
+        if let Ok(n) = doh::write_query(host, self.path.as_str(), q, &mut frame) {
+            if !queries.fits(n) || queries.push(KIND_DATA, &frame[..n]).is_err() {
+                return true;
+            }
+            self.deadline = Some(now.saturating_add(DOH_WAIT_NS));
+            self.sent = q.to_vec();
+        }
+        table.dot_out_pop();
+        true
+    }
+}
+
 /// O estado do DNS seguro do `netd`.
 pub struct DnsLink {
     cfg: DnsConfig,
     link: Option<Link>,
     next_id: u32,
     reader: FrameReader<ANSWER_BUF>,
+    /// `Some` se o servidor é `DoH`; senão o fluxo é `DoT`.
+    doh: Option<Box<Doh>>,
 }
 
 impl DnsLink {
     /// Sem enlace, com a configuração de `netd.dns`.
     #[must_use]
     pub fn new(cfg: DnsConfig) -> Self {
+        let doh = Doh::new(&cfg);
         Self {
             cfg,
+            doh,
             link: None,
             next_id: 1,
             reader: FrameReader::new(),
@@ -100,21 +210,21 @@ impl DnsLink {
         &self.cfg
     }
 
-    /// O nome do servidor `DoT` em ASCII, ou vazio.
+    /// O nome do servidor em ASCII, ou vazio.
     #[must_use]
     pub fn name_bytes(&self) -> &[u8] {
         self.cfg
-            .dot
+            .upstream
             .as_ref()
             .and_then(|d| d.name.as_ref())
             .map_or(&[], |n| n.as_bytes())
     }
 
-    /// O SHA-256 do SPKI do servidor `DoT`, ou vazio.
+    /// O SHA-256 do SPKI do servidor, ou vazio.
     #[must_use]
     pub fn pin_bytes(&self) -> &[u8] {
         self.cfg
-            .dot
+            .upstream
             .as_ref()
             .and_then(|d| d.pin.as_ref())
             .map_or(&[], |p| p.as_slice())
@@ -129,7 +239,7 @@ impl DnsLink {
             0
         } else if self.cfg.plain {
             2
-        } else if self.cfg.dot.is_some() {
+        } else if self.cfg.upstream.is_some() {
             1
         } else {
             3
@@ -193,6 +303,9 @@ impl DnsLink {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         self.reader.clear();
+        if let Some(d) = &mut self.doh {
+            d.reset();
+        }
         self.link = Some(Link {
             badge,
             id,
@@ -230,6 +343,13 @@ impl DnsLink {
         'rx: loop {
             match link.responses.pop(&mut buf) {
                 Ok(Some((KIND_DATA, n))) => {
+                    if let Some(d) = &mut self.doh {
+                        if !d.receive(&buf[..n], table) {
+                            broken = true;
+                            break;
+                        }
+                        continue;
+                    }
                     let mut at = 0;
                     while at < n {
                         let Ok(used) = self.reader.feed(&buf[at..n]) else {
@@ -258,17 +378,21 @@ impl DnsLink {
             }
         }
         if !broken && !ended {
-            let mut frame = [0u8; 2 + MAX_QUERY];
-            while let Some(q) = table.dot_out_peek() {
-                let n = q.len().min(MAX_QUERY);
-                frame[..2].copy_from_slice(&u16::try_from(n).unwrap_or(0).to_be_bytes());
-                frame[2..2 + n].copy_from_slice(&q[..n]);
-                if !link.queries.fits(2 + n)
-                    || link.queries.push(KIND_DATA, &frame[..2 + n]).is_err()
-                {
-                    break;
+            if let Some(d) = &mut self.doh {
+                broken = !d.send(table, &mut link.queries, now);
+            } else {
+                let mut frame = [0u8; 2 + MAX_QUERY];
+                while let Some(q) = table.dot_out_peek() {
+                    let n = q.len().min(MAX_QUERY);
+                    frame[..2].copy_from_slice(&u16::try_from(n).unwrap_or(0).to_be_bytes());
+                    frame[2..2 + n].copy_from_slice(&q[..n]);
+                    if !link.queries.fits(2 + n)
+                        || link.queries.push(KIND_DATA, &frame[..2 + n]).is_err()
+                    {
+                        break;
+                    }
+                    table.dot_out_pop();
                 }
-                table.dot_out_pop();
             }
         }
         if broken || ended {

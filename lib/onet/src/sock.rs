@@ -281,6 +281,11 @@ impl<R: Rings> Table<R> {
         self.resolver.dot_out_pop();
     }
 
+    /// Tira da fila as cópias de uma consulta já respondida.
+    pub fn dot_out_drop(&mut self, msg: &[u8]) {
+        self.resolver.dot_out_drop(msg);
+    }
+
     /// Uma mensagem DNS inteira que voltou do enlace.
     pub fn dot_message(&mut self, msg: &[u8]) {
         self.resolver.dot_message(msg);
