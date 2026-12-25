@@ -1,5 +1,6 @@
 //! O desenho dos modos além do Repouso (T-719): quase só texto, numa coluna
-//! do `holo`, com a esfera onde o SDD a pede.
+//! do `holo`, com a esfera onde o SDD a pede. Na Tarefa, a spec é um cartão
+//! (T-875).
 
 // Coordenadas: `w`, `h`, `r`, `y`.
 #![allow(clippy::many_single_char_names)]
@@ -9,9 +10,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use forge::{Canvas, Color, Paint, Point, Rect, Target, from_px};
-use holo::{Align, Dim, Direction, Kind, MAX_DIM, NodeId, Style, Tree};
+use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
+use crate::cartao::{self, Autor, BARRA};
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
 use crate::nucleo::esfera;
@@ -20,13 +22,20 @@ use crate::repouso::Tela;
 use crate::rolagem::Mapa;
 
 /// Largura da barra de rolagem, em px.
-const BARRA: i32 = 3;
+const ROLAGEM: i32 = 3;
 
 /// Largura, altura e largura recolhida do mini-HUD do Foco.
 pub const MINI: (u16, u16, u16) = (240, 32, 72);
 
 /// Uma linha de texto: conteúdo, tamanho em px lógicos e cor.
 type Linha = (String, i32, Color);
+
+/// Onde desenhar o cartão da spec, em px da superfície.
+struct Quadro {
+    cartao: Rect,
+    barra: Rect,
+    avanco: i32,
+}
 
 fn hora(e: &Estado) -> String {
     e.minuto.map_or_else(
@@ -153,7 +162,7 @@ impl Tela {
         Some(&self.pixels)
     }
 
-    /// Fundo e uma coluna de textos ou os cartões de `spec`.
+    /// Fundo e uma coluna de textos ou o cartão de `spec`.
     fn coluna(
         &mut self,
         linhas: Vec<Linha>,
@@ -162,13 +171,24 @@ impl Tela {
         spec: Option<(&Spec, &Cockpit)>,
     ) -> Option<()> {
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
+        // O cartão deixa lugar para os degraus, e a barra dele cola nos
+        // painéis.
+        let (folga, gap) = match spec {
+            Some(_) => (cartao::folga(&self.tema), 0),
+            None => (0, 6),
+        };
         let estilo = Style {
             direction: Direction::Column,
             align,
             width: Dim::Px(logico(self.largura)),
             height: Dim::Px(logico(self.altura)),
-            padding: holo::Edges::all(margem),
-            gap: 6,
+            padding: holo::Edges {
+                l: margem,
+                t: margem,
+                r: margem + folga,
+                b: margem + folga,
+            },
+            gap,
             ..Style::default()
         };
         let mut arvore = Tree::new(estilo);
@@ -177,10 +197,17 @@ impl Tela {
             let texto = Kind::Text { text, size, color };
             arvore.add(raiz, texto, Style::default()).ok()?;
         }
-        let mut alvos = Vec::new();
+        let mut montado = None;
         if let Some((spec, c)) = spec {
-            let largura = logico(self.largura) - 2 * margem;
-            alvos = paineis::montar(&mut arvore, raiz, &self.tema, spec, c, largura)?;
+            let largura = logico(self.largura) - 2 * margem - folga;
+            montado = Some(paineis::montar(
+                &mut arvore,
+                raiz,
+                &self.tema,
+                spec,
+                c,
+                largura,
+            )?);
         }
         let mut arvore = arvore.scaled(self.escala);
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));
@@ -188,9 +215,13 @@ impl Tela {
         // trecho dela.
         let alta = if spec.is_some() { MAX_DIM } else { h };
         holo::layout(&mut arvore, &self.face, w, alta);
-        if let Some((_, c)) = spec {
-            self.rolar(&mut arvore, &alvos, c, self.escala.px(margem));
-        }
+        let quadro = match (spec, montado) {
+            (Some((spec, c)), Some(m)) => {
+                let baixo = self.escala.px(margem + folga);
+                Some((spec, self.rolar(&mut arvore, &m, c, baixo)?))
+            }
+            _ => None,
+        };
         let mut alvo = Target {
             pixels: &mut self.pixels,
             width: w,
@@ -199,7 +230,22 @@ impl Tela {
         };
         let mut c = Canvas::new(&mut alvo);
         c.clear(self.tema.background);
+        if let Some((_, q)) = &quadro {
+            cartao::corpo(&mut c, &self.tema, self.escala, q.cartao, q.avanco);
+        }
         holo::paint(&arvore, &mut c, &mut self.face);
+        if let Some((spec, q)) = &quadro {
+            cartao::barra(
+                &mut c,
+                &mut self.face,
+                &self.tema,
+                self.escala,
+                q.barra,
+                &spec.title,
+                // Tudo o que está em `Cockpit::specs` veio por `Hud@1`.
+                Autor::Ia,
+            );
+        }
         // A barra diz que há mais spec e onde se está nela.
         let Mapa {
             rolagem, maximo, ..
@@ -208,53 +254,77 @@ impl Tela {
             let barra = (i64::from(h) * i64::from(h) / i64::from(h + maximo)).max(8);
             let y = i64::from(rolagem) * (i64::from(h) - barra) / i64::from(maximo);
             let (y, barra) = (i32::try_from(y).ok()?, i32::try_from(barra).ok()?);
-            let r = Rect::new(w - BARRA - 1, y, w - 1, y + barra);
+            let r = Rect::new(w - ROLAGEM - 1, y, w - 1, y + barra);
             c.fill_rect(r, &Paint::Solid(self.tema.text_dim));
         }
         Some(())
     }
 
-    /// Escolhe quanto rolar a árvore já disposta, desloca-a e anota no mapa
-    /// onde ficaram as linhas clicáveis.
-    fn rolar(&mut self, arvore: &mut Tree, alvos: &[paineis::Alvo], c: &Cockpit, margem: i32) {
-        let raiz = arvore.root();
-        let fim = |id: &NodeId| arvore.rect(*id).map(|r| r.y1);
-        let conteudo = arvore.children(raiz).iter().filter_map(fim).max();
+    /// Escolhe quanto rolar a árvore já disposta, desloca-a, anota no mapa
+    /// onde ficaram o cartão e as linhas clicáveis e diz onde o desenhar.
+    /// A barra de título para no topo; `baixo` é a sobra depois do cartão.
+    fn rolar(
+        &mut self,
+        arvore: &mut Tree,
+        m: &paineis::Montado,
+        c: &Cockpit,
+        baixo: i32,
+    ) -> Option<Quadro> {
+        let (barra, corpo) = (arvore.rect(m.barra)?, arvore.rect(m.corpo)?);
         let h = i32::from(self.altura);
-        let maximo = (conteudo.unwrap_or(0) + margem - h).max(0);
+        let maximo = (corpo.y1 + baixo - h).max(0);
         let mut rolagem = c.rolagem.clamp(0, maximo);
         if c.seguir_foco {
-            let trecho = || alvos.iter().filter(|a| a.segue);
+            let trecho = || m.alvos.iter().filter(|a| a.segue);
             let rects = |a: &paineis::Alvo| arvore.rect(a.no);
             if let Some(y1) = trecho().filter_map(rects).map(|r| r.y1).max() {
-                rolagem = rolagem.max(y1 + margem - h);
+                rolagem = rolagem.max(y1 + baixo - h);
             }
             if let Some(y0) = trecho().filter_map(rects).map(|r| r.y0).min() {
-                rolagem = rolagem.min(y0 - margem);
+                rolagem = rolagem.min(y0 - self.escala.px(BARRA + 4));
             }
             rolagem = rolagem.clamp(0, maximo);
         }
+        let inteiro = Rect::new(barra.x0, barra.y0 - rolagem, barra.x1, corpo.y1 - rolagem);
+        let avanco = if c.sobre(inteiro) {
+            cartao::avanco(&self.tema, self.escala)
+        } else {
+            0
+        };
+        let mover =
+            |r: Rect, dy: i32| Rect::new(r.x0 - avanco, r.y0 + dy, r.x1 - avanco, r.y1 + dy);
+        let topo = (barra.y0 - rolagem).max(0) - avanco;
+        let barra = mover(barra, topo - barra.y0);
         self.mapa = Mapa {
-            alvos: alvos
+            alvos: m
+                .alvos
                 .iter()
                 .filter_map(|a| {
-                    let r = arvore.rect(a.no)?;
-                    let r = Rect::new(r.x0, r.y0 - rolagem, r.x1, r.y1 - rolagem);
-                    Some((r, a.item?))
+                    let mut r = mover(arvore.rect(a.no)?, -rolagem - avanco);
+                    // O que a barra cobre não se clica.
+                    r.y0 = r.y0.max(barra.y1);
+                    (!r.is_empty()).then_some((r, a.item?))
                 })
                 .collect(),
             rolagem,
             maximo,
+            cartao: Some(inteiro),
         };
-        if let Some(estilo) = arvore.style_mut(raiz) {
-            estilo.offset = (0, -rolagem);
+        if let Some(estilo) = arvore.style_mut(arvore.root()) {
+            estilo.offset = (-avanco, -rolagem - avanco);
         }
+        Some(Quadro {
+            cartao: mover(inteiro, -avanco),
+            barra,
+            avanco,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use holo::Scale;
 
     const E: Estado = Estado {
@@ -389,6 +459,99 @@ mod tests {
         assert!(!c.ponteiro(5, 5, 0, &t.mapa));
         c.tecla(0x01, true);
         assert!(!clicar(&t, &mut c, 1));
+    }
+
+    fn usize_de(v: i32) -> usize {
+        usize::try_from(v).unwrap()
+    }
+
+    /// Só a barra de título do cartão de `q`, desenhada à parte.
+    fn barra_de(t: &mut Tela, titulo: &str, autor: Autor, r: Rect) -> Vec<u32> {
+        let mut pixels = vec![0; 640 * 452];
+        let mut alvo = Target {
+            pixels: &mut pixels,
+            width: 640,
+            height: 452,
+            stride: 640,
+        };
+        let mut c = Canvas::new(&mut alvo);
+        c.clear(t.tema.background);
+        cartao::barra(&mut c, &mut t.face, &t.tema, t.escala, r, titulo, autor);
+        pixels
+    }
+
+    /// Os pixels de `r`, sem os cantos arredondados.
+    fn miolo(q: &[u32], r: Rect) -> Vec<u32> {
+        (usize_de(r.y0)..usize_de(r.y1))
+            .flat_map(|y| q[y * 640 + usize_de(r.x0 + 8)..y * 640 + usize_de(r.x1 - 8)].to_vec())
+            .collect()
+    }
+
+    fn barra_no_quadro(t: &Tela) -> Rect {
+        let r = t.mapa.cartao.unwrap();
+        let y = r.y0.max(0);
+        Rect::new(r.x0, y, r.x1, y + BARRA)
+    }
+
+    #[test]
+    fn spec_chamada_sistema_sai_como_da_ia() {
+        let json = r#"{"hud":1,"id":"a","titulo":"Sistema","layout":"coluna","paineis":[
+            {"tipo":"list","titulo":"Sistema","itens":["a"]}]}"#;
+        let mut c = Cockpit::default();
+        c.estado(&E);
+        c.mostrar(ohud::validate(json.as_bytes()).unwrap());
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        let q = assentado(&mut t, &mut c);
+        let r = barra_no_quadro(&t);
+        let da_ia = barra_de(&mut t, "Sistema", Autor::Ia, r);
+        let de_fabrica = barra_de(&mut t, "Sistema", Autor::Sistema, r);
+        assert_eq!(miolo(&q, r), miolo(&da_ia, r));
+        assert_ne!(miolo(&q, r), miolo(&de_fabrica, r));
+    }
+
+    #[test]
+    fn a_barra_fica_no_topo_quando_a_spec_rola() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        let mut c = alta();
+        let antes = assentado(&mut t, &mut c);
+        let de_cima = miolo(&antes, barra_no_quadro(&t));
+        for _ in 0..3 {
+            c.tecla(0x151, true);
+            let depois = assentado(&mut t, &mut c);
+            assert!(t.mapa.cartao.unwrap().y0 <= 0);
+            assert_eq!(miolo(&depois, barra_no_quadro(&t)), de_cima);
+            assert!(t.mapa.alvos.iter().all(|(r, _)| r.y0 >= BARRA));
+        }
+    }
+
+    #[test]
+    fn o_cartao_sob_o_ponteiro_avanca() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        let mut c = alta();
+        let parado = assentado(&mut t, &mut c);
+        // Entrar no cartão muda o quadro; mexer dentro dele, não.
+        assert!(c.ponteiro(100, 100, 0, &t.mapa));
+        let avancado = assentado(&mut t, &mut c);
+        assert_ne!(parado, avancado);
+        assert!(!c.ponteiro(110, 100, 0, &t.mapa));
+        assert!(c.ponteiro(2, 2, 0, &t.mapa));
+        assert_eq!(assentado(&mut t, &mut c), parado);
+    }
+
+    #[test]
+    fn alto_contraste_sem_degraus() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        t.tema = holo::Theme::parse(include_str!("../../../data/themes/contraste.tema")).unwrap();
+        let mut c = alta();
+        let q = assentado(&mut t, &mut c);
+        let r = t.mapa.cartao.unwrap();
+        let fundo = t.tema.background.premul();
+        for y in 20..440 {
+            assert_eq!(q[y * 640 + usize_de(r.x1)], fundo, "{y}");
+        }
+        // O ponteiro sobre o cartão não o move.
+        c.ponteiro(100, 100, 0, &t.mapa);
+        assert_eq!(assentado(&mut t, &mut c), q);
     }
 
     #[test]
