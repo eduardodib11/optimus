@@ -8,13 +8,15 @@ use alloc::vec::Vec;
 use crate::compile::{Grammar, RETURN, State};
 use crate::vocab::{Mask, Vocabulary};
 
-/// Configurações visitadas entre dois bytes.
-const MAX_CONFIGS: usize = 8192;
+/// Configurações distintas entre dois bytes.
+const MAX_CONFIGS: usize = 4096;
 /// Pilhas distintas numa geração.
 const MAX_STACKS: usize = 1 << 17;
-/// Configurações visitadas numa máscara ou num token: o teto de CPU de um
-/// passo, para uma gramática hostil não prender o `oie`.
-const MAX_WORK: usize = 1 << 23;
+/// Teto de CPU de um passo (máscara ou token), para uma gramática hostil não
+/// prender o `oie`: cada alvo e cada transição examinados contam 1. O teto
+/// cresce com os bytes a ler: um fixo, mais uma folga por byte.
+const BASE_WORK: usize = 1 << 22;
+const WORK_PER_BYTE: usize = 64;
 
 /// A gramática pede mais memória ou tempo que o teto. A geração falha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +56,9 @@ pub struct Matcher<'g> {
     known: BTreeMap<(u32, u32), u32>,
     current: Set,
     todo: Vec<(u32, u32)>,
+    /// Trabalho do passo até aqui, e o teto dele.
     work: usize,
+    budget: usize,
 }
 
 impl<'g> Matcher<'g> {
@@ -70,6 +74,7 @@ impl<'g> Matcher<'g> {
             current: Set::default(),
             todo: Vec::new(),
             work: 0,
+            budget: BASE_WORK,
         };
         let mut start = Set::default();
         let root = grammar.starts[grammar.root as usize];
@@ -105,13 +110,15 @@ impl<'g> Matcher<'g> {
     /// # Errors
     /// Teto estourado.
     pub fn accept(&mut self, bytes: &[u8]) -> Result<bool, Overflow> {
-        self.work = 0;
+        self.start_step(bytes.len());
         let mut set = Set::default();
         let mut next = Set::default();
         for (i, &byte) in bytes.iter().enumerate() {
             let from = if i == 0 { &self.current } else { &set };
             let seeds = core::mem::take(&mut self.todo);
-            self.todo = step(self.grammar, from, byte, seeds);
+            let (seeds, cost) = step(self.grammar, from, byte, seeds);
+            self.todo = seeds;
+            self.work += cost;
             self.closure(&mut next)?;
             if next.is_dead() {
                 return Ok(false);
@@ -130,7 +137,7 @@ impl<'g> Matcher<'g> {
     /// Teto estourado.
     pub fn mask(&mut self, vocabulary: &Vocabulary, mask: &mut Mask) -> Result<(), Overflow> {
         mask.reset(vocabulary.size);
-        self.work = 0;
+        self.start_step(vocabulary.nodes.len());
         // Um conjunto por profundidade da árvore, reaproveitado.
         let mut sets: Vec<Set> = Vec::new();
         let mut i = 0;
@@ -145,7 +152,9 @@ impl<'g> Matcher<'g> {
                 None => &self.current,
             };
             let seeds = core::mem::take(&mut self.todo);
-            self.todo = step(self.grammar, from, node.byte, seeds);
+            let (seeds, cost) = step(self.grammar, from, node.byte, seeds);
+            self.todo = seeds;
+            self.work += cost;
             self.closure(&mut set)?;
             let dead = set.is_dead();
             sets[depth] = set;
@@ -159,11 +168,20 @@ impl<'g> Matcher<'g> {
         Ok(())
     }
 
+    fn start_step(&mut self, bytes: usize) {
+        self.work = 0;
+        self.budget = BASE_WORK.saturating_add(bytes.saturating_mul(WORK_PER_BYTE));
+    }
+
     /// Segue tudo o que não consome byte, a partir de `todo`, para `out`.
     fn closure(&mut self, out: &mut Set) -> Result<(), Overflow> {
         out.configs.clear();
         out.complete = false;
         let grammar = self.grammar;
+        if self.work > self.budget {
+            self.todo.clear();
+            return Err(Overflow);
+        }
         // O caso comum, no meio de um literal ou de um caractere.
         if let [config] = self.todo[..]
             && matches!(grammar.states[config.0 as usize], State::Bytes(_))
@@ -172,21 +190,26 @@ impl<'g> Matcher<'g> {
             out.configs.push(config);
             return Ok(());
         }
+        // Só entra em `todo` o que ainda não foi visto, para ele não crescer
+        // com os alvos repetidos de uma gramática hostil.
         let mut seen = BTreeSet::new();
+        self.todo.retain(|&config| seen.insert(config));
         while let Some(config) = self.todo.pop() {
-            if !seen.insert(config) {
-                continue;
-            }
-            self.work += 1;
-            if seen.len() > MAX_CONFIGS || self.work > MAX_WORK {
+            if seen.len() > MAX_CONFIGS || self.work > self.budget {
                 self.todo.clear();
                 return Err(Overflow);
             }
             let (state, stack) = config;
-            match &grammar.states[state as usize] {
-                State::Bytes(_) => out.configs.push(config),
+            let next = match &grammar.states[state as usize] {
+                State::Bytes(_) => {
+                    out.configs.push(config);
+                    continue;
+                }
                 State::Split(targets) => {
-                    self.todo.extend(targets.iter().map(|&t| (t, stack)));
+                    self.work += targets.len();
+                    let new = targets.iter().map(|&t| (t, stack));
+                    self.todo.extend(new.filter(|&c| seen.insert(c)));
+                    continue;
                 }
                 State::Call { rule, ret } => {
                     // Chamada no fim da regra não empilha: a recursão à
@@ -196,10 +219,17 @@ impl<'g> Matcher<'g> {
                     } else {
                         self.intern(*ret, stack)?
                     };
-                    self.todo.push((grammar.starts[*rule as usize], stack));
+                    (grammar.starts[*rule as usize], stack)
                 }
-                State::Return if stack == 0 => out.complete = true,
-                State::Return => self.todo.push(self.stacks[stack as usize]),
+                State::Return if stack == 0 => {
+                    out.complete = true;
+                    continue;
+                }
+                State::Return => self.stacks[stack as usize],
+            };
+            self.work += 1;
+            if seen.insert(next) {
+                self.todo.push(next);
             }
         }
         Ok(())
@@ -220,13 +250,21 @@ impl<'g> Matcher<'g> {
     }
 }
 
-/// Os destinos de `byte` a partir do conjunto, em `seeds` (vazio na entrada).
-fn step(grammar: &Grammar, from: &Set, byte: u8, mut seeds: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+/// Os destinos de `byte` a partir do conjunto, em `seeds` (vazio na
+/// entrada), e quantas transições foram olhadas.
+fn step(
+    grammar: &Grammar,
+    from: &Set,
+    byte: u8,
+    mut seeds: Vec<(u32, u32)>,
+) -> (Vec<(u32, u32)>, usize) {
+    let mut cost = 0;
     for &(state, stack) in &from.configs {
         if let State::Bytes(edges) = &grammar.states[state as usize] {
+            cost += edges.len();
             let hits = edges.iter().filter(|e| (e.low..=e.high).contains(&byte));
             seeds.extend(hits.map(|e| (e.next, stack)));
         }
     }
-    seeds
+    (seeds, cost)
 }

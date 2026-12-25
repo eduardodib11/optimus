@@ -91,7 +91,11 @@ impl Grammar {
             Node::Alt(all) => {
                 let targets: Result<Vec<u32>, Error> =
                     all.iter().map(|n| self.node(n, next)).collect();
-                self.push(State::Split(targets?))
+                // Alternativas vazias ou iguais caem no mesmo estado.
+                let mut targets = targets?;
+                targets.sort_unstable();
+                targets.dedup();
+                self.push(State::Split(targets))
             }
             Node::Repeat(item, min, max) => self.repeat(item, *min, *max, next),
         }

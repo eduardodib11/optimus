@@ -244,6 +244,26 @@ fn limites() {
     assert_eq!(Matcher::new(&g).err(), Some(Overflow));
 }
 
+#[test]
+fn alvos_repetidos_nao_estouram_memoria_nem_tempo() {
+    // Alternativas vazias viram um alvo só: nada se acumula.
+    let empty = "|".repeat(20_000);
+    let g = parse(&format!("root ::= a{{1000}}\na ::= {empty}"));
+    let mut m = Matcher::new(&g).unwrap_or_else(|_| panic!("devia caber"));
+    assert!(m.complete() && m.stop(0, 1) == Some(Stop::End));
+    assert!(!m.accept(b"a").unwrap());
+    // Alternativas distintas que voltam ao mesmo ponto: o trabalho tem teto,
+    // e a máscara falha logo em vez de prender o `oie`.
+    let many = "\"\"? |".repeat(8_000);
+    let g = parse(&format!(
+        "root ::= item*\nitem ::= [a-z] a{{500}}\na ::= {many} \"\""
+    ));
+    let tokens = synthetic();
+    let mut mask = Mask::default();
+    let result = Matcher::new(&g).and_then(|mut m| m.mask(&vocabulary(&tokens), &mut mask));
+    assert_eq!(result, Err(Overflow));
+}
+
 /// Gerador pseudoaleatório (xorshift).
 struct Seed(u64);
 
