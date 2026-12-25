@@ -1,6 +1,6 @@
 [package]
 name = "ops-fuzz"
-description = "Alvo de fuzz do leitor e da checagem do OPS (T-831; ADR 0085). Fora da imagem: só ferramenta de fuzzing, nightly."
+description = "Alvo de fuzz do leitor, da checagem e do interpretador do OPS (T-831 e T-833; ADR 0085). Fora da imagem: só ferramenta de fuzzing, nightly."
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+ojson = { path = "../../lib/ojson" }
 ops = { path = "../../ai/ops" }
 
 [[bin]]

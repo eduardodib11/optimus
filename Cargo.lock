@@ -333,6 +333,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oai"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "ostd",
+]
+
+[[package]]
 name = "oalloc"
 version = "0.1.0"
 dependencies = [
@@ -409,6 +417,26 @@ name = "oie"
 version = "0.1.0"
 
 [[package]]
+name = "oie-roteiro"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "oie-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "oinput"
 version = "0.1.0"
 dependencies = [
@@ -476,6 +504,7 @@ name = "ops"
 version = "0.1.0"
 dependencies = [
  "ojson",
+ "opl",
 ]
 
 [[package]]
