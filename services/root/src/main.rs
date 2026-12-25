@@ -71,6 +71,7 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// 55 MiB com o `memd` em 3 MiB (T-749: os registros de páginas ficam no
 /// heap) junto da imagem do cockpit com os tokens (T-746); o heap do kernel
 /// passa a 92 MiB.
+// Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
 const SVCMGR_QUOTA: u64 = 55 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
