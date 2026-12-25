@@ -3,6 +3,7 @@
 
 use okernel::mm::PhysAddr;
 use okernel::mm::paging::{Flags, PageSize};
+use okernel::mm::reserve::BLOCK_ORDER;
 
 use super::{
     alloc_frames, direct, for_each_leaf, frame_stats, free_frames, hardening_features,
@@ -53,6 +54,10 @@ pub const TESTS: &[Test] = &[
         run: buddy,
     },
     Test {
+        name: "mm.reserva_de_paginas_grandes_fora_do_total",
+        run: reserva_fora_do_total,
+    },
+    Test {
         name: "mm.mapear_proteger_desmapear",
         run: mapear_proteger_desmapear,
     },
@@ -65,6 +70,20 @@ pub const TESTS: &[Test] = &[
         run: smp::escala,
     },
 ];
+
+/// O total de `frame_stats`, de onde saem os níveis de pressão, não conta os
+/// blocos da reserva de páginas grandes (ADR 0082, item 7).
+fn reserva_fora_do_total() -> Outcome {
+    let (managed, used) = super::FRAMES
+        .lock()
+        .as_ref()
+        .map(|f| (f.managed_frames(), f.used_blocks()[BLOCK_ORDER]))
+        .ok_or("sem buddy")?;
+    let blocks = crate::kpages::stats().1;
+    ensure!(blocks > 0 && used >= blocks);
+    ensure!(frame_stats().1 == managed - (blocks << BLOCK_ORDER));
+    Ok(())
+}
 
 /// Área de teste dentro da faixa de objetos do kernel (seção 6.4).
 const TEST_VA: u64 = 0xffff_c0ff_ff00_0000;

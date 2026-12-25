@@ -112,9 +112,19 @@ impl PublicKey {
     /// # Errors
     /// [`Error::Modulus`] ou [`Error::Exponent`] fora dos limites.
     pub fn new(n: &[u8], e: &[u8]) -> Result<Self, Error> {
+        Self::with_min_bits(n, e, MIN_BITS)
+    }
+
+    /// Como [`PublicKey::new`], com outro piso para o módulo (nunca abaixo de
+    /// 1024 bits). Só para o DNSSEC, onde muitas zonas ainda assinam com 1024
+    /// e 1280 bits (RFC 5702); certificados usam sempre [`MIN_BITS`].
+    ///
+    /// # Errors
+    /// [`Error::Modulus`] ou [`Error::Exponent`] fora dos limites.
+    pub fn with_min_bits(n: &[u8], e: &[u8], min_bits: usize) -> Result<Self, Error> {
         let n = Uint::<LIMBS>::from_be(n).ok_or(Error::Modulus)?;
         let bits = n.bits();
-        if !(MIN_BITS..=MAX_BITS).contains(&bits) {
+        if !(min_bits.max(1024)..=MAX_BITS).contains(&bits) {
             return Err(Error::Modulus);
         }
         let n = Modulus::new(n).ok_or(Error::Modulus)?;

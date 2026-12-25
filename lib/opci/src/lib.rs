@@ -87,6 +87,8 @@ pub mod reg {
     pub const PCIE_DEVICE: u16 = 0x08;
     /// Device Status: ainda há transações da função sem resposta.
     pub const TRANSACTIONS_PENDING: u32 = 1 << 21;
+    /// Classe e subclasse de uma IOMMU (metade alta de [`CLASS`]).
+    pub const CLASS_IOMMU: u32 = 0x0806;
     /// Status: a função tem lista de capabilities.
     pub const STATUS_CAP_LIST: u32 = 1 << 4;
 }
@@ -337,6 +339,37 @@ pub fn probe(cfg: &mut impl Config, bdf: Bdf) -> Option<Function> {
         f.bridge = Some(((buses >> 8) as u8, (buses >> 16) as u8));
     }
     Some(f)
+}
+
+/// Chama `found` para cada função de ponta (cabeçalho tipo 0) dos
+/// barramentos `0..=last_bus`, menos a IOMMU: as funções que só um driver
+/// deve deixar com bus master (T-856). As pontes ficam de fora porque o bus
+/// master delas repassa o DMA de quem está atrás, e a IOMMU porque é do
+/// kernel. Só lê: ao contrário de [`scan`], que dimensiona os BARs, pode
+/// rodar com os drivers vivos.
+pub fn endpoints(cfg: &mut impl Config, last_bus: u8, mut found: impl FnMut(Bdf)) {
+    for bus in 0..=last_bus {
+        for dev in 0..32 {
+            let (mut func, mut funcs) = (0, 1);
+            while func < funcs {
+                let bdf = Bdf { bus, dev, func };
+                func += 1;
+                let vendor = cfg.read(bdf, reg::ID) & 0xFFFF;
+                if vendor == 0xFFFF || vendor == 0 {
+                    continue;
+                }
+                let header = cfg.read(bdf, reg::HEADER) >> 16;
+                if bdf.func == 0 && header & 0x80 != 0 {
+                    funcs = 8;
+                }
+                // Sem o bit de multifunção, o tipo do cabeçalho.
+                let kind = header & 0x7F;
+                if kind == 0 && cfg.read(bdf, reg::CLASS) >> 16 != reg::CLASS_IOMMU {
+                    found(bdf);
+                }
+            }
+        }
+    }
 }
 
 /// Leituras de Device Status antes de desistir de [`stop_dma`].

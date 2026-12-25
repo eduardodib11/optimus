@@ -37,4 +37,13 @@ Nada acima muda; é o lado que faltava do item 4 da ADR 0043 (o `devmgr` liga o 
 
 - **O `devmgr` desliga o bus master antes de o domínio morrer.** No desligamento o `svcmgr` mata os drivers sem que eles resetem os dispositivos, e o domínio morre quando o `devmgr` sai. Um dispositivo ainda ligado (o `virtio-console` com um cliente conectado, o `virtio-net` com um quadro chegando) consultava a fila sem domínio, e a IOMMU registrava `falta de DMA` com motivo 0x2 (sem entrada de contexto). O DMA já era barrado; o defeito era o dispositivo largado em operação. Agora, ao perder o endpoint, o `devmgr` apaga o bus master de cada função que ligou, espera as transações pendentes (`PCIe`, com teto) e só então sai: `devmgr: DMA desligado em N dispositivos`.
 - **Na contenção (item 3) e na partida que falha, o mesmo:** o dispositivo para antes de perder o domínio, e na nova partida não entra ligado no domínio novo.
-- **Limite.** Se o próprio `devmgr` for morto à força (queda, ou mais de 500 ms para sair no desligamento), ninguém apaga o bus master. A IOMMU continua barrando o DMA, com a falta no log.
+- **Limite.** Se o próprio `devmgr` for morto à força (queda, ou mais de 500 ms para sair no desligamento), ninguém apaga o bus master. A IOMMU continua barrando o DMA, com a falta no log. (Resolvido para o `devmgr` reiniciado pela T-856, abaixo.)
+
+## Notas de implementação (T-856, 2026-12-24)
+
+Nada acima muda, e nenhum contrato novo.
+
+- **O `devmgr` confere o bus master na partida**, antes do `ready`. Ele lê o ECAM inteiro, porque um `devmgr` reiniciado não recebe os nós de novo, e em cada função de ponta com o bus master ligado tenta ligar um `DmaDomain` de sonda ao BDF. O kernel recusa se a função já está num domínio vivo, e quem tem driver vivo está: o driver e o `svcmgr` seguram cópias do domínio. Se a ligação passa, ninguém é dono: o `devmgr` apaga o bus master e solta a sonda. Pontes e IOMMU ficam de fora. A conferência também apaga o que o firmware deixou ligado.
+- **Na saída**, com os drivers já mortos, o `devmgr` apaga todo bus master, inclusive o de drivers partidos por uma instância anterior.
+- **No `svcmgr`**, para o domínio morrer quando o dono some: os recursos dados e não partidos saem com a morte do `devmgr`; os de um driver que não volta (`never` ou `Failed`) saem na hora; no desligamento, as cópias dos drivers só saem depois do `devmgr`.
+- **Limites.** Um driver que termina com o `devmgr` vivo deixa o bus master ligado até o `devmgr` sair ou reiniciar; sem o domínio, a IOMMU barra o DMA. Sem `devmgr` (cinco falhas em 1 min), ninguém apaga. O `devmgr` reiniciado não recebe os nós, então não contém faltas dos drivers da instância anterior.

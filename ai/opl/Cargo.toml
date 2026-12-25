@@ -1,0 +1,13 @@
+[package]
+name = "opl"
+description = "OPL, a linguagem de políticas do policyd (ADR 0086, T-834): compilador e avaliador; uma regra só endurece."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[lints]
+workspace = true

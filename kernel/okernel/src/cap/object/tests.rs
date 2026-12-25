@@ -160,3 +160,5 @@ fn cobranca_concorrente_nunca_passa_do_limite() {
     assert!(total * 7 <= 4 * 1000);
     assert_eq!(root.used(), 0);
 }
+
+mod pages;
