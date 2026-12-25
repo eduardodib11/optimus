@@ -25,6 +25,7 @@ mod fs_suite;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
+mod politica;
 mod senha_faixa;
 mod sintetico;
 mod unsafe_budget;
@@ -99,6 +100,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("cockpit", "services/cockpit/src/main.rs", USER_TARGET),
     ("hudcli", "services/hudcli/src/main.rs", USER_TARGET),
     ("memcli", "services/memcli/src/main.rs", USER_TARGET),
+    ("polcli", "services/polcli/src/main.rs", USER_TARGET),
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
@@ -115,7 +117,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
-    ("policyd", "services/policyd/src/lib.rs", USER_TARGET),
+    ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
+    ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -165,6 +168,7 @@ const HOST_TESTED: &[&str] = &[
     "holo",
     "ogguf",
     "opl",
+    "ogbnf",
     "policyd",
     "gpu-hal",
     "displayd",
@@ -208,9 +212,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: pcid em Running",
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
+    "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 12 serviços em Running",
+    "svcmgr: 13 serviços em Running",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -299,11 +304,16 @@ enum Bootfs {
     FilesPressure,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
+    /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
+    /// vizinho.
+    Policy,
+    /// Como o `Policy`, sem o `policyd`.
+    NoPolicy,
 }
 
 impl Bootfs {
     /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
-    /// de teste, em `services/surfcli/`.
+    /// de teste, em `services/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             Self::Default => (&["cockpit"], &[]),
@@ -316,11 +326,29 @@ impl Bootfs {
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
-                &["app.toml", "shell.toml", "negado.toml"],
+                &[
+                    "surfcli/app.toml",
+                    "surfcli/shell.toml",
+                    "surfcli/negado.toml",
+                ],
             ),
-            Self::DisplayCaos => (&["surfcli-c"], &["caos-app.toml", "caos-shell.toml"]),
-            Self::Trusted => (&["surfcli-p", "surfcli-t"], &["cobre.toml", "pedinte.toml"]),
-            Self::Password => (&["surfcli-s"], &["senha.toml"]),
+            Self::DisplayCaos => (
+                &["surfcli-c"],
+                &["surfcli/caos-app.toml", "surfcli/caos-shell.toml"],
+            ),
+            Self::Trusted => (
+                &["surfcli-p", "surfcli-t"],
+                &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
+            ),
+            Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            Self::Policy | Self::NoPolicy => (
+                &["polcli"],
+                &[
+                    "polcli/hostil.toml",
+                    "polcli/ferramenta.toml",
+                    "polcli/vizinho.toml",
+                ],
+            ),
         }
     }
 }
@@ -456,7 +484,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -588,7 +616,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" => &["-C", "relocation-model=static"],
+        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -703,6 +731,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("ps2mouse", "ps2mouse"),
     ("drvcli", "drvcli"),
     ("displayd", "displayd"),
+    ("policyd", "policyd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -748,8 +777,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        let dir = root().join("services/surfcli");
+        let dir = root().join("services");
         inputs.extend(clients.iter().map(|m| dir.join(m)));
+    }
+    if bootfs == Bootfs::NoPolicy {
+        inputs.retain(|p| !p.ends_with("policyd/manifest.toml"));
     }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
@@ -1571,10 +1603,9 @@ macro_rules! m4_markers {
             // sessão com o servidor DoT e oferece o enlace, e `connect_name`
             // resolve por ele: o nome do eco conecta, e uma resposta com o ID
             // trocado vira "DNS seguro indisponível", sem cair para o claro.
-            "netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada",
             "tlsd: dns: enlace seguro oferecido ao netd",
             "netd: dns: enlace seguro 1 no ar",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
             // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
             // zona de teste até a âncora do `netd.dns`.
@@ -1609,7 +1640,8 @@ macro_rules! m4_markers {
 /// o que o aceite de cada um pede.
 const VIRTIO_SCENARIO: Scenario = Scenario {
     name: "drivers do M4: legados e virtio, sem IOMMU",
-    markers: m4_markers!(),
+    // Sem VT-d o enlace é `DoT`; com VT-d, `DoH` (T-853).
+    markers: m4_markers!("netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada"),
     forbidden: M4_FORBIDDEN,
     key: Some("a"),
     // O `tlsd` faz handshakes de verdade sob TCG (T-657).
@@ -1626,6 +1658,9 @@ const VIRTIO_IOMMU_SCENARIO: Scenario = Scenario {
         "okernel: remapeamento de interrupções ligado",
         // T-750: os dispositivos param antes de o domínio deles morrer.
         "devmgr: DMA desligado em ",
+        // T-853 (ADR 0090, item 7): neste boot o `netd.dns` manda usar DoH,
+        // e o `connect_name` resolve pelo servidor do host por HTTPS.
+        "netd: dns: servidor DoH 10.0.2.2:47115, consulta em claro negada",
     ),
     forbidden: M4_IOMMU_FORBIDDEN,
     ..VIRTIO_SCENARIO
@@ -2191,6 +2226,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut cockpit_walk = CockpitWalk::default();
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
+    // As confirmações do `policyd` (T-835).
+    let mut policy_walk = politica::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2226,6 +2263,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
             Bootfs::Pressure
             | Bootfs::Pages
+            | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
             | Bootfs::Ai => {}
@@ -2237,6 +2275,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2248,6 +2287,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         // captura conferida.
         let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
             && gpu_shot.is_none())
+            || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
         if frozen || start.elapsed() > sc.timeout {
@@ -2678,6 +2718,7 @@ fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
     trusted_strip(opts)?;
     senha_faixa::scenario(opts)?;
+    politica::scenarios(opts)?;
     cockpit_rest(opts).map(drop)
 }
 
@@ -3949,7 +3990,7 @@ fn caos_tlsd(opts: &Options) -> Result {
             "netcli: caos-tls: tlsd de volta, GET ok",
             "netd: intermediario ",
             "netcli: caos-tls: 0 orfao(s) fechado(s)",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: firewall: limite de sockets contido",
         ],
         forbidden: &[
@@ -4076,8 +4117,15 @@ const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
     pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
     ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
+/// O mesmo `netd.dns` com o `DoH` do `tlshost` (porta base + 6) no lugar do
+/// `DoT` (T-853), usado no boot com VT-d: as duas formas do enlace rodam no
+/// `test virtio`.
+fn test_netd_doh() -> String {
+    TEST_NETD_DNS.replace("dot=10.0.2.2:47112", "doh=10.0.2.2:47115")
+}
+
 /// Pacotes de rede e TLS testados no host.
-const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
+const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509", "ohttp"];
 
 /// T-673: a suíte de rede (`cargo xtask test net`) e, com `net-isolamento`,
 /// o aceite de segurança da T-672. Roda os testes do host da pilha e o boot
@@ -4160,7 +4208,7 @@ fn virtio_iommu(opts: &Options) -> Result {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
-        dns: Some(TEST_NETD_DNS.into()),
+        dns: Some(test_netd_doh()),
         ..opts.clone()
     };
     let scan = HostScan::start();
@@ -4249,6 +4297,9 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "keyd" {
         keyd_entropy(opts)?;
+    }
+    if opts.suite == "policyd" {
+        politica::scenarios(opts)?;
     }
     if opts.suite == "storage" {
         storage()?;
@@ -4600,8 +4651,8 @@ impl HostTls {
             .spawn()
             .map_err(|e| format!("subindo {}: {e}", bin.display()))?;
         let me = Self { child };
-        // Espera as quatro portas atenderem.
-        for n in 0..4 {
+        // Espera as cinco portas atenderem.
+        for n in [0, 1, 2, 3, 6] {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], HOST_TLS_PORT + n));
             let up = (0..100).any(|_| {
                 std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() || {
@@ -5270,6 +5321,8 @@ fn check_unsafe() -> Result {
             "tools/mkobfs/src/main.rs",
             "tools/oidlc/src/main.rs",
             "tools/mkroots/src/main.rs",
+            // As decisões do `policyd` (TCB) ficam na biblioteca dele.
+            "services/policyd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)
@@ -5412,9 +5465,10 @@ mod tests {
                   info  [7376636d] svcmgr: pcid em Running\r\n\
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
+                  info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

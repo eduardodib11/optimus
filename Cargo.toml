@@ -80,6 +80,7 @@ members = [
     "services/tlsd",
     "services/keyd",
     "services/policyd",
+    "services/polcli",
     "services/logd",
     "fuzz/okfuzz",
     "tools/mkobfs",
@@ -89,6 +90,7 @@ members = [
     "lib/oai",
     "ai/oie-roteiro",
     "ai/oie-teste",
+    "lib/ogbnf",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
 # são compiladas por `cargo xtask build`.
@@ -135,6 +137,10 @@ debug = 0
 # Entra no `memd` (região `Cache`, T-733) e no `utest`: sem informação de
 # depuração, para não encher o bootfs.
 [profile.dev.package.obcache]
+debug = 0
+
+# Entra no `netd` (DoH, T-853): mesmo motivo do `odot`.
+[profile.dev.package.ohttp]
 debug = 0
 
 [profile.dev.package.optcrypt]
@@ -361,6 +367,23 @@ opt-level = 2
 
 # Só no bootfs do cenário de pressão (T-749).
 [profile.dev.package.memcli]
+debug = 0
+opt-level = 2
+
+# `policyd` e o que ele linka (T-835), e os serviços de teste dele.
+[profile.dev.package.policyd]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.opl]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.catalogo]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.polcli]
 debug = 0
 opt-level = 2
 

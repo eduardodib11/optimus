@@ -98,6 +98,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kabi"
+version = "0.1.0"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -112,6 +116,18 @@ dependencies = [
  "arbitrary",
  "cc",
 ]
+
+[[package]]
+name = "oalloc"
+version = "0.1.0"
+
+[[package]]
+name = "ocoll"
+version = "0.1.0"
+
+[[package]]
+name = "oelf"
+version = "0.1.0"
 
 [[package]]
 name = "oidl-rt"
@@ -133,6 +149,25 @@ name = "optcrypt"
 version = "0.1.0"
 
 [[package]]
+name = "ostd"
+version = "0.1.0"
+dependencies = [
+ "kabi",
+ "oalloc",
+ "ocoll",
+ "oelf",
+ "osvc",
+]
+
+[[package]]
+name = "osvc"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+]
+
+[[package]]
 name = "policyd"
 version = "0.1.0"
 dependencies = [
@@ -140,6 +175,8 @@ dependencies = [
  "oidl-rt",
  "opl",
  "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]

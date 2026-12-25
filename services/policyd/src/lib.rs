@@ -33,6 +33,9 @@ pub const MAX_PER_REQUEST: usize = 3;
 pub const MAX_PER_HOUR: usize = 20;
 /// Uma hora.
 pub const HOUR_NS: u64 = 3_600_000_000_000;
+/// O que a Faixa diz ao usuário quando um pedido passa dos tetos (ADR 0086,
+/// item 8).
+pub const ALERT: &str = "A IA pediu confirmações demais. As que passam do limite são negadas.";
 /// Bytes de argumentos que o contrato aceita.
 pub const MAX_ARGS: usize = 3584;
 
@@ -205,6 +208,10 @@ pub struct Core<'p> {
     /// As últimas confirmações, em círculo a partir de `next`.
     asked: [Option<Asked>; MAX_PER_HOUR],
     next: usize,
+    /// Um pedido passou do teto e o usuário ainda não foi avisado.
+    limited: bool,
+    /// O último aviso.
+    alerted: Option<u64>,
 }
 
 /// As listas do usuário e os contadores chegam com as regras dele, em
@@ -231,6 +238,8 @@ impl<'p> Core<'p> {
             waiting: None,
             asked: [None; MAX_PER_HOUR],
             next: 0,
+            limited: false,
+            alerted: None,
         }
     }
 
@@ -282,6 +291,10 @@ impl<'p> Core<'p> {
             log: Summary::EMPTY,
         };
         let verdict = self.decide(now, step, &args, &mut bound);
+        if verdict == Err(Denial::Limit) {
+            let quiet = |at: u64| now < at.saturating_add(HOUR_NS);
+            self.limited |= !self.alerted.is_some_and(quiet);
+        }
         let recorded = bound.record(
             match verdict {
                 Ok(Outcome::Free) => Verdict::Free,
@@ -433,6 +446,48 @@ impl<'p> Core<'p> {
             self.asked[self.next] = None;
             self.answered(now, Err(Denial::NoDisplay), audit);
         }
+    }
+
+    /// Quem pediu não recebeu o número `auth` e não tem como usá-lo: ele morre.
+    /// `true` se a pergunta está aberta e tem de sair da Faixa.
+    pub fn abandon(&mut self, now: u64, auth: u64, audit: &mut dyn Audit) -> bool {
+        for g in &mut self.grants {
+            if g.is_some_and(|g| g.auth == auth) {
+                *g = None;
+            }
+        }
+        let open = self.waiting.as_ref().filter(|w| w.denied.is_none());
+        let mine = open.is_some_and(|w| w.step.auth == auth);
+        if mine {
+            self.answered(now, Err(Denial::BadRequest), audit);
+            self.waiting = None;
+        }
+        mine
+    }
+
+    /// Uma chamada de `caller` prova que as gerações antigas do serviço dele
+    /// morreram (ADR 0034). `true` se havia uma pergunta delas aberta: já não
+    /// há a quem responder, e ela tem de sair da Faixa.
+    pub fn reap(&mut self, now: u64, caller: u64, audit: &mut dyn Audit) -> bool {
+        const SERVICE: u64 = 0xFFFF_FFFF;
+        let dead = self
+            .waiting
+            .as_ref()
+            .map(|w| w.step)
+            .filter(|s| s.caller != caller && s.caller & SERVICE == caller & SERVICE);
+        dead.is_some_and(|s| self.abandon(now, s.auth, audit))
+    }
+
+    /// Falta avisar o usuário de que um pedido passou do teto? No máximo um
+    /// aviso por hora: ele também ocupa a Faixa.
+    #[must_use]
+    pub const fn alert_due(&self) -> bool {
+        self.limited
+    }
+
+    /// O aviso apareceu em `now`.
+    pub const fn alerted(&mut self, now: u64) {
+        (self.limited, self.alerted) = (false, Some(now));
     }
 
     fn grant(&mut self, now: u64, step: &Bound) -> Result<(), Denial> {

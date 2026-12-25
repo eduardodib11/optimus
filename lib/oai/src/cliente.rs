@@ -153,13 +153,16 @@ fn enc_achados(w: &mut Writer<'_>, v: &Achados, base: usize) -> Result<(), Error
 pub struct InferCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl InferCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `abrir` (ordinal 0).
     pub fn abrir(
@@ -177,7 +180,7 @@ impl InferCliente {
             0x282966BE00000000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_0(&saida[..m]).map_err(erro_oidl)?))
@@ -204,7 +207,7 @@ impl InferCliente {
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_1(&saida[..m]).map_err(erro_oidl)?))
@@ -231,7 +234,7 @@ impl InferCliente {
             0x282966BE00000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_2(&saida[..m]).map_err(erro_oidl)?))
@@ -258,7 +261,7 @@ impl InferCliente {
             &pedido[..n],
             &[texto],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_3(&saida[..m]).map_err(erro_oidl)?))
@@ -286,7 +289,7 @@ impl InferCliente {
             0x282966BE00000004,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_4(&saida[..m]).map_err(erro_oidl)?))
@@ -310,7 +313,7 @@ impl InferCliente {
             0x282966BE00000005,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_5(&saida[..m]).map_err(erro_oidl)?))
@@ -334,7 +337,7 @@ impl InferCliente {
             0x282966BE00000006,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_infer_6(&saida[..m]).map_err(erro_oidl)?))
@@ -523,13 +526,16 @@ fn decodifica_err_infer_6(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct EmbedCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl EmbedCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `embed` (ordinal 0).
     pub fn embed(
@@ -548,7 +554,7 @@ impl EmbedCliente {
             &pedido[..n],
             &[texto],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_embed_0(&saida[..m]).map_err(erro_oidl)?))
@@ -583,13 +589,16 @@ fn decodifica_err_embed_0(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct ChatCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl ChatCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `anexar` (ordinal 0).
     pub fn anexar(
@@ -608,7 +617,7 @@ impl ChatCliente {
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_chat_0(&saida[..m]).map_err(erro_oidl)?))
@@ -632,7 +641,7 @@ impl ChatCliente {
             0x297E328B00000001,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_chat_1(&saida[..m]).map_err(erro_oidl)?))
@@ -659,7 +668,7 @@ impl ChatCliente {
             &pedido[..n],
             &[valores],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_chat_2(&saida[..m]).map_err(erro_oidl)?))
@@ -683,7 +692,7 @@ impl ChatCliente {
             0x297E328B00000003,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_chat_3(&saida[..m]).map_err(erro_oidl)?))
@@ -781,13 +790,16 @@ fn decodifica_err_chat_3(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct ExecCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl ExecCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `anexar` (ordinal 0).
     pub fn anexar(
@@ -806,7 +818,7 @@ impl ExecCliente {
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_exec_0(&saida[..m]).map_err(erro_oidl)?))
@@ -832,7 +844,7 @@ impl ExecCliente {
             0x155743CD00000001,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_exec_1(&saida[..m]).map_err(erro_oidl)?))
@@ -858,7 +870,7 @@ impl ExecCliente {
             0x155743CD00000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_exec_2(&saida[..m]).map_err(erro_oidl)?))
@@ -886,7 +898,7 @@ impl ExecCliente {
             &pedido[..n],
             &[valores],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_exec_3(&saida[..m]).map_err(erro_oidl)?))
@@ -910,7 +922,7 @@ impl ExecCliente {
             0x155743CD00000004,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_exec_4(&saida[..m]).map_err(erro_oidl)?))
@@ -1049,13 +1061,16 @@ fn decodifica_err_exec_4(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct PlannerCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl PlannerCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `anexar` (ordinal 0).
     pub fn anexar(
@@ -1074,7 +1089,7 @@ impl PlannerCliente {
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_planner_0(&saida[..m]).map_err(erro_oidl)?))
@@ -1103,7 +1118,7 @@ impl PlannerCliente {
             &pedido[..n],
             &[contexto],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_planner_1(&saida[..m]).map_err(erro_oidl)?))
@@ -1129,7 +1144,7 @@ impl PlannerCliente {
             0x1CFCFF5500000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_planner_2(&saida[..m]).map_err(erro_oidl)?))
@@ -1208,13 +1223,16 @@ fn decodifica_err_planner_2(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct LeitorCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl LeitorCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `anexar` (ordinal 0).
     pub fn anexar(
@@ -1233,7 +1251,7 @@ impl LeitorCliente {
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_leitor_0(&saida[..m]).map_err(erro_oidl)?))
@@ -1263,7 +1281,7 @@ impl LeitorCliente {
             &pedido[..n],
             &[fonte],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_leitor_1(&saida[..m]).map_err(erro_oidl)?))
@@ -1287,7 +1305,7 @@ impl LeitorCliente {
             0x88F0F41A00000002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_leitor_2(&saida[..m]).map_err(erro_oidl)?))
@@ -1374,13 +1392,16 @@ fn decodifica_err_leitor_2(corpo: &[u8]) -> Result<AiError, Error> {
 pub struct RecallCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl RecallCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `lembrar` (ordinal 0).
     pub fn lembrar(
@@ -1402,7 +1423,7 @@ impl RecallCliente {
             &pedido[..n],
             &[destino],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_recall_0(&saida[..m]).map_err(erro_oidl)?))

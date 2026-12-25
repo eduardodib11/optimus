@@ -42,6 +42,10 @@ pub const MAX_QUERIES: usize = 4;
 pub const CACHE_SLOTS: usize = 16;
 /// Espera pela resposta antes de repetir (ns).
 pub const RETRY_NS: u64 = 1_000_000_000;
+/// Com o enlace caído, quanto uma consulta espera o próximo antes de desistir:
+/// cobre a espera de 1 s do `tlsd` e o handshake (um servidor `DoH` pode
+/// fechar a conexão a cada resposta).
+pub const RELINK_NS: u64 = 3_000_000_000;
 /// Envios por consulta, antes de desistir.
 pub const MAX_TRIES: u8 = 3;
 /// Quanto dura o cache negativo (ns).
@@ -251,7 +255,7 @@ impl Resolver {
             .filter(|q| q.stage == Stage::Dot)
         {
             q.sent = false;
-            q.deadline = now.saturating_add(RETRY_NS);
+            q.deadline = now.saturating_add(if up { RETRY_NS } else { RELINK_NS });
             if up {
                 if q.tries > 0 {
                     q.relinks = q.relinks.saturating_add(1);
@@ -274,6 +278,12 @@ impl Resolver {
         }
     }
 
+    /// Tira da fila as cópias de `msg`, já respondida: a repetição de uma
+    /// consulta que o enlace ainda levava só atrasaria as seguintes.
+    pub fn dot_out_drop(&mut self, msg: &[u8]) {
+        self.dot_out.retain(|q| q != msg);
+    }
+
     /// Uma mensagem inteira (sem o prefixo) que voltou do enlace. Confere o ID
     /// e a pergunta de cada consulta em andamento; o que não casa com
     /// nenhuma é resposta falsa ou atrasada e é descartado em silêncio.
@@ -292,7 +302,10 @@ impl Resolver {
         };
         let mut buf = [0u8; MAX_UDP];
         if let Some(n) = q.wire(&mut buf) {
-            self.dot_out.push(buf[..n].to_vec());
+            // Repetir o que ainda está na fila não põe outra cópia.
+            if !self.dot_out.iter().any(|m| m == &buf[..n]) {
+                self.dot_out.push(buf[..n].to_vec());
+            }
             q.sent = true;
             q.tries += 1;
             q.deadline = now.saturating_add(RETRY_NS);

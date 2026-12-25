@@ -9,11 +9,18 @@ license.workspace = true
 doctest = false
 bench = false
 
+[[bin]]
+name = "policyd"
+test = false
+bench = false
+
 [dependencies]
 catalogo = { path = "../../ai/catalogo" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 opl = { path = "../../ai/opl" }
 optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
 
 [dev-dependencies]
 # O resumo mais largo tem de caber na Faixa.
