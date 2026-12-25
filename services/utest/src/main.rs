@@ -46,6 +46,7 @@ use ostd::rt::{Env, Start};
 
 mod anel;
 mod cadeia;
+mod contadores;
 mod oie_simd;
 mod paginador;
 mod paginas;
@@ -67,6 +68,8 @@ struct Ctx {
     device: Option<Handle>,
     /// Cota de páginas grandes (ADR 0082, item 6), se há reserva.
     pages: Option<Handle>,
+    /// Página de contadores do kernel (ADR 0089).
+    stats: Option<Handle>,
 }
 
 /// Bloco com alinhamento de página.
@@ -119,6 +122,14 @@ const TESTS: &[Test] = &[
     Test {
         name: "dev.portas_de_es",
         run: portas::portas_de_es,
+    },
+    Test {
+        name: "contadores.andam_com_o_sistema",
+        run: contadores::andam,
+    },
+    Test {
+        name: "contadores.so_leitura",
+        run: contadores::so_leitura,
     },
     Test {
         name: "cap.criar_e_apagar",
@@ -1507,6 +1518,7 @@ fn main(start: Start) -> ! {
     let ctx = Ctx {
         device: table_entry(aspace, table, ostd::kabi::startup::KIND_DEVICE_QUOTA),
         pages: table_entry(aspace, table, ostd::kabi::startup::KIND_PAGES_QUOTA),
+        stats: table_entry(aspace, table, ostd::kabi::startup::KIND_STATS),
         quota: handle(start.args[0]),
         bootfs: bootfs_from_table(aspace, table).unwrap_or(table),
     };

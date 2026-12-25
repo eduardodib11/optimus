@@ -444,9 +444,21 @@ pub fn affinity_misses() -> u64 {
     AFFINITY_MISSES.load(Ordering::Relaxed)
 }
 
+/// Trocas de contexto por CPU.
+type SwitchCounts = [AtomicU64; MAX_CPUS];
 /// Trocas diretas do caminho rápido de IPC, por CPU: só a própria CPU
 /// grava a dela, sem RMW atômico (T-331).
-static FAST_SWITCHES: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+static FAST_SWITCHES: SwitchCounts = [const { AtomicU64::new(0) }; MAX_CPUS];
+/// As outras trocas de contexto, do mesmo jeito (T-813).
+static SLOW_SWITCHES: SwitchCounts = [const { AtomicU64::new(0) }; MAX_CPUS];
+
+/// Conta em `counts` uma troca na CPU `me`, que é esta.
+fn count_switch(counts: &SwitchCounts, me: u32) {
+    if let Some(c) = counts.get(me as usize) {
+        c.store(c.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+    }
+}
+
 /// Servidores trazidos de outra CPU por quem os chamou ([`follow`]).
 static FOLLOWS: AtomicU64 = AtomicU64::new(0);
 static DEBUG_LOG: SpinLock<([u8; 256], usize)> =
@@ -817,35 +829,36 @@ fn expire_timeouts() {
 
 /// A próxima a rodar na CPU `me`: `direct`, se puder rodar já, ou a
 /// primeira da fila. As que `me` não pode rodar (I4) vão para `outbox`.
-fn pick_next(s: &mut Sched, direct: Option<Arc<Thread>>, me: u32, now: u64) -> Option<Arc<Thread>> {
+/// Diz também em que contador de trocas a escolha entra.
+fn pick_next(
+    s: &mut Sched,
+    direct: Option<Arc<Thread>>,
+    me: u32,
+    now: u64,
+) -> (Option<Arc<Thread>>, &'static SwitchCounts) {
     if let Some(t) = direct {
         drop_timeout(s, &t);
         match direct_verdict(s, &t, me, now) {
-            Direct::Run => {
-                if let Some(c) = FAST_SWITCHES.get(me as usize) {
-                    c.store(c.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
-                }
-                return Some(t);
-            }
+            Direct::Run => return (Some(t), &FAST_SWITCHES),
             Direct::Queue => {
                 enqueue(s, t, now);
             }
             Direct::Elsewhere => {
                 if let Some(t) = to_outbox(s, t) {
-                    return Some(t);
+                    return (Some(t), &SLOW_SWITCHES);
                 }
             }
         }
     }
     while let Some((_, t)) = s.ready.pop() {
         if allowed(&t, me) {
-            return Some(t);
+            return (Some(t), &SLOW_SWITCHES);
         }
         if let Some(t) = to_outbox(s, t) {
-            return Some(t);
+            return (Some(t), &SLOW_SWITCHES);
         }
     }
-    None
+    (None, &SLOW_SWITCHES)
 }
 
 /// O que [`run_here`] leu do `SchedContext` da nova atual.
@@ -975,7 +988,7 @@ fn schedule_to(why: Why, direct: Option<Arc<Thread>>) {
     if let Some(p) = &prev {
         put_back(&mut s, p, why, me, now);
     }
-    let next = pick_next(&mut s, direct, me, now);
+    let (next, switches) = pick_next(&mut s, direct, me, now);
     let same = match (&prev, &next) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -987,7 +1000,12 @@ fn schedule_to(why: Why, direct: Option<Arc<Thread>>) {
     if !same {
         if let Some(p) = &prev {
             trace_ran(&mut s, p, now);
+        } else {
+            // O ocioso cede a CPU, talvez de dentro da interrupção que o
+            // acordou: o tempo dele acaba aqui (ADR 0089, item 1).
+            crate::kstats::leave_idle();
         }
+        count_switch(switches, me);
         s.started_at = now;
     }
     if !same || why == Why::Yield {
@@ -1321,9 +1339,7 @@ fn direct_switch(to: Arc<Thread>) -> Result<(), Arc<Thread>> {
     if !started.same_charge {
         s.charging = to.sched_context();
     }
-    if let Some(c) = FAST_SWITCHES.get(me as usize) {
-        c.store(c.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
-    }
+    count_switch(&FAST_SWITCHES, me);
     publish(&s, Some(started.rank));
     program_timer(&s, started.until);
     switch_away(s, prev, Some(to));
@@ -1370,6 +1386,15 @@ pub fn follow(to: Arc<Thread>, deadline: u64) {
 pub fn fast_switches() -> u64 {
     FAST_SWITCHES
         .iter()
+        .map(|c| c.load(Ordering::Relaxed))
+        .sum()
+}
+
+/// Trocas de contexto da CPU `cpu` desde o boot, rápidas ou não.
+pub fn switches(cpu: usize) -> u64 {
+    [&FAST_SWITCHES, &SLOW_SWITCHES]
+        .iter()
+        .filter_map(|c| c.get(cpu))
         .map(|c| c.load(Ordering::Relaxed))
         .sum()
 }

@@ -4,15 +4,28 @@
 //!
 //! Formato: uma linha `chave = valor` por campo; linhas vazias e as que
 //! começam com `#` são ignoradas. Cores são `#rrggbb` ou `#rrggbbaa`;
-//! métricas são px lógicos (antes da escala). Todas as chaves são
-//! obrigatórias, sem repetição nem chave desconhecida.
+//! `borda`, `raio` e `profundidade` são px lógicos (antes da escala); `vidro`
+//! é a opacidade da face dos cartões, em %. Todas as chaves são obrigatórias,
+//! sem repetição nem chave desconhecida.
+//!
+//! `cobre` e `aco` são o tom de base dos metais, legível como texto; `-claro`
+//! e `-escuro` são o brilho e a sombra da moldura (ADR 0091, item 11).
 
 use forge::Color;
 
 /// Maior arquivo de tema aceito, em bytes.
 pub const MAX_THEME_LEN: usize = 4096;
-/// Maior valor de métrica (`borda`, `raio`), em px lógicos.
+/// Maior valor de métrica em px lógicos (`borda`, `raio`, `profundidade`).
 pub const MAX_METRIC: i32 = 64;
+
+/// Métricas do arquivo, na ordem de [`Theme::build`], com o maior valor de
+/// cada uma.
+const METRIC_KEYS: [(&str, i32); 4] = [
+    ("borda", MAX_METRIC),
+    ("raio", MAX_METRIC),
+    ("vidro", 100),
+    ("profundidade", MAX_METRIC),
+];
 
 /// Por que o arquivo de tema foi recusado. `line` começa em 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +66,20 @@ macro_rules! theme {
             pub border_width: i32,
             /// Raio dos cantos (chave `raio`).
             pub radius: i32,
+            /// Opacidade da face dos cartões, de 0 a 100 % (chave `vidro`).
+            pub glass: i32,
+            /// Deslocamento de cada um dos três degraus sob os cartões e o
+            /// núcleo; 0 desliga os degraus (chave `profundidade`).
+            pub depth: i32,
         }
 
         const COLOR_KEYS: &[&str] = &[$($key),+];
 
         impl Theme {
-            fn build(c: [Color; COLOR_KEYS.len()], border_width: i32, radius: i32) -> Self {
+            fn build(c: [Color; COLOR_KEYS.len()], m: [i32; METRIC_KEYS.len()]) -> Self {
                 let [$($field),+] = c;
-                Self { $($field,)+ border_width, radius }
+                let [border_width, radius, glass, depth] = m;
+                Self { $($field,)+ border_width, radius, glass, depth }
             }
         }
     };
@@ -85,6 +104,18 @@ theme! {
     ok = "ok",
     /// Alerta e erro (`alerta`).
     alert = "alerta",
+    /// Cobre: moldura do núcleo e títulos (`cobre`).
+    copper = "cobre",
+    /// Brilho do cobre (`cobre-claro`).
+    copper_light = "cobre-claro",
+    /// Sombra do cobre (`cobre-escuro`).
+    copper_dark = "cobre-escuro",
+    /// Aço: aros e marcas (`aco`).
+    steel = "aco",
+    /// Brilho do aço (`aco-claro`).
+    steel_light = "aco-claro",
+    /// Sombra do aço (`aco-escuro`).
+    steel_dark = "aco-escuro",
 }
 
 fn color(v: &str) -> Option<Color> {
@@ -97,11 +128,18 @@ fn color(v: &str) -> Option<Color> {
     Some(Color::rgba(byte(0)?, byte(2)?, byte(4)?, a))
 }
 
-fn metric(v: &str) -> Option<i32> {
-    v.parse().ok().filter(|n| (0..=MAX_METRIC).contains(n))
+fn metric(v: &str, max: i32) -> Option<i32> {
+    v.parse().ok().filter(|n| (0..=max).contains(n))
 }
 
 impl Theme {
+    /// Sem vidro e sem degraus: o tema pede desenho chapado, então também não
+    /// há gradiente (alto contraste, ADR 0091, item 11).
+    #[must_use]
+    pub fn is_flat(&self) -> bool {
+        self.glass == 100 && self.depth == 0
+    }
+
     /// Lê um arquivo de tema.
     ///
     /// # Errors
@@ -111,7 +149,7 @@ impl Theme {
             return Err(ThemeError::TooLong);
         }
         let mut colors: [Option<Color>; COLOR_KEYS.len()] = [None; COLOR_KEYS.len()];
-        let (mut border_width, mut radius) = (None, None);
+        let mut metrics = [None; METRIC_KEYS.len()];
         for (i, text) in src.lines().enumerate() {
             let line = i + 1;
             let text = text.trim();
@@ -121,10 +159,9 @@ impl Theme {
             let (key, value) = text.split_once('=').ok_or(ThemeError::Syntax { line })?;
             let (key, value) = (key.trim(), value.trim());
             let bad = ThemeError::BadValue { line };
-            let repeated = if key == "borda" {
-                border_width.replace(metric(value).ok_or(bad)?).is_some()
-            } else if key == "raio" {
-                radius.replace(metric(value).ok_or(bad)?).is_some()
+            let repeated = if let Some(k) = METRIC_KEYS.iter().position(|m| m.0 == key) {
+                let v = metric(value, METRIC_KEYS[k].1).ok_or(bad)?;
+                metrics[k].replace(v).is_some()
             } else {
                 let k = COLOR_KEYS.iter().position(|&k| k == key);
                 let k = k.ok_or(ThemeError::UnknownKey { line })?;
@@ -138,10 +175,10 @@ impl Theme {
         for ((o, c), key) in out.iter_mut().zip(colors).zip(COLOR_KEYS) {
             *o = c.ok_or(ThemeError::MissingKey(key))?;
         }
-        Ok(Self::build(
-            out,
-            border_width.ok_or(ThemeError::MissingKey("borda"))?,
-            radius.ok_or(ThemeError::MissingKey("raio"))?,
-        ))
+        let mut m = [0; METRIC_KEYS.len()];
+        for ((o, v), (key, _)) in m.iter_mut().zip(metrics).zip(METRIC_KEYS) {
+            *o = v.ok_or(ThemeError::MissingKey(key))?;
+        }
+        Ok(Self::build(out, m))
     }
 }

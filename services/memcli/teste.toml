@@ -1,6 +1,8 @@
 # Serviço de teste do despejo sob pressão (T-749; ADR 0038, itens 4 e 5). Só
 # entra no bootfs do cenário de pressão do `xtask`, que dá pouca memória à
-# máquina: a cota é grande para o `memcli` conseguir deixá-la escassa.
+# máquina: a cota é grande para o `memcli` conseguir deixá-la escassa. Ele lê
+# também a página de contadores (`kernel:stats`, T-813), para provar que o
+# `root` e o `svcmgr` a entregam a quem a pede no manifesto.
 [service]
 name = "memcli"
 binary = "memcli"
@@ -8,7 +10,7 @@ priority = 100
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:40MiB", "kernel:debug", "svc:optimus.mem.Mem@1"]
+needs = ["mem:quota:40MiB", "kernel:debug", "kernel:stats", "svc:optimus.mem.Mem@1"]
 provides = []
 
 [limits]

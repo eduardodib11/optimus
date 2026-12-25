@@ -46,7 +46,8 @@ fn textos_e_estados_sao_legiveis_em_todos_os_temas() {
         let t = tema(i);
         // 4,5:1 é o nível AA; o alto contraste exige o AAA (7:1).
         let min = if *nome == "contraste" { 7.0 } else { 4.5 };
-        for fg in [t.text, t.text_dim, t.accent, t.accent_2, t.ok, t.alert] {
+        let textos = [t.text, t.text_dim, t.accent, t.accent_2, t.ok, t.alert];
+        for fg in textos.into_iter().chain([t.copper, t.steel]) {
             for bg in [t.background, t.surface] {
                 let c = contraste(fg, bg);
                 assert!(c >= min, "{nome}: {fg:?} sobre {bg:?} dá {c:.2}");
@@ -73,7 +74,13 @@ fn arquivo_de_tema_invalido_e_recusado() {
             "{ruim}"
         );
     }
-    for ruim in ["raio = -1", "borda = 65", "raio = x"] {
+    for ruim in [
+        "raio = -1",
+        "borda = 65",
+        "raio = x",
+        "vidro = 101",
+        "profundidade = 65",
+    ] {
         assert_eq!(
             Theme::parse(ruim),
             Err(ThemeError::BadValue { line: 1 }),
@@ -81,10 +88,43 @@ fn arquivo_de_tema_invalido_e_recusado() {
         );
     }
     assert_eq!(Theme::parse(""), Err(ThemeError::MissingKey("fundo")));
-    let sem_raio = bom.replace("raio", "# raio");
-    assert_eq!(Theme::parse(&sem_raio), Err(ThemeError::MissingKey("raio")));
+    for chave in [
+        "raio",
+        "vidro",
+        "profundidade",
+        "cobre",
+        "cobre-claro",
+        "cobre-escuro",
+        "aco",
+        "aco-claro",
+        "aco-escuro",
+    ] {
+        let sem: String = bom
+            .lines()
+            .filter(|l| l.split('=').next().map(str::trim) != Some(chave))
+            .flat_map(|l| [l, "\n"])
+            .collect();
+        assert_eq!(Theme::parse(&sem), Err(ThemeError::MissingKey(chave)));
+    }
     let longo: String = "#".repeat(MAX_THEME_LEN + 1);
     assert_eq!(Theme::parse(&longo), Err(ThemeError::TooLong));
+}
+
+#[test]
+fn alto_contraste_nao_tem_vidro_degraus_nem_gradiente() {
+    for (i, (nome, _)) in TEMAS.iter().enumerate() {
+        let t = tema(i);
+        if *nome == "contraste" {
+            assert!(t.is_flat());
+            assert_eq!((t.glass, t.depth), (100, 0));
+            // Brilho e sombra iguais à base: o degradê do metal é chapado.
+            assert_eq!([t.copper_light, t.copper_dark], [t.copper; 2]);
+            assert_eq!([t.steel_light, t.steel_dark], [t.steel; 2]);
+        } else {
+            assert!(!t.is_flat());
+            assert_eq!((t.glass, t.depth), (84, 4), "{nome}: ADR 0091, itens 7 e 8");
+        }
+    }
 }
 
 #[test]

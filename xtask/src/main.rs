@@ -2881,6 +2881,8 @@ fn memory_pressure(opts: &Options) -> Result {
         name: "memd: despejo sob pressão",
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
+            // T-813: `kernel:stats` chega pelo manifesto.
+            "memcli: contadores ok",
             "memcli: despejo sob pressão ok",
             "1 região(ões) solta(s)",
             "memd: encerrado",
