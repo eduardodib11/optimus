@@ -76,3 +76,9 @@ O `@tool` do OIDL hoje só leva `risk` e `desc`.
 - O contexto nunca é vazio: começa com as etiquetas do que está escrito no plano (item 6). Contexto do planejador não informado vale `EXTERNAL`.
 - Uma parada no meio leva as etiquetas do que a causou, para o replanejamento somar ao contexto do planejador. O dado externo ainda pode fazer um plano parar antes; não pode mudar um passo limpo.
 - Além dos limites do item 2, há um teto de 2²⁰ de trabalho entre os passos: laços vazios aninhados não gastam passos e, sem ele, prenderiam o `ai-exec`.
+
+## Notas de implementação (T-841, ponte, 2026-12-25)
+
+- A ponte entre o catálogo e o OPS é `ai/exec/src/ponte.rs`. Os detalhes dos tipos estão em `docs/spec/ops.md`, seção Ferramentas do sistema.
+- **Item 6:** o que dado externo já mudou vale também para o plano seguinte do mesmo pedido: `Stopped::world` sai de um e `Env::world` entra no outro.
+- `calc.eval` roda no próprio `ai-exec`, mas passa pelo `policyd` como as outras. As contas são exatas; o resultado que não termina em decimal começa por `≈`. Um número que tanto pode ser milhar quanto decimal (`1.000`) é recusado.

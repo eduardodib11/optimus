@@ -111,6 +111,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
     ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
+    ("ai-exec", "ai/exec/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
@@ -177,6 +178,7 @@ const HOST_TESTED: &[&str] = &[
     "memcli",
     "oai",
     "oie-roteiro",
+    "ai-exec",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];

@@ -33,6 +33,8 @@ pub struct Env {
     /// A união das etiquetas de tudo o que o planejador leu para escrever o
     /// plano. Ele sempre leu ao menos o pedido: vazia, vale `EXTERNAL`.
     pub context: Labels,
+    /// O [`Stopped::world`] do plano anterior do mesmo pedido, ou nada.
+    pub world: Labels,
     /// O que `today()` devolve no plano inteiro, em dias desde 1970-01-01.
     pub today: i32,
 }
@@ -49,6 +51,10 @@ pub trait Host {
     /// # Errors
     /// Um erro para o plano.
     fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Failed<Self::Error>>;
+
+    /// O resultado de um passo ganhou o nome `name`, já com todas as etiquetas
+    /// que o plano lhe dá. É o que se conta ao planejador num replanejamento.
+    fn bound(&mut self, _name: &str, _value: &Value) {}
 }
 
 /// Um passo que falhou.
@@ -145,6 +151,9 @@ pub struct Stopped<E> {
     /// O que a parada revela. Quem a conta ao planejador soma isto ao contexto
     /// dele (ADR 0085, item 6).
     pub labels: Labels,
+    /// `EXTERNAL` se dado externo já decidiu o que um passo com efeito mudou.
+    /// Um plano seguinte começa daqui: as ferramentas leem o que este mudou.
+    pub world: Labels,
 }
 
 impl<E: fmt::Display> fmt::Display for Stopped<E> {
@@ -211,6 +220,7 @@ pub fn run<H: Host>(
         reason: Reason::Plan(e.kind),
         pos: e.pos,
         labels: written,
+        world: env.world,
     })?;
     Runner {
         catalog,
@@ -219,7 +229,7 @@ pub fn run<H: Host>(
         written,
         context: written,
         seen: written,
-        world: Labels::NONE,
+        world: env.world,
         scope: Vec::new(),
         steps: 0,
         work: 0,
@@ -235,6 +245,7 @@ impl<'a, H: Host> Runner<'a, H> {
             reason,
             pos,
             labels,
+            world: self.world,
         })
     }
 
@@ -268,7 +279,10 @@ impl<'a, H: Host> Runner<'a, H> {
                 let v = match &value.kind {
                     ExprKind::Call(call) if resolve(call, self.catalog).is_some() => {
                         match self.call(call, value.pos)? {
-                            Some(v) => v,
+                            Some(v) => {
+                                self.host.bound(name, &v);
+                                v
+                            }
                             None => return self.unchecked(value.pos),
                         }
                     }

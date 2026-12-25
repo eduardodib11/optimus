@@ -90,6 +90,7 @@ members = [
     "lib/oai",
     "ai/oie-roteiro",
     "ai/oie-teste",
+    "ai/exec",
     "lib/ogbnf",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
