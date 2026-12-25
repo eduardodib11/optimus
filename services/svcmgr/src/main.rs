@@ -678,13 +678,14 @@ impl Svcmgr<'_> {
     }
 
     /// Resposta de `instance(who)`: o `netd` pergunta se o cliente dos
-    /// sockets abertos ainda vive (ADR 0068, item 6).
+    /// sockets abertos ainda vive (ADR 0068, item 6), e o `memd`, se o dono
+    /// das regiões registradas vive (T-855).
     fn instance_answer(&self, id: u32, req: &[u8], body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
         let Ok(who) = osvc::decode_name_of(req) else {
             return (osvc::REPLY_BAD_MESSAGE, 0);
         };
-        if !self.plan.broker.is_net_server(id) {
+        if !(self.plan.broker.is_net_server(id) || self.plan.broker.is_memory_server(id)) {
             return err(SvcError::NotInManifest, body);
         }
         // A geração é a metade alta do badge; serviço não partido (morto ou
