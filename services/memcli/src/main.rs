@@ -3,6 +3,9 @@
 //! memória até os quadros livres passarem do limiar baixo do kernel e
 //! espera o `memd` soltar as páginas. Depois libera o lastro e confere que o
 //! cache nunca devolveu dado errado e volta a encher.
+//!
+//! Antes disso, lê a página de contadores do kernel (T-813), que o
+//! `svcmgr` lhe entrega por `kernel:stats` no manifesto.
 
 #![no_std]
 #![no_main]
@@ -32,6 +35,8 @@ ostd::entry!(main);
 const CACHE_VA: u64 = 0x30_0000_0000;
 /// A região que o `memcli` deixa registrada ao sair (T-855).
 const ORPHAN_VA: u64 = 0x31_0000_0000;
+/// Onde fica a página de contadores.
+const STATS_VA: u64 = 0x2F_0000_0000;
 /// Blocos do cache (1 MiB).
 const BLOCKS: usize = 256;
 /// Cada pedaço do lastro.
@@ -171,6 +176,22 @@ fn orphan(s: &mut Session, mem: &MemCliente, quota: Handle) -> Result<(), &'stat
     Ok(())
 }
 
+/// A página de contadores chegou pelo manifesto e a CPU 0 está nela.
+fn counters(s: &Session) -> Result<(), &'static str> {
+    let page = sessao::kernel_cap(s, b"stats").ok_or("sem kernel:stats")?;
+    let stats = ostd::stats::Stats::new(ostd::vm::SELF, page, STATS_VA)
+        .map_err(|_| "página de contadores")?;
+    let cpu = stats.cpu(0).ok_or("contadores da CPU 0")?;
+    if cpu.on_ns == 0 {
+        return Err("a CPU 0 aparece desligada");
+    }
+    ostd::debug::print_fmt(format_args!(
+        "memcli: contadores ok ({} CPU(s))",
+        stats.cpus()
+    ));
+    Ok(())
+}
+
 fn main(start: Start) -> ! {
     let Some(mut s) = sessao::start(&start) else {
         ostd::thread::exit()
@@ -178,7 +199,7 @@ fn main(start: Start) -> ! {
     // Com `mem:pages:` no manifesto, o teste é o das páginas de 2 MiB (T-812).
     let done = match s.boot.pages() {
         Some(h) => paginas::run(Handle::from_raw(h)),
-        None => run(&mut s),
+        None => counters(&s).and_then(|()| run(&mut s)),
     };
     if let Err(e) = done {
         ostd::debug::print_fmt(format_args!("memcli: falhou: {e}"));

@@ -54,6 +54,7 @@ const SUITES: &[&[Test]] = &[
     crate::kvm::TESTS,
     crate::kpages::TESTS,
     crate::kiommu::TESTS,
+    crate::kstats::TESTS,
     crate::kthread::TESTS,
     crate::kipc::TESTS,
     crate::kfault::TESTS,

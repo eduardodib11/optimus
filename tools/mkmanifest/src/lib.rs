@@ -446,14 +446,17 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
 /// - `device`: a cota de dispositivo, `MemoryQuota` só com `CREATE` (T-402).
 /// - `acpi`: a cópia da DSDT, `MemoryObject` com `READ` e `MAP` (ADR 0045,
 ///   item 1; T-405).
+/// - `stats`: a página de contadores do kernel, `MemoryObject` com `READ` e
+///   `MAP` (ADR 0089, item 2; T-813).
 #[must_use]
 pub fn kernel_rights(name: &str) -> Option<kabi::Rights> {
     use kabi::Rights;
     match name {
         "debug" => Some(Rights::WRITE.union(Rights::BIND)),
         "mem-pressure" => Some(Rights::BIND.union(Rights::ACK)),
-        // `acpi` (T-405): a cópia da DSDT, para o `acpid`.
-        "log" | "acpi" => Some(Rights::READ.union(Rights::MAP)),
+        // `acpi` (T-405): a cópia da DSDT, para o `acpid`. `stats` (T-813):
+        // a página de contadores, para o `statd`.
+        "log" | "acpi" | "stats" => Some(Rights::READ.union(Rights::MAP)),
         // T-402: a janela ECAM (para o `pcid`) e a cota de dispositivo.
         "ecam" => Some(Rights::READ.union(Rights::WRITE).union(Rights::MAP)),
         "device" => Some(Rights::CREATE),
@@ -810,7 +813,11 @@ ipc_rate = 10000
     #[test]
     fn kernel_leva_mascara_explicita() {
         use kabi::Rights;
-        let m = svc("a", &["kernel:debug", "kernel:mem-pressure"], &[]);
+        let m = svc(
+            "a",
+            &["kernel:debug", "kernel:mem-pressure", "kernel:stats"],
+            &[],
+        );
         assert_eq!(m.needs[0].kind, NeedKind::Kernel);
         assert_eq!(
             m.needs[0].value,
@@ -819,6 +826,11 @@ ipc_rate = 10000
         assert_eq!(
             m.needs[1].value,
             u64::from((Rights::BIND | Rights::ACK).bits())
+        );
+        // Só leitura: ninguém recebe os contadores com `WRITE` (T-813).
+        assert_eq!(
+            m.needs[2].value,
+            u64::from((Rights::READ | Rights::MAP).bits())
         );
     }
 }

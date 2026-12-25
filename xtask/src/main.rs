@@ -572,9 +572,11 @@ fn image(opts: &Options, cmdline: &str, rounds: Option<u64>) -> Result<PathBuf> 
     let optimus = esp.join("EFI/optimus");
     fs::create_dir_all(&optimus).map_err(|e| format!("criando {}: {e}", optimus.display()))?;
     let kernel = root().join(format!("target/{KERNEL_TARGET}/{}/okernel", mode(opts)));
-    fs::copy(&kernel, optimus.join("okernel.elf"))
-        .map_err(|e| format!("copiando {}: {e}", kernel.display()))?;
+    copy_loadable(&kernel, &optimus.join("okernel.elf"))?;
     bootfs(opts, &optimus.join("bootfs.obfs"), rounds)?;
+    let file = optimus.join("bootfs.obfs");
+    let meta = fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    fits_bootfs(meta.len())?;
     let cmdline_file = optimus.join("cmdline.txt");
     if cmdline.is_empty() {
         let _ = fs::remove_file(&cmdline_file);
@@ -584,6 +586,61 @@ fn image(opts: &Options, cmdline: &str, rounds: Option<u64>) -> Result<PathBuf> 
     }
     println!("xtask: ESP pronta em {}", esp.display());
     Ok(esp)
+}
+
+/// Copia um binário da imagem sem a informação de depuração (T-859): quem o
+/// carrega só usa os cabeçalhos de programa, mas o arquivo inteiro ocupa
+/// memória. Os símbolos seguem em `target/`.
+fn copy_loadable(from: &Path, to: &Path) -> Result {
+    let elf = fs::read(from).map_err(|e| format!("lendo {}: {e}", from.display()))?;
+    let loadable =
+        loadable_elf(elf).ok_or_else(|| format!("{}: não é um ELF64 válido", from.display()))?;
+    fs::write(to, loadable).map_err(|e| format!("gravando {}: {e}", to.display()))
+}
+
+/// Corta um ELF64 little-endian no fim do último segmento e tira a tabela de
+/// seções do cabeçalho. `None` se os cabeçalhos não cabem no arquivo.
+fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
+    let int = |at: usize, len: usize| -> Option<usize> {
+        let mut b = [0u8; 8];
+        b[..len].copy_from_slice(elf.get(at..at.checked_add(len)?)?);
+        usize::try_from(u64::from_le_bytes(b)).ok()
+    };
+    if !elf.starts_with(b"\x7fELF\x02\x01") {
+        return None;
+    }
+    let (phoff, size, count) = (int(0x20, 8)?, int(0x36, 2)?, int(0x38, 2)?);
+    let mut end = phoff.checked_add(size.checked_mul(count)?)?;
+    for i in 0..count {
+        let ph = phoff.checked_add(i.checked_mul(size)?)?;
+        end = end.max(int(ph.checked_add(8)?, 8)?.checked_add(int(ph.checked_add(32)?, 8)?)?);
+    }
+    if end > elf.len() {
+        return None;
+    }
+    elf.truncate(end);
+    // `e_shoff`, depois `e_shentsize`, `e_shnum` e `e_shstrndx`.
+    elf.get_mut(0x28..0x30)?.fill(0);
+    elf.get_mut(0x3a..0x40)?.fill(0);
+    Some(elf)
+}
+
+/// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
+/// de 80 MiB), de onde saem também os 55 MiB do `svcmgr`: perto de 20 MiB o
+/// boot já não sobe.
+const BOOTFS_MAX: u64 = 16 << 20;
+
+/// Falha antes do boot, com o motivo, em vez do `QuotaExceeded` do `svcmgr`.
+fn fits_bootfs(len: u64) -> Result {
+    if len <= BOOTFS_MAX {
+        return Ok(());
+    }
+    Err(format!(
+        "o bootfs tem {} KiB e o teto é {} KiB: veja o que cresceu antes de mexer no teto \
+         (a cota raiz paga o bootfs e o `svcmgr`)",
+        len >> 10,
+        BOOTFS_MAX >> 10
+    ))
 }
 
 /// Serviços do bootfs: (nome na imagem, binário de usuário).
@@ -702,6 +759,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
 /// com `rounds`, a entrada `hello.rounds` que o `root` lê.
 fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
     let bin = root().join(format!("target/{USER_TARGET}/{}", mode(opts)));
+    let stripped = root().join(format!("target/bootfs-bin/{}", mode(opts)));
+    fs::create_dir_all(&stripped).map_err(|e| format!("criando {}: {e}", stripped.display()))?;
     let mut cmd = cargo();
     cmd.args(["run", "--quiet", "--package", "mkobfs", "--", "-o"])
         .arg(output);
@@ -712,7 +771,9 @@ fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
         .map(|(name, file)| (name, file))
         .chain(clients)
     {
-        cmd.arg(format!("{name}={}", bin.join(file).display()));
+        let packed = stripped.join(file);
+        copy_loadable(&bin.join(file), &packed)?;
+        cmd.arg(format!("{name}={}", packed.display()));
     }
     for (name, file) in manifests(&bin, opts.bootfs)? {
         cmd.arg(format!("{name}={}", file.display()));
@@ -2875,7 +2936,7 @@ fn trusted_strip(opts: &Options) -> Result {
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pressure,
-        mem: "96M".into(),
+        mem: "80M".into(),
         window: Some(30_000),
         ..opts.clone()
     };
@@ -2884,6 +2945,8 @@ fn memory_pressure(opts: &Options) -> Result {
         name: "memd: despejo sob pressão",
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
+            // T-813: `kernel:stats` chega pelo manifesto.
+            "memcli: contadores ok",
             "memcli: despejo sob pressão ok",
             "1 região(ões) solta(s)",
             "memd: encerrado",
@@ -5325,5 +5388,29 @@ mod tests {
     #[test]
     fn crates_do_sistema_respeitam_a_regra_de_unsafe() {
         check_unsafe().unwrap();
+    }
+
+    #[test]
+    fn binario_da_imagem_perde_so_o_que_nao_carrega() {
+        // Cabeçalho ELF64 com um `PT_LOAD` de 16 bytes, seguido de "seções".
+        let mut elf = vec![0u8; 64 + 56 + 16];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[0x20] = 64; // e_phoff
+        elf[0x28] = 200; // e_shoff
+        elf[0x36] = 56; // e_phentsize
+        elf[0x38] = 1; // e_phnum
+        elf[0x3c] = 3; // e_shnum
+        elf[64] = 1; // p_type
+        elf[64 + 8] = 120; // p_offset
+        elf[64 + 32] = 16; // p_filesz
+        let mut com_depuracao = elf.clone();
+        com_depuracao.extend_from_slice(&[0xAA; 500]);
+        let cortado = super::loadable_elf(com_depuracao).expect("ELF válido");
+        assert_eq!(cortado.len(), elf.len());
+        assert_eq!(cortado[0x28..0x30], [0; 8]);
+        assert_eq!(cortado[0x3a..0x40], [0; 6]);
+        assert!(super::loadable_elf(elf[..100].to_vec()).is_none());
+        assert!(super::fits_bootfs(super::BOOTFS_MAX).is_ok());
+        assert!(super::fits_bootfs(super::BOOTFS_MAX + 1).is_err());
     }
 }

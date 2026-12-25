@@ -50,6 +50,9 @@ pub mod startup {
     /// SPLIT`; ADR 0082, item 6; T-812), com o tamanho da reserva de blocos
     /// de 2 MiB. Ausente se a reserva for zero.
     pub const KIND_PAGES_QUOTA: u32 = 8;
+    /// Entrada: a página de contadores do kernel ([`stats`](crate::stats);
+    /// `MemoryObject` com `READ | MAP`; ADR 0089, item 2; T-813).
+    pub const KIND_STATS: u32 = 9;
     /// Bytes do cabeçalho antes da primeira entrada.
     pub const HEADER_BYTES: usize = 8;
     /// Bytes de cada entrada.
@@ -116,6 +119,7 @@ pub mod fault;
 pub mod fuzz;
 pub mod ipc;
 pub mod sched;
+pub mod stats;
 
 abi_enum! {
 /// Números das syscalls da ABI v1 (seção 14.2), passados em `rax`.

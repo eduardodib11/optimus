@@ -5,6 +5,8 @@
 
 use core::fmt;
 
+use opl::Labels;
+
 /// O tipo de um valor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
@@ -74,6 +76,18 @@ pub enum Ret {
     Schema,
 }
 
+/// O que o retorno de uma ferramenta acrescenta à origem dos argumentos (ADR
+/// 0085, itens 8 a 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Sempre estas etiquetas. Sem nenhuma, o retorno só depende dos argumentos
+    /// (`calc.eval`), e não do que os passos anteriores mudaram.
+    Fixed(Labels),
+    /// As gravadas no arquivo ou na memória: quem executa o passo as põe no
+    /// valor. Um valor com parte sem etiqueta é `EXTERNAL`.
+    Stored,
+}
+
 /// Uma ferramenta como o plano a vê (o parâmetro `auth` não aparece).
 #[derive(Clone, Copy, Debug)]
 pub struct Tool {
@@ -83,6 +97,11 @@ pub struct Tool {
     pub params: &'static [(&'static str, Param)],
     /// Retorno.
     pub ret: Ret,
+    /// Origem do retorno.
+    pub origin: Origin,
+    /// `true` se ela muda algo que outra ferramenta pode ler (toda classe
+    /// acima de R0).
+    pub effect: bool,
 }
 
 /// As ferramentas que um plano pode chamar.
