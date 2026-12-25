@@ -116,22 +116,32 @@ struct Service {
     badges: BTreeMap<u32, u64>,
     /// O pedido em curso ficou com o objeto recebido.
     kept: bool,
+    /// Primeiro id que a próxima varredura pergunta.
+    cursor: u32,
 }
 
 impl Service {
     /// Solta as regiões de quem morreu sem esperar o serviço registrar de
     /// novo. Sem resposta do `svcmgr`, nada muda.
-    fn sweep(&mut self, s: &mut Session) {
+    ///
+    /// Gasta cerca de [`SWEEP_CALL_NS`] no total, para as faltas não
+    /// esperarem; devolve `false` se sobraram donos para a volta seguinte.
+    fn sweep(&mut self, s: &mut Session) -> bool {
         let owners: Vec<(u32, u64)> = self
             .badges
-            .iter()
+            .range(self.cursor..)
             .filter(|&(&owner, _)| self.pager.holds(owner))
             .map(|(&owner, &badge)| (owner, badge))
             .collect();
+        let end = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
         for (owner, badge) in owners {
+            if ostd::time::now_ns() >= end {
+                self.cursor = owner;
+                return false;
+            }
             let until = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
             let Ok(live) = s.instance_until(owner, until) else {
-                return;
+                break;
             };
             if u64::from(live) == badge >> 32 {
                 continue;
@@ -147,6 +157,8 @@ impl Service {
                 ostd::time::now_ns()
             ));
         }
+        self.cursor = 0;
+        true
     }
 }
 
@@ -294,8 +306,7 @@ fn main(start: Start) -> ! {
                 if let Some(lines) = lines.as_mut() {
                     lines.tick(&mut service.pager);
                 }
-                if now >= sweep_at {
-                    service.sweep(&mut s);
+                if now >= sweep_at && service.sweep(&mut s) {
                     sweep_at = now.saturating_add(SWEEP_NS);
                 }
                 next = ostd::time::now_ns().saturating_add(TICK_NS);
