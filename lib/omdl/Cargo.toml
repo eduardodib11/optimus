@@ -1,0 +1,16 @@
+[package]
+name = "omdl"
+description = "Pacote de modelo `.omdl`: cabeçalho, manifesto e assinaturas (ADR 0084, item 6; T-820)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+optcrypt = { path = "../optcrypt" }
+
+[lints]
+workspace = true

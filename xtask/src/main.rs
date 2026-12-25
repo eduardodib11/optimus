@@ -22,10 +22,12 @@ mod bench_cockpit;
 mod bench_io;
 mod bench_net;
 mod fs_suite;
+mod modelos;
 mod paginas_grandes;
 mod perfil;
 mod politica;
 mod senha_faixa;
+mod sintetico;
 mod unsafe_budget;
 
 /// Alvo do kernel no lugar de `x86_64-optimus-kernel`: alvos próprios em JSON
@@ -41,6 +43,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("kabi", "kernel/kabi/src/lib.rs", KERNEL_TARGET),
     ("okernel", "kernel/okernel/src/main.rs", KERNEL_TARGET),
     ("oelf", "lib/oelf/src/lib.rs", KERNEL_TARGET),
+    ("omdl", "lib/omdl/src/lib.rs", KERNEL_TARGET),
     ("optcrypt", "lib/optcrypt/src/lib.rs", KERNEL_TARGET),
     ("oie", "ai/oie/src/lib.rs", USER_TARGET),
     ("obfs", "lib/obfs/src/lib.rs", KERNEL_TARGET),
@@ -137,6 +140,7 @@ const HOST_TESTED: &[&str] = &[
     "ocoll",
     "olz4",
     "oelf",
+    "omdl",
     "optcrypt",
     "oie",
     "oidl-rt",
@@ -390,6 +394,8 @@ struct Options {
     /// Redirecionamentos da rede de usuário (`hostfwd`) do host para o
     /// convidado: o `HostScan` varre portas por eles.
     hostfwd: Vec<String>,
+    /// `modelos --modelo <nome>`: quais empacotar; vazio: todos.
+    modelos: Vec<String>,
 }
 
 impl Default for Options {
@@ -416,6 +422,7 @@ impl Default for Options {
             devices: Vec::new(),
             objects: Vec::new(),
             hostfwd: Vec::new(),
+            modelos: Vec::new(),
         }
     }
 }
@@ -434,6 +441,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "--profile" => opts.profile = value("--profile")?,
             "--release" => opts.release = true,
             "--gdb" => opts.gdb = true,
+            "--modelo" => opts.modelos.push(value("--modelo")?),
             "--smp" => {
                 opts.smp = value("--smp")?
                     .parse()
@@ -497,7 +505,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -513,6 +521,7 @@ fn main() -> ExitCode {
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
+        "modelos" => modelos::modelos(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
         other => Err(format!("subcomando desconhecido: {other}")),
     });
@@ -941,15 +950,16 @@ fn qemu_bin(opts: &Options) -> Result<String> {
     Ok(bin)
 }
 
-/// Setores do disco de teste (16 MiB de setores de 512 bytes).
-const DISK_SECTORS: u64 = 32768;
+/// Setores do disco de teste (25 MiB de setores de 512 bytes).
+const DISK_SECTORS: u64 = 51200;
 /// Partições do disco de teste (SDD 9.1): nome, primeiro e último setor.
-/// Alinhadas a 1 MiB, como a GPT padrão; a última vai até o fim da área
-/// utilizável.
+/// Alinhadas a 1 MiB, como a GPT padrão. A `models` (8 MiB; ADR 0083, item
+/// 8) leva o volume com o modelo sintético.
 const DISK_PARTS: &[(&str, u64, u64)] = &[
     ("sys-a", 2048, 10239),
     ("sys-b", 10240, 18431),
     ("data", 18432, 32734),
+    ("models", 32768, 49151),
 ];
 
 /// CRC32 (IEEE) da GPT.
@@ -979,7 +989,7 @@ fn crc32(data: &[u8]) -> u32 {
 /// Os setores entre a tabela e a primeira partição ficam livres para os
 /// autotestes dos drivers.
 #[allow(clippy::cast_possible_truncation)]
-fn gpt_disk(renamed: Option<&str>) -> Vec<u8> {
+fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
     const SS: usize = 512;
     let total = DISK_SECTORS;
     let mut d = vec![0u8; total as usize * SS];
@@ -1027,7 +1037,15 @@ fn gpt_disk(renamed: Option<&str>) -> Vec<u8> {
         let at = table as usize * SS;
         d[at..at + ents.len()].copy_from_slice(&ents);
     }
-    d
+    let (_, first, last) = DISK_PARTS[3];
+    let pacote = modelos::pacote_sintetico()?;
+    let volume = modelos::volume(
+        (last + 1 - first) * SS as u64 / 4096,
+        &[("sintetico.omdl", &pacote)],
+    )?;
+    let at = first as usize * SS;
+    d[at..at + volume.len()].copy_from_slice(&volume);
+    Ok(d)
 }
 
 fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
@@ -1055,7 +1073,7 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed))
+            fs::write(&disk, gpt_disk(renamed)?)
                 .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
@@ -1475,11 +1493,11 @@ macro_rules! m4_markers {
             "1af4:1044 ",
             "1af4:1043 ",
             "svcmgr: virtio-blk em Running",
-            "virtio-blk: 32768 setores",
+            "virtio-blk: 51200 setores",
             "virtio-blk: setor escrito e lido com BLAKE3 igual",
             // T-520: o `storaged` lê a GPT pelo `BlockDevice` e serve as
             // partições; o `drvcli` escreve e lê blocos pelo contrato.
-            "storaged: 3 partições: sys-a sys-b data",
+            "storaged: 4 partições: sys-a sys-b data models",
             "storaged: contrato BlockStore pronto",
             "virtio-rng: bytes do dispositivo variam",
             "virtio-console: texto enviado",
