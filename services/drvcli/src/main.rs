@@ -645,6 +645,52 @@ fn keyd(s: &mut Session) {
             r.map(|x| x.map(|b| b.as_slice().len()))
         )),
     }
+    abandoned_unlock(s, &keyring, uuid, hex);
+}
+
+/// Label de `Keyring.unlock` (o cliente gerado não tem prazo).
+const UNLOCK_LABEL: u64 = 0x7656_5134_0001_0001;
+/// Menor que as esperas do `keyd` por três senhas erradas a essa altura
+/// (560 ms na imagem de teste): a resposta sai sem ninguém para receber.
+const ABANDON_NS: u64 = 200_000_000;
+
+/// T-870: desiste de um `unlock` antes da resposta, que para o `keyd` é o
+/// mesmo que o chamador morrer, e confere que ele continua atendendo.
+fn abandoned_unlock(s: &mut Session, keyring: &KeyringCliente, uuid: &str, slots: &str) {
+    let mut body = [0u8; 1664];
+    let encode = |out: &mut [u8]| -> Result<usize, oidl_rt::Error> {
+        let mut w = oidl_rt::Writer::new(out, 16)?;
+        w.seek(0);
+        w.string(uuid, 32)?;
+        w.seek(8);
+        w.string(slots, 1616)?;
+        Ok(w.finish())
+    };
+    let Ok(n) = encode(&mut body) else {
+        ostd::debug::print("drvcli: keyd: abandono falhou (pedido)");
+        return;
+    };
+    let mut out = [0u8; 104];
+    let until = ostd::time::now_ns().saturating_add(ABANDON_NS);
+    let gave_up = ostd::ipc::call_corpo(
+        keyring.ep,
+        &mut s.buffer,
+        UNLOCK_LABEL,
+        &body[..n],
+        &mut out,
+        until,
+    );
+    if gave_up != Err(Error::TimedOut) {
+        ostd::debug::print_fmt(format_args!("drvcli: keyd: abandono falhou ({gave_up:?})"));
+        return;
+    }
+    match keyring.dataset_key(&mut s.buffer, uuid, 0) {
+        Ok(Ok(_)) => ostd::debug::print("drvcli: keyd: vivo depois do pedido abandonado"),
+        r => ostd::debug::print_fmt(format_args!(
+            "drvcli: keyd: abandono falhou ({:?})",
+            r.map(|x| x.map(|b| b.as_slice().len()))
+        )),
+    }
 }
 
 /// Sem `net:access:` no manifesto, o `netd` nega o socket (T-637; ADR 0068,

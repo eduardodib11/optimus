@@ -1241,8 +1241,9 @@ struct Scenario {
 /// A primeira linha é do `drvcli` (leitura do contrato); o resto é a senha de
 /// teste que o `keyd` pede (T-527): criar com `SENHA` duas vezes, desbloquear
 /// errando uma vez e, depois, errar três vezes para o volume ficar trancado.
-const CONSOLE_INPUT: &str =
-    "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nerrada\nsenha-de-teste\nx1\nx2\nx3\n";
+/// As três últimas linhas são do `unlock` que o `drvcli` abandona antes da
+/// resposta (T-870).
+const CONSOLE_INPUT: &str = "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nerrada\nsenha-de-teste\nx1\nx2\nx3\ny1\ny2\ny3\n";
 /// Entrada do console no cenário de volume cifrado (T-540): a primeira
 /// linha é do `drvcli`; o boot de criação digita a senha nova duas vezes e
 /// uma de desbloqueio, e o boot seguinte só a de desbloqueio.
@@ -1548,6 +1549,7 @@ macro_rules! m4_markers {
             "drvcli: keyd: volume criado",
             "drvcli: keyd: volume desbloqueado",
             "drvcli: keyd: volume trancado sem a senha",
+            "drvcli: keyd: vivo depois do pedido abandonado",
             "drvcli: display ok",
             // T-710: o quadro do driver, pintado pela fila do `gpu-hal`.
             "drvcli: gpu-hal: quadro de cor sólida ok",
@@ -1679,6 +1681,7 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: keyd: criar falhou",
     "drvcli: keyd: desbloqueio falhou",
     "drvcli: keyd: trancado falhou",
+    "drvcli: keyd: abandono falhou",
     TEST_PASSWORD,
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
@@ -1723,6 +1726,7 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: keyd: criar falhou",
     "drvcli: keyd: desbloqueio falhou",
     "drvcli: keyd: trancado falhou",
+    "drvcli: keyd: abandono falhou",
     TEST_PASSWORD,
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
