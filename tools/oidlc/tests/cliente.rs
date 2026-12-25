@@ -128,3 +128,13 @@ fn vec_de_bytes_dentro_de_struct_ou_apelido_continua_recusado() {
         assert!(gera_cliente(&file).is_err(), "{ty}");
     }
 }
+
+#[test]
+fn as_chamadas_do_cliente_levam_o_prazo_dele() {
+    // Uma por palavras, uma por bytes e uma com capability.
+    let src = "package optimus.t @1.0;\nenum E : u8 { A }\ninterface S { a(n: u64) -> result<u64, E>; b(t: string<9>) -> result<u8, E>; c(h: handle<Notification>) -> result<u8, E>; }\n";
+    let file = parse(src).expect("analisa");
+    let g = formata(&gera_cliente(&file).expect("gera o cliente"));
+    assert!(g.contains("pub prazo: u64"), "{g}");
+    assert_eq!(g.matches("self.prazo").count(), 3, "{g}");
+}

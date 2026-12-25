@@ -618,6 +618,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "polcli"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "policyd",
+]
+
+[[package]]
 name = "policyd"
 version = "0.1.0"
 dependencies = [
@@ -626,6 +637,8 @@ dependencies = [
  "oidl-rt",
  "opl",
  "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]
