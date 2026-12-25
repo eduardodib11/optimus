@@ -24,6 +24,10 @@ use crate::rolagem::Mapa;
 /// Largura da barra de rolagem, em px.
 const ROLAGEM: i32 = 3;
 
+/// Distância mínima de um painel à Faixa de Confiança, que fica logo acima da
+/// superfície, em px lógicos (ADR 0091, item 6).
+const DA_FAIXA: i32 = 16;
+
 /// Largura, altura e largura recolhida do mini-HUD do Foco.
 pub const MINI: (u16, u16, u16) = (240, 32, 72);
 
@@ -171,11 +175,11 @@ impl Tela {
         spec: Option<(&Spec, &Cockpit)>,
     ) -> Option<()> {
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
-        // O cartão deixa lugar para os degraus, e a barra dele cola nos
-        // painéis.
-        let (folga, gap) = match spec {
-            Some(_) => (cartao::folga(&self.tema), 0),
-            None => (0, 6),
+        // O cartão deixa lugar para os degraus, a barra dele cola nos painéis
+        // e, mesmo avançado, ele não se aproxima da Faixa.
+        let (folga, gap, cima) = match spec {
+            Some(_) => (cartao::folga(&self.tema), 0, DA_FAIXA + cartao::AVANCO),
+            None => (0, 6, margem),
         };
         let estilo = Style {
             direction: Direction::Column,
@@ -184,7 +188,7 @@ impl Tela {
             height: Dim::Px(logico(self.altura)),
             padding: holo::Edges {
                 l: margem,
-                t: margem,
+                t: cima,
                 r: margem + folga,
                 b: margem + folga,
             },
@@ -235,6 +239,10 @@ impl Tela {
         }
         holo::paint(&arvore, &mut c, &mut self.face);
         if let Some((spec, q)) = &quadro {
+            // O que rolou para cima da barra some: entre ela e a Faixa fica só
+            // o fundo.
+            let fundo = Paint::Solid(self.tema.background);
+            c.fill_rect(Rect::new(0, 0, w, q.barra.y0), &fundo);
             cartao::barra(
                 &mut c,
                 &mut self.face,
@@ -281,11 +289,14 @@ impl Tela {
                 rolagem = rolagem.max(y1 + baixo - h);
             }
             if let Some(y0) = trecho().filter_map(rects).map(|r| r.y0).min() {
-                rolagem = rolagem.min(y0 - self.escala.px(BARRA + 4));
+                rolagem = rolagem.min(y0 - self.escala.px(DA_FAIXA + BARRA + 4));
             }
             rolagem = rolagem.clamp(0, maximo);
         }
-        let inteiro = Rect::new(barra.x0, barra.y0 - rolagem, barra.x1, corpo.y1 - rolagem);
+        let teto = self.escala.px(DA_FAIXA);
+        // O que se vê do cartão, sem o avanço.
+        let y0 = (barra.y0 - rolagem).max(teto);
+        let inteiro = Rect::new(barra.x0, y0, barra.x1, corpo.y1 - rolagem);
         let avanco = if c.sobre(inteiro) {
             cartao::avanco(&self.tema, self.escala)
         } else {
@@ -293,7 +304,7 @@ impl Tela {
         };
         let mover =
             |r: Rect, dy: i32| Rect::new(r.x0 - avanco, r.y0 + dy, r.x1 - avanco, r.y1 + dy);
-        let topo = (barra.y0 - rolagem).max(0) - avanco;
+        let topo = (barra.y0 - rolagem - avanco).max(teto);
         let barra = mover(barra, topo - barra.y0);
         self.mapa = Mapa {
             alvos: m
@@ -314,7 +325,12 @@ impl Tela {
             estilo.offset = (-avanco, -rolagem - avanco);
         }
         Some(Quadro {
-            cartao: mover(inteiro, -avanco),
+            cartao: Rect::new(
+                barra.x0,
+                corpo.y0 - rolagem - avanco - self.escala.px(BARRA),
+                barra.x1,
+                corpo.y1 - rolagem - avanco,
+            ),
             barra,
             avanco,
         })
@@ -489,8 +505,7 @@ mod tests {
 
     fn barra_no_quadro(t: &Tela) -> Rect {
         let r = t.mapa.cartao.unwrap();
-        let y = r.y0.max(0);
-        Rect::new(r.x0, y, r.x1, y + BARRA)
+        Rect::new(r.x0, r.y0, r.x1, r.y0 + BARRA)
     }
 
     #[test]
@@ -509,18 +524,37 @@ mod tests {
         assert_ne!(miolo(&q, r), miolo(&de_fabrica, r));
     }
 
+    /// Nada do cartão nos 16 px junto da Faixa.
+    fn faixa_livre(t: &Tela, q: &[u32]) {
+        let fundo = t.tema.background.premul();
+        let livre = &q[..640 * usize_de(DA_FAIXA)];
+        // Sem a barra de rolagem, na borda direita.
+        let sujo = livre
+            .chunks(640)
+            .any(|l| l[..636].iter().any(|&p| p != fundo));
+        assert!(!sujo, "o cartão chegou à Faixa");
+    }
+
     #[test]
     fn a_barra_fica_no_topo_quando_a_spec_rola() {
         let mut t = Tela::new(640, 452, Scale::default()).unwrap();
         let mut c = alta();
         let antes = assentado(&mut t, &mut c);
         let de_cima = miolo(&antes, barra_no_quadro(&t));
-        for _ in 0..3 {
+        faixa_livre(&t, &antes);
+        for ponteiro in [false, true, true] {
+            if ponteiro {
+                c.ponteiro(100, 100, 0, &t.mapa);
+            }
             c.tecla(0x151, true);
             let depois = assentado(&mut t, &mut c);
-            assert!(t.mapa.cartao.unwrap().y0 <= 0);
-            assert_eq!(miolo(&depois, barra_no_quadro(&t)), de_cima);
-            assert!(t.mapa.alvos.iter().all(|(r, _)| r.y0 >= BARRA));
+            faixa_livre(&t, &depois);
+            assert_eq!(t.mapa.cartao.unwrap().y0, DA_FAIXA);
+            if !ponteiro {
+                assert_eq!(miolo(&depois, barra_no_quadro(&t)), de_cima);
+            }
+            let teto = DA_FAIXA + BARRA;
+            assert!(t.mapa.alvos.iter().all(|(r, _)| r.y0 >= teto));
         }
     }
 
@@ -546,7 +580,7 @@ mod tests {
         let q = assentado(&mut t, &mut c);
         let r = t.mapa.cartao.unwrap();
         let fundo = t.tema.background.premul();
-        for y in 20..440 {
+        for y in 40..440 {
             assert_eq!(q[y * 640 + usize_de(r.x1)], fundo, "{y}");
         }
         // O ponteiro sobre o cartão não o move.

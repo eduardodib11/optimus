@@ -7,6 +7,7 @@
 
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use forge::{Canvas, Color, Command, Face, FillRule, Fx, Paint, Path, Point, Rect, from_px};
 use holo::{Scale, Theme};
@@ -20,7 +21,7 @@ const RESPIRO: i32 = 10;
 const TITULO: i32 = 14;
 const MARCA: i32 = 11;
 /// Quanto o cartão sob o ponteiro avança, em px lógicos.
-const AVANCO: i32 = 2;
+pub(crate) const AVANCO: i32 = 2;
 /// Quanto de cobre a barra leva sobre a face, da esquerda para a direita, de 0
 /// a 255: acima disso o texto perde o contraste mínimo.
 pub(crate) const COBRE: [u8; 2] = [48, 12];
@@ -95,6 +96,24 @@ fn cantos(r: Rect, lado: i32) -> [Rect; 4] {
     ]
 }
 
+/// As linhas de um canto em que o que está atrás do cartão aparece: de cada
+/// uma, só o trecho de fora do arco, para o degrau não tingir a face.
+fn frestas(r: Rect, raio: i32, direita: bool, embaixo: bool) -> impl Iterator<Item = Rect> {
+    (0..raio).map(move |j| {
+        // Em meios pixels, da linha ao centro do arco.
+        let d = i64::from(2 * (raio - j) - 1);
+        let meia = forge::isqrt(u64::try_from(i64::from(4 * raio * raio) - d * d).unwrap_or(0));
+        let fora = raio - i32::try_from(meia / 2).unwrap_or(raio);
+        let y = if embaixo { r.y1 - 1 - j } else { r.y0 + j };
+        let (x0, x1) = if direita {
+            (r.x1 - fora, r.x1)
+        } else {
+            (r.x0, r.x0 + fora)
+        };
+        Rect::new(x0, y, x1, y + 1)
+    })
+}
+
 /// Preenche `r` com cantos redondos. Só os cantos passam pelo rasterizador: a
 /// cobertura do cartão inteiro, de uma vez, não cabe na cota do `cockpit`.
 fn preencher(c: &mut Canvas<'_, '_>, r: Rect, raio: i32, tinta: &Paint) {
@@ -155,19 +174,15 @@ pub(crate) fn corpo(c: &mut Canvas<'_, '_>, t: &Theme, e: Scale, r: Rect, avanco
         ];
         // Só o que aparece: à direita, embaixo e nas frestas dos três cantos
         // redondos. O resto ficaria sob a face, repintando a tela à toa.
-        let [_, direita_cima, esquerda_baixo, direita_baixo] = cantos(r, raio);
         for (k, cor) in degraus {
             let d = e.px(t.depth * k) + avanco;
             let degrau = Rect::new(r.x0 + d, r.y0 + d, r.x1 + d, r.y1 + d);
             let direita = Rect::new(r.x1, r.y0, degrau.x1, degrau.y1);
             let embaixo = Rect::new(r.x0, r.y1, r.x1, degrau.y1);
-            for aparece in [
-                direita,
-                embaixo,
-                direita_cima,
-                esquerda_baixo,
-                direita_baixo,
-            ] {
+            let cantos = frestas(r, raio, true, false)
+                .chain(frestas(r, raio, false, true))
+                .chain(frestas(r, raio, true, true));
+            for aparece in [direita, embaixo].into_iter().chain(cantos) {
                 c.run(&[Command::PushClip(aparece)]);
                 preencher(c, degrau, raio, &Paint::Solid(cor));
                 c.run(&[Command::PopClip]);
@@ -217,8 +232,11 @@ pub(crate) fn rotulos(fonte: &Face<'_>, e: Scale, r: Rect, titulo: &str, autor: 
     let titulo_x = r.x0 + e.px(RESPIRO);
     let marca_x = r.x1 - e.px(RESPIRO) - largura(fonte, marca, e.px(MARCA));
     let cabe = marca_x - e.px(RESPIRO) - titulo_x;
+    // Sem sequências de espaços, o título não empurra uma palavra para junto
+    // da marca.
+    let palavras: Vec<&str> = titulo.split_whitespace().collect();
     Rotulos {
-        titulo: cortar(fonte, titulo, e.px(TITULO), cabe),
+        titulo: cortar(fonte, &palavras.join(" "), e.px(TITULO), cabe),
         titulo_x,
         marca,
         marca_x,
@@ -277,6 +295,10 @@ pub(crate) fn barra(
         c.fill_rect(topo, &fio);
     }
     let q = rotulos(fonte, e, r, titulo, autor);
+    // A divisória deixa a marca fora do lugar do título.
+    let x = q.marca_x - e.px(RESPIRO) / 2;
+    let risco = Rect::new(x, r.y0 + e.px(6), x + linha, r.y1 - e.px(6));
+    c.fill_rect(risco, &Paint::Solid(cor));
     let textos = [
         (q.titulo.as_str(), q.titulo_x, TITULO, cor_do_titulo(t)),
         (q.marca, q.marca_x, MARCA, t.text),
@@ -388,6 +410,8 @@ mod tests {
             }
         }
         let r = Rect::new(0, 0, 612, BARRA);
+        let q = rotulos(&fonte, Scale::default(), r, longo, Autor::Ia);
+        assert!(!q.titulo.contains("  "), "{q:?}");
         let q = rotulos(&fonte, Scale::default(), r, "Avisos", Autor::Sistema);
         assert_eq!((q.titulo.as_str(), q.marca), ("Avisos", "Sistema"));
     }
