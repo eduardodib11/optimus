@@ -79,6 +79,10 @@ toca duas tabelas.
 - Marcadores de capabilities apagadas ocupam slots até os descendentes
   remotos sumirem; um descendente num `CapSpace` que morreu sem ser apagado
   deixa o marcador até o dono revogar o ancestral ou morrer.
+  Nota (T-860): a referência fraca do elo segura no heap o bloco da tabela
+  morta, então cada elo, de pai ou de filho, cobra também esse bloco (208
+  bytes) da cota de quem o guarda. Quem acumula marcadores para com
+  `QuotaExceeded`, sem gastar memória do kernel que ninguém pagou.
 - A spec `CapRevoke.tla` modela a transferência entre tabelas, os marcadores
   e a revogação através dos CapSpaces.
 - A seção 6.9 do SDD ganha a trava `CDT` na próxima revisão.

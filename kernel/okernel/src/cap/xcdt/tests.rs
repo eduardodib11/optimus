@@ -5,7 +5,8 @@ use alloc::sync::Arc;
 use kabi::{Error, Handle, ObjectType, Rights};
 
 use super::{delete, mint, revoke, transfer};
-use crate::cap::space::Revoke;
+use crate::cap::object::object_bytes;
+use crate::cap::space::{Revoke, XRef};
 use crate::cap::{Cap, CapSpace, MemoryQuota, Object, SharedCapSpace, obj_create};
 use crate::sync::tests::checked;
 use crate::sync::{LockClass, SpinLock};
@@ -344,4 +345,101 @@ fn operacoes_aleatorias_entre_tres_tabelas_seguem_o_modelo() {
             space.lock().check_invariants().unwrap();
         }
     }
+}
+
+/// Bytes do bloco de uma tabela, que um elo segura depois de ela morrer.
+const BLOCK: u64 = object_bytes::<SharedCapSpace>();
+
+/// Uma volta do laço da T-860: cópia de `src` numa tabela nova, e as duas
+/// apagadas. Sobra em `a` um marcador que segura o bloco da tabela morta.
+fn leave_marker(a: &Arc<SharedCapSpace>, src: Handle, cota: &Arc<MemoryQuota>) {
+    let c = mint(a, src, Rights::ALL, None).unwrap();
+    let b = table(cota);
+    transfer(a, c, &b).unwrap();
+    delete(a, c).unwrap();
+}
+
+#[test]
+fn marcador_paga_a_tabela_morta_que_segura() {
+    let cota = quota();
+    let a = table(&cota);
+    let r = a.lock().insert(cap(&cota)).unwrap();
+    let before = cota.used();
+    leave_marker(&a, r, &cota);
+    let one = cota.used() - before;
+    assert!(one >= BLOCK, "um marcador custa {one}, o bloco {BLOCK}");
+    for _ in 1..100 {
+        leave_marker(&a, r, &cota);
+    }
+    assert!(cota.used() - before >= 100 * BLOCK);
+    check(&[&a]);
+    // Revogar o ancestral desfaz os elos, e com eles a cobrança.
+    revoke_all(&a, r, 8);
+    assert_eq!(cota.used(), before);
+}
+
+#[test]
+fn copia_paga_a_tabela_morta_de_quem_enviou() {
+    let cota = quota();
+    let b = table(&cota);
+    let before = cota.used();
+    let a = table(&cota);
+    let r = a.lock().insert(cap(&cota)).unwrap();
+    let b1 = transfer(&a, r, &b).unwrap();
+    let object = object_bytes::<crate::notify::Notification>();
+    drop(a);
+    assert!(cota.used() - before >= BLOCK + object);
+    delete(&b, b1).unwrap();
+    assert_eq!(cota.used(), before);
+}
+
+#[test]
+fn elos_sao_pagos_pela_capacidade_e_voltam_com_o_ultimo() {
+    let cota = quota();
+    let (a, b) = (table(&cota), table(&cota));
+    let r = a.lock().insert(cap(&cota)).unwrap();
+    let before = (a.lock().charged(), b.lock().charged());
+    let copies: Vec<_> = (0..100).map(|_| transfer(&a, r, &b).unwrap()).collect();
+    check(&[&a, &b]);
+    for &h in &copies[1..] {
+        delete(&b, h).unwrap();
+    }
+    // Os vetores não encolhem enquanto têm elos: a cobrança também não
+    // (`check` a compara com a capacidade).
+    let elo = size_of::<XRef>() as u64;
+    assert!(a.lock().charged() - before.0 >= 100 * elo);
+    assert!(b.lock().charged() - before.1 >= 100 * elo);
+    check(&[&a, &b]);
+    delete(&b, copies[0]).unwrap();
+    let after = (a.lock().charged(), b.lock().charged());
+    assert_eq!(after, before);
+    check(&[&a, &b]);
+}
+
+#[test]
+fn sem_cota_para_o_elo_nada_muda() {
+    let cota = quota();
+    let (a, b) = (table(&cota), table(&cota));
+    let r = a.lock().insert(cap(&cota)).unwrap();
+    let before = cota.used();
+    let free = cota.limit() - before;
+    // Falta cota, de byte em byte até caber, para o elo do pai ou do filho.
+    let needed = {
+        let h = transfer(&a, r, &b).unwrap();
+        let bytes = cota.used() - before;
+        delete(&b, h).unwrap();
+        bytes
+    };
+    for left in (0..needed).step_by(8) {
+        let filler = cota.charge(free - left).unwrap();
+        assert_eq!(transfer(&a, r, &b), Err(Error::QuotaExceeded));
+        drop(filler);
+        assert_eq!(cota.used(), before);
+        check(&[&a, &b]);
+    }
+    let filler = cota.charge(free - needed).unwrap();
+    let h = transfer(&a, r, &b).unwrap();
+    drop(filler);
+    delete(&b, h).unwrap();
+    assert_eq!(cota.used(), before);
 }

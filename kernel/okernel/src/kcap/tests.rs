@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use kabi::{Error, ObjectType, Rights};
 use okernel::cap::object::object_bytes;
 use okernel::cap::quota::MAX_SPLITS;
-use okernel::cap::{Cap, CapSpace, MemoryQuota, obj_create, xcdt};
+use okernel::cap::{Cap, CapSpace, MemoryQuota, SharedCapSpace, obj_create, xcdt};
 
 use okernel::cap::space::Revoke;
 
@@ -39,6 +39,10 @@ pub const TESTS: &[Test] = &[
         run: tabelas_em_cadeia,
     },
     Test {
+        name: "cap.marcadores_pagam_o_heap_que_seguram",
+        run: marcadores,
+    },
+    Test {
         name: "cap.capspace_cresce_e_devolve_a_cota",
         run: capspace_cresce,
     },
@@ -50,6 +54,8 @@ pub const TESTS: &[Test] = &[
 
 /// Elos do teste da cadeia de tabelas, que custam cerca de 230 KiB cada.
 const SPACE_CHAIN: u64 = 200;
+/// Marcadores deixados pelo teste da T-860.
+const MARKERS: u64 = 1000;
 /// Capabilities derivadas no teste de revogação (aceite do T-204).
 const REVOKE_CAPS: usize = 100_000;
 /// Maior fatia aceita com KVM ou em hardware real (aceite do T-204).
@@ -193,6 +199,35 @@ fn tabelas_em_cadeia() -> Outcome {
         bytes >> 10,
         elapsed / 1000
     );
+    Ok(())
+}
+
+/// Copiar uma capability para uma tabela nova e apagar as duas deixa um
+/// marcador (ADR 0028) que segura o bloco da tabela morta: a cota paga o que
+/// o heap gasta, e revogar o ancestral devolve os dois (T-860).
+fn marcadores() -> Outcome {
+    let root = root_quota().ok_or("sem cota raiz")?;
+    let (shared, q) = root_cap_space().map_err(|_| "root_cap_space")?;
+    let (quota0, live0, heap0) = (root.used(), kheap::live_blocks(), kheap::usage().1);
+    for _ in 0..MARKERS {
+        let copy = xcdt::mint(&shared, q, Rights::ALL, None).map_err(|_| "mint")?;
+        let object = obj_create(&root, ObjectType::CapSpace, 0).map_err(|_| "obj_create falhou")?;
+        let table = object.as_cap_space().map_err(|_| "tipo")?;
+        xcdt::transfer(&shared, copy, table).map_err(|_| "transfer")?;
+        xcdt::delete(&shared, copy).map_err(|_| "delete")?;
+    }
+    let paid = root.used() - quota0;
+    let heap = kheap::usage().1.saturating_sub(heap0);
+    info!("ktest: · {MARKERS} marcadores: {paid} bytes de cota, {heap} de heap");
+    ensure!(paid >= MARKERS * object_bytes::<SharedCapSpace>());
+    // O heap arredonda cada bloco para a classe do slab, até o dobro, e
+    // guarda alguns slabs e lotes livres.
+    ensure!(heap <= 2 * paid + (64 << 10));
+    while xcdt::revoke(&shared, q, REVOKE_SLICE_BUDGET).map_err(|_| "revoke")? == Revoke::Continue {
+    }
+    ensure!(shared.lock().check_invariants().is_ok());
+    ensure!(root.used() == quota0);
+    ensure!(kheap::live_blocks() == live0);
     Ok(())
 }
 

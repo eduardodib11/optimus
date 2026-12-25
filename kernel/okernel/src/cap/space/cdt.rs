@@ -307,7 +307,8 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
                 }
                 (prev, child) = (child, c.next);
                 children += 1;
-                if children > self.live {
+                // Um filho pode ser marcador, que `live` não conta.
+                if children > self.fresh {
                     return Err("lista de filhos em ciclo");
                 }
             }
