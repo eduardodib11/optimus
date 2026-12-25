@@ -390,6 +390,10 @@ name = "ogpt"
 version = "0.1.0"
 
 [[package]]
+name = "ohttp"
+version = "0.1.0"
+
+[[package]]
 name = "ohud"
 version = "0.1.0"
 dependencies = [
@@ -490,6 +494,17 @@ dependencies = [
 [[package]]
 name = "opci"
 version = "0.1.0"
+
+[[package]]
+name = "opl"
+version = "0.1.0"
+
+[[package]]
+name = "ops"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+]
 
 [[package]]
 name = "optboot"

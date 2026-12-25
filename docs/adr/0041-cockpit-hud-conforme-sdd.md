@@ -2,6 +2,7 @@
 
 - Status: aceita (escolhida por Eduardo em 2026-11-04)
 - Data: 2026-11-04
+- Emendada por: ADR 0091 (itens 3, 4, 5 e 7)
 - Substitui: ADR 0040 (HUD visual e renderização, aceita em 2026-10-22)
 - Origem: SDD v1.0, seção 11 (Gráficos, Holo UI e Cockpit), seções 11.1 a 11.5, e seção 20 (roadmap)
 - Relaciona-se com: ADR 0001 (microkernel), ADR 0003 (sem crates externas), ADR 0013 (drivers em usuário), ADR 0023 (a IA gera UI declarativa, a HUD Spec)

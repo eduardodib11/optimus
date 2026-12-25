@@ -6,7 +6,8 @@
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
 //! - o Alerta também abre sozinho quando a segurança piora;
-//! - na Tarefa, o teclado edita os formulários da spec (`formulario`).
+//! - na Tarefa, o teclado edita os formulários da spec (`formulario`), e a
+//!   spec rola e aceita cliques (`rolagem`).
 
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
@@ -15,10 +16,15 @@ use alloc::vec::Vec;
 use ohud::Spec;
 
 use crate::estado::{Estado, Rede};
+use crate::rolagem::{Aperto, Gesto, Mapa, gesto};
 use crate::teclas;
 
 /// F1; F2 a F6 vêm em seguida.
 const F1: u16 = 0x3b;
+const PAGE_UP: u16 = 0x149;
+const PAGE_DOWN: u16 = 0x151;
+/// Quanto Page Up e Page Down rolam, em pixels.
+const PAGINA: i32 = 200;
 /// Quadros da animação do Boot.
 pub const PASSOS_BOOT: u8 = 3;
 /// Linhas da Conversa que ficam na tela.
@@ -95,6 +101,11 @@ pub struct Cockpit {
     pub formularios: Formularios,
     /// O último formulário enviado, até quem o consome o tirar daqui.
     pub pedido: Option<Pedido>,
+    /// Quanto a spec da tela está rolada, em pixels.
+    pub rolagem: i32,
+    /// O próximo quadro rola até o foco aparecer.
+    pub seguir_foco: bool,
+    aperto: Option<Aperto>,
     shift: [bool; 2],
     visto: Option<Estado>,
 }
@@ -103,11 +114,16 @@ impl Cockpit {
     /// Uma spec nova: substitui a de mesmo `id` (ou a mais antiga, se já há
     /// [`MAX_SPECS`]). No Boot ou no Repouso, abre o modo Tarefa.
     pub fn mostrar(&mut self, spec: Spec) {
+        let na_tela = self.specs.last().is_some_and(|s| s.id == spec.id);
         self.specs.retain(|s| s.id != spec.id);
         if self.specs.len() == MAX_SPECS {
             self.specs.remove(0);
         }
         self.fontes.retain(|f| f.spec != spec.id);
+        // A mesma spec atualizada não perde o lugar.
+        if !na_tela {
+            self.rolagem = 0;
+        }
         self.specs.push(spec);
         self.esquecer();
         if matches!(self.modo, Modo::Boot | Modo::Repouso) {
@@ -119,6 +135,9 @@ impl Cockpit {
     /// se não havia essa.
     pub fn fechar(&mut self, id: &str) -> bool {
         let antes = self.specs.len();
+        if self.specs.last().is_some_and(|s| s.id == id) {
+            self.rolagem = 0;
+        }
         self.specs.retain(|s| s.id != id);
         self.esquecer();
         if self.specs.is_empty() && self.modo == Modo::Tarefa {
@@ -172,13 +191,14 @@ impl Cockpit {
             return true;
         }
         if self.modo == Modo::Tarefa {
-            let shift = self.shift.contains(&true);
-            match self.formularios.tecla(codigo, shift) {
-                Efeito::Nada => return false,
-                Efeito::Mudou => {}
-                Efeito::Enviou(p) => self.pedido = Some(p),
+            if matches!(codigo, PAGE_UP | PAGE_DOWN) {
+                let d = if codigo == PAGE_UP { -PAGINA } else { PAGINA };
+                self.rolagem = self.rolagem.saturating_add(d).max(0);
+                return !self.specs.is_empty();
             }
-            return true;
+            let shift = self.shift.contains(&true);
+            let efeito = self.formularios.tecla(codigo, shift);
+            return self.formulario(efeito);
         }
         if !matches!(self.modo, Modo::Repouso | Modo::Conversa) {
             return false;
@@ -205,6 +225,43 @@ impl Cockpit {
         }
         self.modo = Modo::Conversa;
         true
+    }
+
+    fn formulario(&mut self, efeito: Efeito) -> bool {
+        match efeito {
+            Efeito::Nada => return false,
+            Efeito::Mudou => {}
+            Efeito::Enviou(p) => self.pedido = Some(p),
+        }
+        self.seguir_foco = true;
+        true
+    }
+
+    /// O ponteiro em (`x`, `y`) da superfície, sobre o quadro de `mapa`.
+    /// `true` se a tela pode ter mudado.
+    pub fn ponteiro(&mut self, x: u16, y: u16, botoes: u8, mapa: &Mapa) -> bool {
+        if self.modo != Modo::Tarefa {
+            self.aperto = None;
+            return false;
+        }
+        match gesto(&mut self.aperto, x.into(), y.into(), botoes & 1 != 0) {
+            Gesto::Nenhum => false,
+            Gesto::Rolar(d) => {
+                let antes = self.rolagem;
+                self.rolagem = antes.saturating_add(d).clamp(0, mapa.maximo);
+                antes != self.rolagem
+            }
+            Gesto::Clique(x, y) => mapa.item(x, y).is_some_and(|i| {
+                let efeito = self.formularios.clicar(i);
+                self.formulario(efeito)
+            }),
+        }
+    }
+
+    /// Guarda a rolagem que o quadro de `mapa` usou, já dentro dos limites.
+    pub fn assentar(&mut self, mapa: &Mapa) {
+        self.rolagem = mapa.rolagem;
+        self.seguir_foco = false;
     }
 }
 

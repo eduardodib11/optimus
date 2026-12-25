@@ -1,0 +1,12 @@
+plan "perguntar ao documento" {
+    let texto = files.read("contrato.txt")
+    let r = reader.extract(texto, schema: Resposta, question: "qual é o prazo?")
+    if r.encontrada {
+        ui.show(panel: "texto", data: r.resposta)
+    } else {
+        let mostrar = ask_user("Não achei o prazo. Mostrar o arquivo?")
+        if mostrar {
+            ui.show(panel: "texto", data: texto)
+        }
+    }
+}

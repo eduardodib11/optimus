@@ -230,7 +230,8 @@ impl AddressSpace {
     /// [`Error::InvalidArgument`] para faixa fora do usuário, desalinhada,
     /// além do objeto ou sobre região já mapeada; [`Error::AccessDenied`]
     /// se `perms` passar de `max`; [`Error::QuotaExceeded`] sem cota para
-    /// tabelas e região. Nada muda em caso de erro.
+    /// tabelas e região; [`Error::NotSupported`] para objeto de páginas
+    /// grandes. Nada muda em caso de erro.
     pub fn map(
         &mut self,
         start: u64,
@@ -263,6 +264,10 @@ impl AddressSpace {
         max: Perms,
         frames: &dyn Fn(u64) -> Option<PhysAddr>,
     ) -> Result<(), Error> {
+        if object.is_large() {
+            // Só com folhas de 2 MiB (ADR 0082, item 4), que são da T-812.
+            return Err(Error::NotSupported);
+        }
         let lazy = object.is_lazy();
         let end = user_range(start, len)?;
         if !perms.within(max) {
