@@ -10,6 +10,7 @@
 //! instalada pelo kernel. Os tipos que dependem de tarefas futuras (IPC,
 //! interrupções, DMA) respondem [`Error::NotSupported`] por enquanto.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::fmt;
 use core::mem::size_of;
@@ -18,7 +19,7 @@ use core::pin::Pin;
 use kabi::{Error, ObjectType, Rights};
 
 use super::quota::MemoryQuota;
-use super::space::CapSpace;
+use super::space::{CapSpace, Remains};
 use crate::dma::DmaDomain;
 use crate::ioport::IoPortRange;
 use crate::ipc::{Endpoint, Reply};
@@ -300,6 +301,27 @@ impl Object {
     }
 }
 
+impl Object {
+    /// Solta a referência; se era a última a manter viva uma tabela de
+    /// capabilities, devolve os restos dela (ver
+    /// [`teardown`](super::space::teardown)). Só `CapSpace` e `Thread`
+    /// mantêm uma tabela: quem espera num `Endpoint` ou `Reply` está viva, e
+    /// o processo dela a segura.
+    pub(super) fn into_remains(self) -> Option<Box<Remains<Self>>> {
+        match self {
+            Self::CapSpace(space) => bury(space),
+            Self::Thread(thread) => bury(Arc::into_inner(thread)?.into_cspace()?),
+            _ => None,
+        }
+    }
+}
+
+/// Os restos de `space`, se esta era a última referência. Só um de quem a
+/// solta ao mesmo tempo os recebe (`Arc::into_inner`).
+fn bury(space: Arc<SharedCapSpace>) -> Option<Box<Remains<Object>>> {
+    Arc::into_inner(space)?.get_mut().bury()
+}
+
 /// Bytes que um `Arc<T>` ocupa no heap: dois contadores mais o valor.
 #[must_use]
 pub const fn object_bytes<T>() -> u64 {
@@ -517,4 +539,4 @@ fn new_timer(quota: &Arc<MemoryQuota>) -> Result<Object, Error> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

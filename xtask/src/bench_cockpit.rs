@@ -146,11 +146,12 @@ fn cota(manifesto: &str) -> Result<u64> {
 }
 
 /// Bytes das superfícies do `cockpit` e dos quadros de trás delas: cada uma
-/// existe duas vezes (o desenho no heap e o `MemoryObject` entregue).
+/// existe duas vezes (o desenho no heap e o `MemoryObject` entregue), mais a
+/// parte fixa do núcleo, guardada no heap (ADR 0091).
 fn superficies() -> u64 {
     let area = |w: u16, h: u16| u64::from(w) * u64::from(h) * 4;
     let (longo, alto, curto) = MINI;
-    2 * (area(LARGURA, CLIENTES) + area(longo, alto)) + area(curto, alto)
+    2 * (area(LARGURA, CLIENTES) + area(longo, alto)) + area(curto, alto) + area(LARGURA, CLIENTES)
 }
 
 fn metricas() -> Result<Vec<(String, u64)>> {
