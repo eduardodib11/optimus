@@ -61,7 +61,8 @@ pub enum Restart {
 pub enum NeedKind {
     /// Interface de serviço (`svc:`).
     Svc = 1,
-    /// Cota de memória (`mem:quota:`).
+    /// Cota de memória: `mem:quota:`, sem nome, ou `mem:pages:`, com o nome
+    /// `pages` (ADR 0082).
     Mem = 2,
     /// Dispositivo (`dev:`); as regras de `[match]` de um driver (T-401).
     Dev = 3,
@@ -123,6 +124,11 @@ pub struct Manifest {
     /// Provisões, na ordem do arquivo.
     pub provides: Vec<Provide>,
 }
+
+/// Nome da necessidade `mem:pages:` (ADR 0082, item 6).
+const PAGES: &str = "pages";
+/// Bytes de uma página grande.
+const PAGE_BYTES: u64 = 2 << 20;
 
 const SERVICE_KEYS: &[&str] = &["name", "binary", "priority", "restart"];
 const CAP_KEYS: &[&str] = &["needs", "provides"];
@@ -194,11 +200,18 @@ pub fn parse(src: &str) -> Result<Manifest, Error> {
         provides.push(parse_provide(&name, &item)?);
     }
 
-    let quotas = needs.iter().filter(|n| n.kind == NeedKind::Mem).count();
-    if quotas != 1 {
+    let (pages, quotas): (Vec<&Need>, Vec<&Need>) = needs
+        .iter()
+        .filter(|n| n.kind == NeedKind::Mem)
+        .partition(|n| n.name == PAGES);
+    if quotas.len() != 1 {
         return err(format!(
-            "{name}: exatamente uma cota `mem:quota:` é obrigatória, há {quotas}"
+            "{name}: exatamente uma cota `mem:quota:` é obrigatória, há {}",
+            quotas.len()
         ));
+    }
+    if pages.len() > 1 {
+        return err(format!("{name}: mais de uma `mem:pages:`"));
     }
     if needs.len() > MAX_NEEDS
         || provides.len() > MAX_PROVIDES
@@ -362,16 +375,24 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
             })
         }
         "mem" => {
-            let amount = rest
-                .strip_prefix("quota:")
-                .ok_or_else(|| Error(format!("{service}: só `mem:quota:` existe: {item:?}")))?;
+            let (name, value) = match rest.split_once(':') {
+                Some(("quota", amount)) => ("", size_bytes(amount)?),
+                Some((PAGES, amount)) => (PAGES, size_bytes(amount)?),
+                _ => {
+                    return err(format!(
+                        "{service}: só `mem:quota:` e `mem:pages:` existem: {item:?}"
+                    ));
+                }
+            };
+            if name == PAGES && (value == 0 || !value.is_multiple_of(PAGE_BYTES)) {
+                return err(format!(
+                    "{service}: `mem:pages:` pede múltiplo de 2 MiB: {item:?}"
+                ));
+            }
             Ok(Need {
-                kind: NeedKind::Mem,
-                optional,
-                major: 0,
-                minor: 0,
-                name: String::new(),
-                value: size_bytes(amount)?,
+                name: name.to_owned(),
+                value,
+                ..plain(NeedKind::Mem)
             })
         }
         "dev" | "fs" => {
@@ -696,6 +717,29 @@ ipc_rate = 10000
         assert!(parse(&LOG.replace("logd", "Logd")).is_err());
         assert!(parse(&LOG.replace("\"mem:quota:8MiB\"", "")).is_err());
         assert!(parse(&LOG.replace("[limits]", "[limites]")).is_err());
+    }
+
+    #[test]
+    fn paginas_grandes_em_multiplos_de_2_mib() {
+        let m = svc("modeld", &["mem:pages:226MiB"], &[]);
+        let n = m.needs.iter().find(|n| n.name == PAGES).unwrap();
+        assert_eq!((n.kind, n.value), (NeedKind::Mem, 226 << 20));
+        let com = |s: &str| {
+            let quota = "\"mem:quota:8MiB\"";
+            parse(&LOG.replace(quota, &format!("{quota}, {s}")))
+        };
+        assert!(com("\"mem:pages:2MiB?\"").is_ok());
+        for ruim in [
+            "\"mem:pages:0\"",
+            "\"mem:pages:3MiB\"",
+            "\"mem:pages\"",
+            "\"mem:tudo:2MiB\"",
+            "\"mem:pages:2MiB\", \"mem:pages:4MiB\"",
+        ] {
+            assert!(com(ruim).is_err(), "{ruim}");
+        }
+        // Não substitui a cota do processo.
+        assert!(parse(&LOG.replace("mem:quota:8MiB", "mem:pages:8MiB")).is_err());
     }
 
     #[test]

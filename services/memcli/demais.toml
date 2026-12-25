@@ -1,0 +1,14 @@
+# `mem:pages:` maior que qualquer reserva (T-812): o serviço não parte, e o
+# `svcmgr` diz o motivo no log.
+[service]
+name = "memcli-demais"
+binary = "memcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:768KiB", "kernel:debug", "mem:pages:1024GiB"]
+provides = ["optimus.test.Paginas@1"]
+
+[limits]
+max_threads = 1

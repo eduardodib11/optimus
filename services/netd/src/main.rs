@@ -266,6 +266,9 @@ fn load_dns(s: &mut Session) -> DnsConfig {
             if cfg.plain { "permitida" } else { "negada" }
         )),
     }
+    if cfg.anchor.is_some() {
+        ostd::debug::print("netd: dns: DNSSEC com a âncora do netd.dns");
+    }
     cfg
 }
 

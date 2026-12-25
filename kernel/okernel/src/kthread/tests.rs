@@ -6,8 +6,9 @@ use alloc::vec::Vec;
 use core::sync::atomic::AtomicU64;
 
 use kabi::vm::{EXEC, PAGE_SIZE, WRITE};
-use kabi::{Error, Handle, ObjectType};
-use okernel::cap::{Cap, MemoryQuota, SharedCapSpace};
+use kabi::{Error, Handle, ObjectType, Rights};
+use okernel::cap::{Cap, MemoryQuota, SharedCapSpace, obj_create};
+use okernel::mm::reserve::BLOCK_BYTES;
 use okernel::sched::Params;
 use okernel::thread::{RunState, Thread};
 use okernel::vm::vm_map;
@@ -120,6 +121,14 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "smp.shootdown_sem_traducao_velha",
         run: tlb::sem_traducao_velha,
+    },
+    Test {
+        name: "smp.vm_unmap_de_2_mib_faz_a_outra_cpu_faltar",
+        run: tlb::unmap_grande_faz_faltar,
+    },
+    Test {
+        name: "smp.paginas_de_2_mib_sem_traducao_velha",
+        run: tlb::grande_sem_traducao_velha,
     },
     Test {
         name: "smp.shootdown_do_kernel_sem_traducao_velha",
@@ -277,13 +286,15 @@ fn bare_thread(p: &Process) -> Result<(Handle, Arc<Thread>), &'static str> {
     Ok((h, t))
 }
 
-/// Um `MemoryObject` de uma página de um processo de teste, visto pelo
-/// kernel pelo mapa direto.
+/// Um `MemoryObject` de uma página (de 4 KiB ou de 2 MiB) de um processo de
+/// teste, visto pelo kernel pelo mapa direto.
 pub struct Page {
     /// Handle do objeto, para o teste apagá-lo no fim.
     pub handle: Handle,
     /// Capability do objeto, para mapeá-lo.
     pub cap: Cap,
+    /// Tamanho da página.
+    pub bytes: u64,
     base: u64,
 }
 
@@ -295,16 +306,36 @@ impl Page {
             .lock()
             .obj_create(p.quota, ObjectType::MemoryObject, PAGE_SIZE)
             .map_err(|_| "obj_create(MemoryObject)")?;
+        Self::from_handle(p, handle)
+    }
+
+    /// Cria em `p` uma página de 2 MiB da reserva (ADR 0082), zerada.
+    pub fn large(p: &Process) -> Result<Self, &'static str> {
+        let quota = crate::kpages::quota().ok_or("sem cota de páginas grandes")?;
+        let object = obj_create(&quota, ObjectType::MemoryObject, BLOCK_BYTES)
+            .map_err(|_| "obj_create(2 MiB)")?;
+        let rights = Rights::READ | Rights::WRITE | Rights::MAP;
+        let handle = p
+            .cspace
+            .lock()
+            .insert(Cap {
+                object,
+                rights,
+                badge: 0,
+            })
+            .map_err(|_| "insert(2 MiB)")?;
+        Self::from_handle(p, handle)
+    }
+
+    fn from_handle(p: &Process, handle: Handle) -> Result<Self, &'static str> {
         let cap = cap(&p.cspace, handle)?;
-        let frame = cap
-            .object
-            .as_memory_object()
-            .map_err(|_| "tipo")?
-            .frame(0)
-            .ok_or("frame")?;
+        let object = cap.object.as_memory_object().map_err(|_| "tipo")?;
+        let bytes = object.pages() * PAGE_SIZE;
+        let frame = object.frame(0).ok_or("frame")?;
         Ok(Self {
             handle,
             cap,
+            bytes,
             base: kmem::direct(frame),
         })
     }

@@ -48,6 +48,7 @@ mod anel;
 mod contadores;
 mod oie_simd;
 mod paginador;
+mod paginas;
 mod portas;
 mod simd;
 mod tempo;
@@ -64,6 +65,8 @@ struct Ctx {
     bootfs: Handle,
     /// Cota de dispositivo, se o kernel a deu (ADR 0042, item 4).
     device: Option<Handle>,
+    /// Cota de páginas grandes (ADR 0082, item 6), se há reserva.
+    pages: Option<Handle>,
     /// Página de contadores do kernel (ADR 0089).
     stats: Option<Handle>,
 }
@@ -106,6 +109,14 @@ const TESTS: &[Test] = &[
     Test {
         name: "memd.cache_nao_passa_da_cota",
         run: paginador::cache_nao_passa_da_cota,
+    },
+    Test {
+        name: "paginas.dois_processos_um_so_leitura",
+        run: paginas::dois_processos,
+    },
+    Test {
+        name: "paginas.vm_unmap_em_toda_cpu",
+        run: paginas::unmap_em_toda_cpu,
     },
     Test {
         name: "dev.portas_de_es",
@@ -1497,6 +1508,7 @@ fn main(start: Start) -> ! {
     }
     let ctx = Ctx {
         device: table_entry(aspace, table, ostd::kabi::startup::KIND_DEVICE_QUOTA),
+        pages: table_entry(aspace, table, ostd::kabi::startup::KIND_PAGES_QUOTA),
         stats: table_entry(aspace, table, ostd::kabi::startup::KIND_STATS),
         quota: handle(start.args[0]),
         bootfs: bootfs_from_table(aspace, table).unwrap_or(table),

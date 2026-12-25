@@ -1,0 +1,32 @@
+[package]
+name = "ohttp-fuzz"
+description = "Alvos de fuzz da resposta HTTP e do conversor de HTML (T-851; ADR 0090). Fora da imagem: só ferramenta de fuzzing, nightly."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Crate própria, fora do workspace principal: `libfuzzer-sys` nunca entra na
+# imagem do sistema nem no `cargo xtask build`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ohttp = { path = "../../lib/ohttp" }
+
+[[bin]]
+name = "resposta"
+path = "fuzz_targets/resposta.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html"
+path = "fuzz_targets/html.rs"
+test = false
+doc = false
+bench = false

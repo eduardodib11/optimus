@@ -26,7 +26,7 @@ use okernel::vm::vm_map;
 
 use crate::arch::x86_64::cpu;
 use crate::kthread::{self, UserEntry};
-use crate::{bootinfo, kcap, kmem, ktime};
+use crate::{bootinfo, kcap, kmem, kpages, ktime};
 
 mod tests;
 pub use tests::TESTS;
@@ -276,8 +276,9 @@ pub fn spawn(elf: &oelf::Elf<'_>, fs: &[u8]) -> Result<Process, &'static str> {
 
 /// Monta a tabela de handles de partida (ADR 0036, item 5; T-355) em `p`: o
 /// bootfs, a `DebugLog` de depuração, as duas linhas de pressão de memória
-/// (ADR 0038), a página de contadores (ADR 0089) e o que mais o boot achou. Devolve o handle da tabela, somente leitura, no `CapSpace` de
-/// `p`.
+/// (ADR 0038), a cota de páginas grandes (ADR 0082), a página de contadores
+/// (ADR 0089) e o resto de [`kabi::startup`]. Devolve o handle da tabela,
+/// somente leitura, no `CapSpace` de `p`.
 ///
 /// # Errors
 ///
@@ -331,6 +332,18 @@ fn start_table(p: &Image, fs: Handle) -> Result<Handle, &'static str> {
     }
     if let Some(dsdt) = acpi_dsdt(p) {
         push(kabi::startup::KIND_ACPI_DSDT, dsdt);
+    }
+    if let Some(pages) = kpages::quota().filter(|q| q.limit() != 0) {
+        let h = p
+            .cspace
+            .lock()
+            .insert(Cap {
+                object: Object::MemoryQuota(pages),
+                rights: default_rights(ObjectType::MemoryQuota),
+                badge: 0,
+            })
+            .map_err(|_| "cap(cota de páginas grandes)")?;
+        push(kabi::startup::KIND_PAGES_QUOTA, h);
     }
     if let Some(stats) = crate::kstats::capability() {
         let h = p

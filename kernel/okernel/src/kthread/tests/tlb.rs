@@ -11,10 +11,10 @@ use okernel::vm::{vm_map, vm_unmap};
 
 use super::super::{UserEntry, start_on};
 use super::smp::{gone, option, wait_for};
-use super::{DATA_VA, Page, delete, pin, process, settled, thread, user_symbol};
+use super::{DATA_VA, Page, Process, delete, pin, process, settled, thread, user_symbol};
 use crate::kcap::root_quota;
 use crate::ktest::Outcome;
-use crate::{kfault, kmem, ksmp, ktime};
+use crate::{kfault, kmem, kpages, ksmp, ktime};
 
 unsafe extern "C" {
     static user_tlb_spin: u8;
@@ -23,14 +23,17 @@ unsafe extern "C" {
 
 /// Página RW de controle, comum ao kernel (pelo mapa direto) e à leitora.
 const SHARED_VA: u64 = 0x60_0000;
-/// Página que a leitora lê e o kernel desmapeia ou troca.
-const TARGET_VA: u64 = 0x70_0000;
+/// Página que a leitora lê e o kernel desmapeia ou troca (alinhada a 2 MiB,
+/// para servir também às páginas grandes).
+const TARGET_VA: u64 = 0x80_0000;
 /// Página do kernel trocada no teste da metade alta, na faixa de objetos
 /// do kernel, ao lado da de `kmem::tests`.
 const KERNEL_VA: u64 = 0xffff_c0ff_ff10_0000;
 /// Rodadas sem `smp.shootdown`. O aceite do T-326 pede 10⁵, que `cargo
 /// xtask test smp` roda num boot de release à parte.
 const DEFAULT_ROUNDS: u64 = 10_000;
+/// Trocas de cada par de [`grande_sem_traducao_velha`].
+const LARGE_ROUNDS: u64 = 2_000;
 /// Rodadas do teste da metade alta, por CPU.
 const KERNEL_ROUNDS: u64 = 1_000;
 /// Leituras da leitora por rodada (`user_tlb_reader`).
@@ -91,12 +94,42 @@ pub fn unmap_faz_faltar() -> Outcome {
 
 /// Uma rodada de [`unmap_faz_faltar`] com a leitora na CPU `cpu`.
 pub(super) fn unmap_em(cpu: u32) -> Outcome {
+    unmap_de(cpu, Page::new)
+}
+
+/// A reserva de páginas grandes está inteira e a cota dela sem uso.
+fn reserve_whole() -> bool {
+    let (free, total) = kpages::stats();
+    free == total && kpages::quota().is_some_and(|q| q.used() == 0)
+}
+
+/// Aceite da T-812: como [`unmap_faz_faltar`], com uma página de 2 MiB, em
+/// cada outra CPU.
+pub fn unmap_grande_faz_faltar() -> Outcome {
+    let Some(n) = other_cpus() else {
+        return Ok(());
+    };
+    let quota = root_quota().ok_or("sem cota raiz")?;
+    let used0 = quota.used();
+    for cpu in 1..n {
+        unmap_de(u32::try_from(cpu).map_err(|_| "id")?, Page::large)?;
+    }
+    ensure!(settled(&quota, used0));
+    ensure!(reserve_whole());
+    Ok(())
+}
+
+/// Como se cria a página que muda.
+type NewPage = fn(&Process) -> Result<Page, &'static str>;
+
+/// A leitora na CPU `cpu` lê uma página criada por `new` até o `vm_unmap`.
+fn unmap_de(cpu: u32, new: NewPage) -> Outcome {
     let p = process(1)?;
     let control = Page::new(&p)?;
-    let target = Page::new(&p)?;
+    let target = new(&p)?;
     target.word(0).store(TAGS[0], Ordering::Relaxed);
     ensure!(vm_map(&p.aspace, &control.cap, SHARED_VA, 0, PAGE_SIZE, WRITE).is_ok());
-    ensure!(vm_map(&p.aspace, &target.cap, TARGET_VA, 0, PAGE_SIZE, 0).is_ok());
+    ensure!(vm_map(&p.aspace, &target.cap, TARGET_VA, 0, target.bytes, 0).is_ok());
     let (handle, t) = thread(&p)?;
     let e = UserEntry {
         rip: user_symbol(&raw const user_tlb_spin),
@@ -108,7 +141,7 @@ pub(super) fn unmap_em(cpu: u32) -> Outcome {
     let reads = control.word(0);
     ensure!(wait_for(10_000 * MS, || reads.load(Ordering::Relaxed) >= 1_000));
     let before = kfault::killed();
-    ensure!(vm_unmap(&p.aspace, TARGET_VA, PAGE_SIZE).is_ok());
+    ensure!(vm_unmap(&p.aspace, TARGET_VA, target.bytes).is_ok());
     let at_return = reads.load(Ordering::Relaxed);
     ensure!(wait_for(10_000 * MS, || gone(&t)));
     let total = reads.load(Ordering::Relaxed);
@@ -135,22 +168,37 @@ pub(super) fn unmap_em(cpu: u32) -> Outcome {
 /// mesmo endereço; entre rodadas a tradução velha fica na TLB dela, e
 /// nenhuma leitura pode dar a marca da página anterior.
 pub fn sem_traducao_velha() -> Outcome {
+    let rounds = option("smp.shootdown", DEFAULT_ROUNDS);
+    trocas(rounds, [Page::new, Page::new])
+}
+
+/// Aceite da T-812: a troca de [`sem_traducao_velha`] entre duas páginas de
+/// 2 MiB e entre uma de 4 KiB e uma de 2 MiB no mesmo endereço, em que a
+/// tabela da pequena sai para a folha grande entrar.
+pub fn grande_sem_traducao_velha() -> Outcome {
+    trocas(LARGE_ROUNDS, [Page::large, Page::large])?;
+    trocas(LARGE_ROUNDS, [Page::new, Page::large])?;
+    ensure!(reserve_whole());
+    Ok(())
+}
+
+/// `rounds` trocas entre as duas páginas criadas por `new`, lidas noutra CPU.
+fn trocas(rounds: u64, new: [NewPage; 2]) -> Outcome {
     let Some(n) = other_cpus() else {
         return Ok(());
     };
     let cpu = u32::try_from(n - 1).map_err(|_| "id")?;
-    let rounds = option("smp.shootdown", DEFAULT_ROUNDS);
     let quota = root_quota().ok_or("sem cota raiz")?;
     let used0 = quota.used();
     {
         let p = process(1)?;
         let control = Page::new(&p)?;
-        let pages = [Page::new(&p)?, Page::new(&p)?];
+        let pages = [new[0](&p)?, new[1](&p)?];
         for (page, tag) in pages.iter().zip(TAGS) {
             page.word(0).store(tag, Ordering::Relaxed);
         }
         ensure!(vm_map(&p.aspace, &control.cap, SHARED_VA, 0, PAGE_SIZE, WRITE).is_ok());
-        ensure!(vm_map(&p.aspace, &pages[0].cap, TARGET_VA, 0, PAGE_SIZE, 0).is_ok());
+        ensure!(vm_map(&p.aspace, &pages[0].cap, TARGET_VA, 0, pages[0].bytes, 0).is_ok());
         control.word(EXPECT).store(TAGS[0], Ordering::Relaxed);
         control.word(GO).store(1, Ordering::Release);
         let (handle, t) = thread(&p)?;
@@ -166,8 +214,9 @@ pub fn sem_traducao_velha() -> Outcome {
             let ack = control.word(ACK);
             ensure!(spin_until(1_000 * MS, || ack.load(Ordering::Acquire) == round));
             let next = usize::from(round % 2 == 1);
-            ensure!(vm_unmap(&p.aspace, TARGET_VA, PAGE_SIZE).is_ok());
-            ensure!(vm_map(&p.aspace, &pages[next].cap, TARGET_VA, 0, PAGE_SIZE, 0).is_ok());
+            let (old, page) = (&pages[1 - next], &pages[next]);
+            ensure!(vm_unmap(&p.aspace, TARGET_VA, old.bytes).is_ok());
+            ensure!(vm_map(&p.aspace, &page.cap, TARGET_VA, 0, page.bytes, 0).is_ok());
             control.word(EXPECT).store(TAGS[next], Ordering::Relaxed);
             control.word(GO).store(round + 1, Ordering::Release);
         }

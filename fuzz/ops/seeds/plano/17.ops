@@ -1,0 +1,3 @@
+plan "data que não existe" {
+    let d = date("2026-02-30")
+}

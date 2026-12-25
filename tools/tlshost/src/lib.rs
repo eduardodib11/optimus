@@ -211,12 +211,42 @@ pub const DOT_ECHO_NAME: &str = "eco.optimus.test";
 /// Endereço de [`DOT_ECHO_NAME`]: o roteador do QEMU, que leva ao host.
 pub const DOT_ECHO_ADDR: [u8; 4] = [10, 0, 2, 2];
 
+/// As zonas de teste assinadas (`lib/onet/testdata/dnssec/gerar.py`, que a
+/// imagem de teste confia pela `ancora=` do `netd.dns`): respostas com o
+/// tamanho na frente.
+const ZONES: &[u8] = include_bytes!("../../../lib/onet/testdata/dnssec/zonas.bin");
+
+/// Quem pede DNSSEC (registro OPT com `DO`, como o `netd`) recebe a resposta
+/// assinada da pergunta, se houver.
+fn signed_answer(query: &[u8]) -> Option<Vec<u8>> {
+    let opt = query.len().checked_sub(11)?;
+    let question = query.get(12..opt)?;
+    if query.get(10..12)? != [0, 1] || query[opt..opt + 3] != [0, 0, 41] || query[opt + 7] & 0x80 == 0
+    {
+        return None;
+    }
+    let mut rest = ZONES;
+    while let [a, b, tail @ ..] = rest {
+        let (msg, tail) = tail.split_at(usize::from(u16::from_be_bytes([*a, *b])));
+        if msg.get(12..).is_some_and(|m| m.starts_with(question)) {
+            let mut out = msg.to_vec();
+            out[..2].copy_from_slice(&query[..2]);
+            return Some(out);
+        }
+        rest = tail;
+    }
+    None
+}
+
 /// Monta a resposta DNS de `query` (sem o prefixo de tamanho), ou `None` se
 /// a consulta for malformada.
 #[must_use]
 pub fn dns_answer(query: &[u8]) -> Option<Vec<u8>> {
     if query.len() < 17 || u16::from_be_bytes([query[4], query[5]]) != 1 {
         return None;
+    }
+    if let Some(signed) = signed_answer(query) {
+        return Some(signed);
     }
     // A pergunta: rótulos até o zero, depois tipo e classe.
     let mut at = 12;
