@@ -58,100 +58,200 @@ pub struct Text {
     pub truncated: bool,
 }
 
-/// Converte `html` em texto e o escreve em `out`.
+/// Converte `html` em texto e o escreve em `out`. Um BOM de UTF-8 vale mais
+/// que `charset`, como no navegador.
 pub fn to_text(html: &[u8], charset: Charset, out: &mut [u8]) -> Text {
+    let (html, charset) = match html.strip_prefix(b"\xef\xbb\xbf") {
+        Some(rest) => (rest, Charset::Utf8),
+        None => (html, charset),
+    };
     let charset = match charset {
         Charset::Unknown if core::str::from_utf8(html).is_ok() => Charset::Utf8,
         Charset::Unknown => Charset::Windows1252,
         other => other,
     };
-    let mut w = Writer {
-        out,
-        len: 0,
-        truncated: false,
-        breaks: 0,
-        space: false,
-        pre: false,
+    let mut c = Converter {
+        html,
+        at: 0,
+        charset,
+        skip: None,
+        w: Writer {
+            out,
+            len: 0,
+            truncated: false,
+            breaks: 0,
+            space: false,
+            marker: false,
+            pre: false,
+        },
     };
-    // Elemento cujo conteúdo está sendo pulado, e quantos dele estão abertos.
-    let mut skip: Option<(&[u8], usize)> = None;
-    let mut i = 0;
-    while i < html.len() && !w.truncated {
-        let rest = &html[i..];
-        if rest[0] != b'<' {
-            let (c, n) = match rest[0] {
-                b'&' => reference(rest).unwrap_or(('&', 1)),
-                _ => decode(rest, charset),
-            };
-            i += n;
-            if skip.is_none() {
-                w.char(c);
-            }
-            continue;
+    while c.at < html.len() && !c.w.truncated {
+        if html[c.at] == b'<' {
+            c.markup();
+        } else {
+            c.char(true);
         }
+    }
+    Text {
+        len: c.w.len,
+        truncated: c.w.truncated,
+    }
+}
+
+/// Marcas de HTML que, dentro de `svg`, encerram o conteúdo estrangeiro.
+const LEAVES_SVG: &[&str] = &[
+    "b",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "center",
+    "code",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "hr",
+    "i",
+    "img",
+    "li",
+    "listing",
+    "menu",
+    "meta",
+    "nobr",
+    "ol",
+    "p",
+    "pre",
+    "ruby",
+    "s",
+    "small",
+    "span",
+    "strike",
+    "strong",
+    "sub",
+    "sup",
+    "table",
+    "tt",
+    "u",
+    "ul",
+    "var",
+];
+
+struct Converter<'h, 'o> {
+    html: &'h [u8],
+    /// Próximo byte a ler.
+    at: usize,
+    charset: Charset,
+    /// `svg` ou `template` cujo conteúdo está sendo pulado, e quantos deles
+    /// estão abertos.
+    skip: Option<(&'h [u8], usize)>,
+    w: Writer<'o>,
+}
+
+impl Converter<'_, '_> {
+    /// Lê um caractere de texto, resolvendo referências se `refs`.
+    fn char(&mut self, refs: bool) {
+        let rest = &self.html[self.at..];
+        let (c, n) = match rest[0] {
+            b'&' if refs => reference(rest).unwrap_or(('&', 1)),
+            _ => decode(rest, self.charset),
+        };
+        self.at += n;
+        if self.skip.is_none() {
+            self.w.char(c);
+        }
+    }
+
+    /// Lê o que começa no `<` da posição atual.
+    fn markup(&mut self) {
+        let html = self.html;
+        let rest = &html[self.at..];
         let closing = rest.get(1) == Some(&b'/');
         let name_at = if closing { 2 } else { 1 };
         match rest.get(name_at) {
             Some(c) if c.is_ascii_alphabetic() => {}
             // Comentário, `<!DOCTYPE`, `<?...>` e `</` seguido de lixo.
             Some(&c) if closing || c == b'!' || c == b'?' => {
-                i += skip_markup(rest);
-                continue;
+                self.at += skip_markup(rest);
+                return;
             }
             // `<` solto é texto.
-            _ => {
-                i += 1;
-                if skip.is_none() {
-                    w.char('<');
-                }
-                continue;
-            }
+            _ => return self.char(false),
         }
         // Marca sem fim: o resto do documento é descartado.
-        let Some(end) = tag_end(rest) else {
-            break;
+        let Some((end, slash)) = tag_end(rest) else {
+            self.at = html.len();
+            return;
         };
-        i += end;
+        self.at += end;
         let tag = &rest[name_at..end];
         let name_len = tag.iter().position(|&b| ends_name(b)).unwrap_or(tag.len());
         let name = &tag[..name_len];
         let is = |n: &str| name.eq_ignore_ascii_case(n.as_bytes());
-        let self_closing = rest[end - 2] == b'/';
-        // Conteúdo que não é marcação: só o fim do próprio elemento conta.
-        // Só em `svg` e `template` um `<script/>` se fecha sozinho.
-        if !(closing || self_closing && skip.is_some())
-            && ["script", "style", "iframe", "noembed", "noframes"]
+        let mut foreign = self
+            .skip
+            .is_some_and(|(n, _)| n.eq_ignore_ascii_case(b"svg"));
+        if foreign && !closing && LEAVES_SVG.iter().any(|n| is(n)) {
+            self.skip = None;
+            foreign = false;
+        }
+        // Só em `svg` a barra no fim fecha o elemento.
+        let self_closing = slash && (foreign || is("svg"));
+        if !(closing || self_closing) {
+            // Conteúdo que não é marcação: só o fim do próprio elemento conta.
+            if ["script", "style", "iframe", "noembed", "noframes"]
                 .into_iter()
                 .any(is)
-        {
-            i += find_end_tag(&html[i..], name);
-            continue;
+            {
+                self.at += find_end_tag(&html[self.at..], name);
+                return;
+            }
+            // Idem, mas o conteúdo é texto visível.
+            if !foreign && (is("title") || is("textarea") || is("xmp")) {
+                if self.skip.is_none() {
+                    self.w.element(name, false);
+                }
+                let end = self.at + find_end_tag(&html[self.at..], name);
+                while self.at < end && !self.w.truncated {
+                    self.char(!is("xmp"));
+                }
+                return;
+            }
         }
-        if let Some((skipped, depth)) = skip {
+        if let Some((skipped, depth)) = self.skip {
             if name.eq_ignore_ascii_case(skipped) {
                 if closing {
-                    skip = (depth > 1).then_some((skipped, depth - 1));
+                    self.skip = (depth > 1).then_some((skipped, depth - 1));
                 } else if !self_closing {
-                    skip = Some((skipped, depth + 1));
+                    self.skip = Some((skipped, depth + 1));
                 }
             }
         } else if !(closing || self_closing) && (is("template") || is("svg")) {
-            skip = Some((name, 1));
+            self.skip = Some((name, 1));
         } else {
             // O primeiro fim de linha depois de `<pre>` não conta.
             if !closing && is("pre") {
-                i += usize::from(html[i..].starts_with(b"\r"));
-                i += usize::from(html[i..].starts_with(b"\n"));
+                self.at += usize::from(html[self.at..].starts_with(b"\r"));
+                self.at += usize::from(html[self.at..].starts_with(b"\n"));
             }
-            w.element(name, closing);
+            self.w.element(name, closing);
         }
-    }
-    Text {
-        len: w.len,
-        truncated: w.truncated,
     }
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "estados independentes da escrita"
+)]
 struct Writer<'a> {
     out: &'a mut [u8],
     len: usize,
@@ -159,6 +259,8 @@ struct Writer<'a> {
     /// Fins de linha e espaço pendentes: só saem antes de texto visível.
     breaks: u8,
     space: bool,
+    /// Um `li` aberto ainda sem texto: o `- ` sai junto do primeiro.
+    marker: bool,
     pre: bool,
 }
 
@@ -177,9 +279,10 @@ impl Writer<'_> {
         if !closing && (is("td") || is("th")) {
             self.space = true;
         }
-        if !closing && is("li") {
-            self.char('-');
-            self.space = true;
+        if is("li") {
+            self.marker = !closing;
+        } else if closing && (is("ul") || is("ol")) {
+            self.marker = false;
         }
     }
 
@@ -204,13 +307,18 @@ impl Writer<'_> {
             (_, 0, true) => (b' ', 1),
             (_, n, _) => (b'\n', usize::from(n)),
         };
-        let end = self.len + count + c.len_utf8();
+        let mark: &[u8] = if self.marker { b"- " } else { b"" };
+        let end = self.len + count + mark.len() + c.len_utf8();
         let Some(dst) = self.out.get_mut(self.len..end) else {
             self.truncated = true;
             return;
         };
-        dst[..count].fill(sep);
-        c.encode_utf8(&mut dst[count..]);
+        let (before, dst) = dst.split_at_mut(count);
+        before.fill(sep);
+        let (marker, dst) = dst.split_at_mut(mark.len());
+        marker.copy_from_slice(mark);
+        c.encode_utf8(dst);
+        self.marker = false;
         self.len = end;
         self.breaks = 0;
         self.space = false;
@@ -220,10 +328,10 @@ impl Writer<'_> {
 /// Caracteres que não se veem e servem para esconder ou reordenar texto.
 fn invisible(c: char) -> bool {
     matches!(u32::from(c),
-        0x00ad | 0x034f | 0x061c | 0x115f | 0x1160 | 0x17b4 | 0x17b5 | 0x180e
+        0x00ad | 0x034f | 0x061c | 0x115f | 0x1160 | 0x17b4 | 0x17b5 | 0x180b..=0x180f
         | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0x3164
-        | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff9..=0xfffb
-        | 0xe0000..=0xe0fff)
+        | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff0..=0xfffb
+        | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff)
 }
 
 /// Fins de linha que o elemento pede antes e depois.
@@ -276,29 +384,36 @@ fn block_breaks(name: &[u8]) -> u8 {
 
 /// Tamanho de um comentário ou declaração; sem fim, é o resto todo.
 fn skip_markup(rest: &[u8]) -> usize {
-    let close: &[u8] = if rest.starts_with(b"<!--") {
-        b"-->"
-    } else {
-        b">"
-    };
-    // A partir de 2 para `<!-->` ser um comentário completo.
-    rest[2..]
-        .windows(close.len())
-        .position(|w| w == close)
-        .map_or(rest.len(), |at| at + 2 + close.len())
+    let comment = rest.starts_with(b"<!--");
+    // A partir de 2 para `<!-->` ser um comentário completo; `--!>` só vale
+    // depois do `<!--` inteiro.
+    (2..rest.len())
+        .find_map(|i| {
+            let tail = &rest[i..];
+            if !comment {
+                (tail[0] == b'>').then_some(i + 1)
+            } else if tail.starts_with(b"-->") {
+                Some(i + 3)
+            } else {
+                (i >= 4 && tail.starts_with(b"--!>")).then_some(i + 4)
+            }
+        })
+        .unwrap_or(rest.len())
 }
 
 fn ends_name(b: u8) -> bool {
     b.is_ascii_whitespace() || b == b'/' || b == b'>'
 }
 
-/// Tamanho da marca que começa em `tag`, com o `>`. Um `>` entre aspas num
-/// valor de atributo não a fecha.
-fn tag_end(tag: &[u8]) -> Option<usize> {
+/// Tamanho da marca que começa em `tag`, com o `>`, e se ela termina em `/>`.
+/// Um `>` entre aspas num valor de atributo não a fecha, e a `/` que encerra
+/// um valor sem aspas é parte dele.
+fn tag_end(tag: &[u8]) -> Option<(usize, bool)> {
     let mut i = 1;
+    let mut value_end = 0;
     loop {
         match *tag.get(i)? {
-            b'>' => return Some(i + 1),
+            b'>' => return Some((i + 1, i > value_end && tag[i - 1] == b'/')),
             b'=' => {
                 i += 1;
                 while tag.get(i)?.is_ascii_whitespace() {
@@ -312,6 +427,7 @@ fn tag_end(tag: &[u8]) -> Option<usize> {
                     while !(tag.get(i)?.is_ascii_whitespace() || tag[i] == b'>') {
                         i += 1;
                     }
+                    value_end = i;
                 }
             }
             _ => i += 1,

@@ -1451,6 +1451,12 @@ macro_rules! m4_markers {
             "netd: dns: enlace seguro 1 no ar",
             "netcli: dns: nome resolvido por DoT e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
+            // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
+            // zona de teste até a âncora do `netd.dns`.
+            "netd: dns: DNSSEC com a âncora do netd.dns",
+            "netd: dns: DNSSEC ok: eco.optimus.test",
+            "netd: dns: assinatura inválida: adulterada.optimus.test",
+            "netcli: dns: assinatura DNSSEC inválida recusada",
             // T-640: o SLAAC forma o endereço do prefixo anunciado pelo
             // roteador do QEMU (slirp IPv6) e o eco ICMPv6 ao roteador volta.
             "netd: ipv6: roteador respondeu ao eco pelo endereco SLAAC",
@@ -2884,7 +2890,8 @@ fn trusted_strip(opts: &Options) -> Result {
 
 /// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
 /// memória está acabando. A máquina leva pouca memória para o lastro do
-/// `memcli` (até 40 MiB) bastar.
+/// `memcli` (até 40 MiB) bastar. No fim o `memcli` sai com uma região
+/// registrada, que o `memd` solta em até 1 s (T-855).
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pressure,
@@ -2898,6 +2905,7 @@ fn memory_pressure(opts: &Options) -> Result {
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
             "memcli: despejo sob pressão ok",
+            "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -2907,7 +2915,35 @@ fn memory_pressure(opts: &Options) -> Result {
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_orphan_release(&boot_scenario(&plain, &sc)?)
+}
+
+/// Prazo para o `memd` soltar as regiões de um cliente morto (T-855).
+const ORPHAN_DEADLINE_NS: u64 = 1_000_000_000;
+
+/// Do `t=` que o `memcli` imprime antes de sair ao `t=` da soltura no
+/// `memd`, os dois no relógio do sistema.
+fn check_orphan_release(serial: &str) -> Result {
+    let stamp = |mark: &str| {
+        serial
+            .lines()
+            .find(|l| l.contains(mark))
+            .and_then(|l| l.split_once("(t="))
+            .and_then(|(_, t)| t.split_once(')'))
+            .and_then(|(t, _)| t.parse::<u64>().ok())
+            .ok_or_else(|| format!("sem o t= de \"{mark}\""))
+    };
+    let exit = stamp("memcli: saindo com uma região registrada")?;
+    let released = stamp("região(ões) solta(s)")?;
+    let took = released.saturating_sub(exit);
+    if took > ORPHAN_DEADLINE_NS {
+        return Err(format!("o memd levou {took} ns para soltar a região"));
+    }
+    println!(
+        "xtask: região de cliente morto solta em {} ms",
+        took / 1_000_000
+    );
+    Ok(())
 }
 
 /// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
@@ -3903,9 +3939,11 @@ fn net_options(opts: &Options) -> Options {
 /// O `netd.dns` da imagem de teste (T-730; ADR 0076, item 9): o servidor `DoT`
 /// do `tlshost` (porta base + 3), autenticado pelo `pin` do SPKI dele, e
 /// `claro=nega`, o padrão: nada do que o `netd` resolve sai em claro. O
-/// `pin` é o de `tlshost::P256_PIN_HEX`.
+/// `pin` é o de `tlshost::P256_PIN_HEX`. A `ancora` é a raiz das zonas
+/// assinadas que o `tlshost` serve (`lib/onet/testdata/dnssec/gerar.py`).
 const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
-    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega";
+    pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
+    ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
 /// Pacotes de rede e TLS testados no host.
 const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];

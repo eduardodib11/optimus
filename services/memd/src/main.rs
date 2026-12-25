@@ -10,8 +10,11 @@
 //! seguinte: com a falta de memória persistindo, há um despejo por volta, e
 //! uma página quente tem uma volta para ser tocada de novo.
 //!
-//! Fica para depois o aviso ao `svcmgr` ao negar uma falta. As regiões de um
-//! cliente morto só saem quando o serviço registra de novo.
+//! A cada [`SWEEP_NS`] o `memd` pergunta ao `svcmgr` se os donos das regiões
+//! ainda vivem e solta as dos mortos (T-855), como o `netd` faz com os
+//! sockets (T-736).
+//!
+//! Fica para depois o aviso ao `svcmgr` ao negar uma falta.
 
 #![no_std]
 #![no_main]
@@ -22,6 +25,7 @@ extern crate alloc;
 mod mem_servidor;
 
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use mem_servidor::{Contexto, Entrada, ID_MEM, Mem, MemError, RegionKind, despacha_mem};
 use memd::{Kind, LOW_BUDGET, MemError as Erro, Pager, Pressure, owner_of};
@@ -36,6 +40,11 @@ ostd::entry!(main);
 const KIND_KERNEL: u8 = 5;
 /// Intervalo entre duas olhadas na pressão de memória.
 const TICK_NS: u64 = 100_000_000;
+/// De quanto em quanto tempo perguntar ao `svcmgr` pelos donos das regiões, e
+/// o prazo da pergunta (o `svcmgr` ocupado não segura as faltas; a volta
+/// seguinte pergunta de novo).
+const SWEEP_NS: u64 = 500_000_000;
+const SWEEP_CALL_NS: u64 = 20_000_000;
 /// Maior corpo de um pedido de `Mem`.
 const MAX_BODY: usize = 64;
 
@@ -107,6 +116,50 @@ struct Service {
     badges: BTreeMap<u32, u64>,
     /// O pedido em curso ficou com o objeto recebido.
     kept: bool,
+    /// Primeiro id que a próxima varredura pergunta.
+    cursor: u32,
+}
+
+impl Service {
+    /// Solta as regiões de quem morreu sem esperar o serviço registrar de
+    /// novo. Sem resposta do `svcmgr`, nada muda.
+    ///
+    /// Gasta cerca de [`SWEEP_CALL_NS`] no total, para as faltas não
+    /// esperarem; devolve `false` se sobraram donos para a volta seguinte.
+    fn sweep(&mut self, s: &mut Session) -> bool {
+        let owners: Vec<(u32, u64)> = self
+            .badges
+            .range(self.cursor..)
+            .filter(|&(&owner, _)| self.pager.holds(owner))
+            .map(|(&owner, &badge)| (owner, badge))
+            .collect();
+        let end = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
+        for (owner, badge) in owners {
+            if ostd::time::now_ns() >= end {
+                self.cursor = owner;
+                return false;
+            }
+            let until = ostd::time::now_ns().saturating_add(SWEEP_CALL_NS);
+            let Ok(live) = s.instance_until(owner, until) else {
+                break;
+            };
+            if u64::from(live) == badge >> 32 {
+                continue;
+            }
+            self.badges.remove(&owner);
+            let gone = self.pager.forget(owner);
+            let n = gone.len();
+            for object in gone {
+                let _ = ostd::cap::delete(object);
+            }
+            ostd::debug::print_fmt(format_args!(
+                "memd: cliente {owner} morto: {n} região(ões) solta(s) (t={})",
+                ostd::time::now_ns()
+            ));
+        }
+        self.cursor = 0;
+        true
+    }
 }
 
 impl Mem for Service {
@@ -238,17 +291,24 @@ fn main(start: Start) -> ! {
     if s.ready().is_ok() {
         let mut service = Service::default();
         let mut next = ostd::time::now_ns().saturating_add(TICK_NS);
+        let mut sweep_at = next;
         let end = loop {
-            let deadline = if lines.is_some() { next } else { 0 };
+            // Sem linhas de pressão nem regiões, não há o que fazer no prazo.
+            let idle = lines.is_none() && service.pager.is_empty();
+            let deadline = if idle { 0 } else { next };
             match ipc::recv(ep, reply, deadline) {
                 Ok(m) => service.answer(&mut s.buffer, reply, m.badge, &m.msg),
                 Err(Error::TimedOut) => {}
                 Err(e) => break e,
             }
-            if let Some(lines) = lines.as_mut()
-                && ostd::time::now_ns() >= next
-            {
-                lines.tick(&mut service.pager);
+            let now = ostd::time::now_ns();
+            if now >= next {
+                if let Some(lines) = lines.as_mut() {
+                    lines.tick(&mut service.pager);
+                }
+                if now >= sweep_at && service.sweep(&mut s) {
+                    sweep_at = now.saturating_add(SWEEP_NS);
+                }
                 next = ostd::time::now_ns().saturating_add(TICK_NS);
             }
         };

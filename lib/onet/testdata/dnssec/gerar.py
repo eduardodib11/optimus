@@ -328,4 +328,4 @@ for qname in NAMES + ["tres.test"]:
 out = b"".join(struct.pack(">H", len(m)) + m for m in (message(*q) for q in sorted(questions)))
 pathlib.Path(__file__).with_name("zonas.bin").write_bytes(out)
 print(f"{len(questions)} respostas, {len(out)} bytes")
-print(f"ancora=.:{key_tag(root.dnskey)}:{ECDSA}:2:{root.ds()[4:].hex()}")
+print(f"ancora={key_tag(root.dnskey)}:{ECDSA}:{root.ds()[4:].hex()}")

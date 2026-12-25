@@ -5,14 +5,14 @@
 //! consultas no anel que o `tlsd` cria e lê as respostas do anel que ele
 //! mesmo cria. Os dois levam bytes do fluxo `DoT` (RFC 7858): aqui se põe o
 //! prefixo de 2 bytes de tamanho em cada consulta e se juntam as respostas
-//! com o `odot::Reader`. O `tlsd` é um cano e não lê DNS; quem confere ID,
+//! com o `odot::FrameReader`. O `tlsd` é um cano e não lê DNS; quem confere ID,
 //! pergunta e cadeia é o resolvedor do `onet`, que trata a resposta como
 //! entrada hostil.
 //!
 //! O `netd` nunca chama o `tlsd`: o grafo de chamadas síncronas tem uma
 //! direção só (ADR 0076, item 1).
 
-use odot::Reader;
+use odot::FrameReader;
 use onet::dnscfg::DnsConfig;
 use onet::sock::Table;
 use ostd::kabi::{Handle, ObjectType, Rights};
@@ -37,6 +37,9 @@ const EV_ENDED: u8 = 2;
 /// Evento do `netd` no anel de consultas: o fluxo das respostas perdeu o
 /// compasso (prefixo de tamanho absurdo); o `tlsd` refaz a sessão.
 const EV_RESET: u8 = 1;
+/// Buffer de uma resposta: 8 KiB e o prefixo. A cadeia do DNSSEC traz
+/// `DNSKEY` e negações que passam de 1 KiB.
+const ANSWER_BUF: usize = 2 + 8192;
 /// Maior consulta que o resolvedor monta (um datagrama DNS clássico).
 const MAX_QUERY: usize = onet::dns::MAX_UDP;
 
@@ -76,7 +79,7 @@ pub struct DnsLink {
     cfg: DnsConfig,
     link: Option<Link>,
     next_id: u32,
-    reader: Reader,
+    reader: FrameReader<ANSWER_BUF>,
 }
 
 impl DnsLink {
@@ -87,7 +90,7 @@ impl DnsLink {
             cfg,
             link: None,
             next_id: 1,
-            reader: Reader::new(),
+            reader: FrameReader::new(),
         }
     }
 

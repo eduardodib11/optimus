@@ -380,7 +380,10 @@ fn decimal(v: &[u8]) -> Option<usize> {
 fn chunk_size(line: &[u8]) -> Result<usize, Error> {
     let digits = line.iter().take_while(|b| b.is_ascii_hexdigit()).count();
     let rest = &line[digits..];
-    let rest_ok = rest.is_empty() || (rest[0] == b';' && rest.iter().all(|&b| is_text(b)));
+    // A RFC 9112 manda aceitar espaço antes do `;`.
+    let ext = rest.iter().position(|&b| b != b' ' && b != b'\t');
+    let rest_ok = rest.is_empty()
+        || (ext.is_some_and(|i| rest[i] == b';') && rest.iter().all(|&b| is_text(b)));
     if digits == 0 || digits > 16 || !rest_ok {
         return Err(Error::Chunk);
     }

@@ -38,7 +38,7 @@ pub enum Method {
     /// `netd.dns` do bootfs (T-730; ADR 0076, item 7).
     NetDns = 9,
     /// `instance(id) -> u16` (1.6; só para quem provê
-    /// `optimus.net.Socket`): a geração da instância viva de `id`, 0 se
+    /// `optimus.net.Socket` ou `optimus.mem.Mem`): a geração da instância viva de `id`, 0 se
     /// não há nenhuma.
     Instance = 10,
 }
