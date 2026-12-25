@@ -1570,10 +1570,9 @@ macro_rules! m4_markers {
             // sessão com o servidor DoT e oferece o enlace, e `connect_name`
             // resolve por ele: o nome do eco conecta, e uma resposta com o ID
             // trocado vira "DNS seguro indisponível", sem cair para o claro.
-            "netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada",
             "tlsd: dns: enlace seguro oferecido ao netd",
             "netd: dns: enlace seguro 1 no ar",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
             // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
             // zona de teste até a âncora do `netd.dns`.
@@ -1608,7 +1607,8 @@ macro_rules! m4_markers {
 /// o que o aceite de cada um pede.
 const VIRTIO_SCENARIO: Scenario = Scenario {
     name: "drivers do M4: legados e virtio, sem IOMMU",
-    markers: m4_markers!(),
+    // Sem VT-d o enlace é `DoT`; com VT-d, `DoH` (T-853).
+    markers: m4_markers!("netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada"),
     forbidden: M4_FORBIDDEN,
     key: Some("a"),
     // O `tlsd` faz handshakes de verdade sob TCG (T-657).
@@ -1625,6 +1625,9 @@ const VIRTIO_IOMMU_SCENARIO: Scenario = Scenario {
         "okernel: remapeamento de interrupções ligado",
         // T-750: os dispositivos param antes de o domínio deles morrer.
         "devmgr: DMA desligado em ",
+        // T-853 (ADR 0090, item 7): neste boot o `netd.dns` manda usar DoH,
+        // e o `connect_name` resolve pelo servidor do host por HTTPS.
+        "netd: dns: servidor DoH 10.0.2.2:47115, consulta em claro negada",
     ),
     forbidden: M4_IOMMU_FORBIDDEN,
     ..VIRTIO_SCENARIO
@@ -3949,7 +3952,7 @@ fn caos_tlsd(opts: &Options) -> Result {
             "netcli: caos-tls: tlsd de volta, GET ok",
             "netd: intermediario ",
             "netcli: caos-tls: 0 orfao(s) fechado(s)",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: firewall: limite de sockets contido",
         ],
         forbidden: &[
@@ -4076,8 +4079,15 @@ const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
     pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
     ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
+/// O mesmo `netd.dns` com o `DoH` do `tlshost` (porta base + 6) no lugar do
+/// `DoT` (T-853), usado no boot com VT-d: as duas formas do enlace rodam no
+/// `test virtio`.
+fn test_netd_doh() -> String {
+    TEST_NETD_DNS.replace("dot=10.0.2.2:47112", "doh=10.0.2.2:47115")
+}
+
 /// Pacotes de rede e TLS testados no host.
-const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
+const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509", "ohttp"];
 
 /// T-673: a suíte de rede (`cargo xtask test net`) e, com `net-isolamento`,
 /// o aceite de segurança da T-672. Roda os testes do host da pilha e o boot
@@ -4160,7 +4170,7 @@ fn virtio_iommu(opts: &Options) -> Result {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
-        dns: Some(TEST_NETD_DNS.into()),
+        dns: Some(test_netd_doh()),
         ..opts.clone()
     };
     let scan = HostScan::start();
@@ -4603,8 +4613,8 @@ impl HostTls {
             .spawn()
             .map_err(|e| format!("subindo {}: {e}", bin.display()))?;
         let me = Self { child };
-        // Espera as quatro portas atenderem.
-        for n in 0..4 {
+        // Espera as cinco portas atenderem.
+        for n in [0, 1, 2, 3, 6] {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], HOST_TLS_PORT + n));
             let up = (0..100).any(|_| {
                 std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() || {

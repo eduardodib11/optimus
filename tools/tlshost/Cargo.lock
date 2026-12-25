@@ -122,6 +122,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ohttp"
+version = "0.1.0"
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -229,6 +233,7 @@ name = "tlshost"
 version = "0.0.0"
 dependencies = [
  "odot",
+ "ohttp",
  "onet",
  "optcrypt",
  "otls",
