@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use crate::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
+use crate::quant::{K_LEN, Q4_K_BYTES, Q5_K_BYTES, Q6_K_BYTES, Q8_0_BYTES, Q8_0_LEN, Q8K, Q80};
 use crate::{arch, scalar};
 
 /// Nível dos kernels.
@@ -107,6 +107,20 @@ impl Kernels {
         })
     }
 
+    /// Como [`Self::mul_q4k`], com as linhas em `Q6_K` (ADR 0092).
+    ///
+    /// # Errors
+    ///
+    /// [`ShapeError`] se `rows` não tem `out.len()` linhas de `x.len()`
+    /// blocos.
+    pub fn mul_q6k(self, rows: &[u8], x: &[Q8K], out: &mut [f32]) -> Result<(), ShapeError> {
+        mul(rows, x.len(), Q6_K_BYTES, out, |row| match self.0 {
+            Chosen::Scalar => scalar::dot_q6k(row, x),
+            Chosen::Sse2 => arch::sse2::dot_q6k(row, x),
+            Chosen::Avx2(a) => arch::avx2::dot_q6k(a, row, x),
+        })
+    }
+
     /// Como [`Self::mul_q4k`], com as linhas em `Q8_0`.
     ///
     /// # Errors
@@ -121,7 +135,8 @@ impl Kernels {
         })
     }
 
-    /// Quantiza uma ativação para multiplicar linhas `Q4_K` ou `Q5_K`.
+    /// Quantiza uma ativação para multiplicar linhas `Q4_K`, `Q5_K` ou
+    /// `Q6_K`.
     ///
     /// Um bloco com infinito ou NaN fica com a escala NaN, para o defeito
     /// aparecer no resultado; um com todo valor abaixo de `2^-100` vira zero.
