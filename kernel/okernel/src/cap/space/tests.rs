@@ -1,6 +1,12 @@
 //! Testes no host do `CapSpace`.
 
+use core::sync::atomic::Ordering;
+
 use super::*;
+use crate::cap::object::tests::com_pilha_pequena;
+use crate::thread::Thread;
+use crate::vm::AddressSpace;
+use crate::vm::tests::platform;
 
 /// Tabela pequena para exercitar folhas, capacidade e gerações.
 type Small = CapSpace<4>;
@@ -183,7 +189,7 @@ fn folhas_cobradas_sob_demanda() {
 #[test]
 fn folha_alem_da_cota_falha_sem_efeito() {
     let root = MemoryQuota::root(1 << 20);
-    let budget = object_bytes::<SpinLock<Small>>() + Small::LEAF_BYTES;
+    let budget = Small::OBJECT_BYTES + Small::LEAF_BYTES;
     let child = obj_create(&root, ObjectType::MemoryQuota, budget).unwrap();
     let cq = child.as_quota().unwrap();
     let mut space = Small::new(cq).unwrap();
@@ -212,4 +218,111 @@ fn objeto_morre_com_a_ultima_capability() {
     assert_eq!(root.used(), after_create, "a cópia mantém o objeto");
     drop(space.delete(copy).unwrap());
     assert_eq!(root.used(), before + Small::LEAF_BYTES);
+}
+
+/// Tabela nova em `root` com a única referência a `object`.
+fn guarda(root: &Arc<MemoryQuota>, object: Object) -> Object {
+    let space = obj_create(root, ObjectType::CapSpace, 0).unwrap();
+    let cap = Cap {
+        object,
+        rights: Rights::MANAGE,
+        badge: 0,
+    };
+    let h = space.as_cap_space().unwrap().lock().insert(cap);
+    assert!(h.is_ok());
+    space
+}
+
+/// `n` tabelas, cada uma com a única referência à anterior e a primeira a
+/// `object`; devolve a última.
+fn cadeia(root: &Arc<MemoryQuota>, object: Object, n: usize) -> Object {
+    (0..n).fold(object, |last, _| guarda(root, last))
+}
+
+fn cota(root: &Arc<MemoryQuota>) -> Object {
+    obj_create(root, ObjectType::MemoryQuota, 0).unwrap()
+}
+
+#[test]
+fn cadeia_de_tabelas_solta_sem_gastar_pilha_por_elo() {
+    let root = MemoryQuota::root(1 << 30);
+    let last = cadeia(&root, cota(&root), 400);
+    assert!(root.used() > 400 * CapSpace::<CAPSPACE_SLOTS_PER_LEVEL>::LEAF_BYTES);
+    com_pilha_pequena(move || drop(last));
+    assert_eq!(root.used(), 0);
+    assert_eq!(Arc::strong_count(&root), 1);
+}
+
+#[test]
+fn cadeia_com_threads_no_meio_solta_sem_gastar_pilha_por_elo() {
+    let (fake, platform) = platform(1000);
+    let root = MemoryQuota::root(1 << 30);
+    let aspace = AddressSpace::new(&root, platform).unwrap();
+    let aspace = Arc::new(SpinLock::new(aspace));
+    let before = root.used();
+    let last = (0..200).fold(cadeia(&root, cota(&root), 1), |space, _| {
+        let thread = Thread::new(&root, platform).unwrap();
+        let space = Arc::clone(space.as_cap_space().unwrap());
+        thread.configure(space, Arc::clone(&aspace)).unwrap();
+        guarda(&root, Object::Thread(Arc::new(thread)))
+    });
+    com_pilha_pequena(move || drop(last));
+    assert_eq!(root.used(), before);
+    assert_eq!(Arc::strong_count(&aspace), 1);
+    assert_eq!(fake.stacks_live.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn soltar_a_cadeia_para_na_tabela_ainda_em_uso() {
+    let root = MemoryQuota::root(1 << 30);
+    let middle = cadeia(&root, cota(&root), 3);
+    let kept = root.used();
+    // Duas referências à do meio na mesma tabela, e muitas tabelas lado a
+    // lado noutra.
+    let last = cadeia(&root, middle.clone(), 5);
+    let wide = obj_create(&root, ObjectType::CapSpace, 0).unwrap();
+    for object in [last, middle.clone(), middle.clone()]
+        .into_iter()
+        .chain((0..20).map(|_| cadeia(&root, cota(&root), 2)))
+    {
+        let cap = Cap {
+            object,
+            rights: Rights::MANAGE,
+            badge: 0,
+        };
+        let h = wide.as_cap_space().unwrap().lock().insert(cap);
+        assert!(h.is_ok());
+    }
+    drop(wide);
+    assert_eq!(root.used(), kept);
+    assert_eq!(Arc::strong_count(middle.as_cap_space().unwrap()), 1);
+    assert_eq!(middle.as_cap_space().unwrap().lock().len(), 1);
+    drop(middle);
+    assert_eq!(root.used(), 0);
+}
+
+#[test]
+fn ramos_soltos_ao_mesmo_tempo_devolvem_tudo() {
+    // Dois ramos com o tronco em comum: quem solta por último leva o tronco.
+    let root = MemoryQuota::root(1 << 30);
+    for _ in 0..50 {
+        let trunk = cadeia(&root, cota(&root), 5);
+        let branches = [
+            cadeia(&root, trunk.clone(), 2),
+            cadeia(&root, trunk.clone(), 2),
+        ];
+        drop(trunk);
+        let start = Arc::new(std::sync::Barrier::new(2));
+        let threads = branches.map(|last| {
+            let start = Arc::clone(&start);
+            std::thread::spawn(move || {
+                start.wait();
+                drop(last);
+            })
+        });
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(root.used(), 0);
+    }
 }

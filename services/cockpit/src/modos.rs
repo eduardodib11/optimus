@@ -14,8 +14,9 @@ use ohud::Spec;
 
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
+use crate::nucleo::esfera;
 use crate::paineis;
-use crate::repouso::{Tela, esfera};
+use crate::repouso::Tela;
 use crate::rolagem::Mapa;
 
 /// Largura da barra de rolagem, em px.
