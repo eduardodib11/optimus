@@ -60,6 +60,7 @@ Falta dizer como um cliente ganha e entrega uma superfície, como a composição
 ## Notas de implementação (T-714, 2026-12-22)
 
 - Contrato em `idl/optimus/trusted.oidl`. O `result(pedido)` do item 6 chama-se `answer`, porque `result` é palavra reservada do OIDL, e a senha sai por um método próprio, `password`, uma vez só. A `Notification` do pedinte leva o bit 0 quando há resposta.
+- `Trusted@1.1` (T-835) ganha `withdraw`, que encerra todos os pedidos de quem chama, e só dele. É para quem desistiu de esperar um `confirm` e não sabe o número do pedido que abriu.
 - O nome do pedinte vem do `svcmgr`. O resumo aparece numa caixa, sob o aviso de que o texto é do serviço; caracteres de controle e invisíveis (inclusive os de direção) viram um sinal visível. Pedido que não cabe inteiro na tela é recusado (`NoDisplay`): a faixa nunca mostra um resumo cortado.
 - Uma resposta só vale por tecla ou clique novos, dados pelo menos 700 ms depois de o quadro com aquele pedido sair. Enter ou Esc de quem já digitava, repetição de tecla presa e botão do mouse preso não respondem.
 - Pedidos são mostrados um por vez, na ordem de chegada: até 8 no total e 2 por serviço.

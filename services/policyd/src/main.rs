@@ -105,70 +105,168 @@ enum Contract {
     Redeem,
 }
 
+/// O que a Faixa fez com um pedido.
+enum Raised {
+    /// Está mostrando, com este número.
+    Shown(u32),
+    /// Não vai mostrar: não há Faixa, ou ela recusou.
+    Refused,
+    /// O `displayd` não respondeu a tempo: pode mostrar ainda, sem que se saiba
+    /// o número.
+    Lost,
+}
+
+/// Abre um pedido na Faixa, ligando a ela se preciso.
+fn raise(s: &mut Session, strip: &mut Option<Handle>, kind: Kind, text: &str) -> Raised {
+    // A segunda volta é para um `displayd` que reiniciou.
+    for _ in 0..2 {
+        if strip.is_none() {
+            *strip = connect(s);
+        }
+        let Some(ep) = *strip else {
+            return Raised::Refused;
+        };
+        match faixa(ep).confirm(&mut s.buffer, kind, text) {
+            Ok(shown) => return shown.map_or(Raised::Refused, Raised::Shown),
+            Err(Error::TimedOut) => return Raised::Lost,
+            Err(_) => unplug(strip),
+        }
+    }
+    Raised::Refused
+}
+
+fn unplug(strip: &mut Option<Handle>) {
+    if let Some(old) = strip.take() {
+        let _ = ostd::cap::delete(old);
+    }
+}
+
 /// O serviço em funcionamento.
 struct Service {
     session: Session,
     core: Core<'static>,
     /// O endpoint da Faixa, ligado na primeira confirmação.
     strip: Option<Handle>,
-    /// O pedido aberto na Faixa.
+    /// A pergunta aberta na Faixa.
     request: Option<u32>,
-    /// Quando perguntar a resposta dele.
+    /// O aviso de que um pedido passou do teto.
+    alert: Option<u32>,
+    /// A Faixa pode ter uma pergunta que já não vale: é preciso tirá-la antes
+    /// de abrir outra.
+    stale: bool,
+    /// Quando falar de novo com a Faixa.
     ask_at: u64,
+    /// O número criado pelo pedido que está sendo atendido.
+    fresh: Option<u64>,
 }
 
 impl Service {
-    /// Mostra na Faixa a confirmação aberta no [`Core`]. `None`: não há Faixa,
-    /// ou ela não mostra o resumo.
-    fn show(&mut self) -> Option<u32> {
-        // A segunda volta é para um `displayd` que reiniciou.
-        for _ in 0..2 {
-            if self.strip.is_none() {
-                self.strip = connect(&mut self.session);
-            }
-            let faixa = faixa(self.strip?);
-            let summary = self.core.summary()?;
-            match faixa.confirm(&mut self.session.buffer, Kind::Confirm, summary) {
-                Ok(shown) => return shown.ok(),
-                // O `displayd` está de pé e não atende: não há a quem religar.
-                Err(Error::TimedOut) => return None,
-                Err(_) => self.unplug(),
-            }
+    /// Mostra na Faixa a confirmação aberta no [`Core`]; se não dá, nega.
+    fn show(&mut self) {
+        if self.stale {
+            self.withdraw();
         }
-        None
-    }
-
-    fn unplug(&mut self) {
-        if let Some(old) = self.strip.take() {
-            let _ = ostd::cap::delete(old);
+        let raised = match self.core.summary() {
+            Some(text) if !self.stale => {
+                raise(&mut self.session, &mut self.strip, Kind::Confirm, text)
+            }
+            _ => Raised::Refused,
+        };
+        let now = ostd::time::now_ns();
+        match raised {
+            Raised::Shown(id) => self.request = Some(id),
+            Raised::Refused => self.core.not_shown(now, &mut Log),
+            // O usuário ainda pode vê-la: conta para os tetos.
+            Raised::Lost => {
+                self.stale = true;
+                let denied = Err(policyd::Denial::NoDisplay);
+                self.core.answered(now, denied, &mut Log);
+            }
         }
     }
 
-    /// Lê a resposta do usuário, se já é hora. Um pedido que a Faixa perdeu
-    /// conta como negado: não se pergunta de novo por conta própria.
+    /// Tira da Faixa tudo o que é deste serviço. Se o `displayd` não atende,
+    /// [`Service::poll`] insiste.
+    fn withdraw(&mut self) {
+        self.request = None;
+        if self.alert.take().is_some() {
+            self.core.alert_lost();
+        }
+        let done = self
+            .strip
+            .map(|ep| faixa(ep).withdraw(&mut self.session.buffer));
+        self.stale = matches!(done, Some(Err(Error::TimedOut)));
+        if self.stale {
+            self.rest();
+        } else if matches!(done, Some(Err(_))) {
+            // Os pedidos morreram com o `displayd`.
+            unplug(&mut self.strip);
+        }
+    }
+
+    /// O `displayd` não atendeu: folga para os outros pedidos.
+    fn rest(&mut self) {
+        self.ask_at = ostd::time::now_ns().saturating_add(CALL_NS);
+    }
+
+    /// Fala com a Faixa, se já é hora: tira o que não vale, lê a resposta do
+    /// usuário e avisa do teto.
     fn poll(&mut self) {
         let now = ostd::time::now_ns();
-        let Some(id) = self.request.filter(|_| now >= self.ask_at) else {
+        if now < self.ask_at {
             return;
-        };
+        }
         self.ask_at = now.saturating_add(ASK_NS);
-        let answer = self
-            .strip
-            .map(|ep| faixa(ep).answer(&mut self.session.buffer, id));
-        let answer = match answer {
-            Some(Ok(Ok(Answer::Pending))) => return,
-            // O `displayd` não atendeu: pergunta de novo, com folga para os
-            // outros pedidos.
-            Some(Err(Error::TimedOut)) => {
-                self.ask_at = ostd::time::now_ns().saturating_add(CALL_NS);
-                return;
+        if self.stale {
+            self.withdraw();
+        } else if let Some(id) = self.request {
+            self.poll_answer(id);
+        } else if let Some(id) = self.alert {
+            match self.answer(id) {
+                Some(Answer::Pending) => {}
+                Some(_) => self.alert = None,
+                None => {
+                    self.alert = None;
+                    self.core.alert_lost();
+                }
             }
-            Some(Ok(Ok(Answer::Accepted))) => Ok(()),
-            Some(Ok(Ok(Answer::Refused))) => Err(policyd::Denial::User),
-            Some(Err(_)) => {
-                self.unplug();
-                Err(policyd::Denial::NoDisplay)
+        } else if self.core.alert_due() {
+            let kind = Kind::Alert;
+            match raise(&mut self.session, &mut self.strip, kind, policyd::ALERT) {
+                Raised::Shown(id) => self.alert = Some(id),
+                // Sem Faixa toda confirmação já é negada: não há o que avisar.
+                Raised::Refused => {}
+                Raised::Lost => {
+                    self.stale = true;
+                    return;
+                }
             }
+            self.core.alerted(ostd::time::now_ns());
+        }
+    }
+
+    /// A resposta do pedido `id`. `None`: a Faixa o perdeu.
+    fn answer(&mut self, id: u32) -> Option<Answer> {
+        match faixa(self.strip?).answer(&mut self.session.buffer, id) {
+            Ok(answer) => answer.ok(),
+            Err(Error::TimedOut) => {
+                self.rest();
+                Some(Answer::Pending)
+            }
+            Err(_) => {
+                unplug(&mut self.strip);
+                None
+            }
+        }
+    }
+
+    /// Lê a resposta da confirmação. Uma que a Faixa perdeu conta como negada:
+    /// não se pergunta de novo por conta própria.
+    fn poll_answer(&mut self, id: u32) {
+        let answer = match self.answer(id) {
+            Some(Answer::Pending) => return,
+            Some(Answer::Accepted) => Ok(()),
+            Some(Answer::Refused) => Err(policyd::Denial::User),
             _ => Err(policyd::Denial::NoDisplay),
         };
         self.request = None;
@@ -211,7 +309,14 @@ impl Service {
             Some(d) => ipc::monta(&mut self.session.buffer, d.rotulo, &out[..d.corpo])?,
             None => Message::new(osvc::REPLY_BAD_MESSAGE, &[]),
         };
-        let _ = ipc::send(reply, &answer, 0);
+        let sent = ipc::send(reply, &answer, 0);
+        // Quem desistiu de esperar não sabe o número: nem a pergunta nem a
+        // autorização servem a alguém.
+        if let (Err(_), Some(auth)) = (sent, self.fresh.take())
+            && self.core.abandon(ostd::time::now_ns(), auth, &mut Log)
+        {
+            self.withdraw();
+        }
         Ok(true)
     }
 
@@ -241,6 +346,10 @@ impl wire::Policy for Service {
         context: Origin,
     ) -> Result<Ticket, Denial> {
         let now = ostd::time::now_ns();
+        // A pergunta de uma instância morta não prende a que veio depois.
+        if self.core.reap(now, ctx.badge, &mut Log) {
+            self.withdraw();
+        }
         let step = Step {
             caller: ctx.badge,
             request,
@@ -250,19 +359,24 @@ impl wire::Policy for Service {
             context: context.0,
         };
         let outcome = self.core.authorize(now, &step, draw(), &mut Log);
-        let (auth, waiting) = match outcome.map_err(denial)? {
-            Outcome::Free => (0, false),
-            Outcome::Granted(auth) => (auth, false),
-            Outcome::Confirm(auth) => {
-                self.request = self.show();
-                self.ask_at = 0;
-                if self.request.is_none() {
-                    self.core.not_shown(now, &mut Log);
-                }
-                return self.status(ctx, auth);
+        match outcome.map_err(denial)? {
+            Outcome::Free => Ok(Ticket {
+                auth: 0,
+                waiting: false,
+            }),
+            Outcome::Granted(auth) => {
+                self.fresh = Some(auth);
+                Ok(Ticket {
+                    auth,
+                    waiting: false,
+                })
             }
-        };
-        Ok(Ticket { auth, waiting })
+            Outcome::Confirm(auth) => {
+                self.fresh = Some(auth);
+                self.show();
+                self.status(ctx, auth)
+            }
+        }
     }
 
     fn status(&mut self, ctx: &Contexto, auth: u64) -> Result<Ticket, Denial> {
@@ -331,7 +445,10 @@ fn main(start: Start) -> ! {
         core: Core::new(factory()),
         strip: None,
         request: None,
+        alert: None,
+        stale: false,
         ask_at: 0,
+        fresh: None,
     };
     if svc.session.ready().is_ok()
         && let Err(e) = serve(&mut svc, policy, redeem, quota)

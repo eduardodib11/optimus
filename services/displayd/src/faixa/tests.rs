@@ -246,6 +246,27 @@ fn geracao_nova_do_pedinte_derruba_os_pedidos_da_antiga() {
 }
 
 #[test]
+fn o_pedinte_retira_os_proprios_pedidos_e_so_eles() {
+    let (mut s, id) = asked(Kind::Confirm);
+    s.request(A, "keyd", Kind::Alert, "x").unwrap();
+    let other = s.request(B, "authd", Kind::Alert, "y").unwrap();
+    s.take_change();
+    s.withdraw(A);
+    assert_eq!(s.answer(A, id), Err(Error::BadRequest));
+    assert_eq!(s.answer(B, other), Ok(Answer::Pending));
+    assert_eq!(s.take_change(), Change::Screen);
+    // As vagas voltam, e o pedido de `B` só vale depois de aparecer.
+    assert_eq!(tap(&mut s, ENTER, 9 * T), None);
+    for _ in 0..2 {
+        s.request(A, "keyd", Kind::Alert, "x").unwrap();
+    }
+    // Retirar o que não é o mostrado não mexe na tela.
+    s.take_change();
+    s.withdraw(A);
+    assert_eq!(s.take_change(), Change::None);
+}
+
+#[test]
 fn o_que_muda_na_tela() {
     let mut s = strip();
     assert_eq!(s.take_change(), Change::None);

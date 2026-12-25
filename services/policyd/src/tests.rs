@@ -483,6 +483,81 @@ fn tres_confirmacoes_por_pedido_e_vinte_por_hora() {
     assert!(ask(&mut c, T + HOUR_NS, 999, EXEC));
 }
 
+#[test]
+fn passar_do_teto_avisa_o_usuario_uma_vez_por_hora() {
+    let (mut c, mut log) = (core(), Log::new());
+    let body = path("a.txt");
+    let mut now = T;
+    let mut ask = |c: &mut Core<'_>, now, auth, request| {
+        let mut s = step(FOREVER, &body, &[USER]);
+        s.request = request;
+        let r = c.authorize(now, &s, auth, &mut log);
+        c.answered(now, Err(Denial::User), &mut log);
+        r
+    };
+    for auth in 1..=MAX_PER_REQUEST as u64 {
+        assert!(ask(&mut c, now, auth, 1).is_ok());
+        assert!(!c.alert_due());
+    }
+    assert_eq!(ask(&mut c, now, 50, 1), Err(Denial::Limit));
+    assert!(c.alert_due());
+    c.alerted(now);
+    assert!(!c.alert_due());
+    // Insistir não enche a Faixa de avisos.
+    now = T + HOUR_NS - 1;
+    assert_eq!(ask(&mut c, now, 51, 1), Err(Denial::Limit));
+    assert!(!c.alert_due());
+    // Um aviso que a Faixa perdeu volta.
+    c.alert_lost();
+    assert!(c.alert_due());
+    c.alerted(T);
+    assert_eq!(ask(&mut c, T + HOUR_NS, 52, 1), Err(Denial::Limit));
+    assert!(c.alert_due());
+}
+
+#[test]
+fn o_aviso_do_teto_cabe_na_faixa() {
+    use displayd::faixa::{Kind, Strip};
+    let shown = Strip::new(640, 480).request(1, "policyd", Kind::Alert, ALERT);
+    assert!(shown.is_ok(), "{shown:?}");
+}
+
+#[test]
+fn instancia_nova_do_pedinte_derruba_a_pergunta_da_morta() {
+    let (mut c, mut log, hash) = waiting();
+    // Nem a mesma instância nem outro serviço mexem na pergunta.
+    assert!(!c.reap(T, EXEC, &mut log));
+    assert!(!c.reap(T, OTHER + (1 << 32), &mut log));
+    assert!(c.open());
+    assert!(c.reap(T, EXEC + (1 << 32), &mut log));
+    assert!(!c.open());
+    assert_eq!(
+        log.lines.last().unwrap().0,
+        Verdict::Denied(Denial::BadRequest)
+    );
+    // O sim que chegar depois não vale para ninguém.
+    c.answered(T, Ok(()), &mut log);
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut log));
+    assert!(!c.reap(T, EXEC + (1 << 32), &mut log));
+}
+
+#[test]
+fn numero_que_o_pedinte_nao_recebeu_morre() {
+    // Pergunta aberta: sai da Faixa.
+    let (mut c, mut log, hash) = waiting();
+    assert!(!c.abandon(T, 8, &mut log));
+    assert!(c.open());
+    assert!(c.abandon(T, 9, &mut log));
+    assert!(!c.open());
+    c.answered(T, Ok(()), &mut log);
+    assert!(!c.redeem(T, 9, FOREVER, &hash, EXEC, &mut log));
+    // Já autorizado: a vaga volta, e não há o que tirar da Faixa.
+    let (mut c, hash) = granted();
+    assert!(!c.abandon(T, 9, &mut log));
+    assert!(!c.live(T));
+    assert!(!c.redeem(T, 9, "files.trash", &hash, EXEC, &mut log));
+}
+
 // ---- auditoria ----
 
 #[test]

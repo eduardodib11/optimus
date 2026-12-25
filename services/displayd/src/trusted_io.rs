@@ -66,6 +66,11 @@ impl Trusted for Server<'_> {
         }
     }
 
+    fn withdraw(&mut self, ctx: &Contexto) -> Result<(), TrustedError> {
+        self.strip.withdraw(ctx.badge);
+        Ok(())
+    }
+
     fn password(&mut self, ctx: &Contexto, request: u32) -> Result<&[u8], TrustedError> {
         let secret = self.strip.password(ctx.badge, request).map_err(wire)?;
         Ok(self.secret.insert(secret).bytes())

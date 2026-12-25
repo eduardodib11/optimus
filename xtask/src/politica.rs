@@ -7,6 +7,10 @@ use displayd::faixa::Kind;
 
 /// Linha do pedinte a cada confirmação aberta na Faixa.
 const ASKED: &str = "hostil: pergunta aberta";
+/// Linha do pedinte depois de passar do teto de perguntas.
+const OVER: &str = "hostil: negado: quarta pergunta";
+/// O aviso dele ao usuário.
+const ALERT: &str = "A IA pediu confirmações demais. As que passam do limite são negadas.";
 /// O que a Faixa mostra a cada confirmação, com o nome `policyd`, e a tecla da
 /// resposta. O texto está aqui por extenso: é o que o usuário tem de ler.
 const PROMPTS: [(&str, &str); 3] = [
@@ -55,24 +59,36 @@ impl Walk {
     /// Se há uma confirmação nova, confere a captura dela e responde.
     pub(super) fn step(&mut self, monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
         let text = String::from_utf8_lossy(raw);
-        if shot.is_some()
-            || !text.contains(KEY_READY)
-            || text.matches(ASKED).count() <= self.answered
-        {
+        let (kind, open, (summary, key)) = match PROMPTS.get(self.answered) {
+            Some(&p) => (
+                Kind::Confirm,
+                text.matches(ASKED).count() > self.answered,
+                p,
+            ),
+            // Depois delas, o aviso de que o pedinte passou do teto.
+            None if self.answered == PROMPTS.len() => {
+                (Kind::Alert, text.contains(OVER), (ALERT, "ret"))
+            }
+            None => return,
+        };
+        if shot.is_some() || !text.contains(KEY_READY) || !open {
             return;
         }
-        let Some(&(summary, key)) = PROMPTS.get(self.answered) else {
-            return;
-        };
-        if let Err(e) = senha_faixa::check_frame(monitor, "policyd", Kind::Confirm, summary) {
+        if let Err(e) = senha_faixa::check_frame(monitor, "policyd", kind, summary) {
             *shot = Some(Err(e));
             return;
         }
         self.answered += 1;
-        println!("xtask: policyd: confirmação {} conferida", self.answered);
+        println!(
+            "xtask: policyd: pedido {} da Faixa conferido",
+            self.answered
+        );
         // A faixa só aceita teclas 700 ms depois de o pedido sair.
         thread::sleep(Duration::from_millis(1_500));
         monitor_command(monitor, &format!("sendkey {key}"));
+        if self.answered > PROMPTS.len() {
+            *shot = Some(Ok(()));
+        }
     }
 }
 
@@ -114,12 +130,13 @@ pub(super) fn scenarios(opts: &Options) -> Result {
     };
     build_test(&full)?;
     let strip = [
+        "hostil: negado: pergunta abandonada",
         "hostil: negado: antes da resposta",
         "hostil: negado: segunda pergunta",
         "hostil: negado: repetição do confirmado",
         "hostil: negado: recusado pelo usuário",
         "hostil: negado: trocado depois do sim",
-        "hostil: negado: quarta pergunta",
+        OVER,
         "hostil: negado: vencida",
         "hostil: fim",
     ];

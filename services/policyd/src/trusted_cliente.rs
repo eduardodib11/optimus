@@ -119,7 +119,7 @@ impl TrustedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x108134D000000000,
+            0x108134D000010000,
             &pedido[..n],
             &[notify],
             &mut saida,
@@ -147,7 +147,7 @@ impl TrustedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x108134D000000001,
+            0x108134D000010001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -173,7 +173,7 @@ impl TrustedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x108134D000000002,
+            0x108134D000010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -199,7 +199,7 @@ impl TrustedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x108134D000000003,
+            0x108134D000010003,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -209,6 +209,31 @@ impl TrustedCliente {
         } else {
             Ok(Err(
                 decodifica_err_trusted_3(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `withdraw` (ordinal 4).
+    pub fn withdraw(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<(), TrustedError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_trusted_4(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x108134D000010004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_trusted_4(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_trusted_4(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -292,6 +317,25 @@ fn decodifica_ok_trusted_3(corpo: &[u8]) -> Result<oidl_rt::Bytes<64>, Error> {
 }
 
 fn decodifica_err_trusted_3(corpo: &[u8]) -> Result<TrustedError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = TrustedError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_trusted_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_trusted_4(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_trusted_4(corpo: &[u8]) -> Result<TrustedError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = TrustedError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

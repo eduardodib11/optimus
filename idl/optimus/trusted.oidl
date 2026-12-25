@@ -15,7 +15,11 @@
 //
 // `NoDisplay`: sem vídeo, ou o pedido não cabe inteiro na tela; a faixa nunca
 // mostra um resumo cortado.
-package optimus.display @1.0;
+//
+// Trusted@1.1 (T-835): `withdraw` encerra todos os pedidos de quem chama. É
+// para quem desistiu de esperar um `confirm`: o pedido pode ter aberto depois,
+// e o número dele se perdeu.
+package optimus.display @1.1;
 
 enum TrustedError : u8 { BadRequest, Limit, NoDisplay }
 
@@ -28,4 +32,5 @@ interface Trusted {
     confirm(kind: Kind, summary: string<640>) -> result<u32, TrustedError>;
     answer(request: u32) -> result<Answer, TrustedError>;
     password(request: u32) -> result<vec<u8, 64>, TrustedError>;
+    withdraw() -> result<(), TrustedError>;
 }
