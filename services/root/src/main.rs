@@ -109,6 +109,8 @@ struct Boot {
     /// Linhas de pressão de memória, baixa e crítica (ADR 0038, item 5); 0
     /// se ausentes.
     pressure: [Handle; 2],
+    /// Cota de páginas grandes (ADR 0082, item 6); 0 se não houver reserva.
+    pages: Handle,
 }
 
 /// Sem ninguém no endpoint, receber com prazo vencido dá `TimedOut` e
@@ -359,7 +361,7 @@ fn table_entry_nth(aspace: Handle, table: Handle, kind: u32, nth: usize) -> Resu
 /// fecharia o ciclo da ADR 0029, que deixaria o processo inteiro preso na
 /// cota depois da saída. Para mexer em si mesmo, o `svcmgr` usa
 /// `thread = 0` (ADR 0039, item 3).
-fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 2]), Error> {
+fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 3]), Error> {
     let fs_map = map_bootfs(b)?;
     let fs = obfs::Image::parse(fs_map.bytes()).map_err(|_| Error::InvalidArgument)?;
     let elf = fs.find("svcmgr").ok_or(Error::InvalidArgument)?;
@@ -395,25 +397,31 @@ fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 2]), Error> {
     // `root` apaga as dele: a linha vive só enquanto o `svcmgr` e o `memd`
     // a seguram, e a `Notification` que o `memd` liga a ela não fica presa
     // na cota depois que os dois saem.
-    let mut pressure = [0u64; 2];
-    for (slot, line) in pressure.iter_mut().zip(b.pressure) {
+    let mut words = [0u64; 3];
+    for (slot, line) in words.iter_mut().zip(b.pressure) {
         if line.raw() != 0 {
             *slot = u64::from(child.give(line, Rights::BIND | Rights::ACK, 0)?.raw());
             let _ = ostd::cap::delete(line);
         }
+    }
+    // A cota de páginas grandes vai junto: o `svcmgr` a reparte entre os
+    // serviços com `mem:pages:` (ADR 0082, item 6).
+    if b.pages.raw() != 0 {
+        let pages = child.give(b.pages, Rights::CREATE | Rights::SPLIT, 0)?;
+        words[2] = u64::from(pages.raw());
     }
     child.start([
         u64::from(ep_child.raw()),
         handle_pair(bootfs, quota),
         handle_pair(log, klog),
     ])?;
-    Ok((ep, child.cspace, pressure))
+    Ok((ep, child.cspace, words))
 }
 
 /// Atende o primeiro contato do `svcmgr` no endpoint do `root`. Só o badge
 /// [`ROOT_BADGE`] é aceito; qualquer outro recebe `AccessDenied` e o
 /// atendimento termina com erro.
-fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, pressure: [u64; 2]) -> Result<(), Error> {
+fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, words: [u64; 3]) -> Result<(), Error> {
     let deadline = ostd::time::now_ns() + SVCMGR_WAIT_NS;
     let rec = ipc::recv(ep, reply, deadline)?;
     if rec.badge != ROOT_BADGE || rec.msg.label != LABEL_OLA {
@@ -423,7 +431,7 @@ fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, pressure: [u64; 2]) -> Resu
     }
     // A resposta leva a janela ECAM e a cota de dispositivo (T-402), que o
     // `svcmgr` põe no pool como `kernel:ecam` e `kernel:device`.
-    let mut ok = Message::new(LABEL_OK, &pressure);
+    let mut ok = Message::new(LABEL_OK, &words);
     let mut buffer = None;
     if b.ecam.raw() != 0 && b.device.raw() != 0 {
         let mut buf = Buffer::new(b.quota, b.aspace, b.thread, ipc::DEFAULT_BUFFER_VA)?;
@@ -465,9 +473,9 @@ fn espera_svcmgr(b: Boot, ep: Handle, reply: Handle, cspace: Handle) -> Result<(
 
 /// Cria o `svcmgr`, atende o contato dele e espera ele terminar.
 fn svcmgr(b: Boot) -> Result<(), Error> {
-    let (ep, cspace, pressure) = spawn_svcmgr(b)?;
+    let (ep, cspace, words) = spawn_svcmgr(b)?;
     let reply = create(b.quota, ObjectType::Reply, 0)?;
-    atende_svcmgr(b, ep, reply, pressure)?;
+    atende_svcmgr(b, ep, reply, words)?;
     espera_svcmgr(b, ep, reply, cspace)
 }
 
@@ -503,6 +511,8 @@ fn main(start: Start) -> ! {
         ecam: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_ECAM)
             .unwrap_or(Handle::from_raw(0)),
         dsdt: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_ACPI_DSDT)
+            .unwrap_or(Handle::from_raw(0)),
+        pages: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_PAGES_QUOTA)
             .unwrap_or(Handle::from_raw(0)),
         pressure: [0, 1].map(|nth| {
             table_entry_nth(

@@ -28,7 +28,7 @@ const SCRATCH_VA: u64 = 0x7200_0000;
 
 /// Os trechos, com o deslocamento de cada um na página.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stub {
+pub enum Stub {
     /// `thread_exit(rdi, 0)`.
     Exit = 0x00,
     /// `thread_exit(rdi, EXIT_GROUP)`.
@@ -43,6 +43,12 @@ enum Stub {
     FutexWait = 0x50,
     /// `ipc_call(rdi)` (mensagem vazia, sem prazo) em laço.
     IpcCall = 0x60,
+    /// `thread_exit([rdi], 0)`: lê e sai com o que leu.
+    Load = 0x70,
+    /// Escreve `rdi` em `[rdi]` e faz `thread_exit(rdi, 0)`.
+    Store = 0x80,
+    /// Lê `[rdi]` para sempre.
+    LoadLoop = 0x90,
 }
 
 /// Código de máquina de cada trecho.
@@ -81,16 +87,32 @@ const STUBS: &[(Stub, &[u8])] = &[
         Stub::IpcCall,
         &[0xB8, 0x14, 0, 0, 0, 0x0F, 0x05, 0xEB, 0xF7],
     ),
+    // mov rdi, [rdi]; xor esi, esi; mov eax, 33; syscall; ud2
+    (
+        Stub::Load,
+        &[
+            0x48, 0x8B, 0x3F, 0x31, 0xF6, 0xB8, 0x21, 0, 0, 0, 0x0F, 0x05, 0x0F, 0x0B,
+        ],
+    ),
+    // mov [rdi], rdi; xor esi, esi; mov eax, 33; syscall; ud2
+    (
+        Stub::Store,
+        &[
+            0x48, 0x89, 0x3F, 0x31, 0xF6, 0xB8, 0x21, 0, 0, 0, 0x0F, 0x05, 0x0F, 0x0B,
+        ],
+    ),
+    // 1: mov rax, [rdi]; jmp 1b
+    (Stub::LoadLoop, &[0x48, 0x8B, 0x07, 0xEB, 0xFB]),
 ];
 
 /// A página de código e a de dados, para mapear nos filhos.
-struct Code {
+pub struct Code {
     code: Handle,
     data: Handle,
 }
 
 impl Code {
-    fn new(ctx: &Ctx) -> Result<Self, &'static str> {
+    pub fn new(ctx: &Ctx) -> Result<Self, &'static str> {
         const _: () = assert!(Syscall::ThreadExit as u32 == 0x21);
         const _: () = assert!(Syscall::NtfyWait as u32 == 0x17);
         const _: () = assert!(Syscall::FutexWait as u32 == 0x1D);
@@ -117,17 +139,17 @@ impl Drop for Code {
 
 /// Um processo filho: a tabela (com `DESTROY`), uma cópia sem `DESTROY`
 /// para ler o registro e ligar o evento, o espaço e as threads.
-struct Kid {
+pub struct Kid {
     cspace: Option<Handle>,
-    watch: Handle,
-    aspace: Handle,
+    pub watch: Handle,
+    pub aspace: Handle,
     threads: Vec<Handle>,
 }
 
 impl Kid {
     /// Tabela e espaço novos, com o código e os dados mapeados; `limit` é o
     /// limite de threads vivas (0 = sem).
-    fn new(q: Handle, code: &Code, limit: u64) -> Result<Self, &'static str> {
+    pub fn new(q: Handle, code: &Code, limit: u64) -> Result<Self, &'static str> {
         let cspace = create(q, ObjectType::CapSpace, limit).map_err(|_| "create(cspace)")?;
         let watch = mint(cspace, Rights::MANAGE | Rights::BIND, 0, None).map_err(|_| "mint")?;
         let aspace = create(q, ObjectType::AddressSpace, 0).map_err(|_| "create(aspace)")?;
@@ -143,13 +165,13 @@ impl Kid {
     }
 
     /// Copia `h` para a tabela do filho com `rights`.
-    fn give(&self, h: Handle, rights: Rights) -> Result<Handle, &'static str> {
+    pub fn give(&self, h: Handle, rights: Rights) -> Result<Handle, &'static str> {
         mint(h, rights, 0, Some(self.watch)).map_err(|_| "mint no filho")
     }
 
     /// Cria uma thread do filho (sem iniciar) em `stub`; com `cpu`, só roda
     /// nela.
-    fn thread(&mut self, q: Handle, cpu: Option<usize>) -> Result<Handle, &'static str> {
+    pub fn thread(&mut self, q: Handle, cpu: Option<usize>) -> Result<Handle, &'static str> {
         let t = create(q, ObjectType::Thread, 0).map_err(|_| "create(thread)")?;
         self.threads.push(t);
         let sc = create(q, ObjectType::SchedContext, 0).map_err(|_| "create(sc)")?;
@@ -168,7 +190,7 @@ impl Kid {
     }
 
     /// Cria e inicia uma thread em `stub` com `arg` em `rdi`.
-    fn run(
+    pub fn run(
         &mut self,
         q: Handle,
         stub: Stub,
@@ -181,7 +203,7 @@ impl Kid {
     }
 
     /// `cap_delete(DESTROY)` da tabela.
-    fn destroy(&mut self) -> Outcome {
+    pub fn destroy(&mut self) -> Outcome {
         let cs = self.cspace.take().ok_or("já encerrado")?;
         cap::destroy(cs).map_err(|_| "DESTROY do processo")
     }
@@ -199,13 +221,13 @@ impl Drop for Kid {
     }
 }
 
-fn start(t: Handle, stub: Stub, arg: u64) -> Result<(), Error> {
+pub fn start(t: Handle, stub: Stub, arg: u64) -> Result<(), Error> {
     let rsp = DATA_VA + PAGE_SIZE - 8;
     thread::start(t, CODE_VA + stub as u64, rsp, [arg, 0, 0])
 }
 
 /// Registro de morte de `h`, ou zeros enquanto vive.
-fn death(h: Handle) -> Result<(u8, u64), &'static str> {
+pub fn death(h: Handle) -> Result<(u8, u64), &'static str> {
     let d = cap::death(h).map_err(|_| "sys_info(2)")?;
     Ok(d.map_or((0, 0), |Death { cause, code, .. }| (cause, code)))
 }
@@ -224,7 +246,7 @@ fn ntfy_poll(n: Handle) -> Result<u64, &'static str> {
 
 /// Cede a vez por uns `ms` milissegundos (para os filhos rodarem e
 /// bloquearem).
-fn settle(ms: u64) {
+pub fn settle(ms: u64) {
     let until = ostd::time::now_ns() + ms * 1_000_000;
     while ostd::time::now_ns() < until {
         thread::yield_now();

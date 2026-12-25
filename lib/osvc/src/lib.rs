@@ -140,7 +140,8 @@ pub const MAX_BOOT_BYTES: usize = 16 + MAX_CAPS * CAP_DESC_BYTES;
 
 /// `kind` do canal de controle.
 pub const KIND_CONTROL: u8 = 0;
-/// `kind` de `mem:`; a cota do processo tem `index` [`QUOTA_INDEX`].
+/// `kind` de `mem:`; a cota do processo tem `index` [`QUOTA_INDEX`] e a de
+/// páginas grandes, a posição em `needs`.
 pub const KIND_MEM: u8 = 2;
 /// `kind` de uma interface provida.
 pub const KIND_PROVIDE: u8 = 6;
@@ -189,6 +190,15 @@ impl Boot {
     #[must_use]
     pub fn quota(&self) -> Option<u32> {
         self.find(KIND_MEM, QUOTA_INDEX).map(|c| c.handle)
+    }
+
+    /// A cota de páginas grandes (`mem:pages:`; ADR 0082, item 6).
+    #[must_use]
+    pub fn pages(&self) -> Option<u32> {
+        self.caps()
+            .iter()
+            .find(|c| c.kind == KIND_MEM && c.index != QUOTA_INDEX)
+            .map(|c| c.handle)
     }
 
     /// O endpoint da interface provida `name_hash`.

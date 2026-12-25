@@ -47,7 +47,8 @@ pub enum Error {
 pub enum NeedKind {
     /// Interface de serviço.
     Svc,
-    /// Cota de memória.
+    /// Cota de memória: a do processo, sem nome, ou a de páginas grandes, com
+    /// o nome [`PAGES`].
     Mem,
     /// Dispositivo.
     Dev,
@@ -59,6 +60,9 @@ pub enum NeedKind {
     /// `netd` a pede ao `svcmgr` (`net_policy`).
     Net,
 }
+
+/// Nome da necessidade `mem:pages:` (ADR 0082, item 6).
+pub const PAGES: &str = "pages";
 
 /// Uma necessidade.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +79,14 @@ pub struct Need {
     pub name: String,
     /// Bytes da cota, quando `Mem`.
     pub value: u64,
+}
+
+impl Need {
+    /// É a cota de páginas grandes (`mem:pages:`)?
+    #[must_use]
+    pub fn is_pages(&self) -> bool {
+        self.kind == NeedKind::Mem && self.name == PAGES
+    }
 }
 
 /// Uma provisão.
@@ -109,6 +121,23 @@ pub struct Oman {
     pub needs: Vec<Need>,
     /// Provisões.
     pub provides: Vec<Provide>,
+}
+
+impl Oman {
+    /// Bytes da cota do processo (`mem:quota:`), 0 sem ela.
+    #[must_use]
+    pub fn quota_bytes(&self) -> u64 {
+        self.needs
+            .iter()
+            .find(|n| n.kind == NeedKind::Mem && !n.is_pages())
+            .map_or(0, |n| n.value)
+    }
+
+    /// A necessidade `mem:pages:`, se houver.
+    #[must_use]
+    pub fn pages(&self) -> Option<&Need> {
+        self.needs.iter().find(|n| n.is_pages())
+    }
 }
 
 fn u16_at(b: &[u8], at: usize) -> Result<u16, Error> {
@@ -209,12 +238,16 @@ pub fn parse(b: &[u8]) -> Result<Oman, Error> {
             return Err(Error::Reserved);
         }
         reserved_zero(b, at + 6, 2)?;
+        let name = text_at(b, at + 8)?;
+        if kind == NeedKind::Mem && !name.is_empty() && name != PAGES {
+            return Err(Error::Format);
+        }
         needs.push(Need {
             kind,
             optional: flags == 1,
             minor: u16_at(b, at + 2)?,
             major: u16_at(b, at + 4)?,
-            name: text_at(b, at + 8)?,
+            name,
             value: u64_at(b, at + 16)?,
         });
     }
@@ -335,6 +368,27 @@ mod tests {
         assert_eq!(m.needs[1].kind, NeedKind::Mem);
         assert_eq!(m.needs[1].value, 4 << 20);
         assert_eq!(m.provides[0].name, "optimus.log.Log");
+    }
+
+    /// ADR 0082, item 6: `mem:pages:` não se confunde com a cota do processo,
+    /// venha antes ou depois dela.
+    #[test]
+    fn paginas_grandes_ao_lado_da_cota() {
+        let m = manifest("modeld", &["mem:pages:226MiB?"], &[]);
+        assert_eq!(m.quota_bytes(), 4 << 20);
+        let p = m.pages().expect("mem:pages");
+        assert!(p.optional && p.is_pages());
+        assert_eq!(p.value, 226 << 20);
+        let sem = manifest("a", &[], &[]);
+        assert_eq!((sem.quota_bytes(), sem.pages()), (4 << 20, None));
+        // Outro nome em `mem:` não passa pelo leitor.
+        let src = "[service]\nname = \"a\"\nbinary = \"svc/a\"\npriority = 130\nrestart = \"never\"\n\
+             [capabilities]\nneeds = [\"mem:quota:4MiB\", \"mem:pages:2MiB\"]\nprovides = []\n[limits]\nmax_threads = 2\n";
+        let mut bytes = mkmanifest::encode(&mkmanifest::parse(src).unwrap(), b"e").unwrap();
+        assert!(parse(&bytes).is_ok());
+        let at = bytes.windows(5).position(|w| w == b"pages").unwrap();
+        bytes[at] = b'q';
+        assert_eq!(parse(&bytes), Err(Error::Format));
     }
 
     #[test]

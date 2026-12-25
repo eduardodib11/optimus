@@ -43,3 +43,21 @@ Há mais dois custos. Cada página de 4 KiB de um `MemoryObject` leva 8 bytes de
 1. Cota própria de blocos de 2 MiB, reservada no boot, só para objetos grandes.
 2. Padrão da reserva: RAM livre menos 192 MiB, ajustável por `paginas=`.
 3. Pesos carregados inteiros na memória, sem paginação sob demanda na v1.
+
+## Notas da implementação (T-812, 2026-12-25)
+
+- **Páginas inteiras.** Uma página de 2 MiB não se parte: endereço, tamanho e
+  início no objeto são múltiplos de 2 MiB, e `vm_unmap` ou `vm_protect` com um
+  corte no meio de uma delas dá `InvalidArgument`. `EXEC` dá `AccessDenied`.
+- **Tabelas vazias.** Onde antes houve páginas de 4 KiB fica uma tabela vazia.
+  O `vm_map` de um objeto grande a tira, invalida em todas as CPUs e só então
+  a devolve, porque a CPU guarda em cache também as entradas intermediárias.
+- **Entrega.** O kernel põe a cota da reserva na tabela de partida do `root`
+  (`KIND_PAGES_QUOTA`), com `CREATE` e `SPLIT`; sem reserva, a entrada não
+  existe. O `root` a passa ao `svcmgr` na resposta do anúncio.
+- **Manifesto.** `mem:pages:<N>` aceita múltiplos de 2 MiB, no máximo um por
+  serviço, com `?` se for opcional. No `Boot` é um `CapDesc` de `kind` 2 com a
+  posição dele em `needs`. Sem reserva que chegue, o serviço não parte e o
+  `svcmgr` diz quanto faltou; com `?`, parte sem a cota.
+- **Reinício.** O serviço que cai recebe a mesma cota de volta, como a comum:
+  se outro processo ainda mapeia os pesos, eles seguem cobrados dela.
