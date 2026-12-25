@@ -27,6 +27,11 @@ panic = "abort"
 [profile.dev.package.utest]
 debug = 0
 
+# Os testes de SIMD do `oie` entram no `utest` (T-823): com a informação de
+# depuração o bootfs cresce 2 MiB e o boot de 96 MiB não tem memória.
+[profile.dev.package.oie]
+debug = 0
+
 # Idem para as bibliotecas de usuário: cada binário do bootfs leva a
 # informação de depuração delas e a cota do `root` paga a cópia (T-337).
 [profile.dev.package.ostd]
