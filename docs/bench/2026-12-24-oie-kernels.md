@@ -19,6 +19,13 @@ Bytes de peso lidos por segundo no produto de matriz por vetor, com 2.048 valore
 
 Entre execuções, as colunas de uma thread variam até uns 20%. A de quatro threads varia muito mais: o `Q4_K` em AVX2 deu de 20 a 41 GB/s, conforme o que a máquina fazia ao lado.
 
+O `Q6_K` (ADR 0092) entrou depois, com a máquina livre e a leitura antecipada desde o início:
+
+| Nível | Formato | cache, 1 thread | memória, 1 thread | memória, 4 threads |
+|---|---|---:|---:|---:|
+| SSE2 | `Q6_K` | 6,8 GB/s | 6,1 GB/s | 14,2 GB/s |
+| AVX2 | `Q6_K` | 22,5 GB/s | 12,2 GB/s | 31,1 GB/s |
+
 ## Leitura antecipada dos pesos
 
 Sem `prefetcht0`, uma thread lia os pesos da memória a um terço do que a mesma máquina entrega. Com o pedido 2 KiB adiante:
