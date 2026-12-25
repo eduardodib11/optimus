@@ -104,6 +104,9 @@ pub struct Geracao {
     linha: Vec<u8>,
     cabeca: Option<(Forma, Confianca)>,
     corpo: Vec<u8>,
+    /// Autocrítica em curso, com a confiança do rascunho: a saída só pode ser
+    /// um plano, e o `FIM` sem cabeçalho ainda é o de um plano.
+    revisao: Option<Confianca>,
     /// O plano aceito antes da autocrítica em curso.
     aceito: Option<Plano>,
     cancelado: bool,
@@ -141,6 +144,7 @@ impl Geracao {
             linha: Vec::new(),
             cabeca: None,
             corpo: Vec::new(),
+            revisao: None,
             aceito: None,
             cancelado: false,
             falhou: false,
@@ -157,9 +161,18 @@ impl Geracao {
         m.cancelar()
     }
 
+    /// A forma e a confiança do pedido até aqui.
+    fn lida(&self) -> (Forma, Confianca) {
+        let (forma, confianca) = self.cabeca.unwrap_or_default();
+        match self.revisao {
+            Some(rascunho) => (Forma::Plano, self.cabeca.map_or(rascunho, |_| confianca)),
+            None => (forma, confianca),
+        }
+    }
+
     /// Encerra sem o modelo (anel inválido ou `oie` caído).
     pub fn abandonar<S: Saida>(&mut self, s: &mut S) {
-        let (forma, confianca) = self.cabeca.unwrap_or_default();
+        let (forma, confianca) = self.lida();
         let motivo = if self.cancelado {
             Motivo::Cancelado
         } else {
@@ -189,7 +202,7 @@ impl Geracao {
         match self.cabeca {
             Some((Forma::Texto, _)) => {
                 // A autocrítica só pode devolver plano.
-                if self.aceito.is_some() || !carga.chunks(PEDACO).all(|p| s.grava(TEXTO, p)) {
+                if self.revisao.is_some() || !carga.chunks(PEDACO).all(|p| s.grava(TEXTO, p)) {
                     self.desiste(m);
                 }
             }
@@ -225,21 +238,22 @@ impl Geracao {
             return true;
         };
         self.tokens = self.tokens.saturating_add(do_modelo.tokens);
-        let (forma, confianca) = self.cabeca.unwrap_or_default();
+        let (forma, confianca) = self.lida();
         let motivo = do_modelo.motivo;
         if self.cancelado {
             fim(s, Motivo::Cancelado, forma, confianca, self.tokens);
             return true;
         }
         if let Some((Forma::Texto, _)) = self.cabeca
-            && self.aceito.is_none()
+            && self.revisao.is_none()
         {
             let motivo = if self.falhou { Motivo::Falha } else { motivo };
             fim(s, motivo, forma, confianca, self.tokens);
             return true;
         }
         // Daqui em diante, plano.
-        let inteiro = motivo == Motivo::Fim && !self.falhou && forma == Forma::Plano;
+        let inteiro =
+            motivo == Motivo::Fim && !self.falhou && matches!(self.cabeca, Some((Forma::Plano, _)));
         let erro = if inteiro {
             ops::parse(&self.corpo).err().map(|e| format!("{e}"))
         } else {
@@ -262,13 +276,13 @@ impl Geracao {
                 Motivo::Limite => Motivo::Incompleto,
                 outro => outro,
             };
-            let forma = self.cabeca.map_or(Forma::Texto, |c| c.0);
             fim(s, motivo, forma, confianca, self.tokens);
         }
         true
     }
 
-    /// Começa a autocrítica do plano em `self.corpo`, se há orçamento.
+    /// Começa a autocrítica do plano em `self.corpo`, se há orçamento. Se o
+    /// contexto do modelo não a comporta, `acrescentar` falha e ela não roda.
     fn critica<M: Motor>(&mut self, m: &mut M, gastos: u32, erro: Option<&str>) -> bool {
         let sobra = self.limite.saturating_sub(self.tokens);
         // A revisão pede pelo menos o tamanho do rascunho.
@@ -293,6 +307,7 @@ impl Geracao {
             .and_then(|()| m.gerar(sobra))
             .is_ok();
         if comecou {
+            self.revisao = Some(confianca);
             if erro.is_none() {
                 self.aceito = Some(Plano {
                     texto: core::mem::take(&mut self.corpo),

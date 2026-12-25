@@ -37,8 +37,10 @@ const LEMBRANCAS: u8 = 5;
 const MEMORIA: u32 = 8192;
 /// De quanto em quanto tempo o anel do modelo é olhado.
 const PASSO_NS: u64 = 1_000_000;
-/// Quanto esperar um provedor subir.
+/// Quanto esperar o `oie` subir.
 const ESPERA_NS: u64 = 10_000_000_000;
+/// Sem texto por este tempo, confere se o `oie` ainda vive.
+const SONDA_NS: u64 = 1_000_000_000;
 const CHAMADA_NS: u64 = 200_000_000;
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
@@ -63,20 +65,20 @@ fn resposta<T>(r: Result<Result<T, cliente::AiError>, Error>) -> Result<T, AiErr
     }
 }
 
-/// O endpoint de `interface`, esperando o provedor subir; `None` se o
-/// manifesto não o pede ou ele não vem.
-fn liga(s: &mut Session, interface: &[u8]) -> Option<Handle> {
+/// O endpoint de `interface`, esperando até `espera` ns o provedor subir (0:
+/// uma tentativa); `None` se o manifesto não o pede ou ele não vem.
+fn liga(s: &mut Session, interface: &[u8], espera: u64) -> Option<Handle> {
     let iid = hash(interface);
-    let ate = ostd::time::now_ns().saturating_add(ESPERA_NS);
-    while ostd::time::now_ns() < ate {
+    let ate = ostd::time::now_ns().saturating_add(espera);
+    loop {
         let prazo = ostd::time::now_ns().saturating_add(CHAMADA_NS);
         match s.connect_svc_until(iid, 0, prazo) {
             Ok(Ok(h)) => return Some(h),
             Ok(Err(SvcError::NotInManifest)) => return None,
-            _ => ostd::thread::yield_now(),
+            _ if ostd::time::now_ns() < ate => ostd::thread::yield_now(),
+            _ => return None,
         }
     }
-    None
 }
 
 /// Cria um `MemoryObject` de pelo menos `len` bytes.
@@ -178,6 +180,8 @@ struct Pedido {
     numero: u32,
     geracao: Geracao,
     sessao: Sessao,
+    /// Quando conferir o `oie`, se não vier texto antes.
+    sonda: u64,
 }
 
 struct Servico {
@@ -200,7 +204,7 @@ impl Servico {
     /// `abrir` e `anexar` no `oie`.
     fn abre(&mut self) -> Result<Sessao, AiError> {
         if self.infer.is_none() {
-            self.infer = liga(&mut self.s, b"optimus.ai.Infer@1");
+            self.infer = liga(&mut self.s, b"optimus.ai.Infer@1", ESPERA_NS);
         }
         let ep = self.infer.ok_or(AiError::Unavailable)?;
         let cli = InferCliente::new(ep);
@@ -262,7 +266,8 @@ impl Servico {
     /// lembranças. Devolve os itens e quantos ficaram de fora.
     fn lembra(&mut self, consulta: &str) -> (Vec<u8>, u32) {
         let nada = (Vec::new(), 0);
-        let Some(ep) = liga(&mut self.s, b"optimus.ai.Recall@1") else {
+        // A memória é opcional: uma tentativa só, sem segurar o pedido.
+        let Some(ep) = liga(&mut self.s, b"optimus.ai.Recall@1", 0) else {
             return nada;
         };
         let Ok(obj) = objeto(self.quota, u64::from(MEMORIA)) else {
@@ -284,35 +289,61 @@ impl Servico {
         r
     }
 
+    /// O `oie` ainda tem a sessão? Um texto vazio não muda uma geração em
+    /// curso (`Busy`); sem o processo, ou num processo novo, dá outro erro.
+    fn vivo(&mut self, sessao: &Sessao) -> bool {
+        let cli = InferCliente::new(sessao.ep);
+        let buf = &mut self.s.buffer;
+        let r = resposta(cli.acrescentar(buf, sessao.id, cliente::Papel::Dado, true, ""));
+        let vivo = matches!(r, Ok(()) | Err(AiError::Busy));
+        if !vivo && self.infer == Some(sessao.ep) {
+            apaga(&[sessao.ep]);
+            self.infer = None;
+        }
+        vivo
+    }
+
     /// Lê o que o modelo já escreveu.
     fn avanca(&mut self) {
         let Some(mut p) = self.atual.take() else {
             return;
         };
-        let Some(exec) = self.exec.as_mut() else {
+        let Some(mut exec) = self.exec.take() else {
             return self.fecha(p.sessao);
         };
         let mut reg = [0u8; 4096];
+        let agora = ostd::time::now_ns();
         let acabou = loop {
             match p.sessao.anel.pop(&mut reg) {
                 Ok(Some((kind, len))) => {
+                    p.sonda = agora.saturating_add(SONDA_NS);
                     let mut m = Modelo {
                         buf: &mut self.s.buffer,
                         quota: self.quota,
                         ep: p.sessao.ep,
                         id: p.sessao.id,
                     };
-                    if p.geracao.registro(&mut m, exec, kind, &reg[..len]) {
+                    if p.geracao.registro(&mut m, &mut exec, kind, &reg[..len]) {
                         break true;
                     }
                 }
-                Ok(None) => break false,
+                Ok(None) if agora < p.sonda => break false,
+                Ok(None) => {
+                    p.sonda = agora.saturating_add(SONDA_NS);
+                    if self.vivo(&p.sessao) {
+                        break false;
+                    }
+                    // Caiu no meio: o pedido falha (ADR 0081, item 8).
+                    p.geracao.abandonar(&mut exec);
+                    break true;
+                }
                 Err(_) => {
-                    p.geracao.abandonar(exec);
+                    p.geracao.abandonar(&mut exec);
                     break true;
                 }
             }
         };
+        self.exec = Some(exec);
         if acabou {
             self.fecha(p.sessao);
         } else {
@@ -373,6 +404,7 @@ impl Planner for Servico {
                     numero,
                     geracao,
                     sessao,
+                    sonda: ostd::time::now_ns().saturating_add(SONDA_NS),
                 });
                 Ok(())
             }
@@ -433,7 +465,8 @@ fn main(start: Start) -> ! {
         ostd::debug::print("ai-planner: sem endpoint");
         ostd::thread::exit()
     };
-    let mut corpo = [0u8; 64];
+    // Do tamanho da maior mensagem: um corpo grande é recusado, não derruba.
+    let mut corpo = [0u8; 4032];
     loop {
         let prazo = match servico.atual {
             Some(_) => ostd::time::now_ns().saturating_add(PASSO_NS),

@@ -3,7 +3,7 @@
 
 #![allow(clippy::many_single_char_names, reason = "o leitor de GBNF do teste")]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, TEXTO};
 use oai::contexto::{self, Especie, Registro};
@@ -402,6 +402,14 @@ fn a_autocritica_ruim_nao_estraga_o_rascunho() {
         assert_eq!(texto, PLANO_A, "{ruim:?}");
         assert_eq!((fim.motivo, fim.confianca), (Motivo::Fim, Confianca::Media));
     }
+    // Um rascunho torto seguido de "resposta": nada sai como resposta.
+    let saida: Saidas<'_> = &[
+        (&["plano media\n", "plan \"t\" { while }"], Motivo0::Fim),
+        (&["resposta alta\n", "Pronto, organizei."], Motivo0::Fim),
+    ];
+    let (_, texto, fim) = roda(&montagem(1, 100), saida);
+    assert_eq!(texto, "");
+    assert_eq!((fim.motivo, fim.forma), (Motivo::Falha, Forma::Plano));
     // Nem a que o modelo não consegue começar.
     let (_, texto, _) = roda(
         &montagem(1, 100),
@@ -580,7 +588,7 @@ impl<'a> Gbnf<'a> {
         }
         let dentro = |x: char| faixas.iter().any(|&(a, b)| (a..=b).contains(&x));
         // Do que está na classe, uma amostra com os casos chatos.
-        let amostra: Vec<char> = "abcxyz019_ .,:{}()[]\"\\/-ç€\n\r\t\u{7f}\u{202e}\u{2028}"
+        let amostra: Vec<char> = "abcxyz0123456789_ .,:{}()[]\"\\/-ç€\n\r\t\u{7f}\u{202e}\u{2028}"
             .chars()
             .filter(|&x| dentro(x) != negada)
             .collect();
@@ -637,6 +645,48 @@ fn atomo(s: &[char]) -> usize {
         }
         _ => 1,
     }
+}
+
+#[test]
+fn a_gramatica_escreve_qualquer_mes_e_dia() {
+    let completa = gramatica::completa();
+    let mut g = Gbnf::new(&completa, 31);
+    let (mut meses, mut dias) = (BTreeSet::new(), BTreeSet::new());
+    for _ in 0..3000 {
+        let mut s = String::new();
+        g.gera("dia", &mut s);
+        let data = s
+            .strip_prefix("date(\"")
+            .unwrap()
+            .strip_suffix("\")")
+            .unwrap();
+        meses.insert(data[5..7].parse::<u32>().unwrap());
+        dias.insert(data[8..].parse::<u32>().unwrap());
+    }
+    assert!(meses.into_iter().eq(1..=12));
+    assert!(dias.into_iter().eq(1..=31));
+}
+
+#[test]
+fn cancelar_na_autocritica_continua_um_plano() {
+    let mut falso = Falso::default();
+    falso
+        .saidas
+        .push_back((vec!["plano baixa\n", PLANO_A], Motivo0::Fim));
+    falso.saidas.push_back((vec![], Motivo0::Aberta));
+    let mut exec = Exec::default();
+    let mut g = Geracao::iniciar(&mut falso, &montagem(1, 100)).unwrap();
+    while falso.limites.len() < 2 {
+        let (kind, carga) = falso.anel.pop_front().unwrap();
+        g.registro(&mut falso, &mut exec, kind, &carga);
+    }
+    g.cancelar(&mut falso).unwrap();
+    let (kind, carga) = falso.anel.pop_front().unwrap();
+    assert!(g.registro(&mut falso, &mut exec, kind, &carga));
+    let fim = exec.fim.unwrap();
+    assert_eq!((fim.motivo, fim.forma), (Motivo::Cancelado, Forma::Plano));
+    assert_eq!(fim.confianca, Confianca::Baixa);
+    assert!(exec.texto.is_empty());
 }
 
 #[test]
