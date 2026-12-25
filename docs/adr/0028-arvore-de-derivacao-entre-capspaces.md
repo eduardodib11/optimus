@@ -80,7 +80,7 @@ toca duas tabelas.
   remotos sumirem; um descendente num `CapSpace` que morreu sem ser apagado
   deixa o marcador até o dono revogar o ancestral ou morrer.
   Nota (T-860): a referência fraca do elo segura no heap o bloco da tabela
-  morta, então cada elo, de pai ou de filho, cobra também esse bloco (208
+  morta, então cada elo, de pai ou de filho, cobra também esse bloco (256
   bytes) da cota de quem o guarda. Quem acumula marcadores para com
   `QuotaExceeded`, sem gastar memória do kernel que ninguém pagou.
 - A spec `CapRevoke.tla` modela a transferência entre tabelas, os marcadores

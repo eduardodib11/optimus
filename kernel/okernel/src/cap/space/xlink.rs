@@ -175,8 +175,10 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     /// Bytes cobrados por lugar na tabela de elos remotos.
     const XENTRY_BYTES: u64 = size_of::<XLinks<N, O>>() as u64;
     /// Bytes que um elo segura no heap depois de a outra tabela morrer: o
-    /// bloco do `Arc` dela, que só volta com a última referência fraca.
-    const PINNED_BYTES: u64 = object_bytes::<SpinLock<Self>>();
+    /// bloco do `Arc` dela, que só volta com a última referência fraca. Vai
+    /// arredondado como o slab o arredonda: são muitos blocos iguais, e a
+    /// diferença, somada, passaria da reserva do kernel.
+    const PINNED_BYTES: u64 = object_bytes::<SpinLock<Self>>().next_power_of_two();
 
     fn xfind(&self, index: u32) -> Result<usize, usize> {
         self.xlinks.binary_search_by_key(&index, |e| e.index)
