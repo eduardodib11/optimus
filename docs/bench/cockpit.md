@@ -5,15 +5,17 @@
 - CPU do host: Intel(R) Xeon(R) Processor @ 2.10GHz
 - QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
 
-Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 24 MiB, falha.
+Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 48 MiB, falha.
 
 Na T-748, `tarefa_misturados` passou de 106637 para 131921 porque a cena mudou: a spec do `hudcli` ganhou o cartão do formulário. Os demais números são os de antes.
 
 Na T-847, passou de 131921 para 255386 porque a cena mudou de novo: a spec do `hudcli` ganhou três listas para passar da altura da tela. Com a spec anterior, o código novo dá os mesmos 131921.
 
+Na T-872, `cota_bytes` passou de 18874368 (18 MiB) para 35651584 (34 MiB) porque as cotas são as da tela de 1920x1080, e o teto passou a ser o de 48 MiB da ADR 0091. Medido no QEMU (TCG), o heap mapeado vai a 8 MiB no `cockpit` e 2 MiB no `displayd` em 1280x720, e a 12 MiB e 4 MiB em 1920x1080; as superfícies são 3,4 MiB e 7,7 MiB.
+
 | Métrica | Valor |
 |---|---:|
-| `cota_bytes` | 18874368 |
+| `cota_bytes` | 35651584 |
 | `superficies_bytes` | 2384896 |
 | `boot_misturados` | 7218 |
 | `boot_apresentados` | 289280 |
@@ -58,4 +60,4 @@ Do cenário `cockpit: modos` (build de teste, depuração). Em TCG não valem pa
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 6 MiB, `displayd` 2 MiB.
 
-<!-- metricas: cota_bytes=18874368 superficies_bytes=2384896 boot_misturados=7218 boot_apresentados=289280 repouso_misturados=66237 repouso_apresentados=289280 conversa_misturados=6423 conversa_apresentados=289280 tarefa_misturados=255386 tarefa_apresentados=289280 foco_misturados=2034 foco_apresentados=289280 alerta_misturados=2635 alerta_apresentados=289280 resgate_misturados=4041 resgate_apresentados=289280 -->
+<!-- metricas: cota_bytes=35651584 superficies_bytes=2384896 boot_misturados=7218 boot_apresentados=289280 repouso_misturados=66237 repouso_apresentados=289280 conversa_misturados=6423 conversa_apresentados=289280 tarefa_misturados=255386 tarefa_apresentados=289280 foco_misturados=2034 foco_apresentados=289280 alerta_misturados=2635 alerta_apresentados=289280 resgate_misturados=4041 resgate_apresentados=289280 -->

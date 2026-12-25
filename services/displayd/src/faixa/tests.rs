@@ -331,3 +331,21 @@ fn ponteiro_sobre_um_botao_o_destaca() {
     s.pointer(0, 0, false, 0);
     assert!(pixels(&mut s) == plain);
 }
+
+#[test]
+fn a_faixa_sai_inteira_em_todos_os_tamanhos_de_tela() {
+    let worst = "W".repeat(MAX_SUMMARY);
+    for (w, h) in gpu_hal::SIZES {
+        let (w, h) = (u32::from(w), u32::from(h));
+        let mut s = Strip::new(w, h);
+        s.request(A, "keyd", Kind::Password, &worst).unwrap();
+        assert!(s.height() <= h, "{w}x{h}");
+        assert_eq!(s.band(0, BAND).len(), (w * BAND * 4) as usize);
+        let (accept, refuse) = s.buttons().unwrap();
+        for r in [accept, refuse.unwrap()] {
+            assert!(r.x + r.w <= w && r.y + r.h <= s.height(), "{w}x{h}: {r:?}");
+        }
+        // Os dois botões ficam na coluna do meio.
+        assert_eq!(refuse.unwrap().x, w - (accept.x + accept.w), "{w}x{h}");
+    }
+}

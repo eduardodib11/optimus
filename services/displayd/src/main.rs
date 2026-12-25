@@ -55,6 +55,8 @@ const FRAME_NS: u64 = 33_333_333;
 const WAIT_NS: u64 = 8_000_000_000;
 const TRY_NS: u64 = 50_000_000;
 const CALL_NS: u64 = 200_000_000;
+/// Modos lidos do driver.
+const MAX_MODES: usize = 8;
 /// Bits sinalizados ao cliente depois de um quadro: buffer livre e próximo
 /// quadro.
 const SIGNALS: u64 = 0b11;
@@ -133,8 +135,9 @@ impl gpu_hal::Device for Hal<'_> {
         }
     }
 
-    // Troca de modo e perda não são tratadas na v1: o `virtio-gpu` tem um
-    // modo só e `restart = "never"`; a perda aparece como erro no `present`.
+    // Troca de modo e perda não são tratadas na v1: só o `displayd` troca o
+    // modo, ao ligar o vídeo, e o `virtio-gpu` tem `restart = "never"`; a
+    // perda aparece como erro no `present`.
     fn poll_event(&mut self) -> Option<gpu_hal::Event> {
         None
     }
@@ -146,6 +149,32 @@ struct Screen {
     frame: Mapping,
     width: u32,
     height: u32,
+}
+
+/// Escolhe o modo pelo perfil (`displayd::modo`) e o põe na tela.
+fn set_mode(cli: &DisplayDeviceCliente, buf: &mut ipc::Buffer) -> Option<gpu_hal::Mode> {
+    let count = usize::from(cli.mode_count(buf).ok()?.ok()?).min(MAX_MODES);
+    let mut modes = [gpu_hal::Mode {
+        id: 0,
+        width: 0,
+        height: 0,
+    }; MAX_MODES];
+    for (index, m) in (0..).zip(&mut modes[..count]) {
+        let mode = cli.mode(buf, index).ok()?.ok()?;
+        *m = gpu_hal::Mode {
+            id: mode.id,
+            width: mode.width,
+            height: mode.height,
+        };
+    }
+    let cpus = ostd::thread::cpus().map_or(1, |(online, _)| online);
+    let mode = displayd::modo::choose(&modes[..count], cpus)?;
+    cli.set_mode(buf, mode.id).ok()?.ok()?;
+    ostd::debug::print_fmt(format_args!(
+        "displayd: modo {}x{}",
+        mode.width, mode.height
+    ));
+    Some(mode)
 }
 
 /// Espera o driver de vídeo partir e mapeia o quadro dele.
@@ -164,7 +193,7 @@ fn attach(s: &mut Session) -> Option<Screen> {
         ostd::time::sleep(ostd::time::Duration::from_nanos(TRY_NS));
     };
     let cli = DisplayDeviceCliente::new(ep);
-    let mode = cli.mode(&mut s.buffer, 0).ok()?.ok()?;
+    let mode = set_mode(&cli, &mut s.buffer)?;
     let object = cli
         .create_buffer(&mut s.buffer, mode.width, mode.height)
         .ok()?
