@@ -41,7 +41,7 @@ impl Walk {
         let Some(&(summary, typed)) = PROMPTS.get(self.answered) else {
             return;
         };
-        if let Err(e) = check_frame(monitor, summary) {
+        if let Err(e) = check_frame(monitor, "keyd", Kind::Password, summary) {
             *shot = Some(Err(e));
             return;
         }
@@ -72,10 +72,10 @@ impl Walk {
 }
 
 /// A faixa da captura é a que a `displayd::faixa` desenha no host para o
-/// pedido de senha do `keyd`, ainda sem nada digitado.
-fn check_frame(monitor: &Path, summary: &str) -> Result {
-    let shot = root().join("target/senha.ppm");
-    let request = Some(("keyd", Kind::Password, summary));
+/// pedido do serviço `name`, ainda sem nada digitado.
+pub(super) fn check_frame(monitor: &Path, name: &str, kind: Kind, summary: &str) -> Result {
+    let shot = root().join("target/pedido.ppm");
+    let request = Some((name, kind, summary));
     let mut last = String::from("sem captura");
     for _ in 0..10 {
         let _ = fs::remove_file(&shot);
@@ -91,7 +91,7 @@ fn check_frame(monitor: &Path, summary: &str) -> Result {
         }
         last = format!("{width}x{height}: {wrong} pixels fora do esperado");
     }
-    Err(format!("o pedido de senha não confere ({last})"))
+    Err(format!("o pedido do {name} não confere ({last})"))
 }
 
 /// O cenário: criar o volume, errar duas vezes, desbloquear e recusar com
