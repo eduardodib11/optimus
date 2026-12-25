@@ -485,14 +485,9 @@ impl<'p> Core<'p> {
         self.limited
     }
 
-    /// O aviso apareceu em `now`.
+    /// O aviso apareceu em `now`, ou pode ter aparecido.
     pub const fn alerted(&mut self, now: u64) {
         (self.limited, self.alerted) = (false, Some(now));
-    }
-
-    /// O aviso saiu da Faixa sem o usuário responder.
-    pub const fn alert_lost(&mut self) {
-        (self.limited, self.alerted) = (true, None);
     }
 
     fn grant(&mut self, now: u64, step: &Bound) -> Result<(), Denial> {

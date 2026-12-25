@@ -507,10 +507,6 @@ fn passar_do_teto_avisa_o_usuario_uma_vez_por_hora() {
     now = T + HOUR_NS - 1;
     assert_eq!(ask(&mut c, now, 51, 1), Err(Denial::Limit));
     assert!(!c.alert_due());
-    // Um aviso que a Faixa perdeu volta.
-    c.alert_lost();
-    assert!(c.alert_due());
-    c.alerted(T);
     assert_eq!(ask(&mut c, T + HOUR_NS, 52, 1), Err(Denial::Limit));
     assert!(c.alert_due());
 }

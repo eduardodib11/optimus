@@ -50,6 +50,8 @@ const ASK_NS: u64 = 50_000_000;
 /// `displayd` parado não prende quem só quer resgatar.
 const CONNECT_NS: u64 = 1_000_000_000;
 const CALL_NS: u64 = 2_000_000_000;
+/// De quanto em quanto tempo tentar um aviso que a Faixa não pôde mostrar.
+const ALERT_NS: u64 = 10_000_000_000;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -149,13 +151,13 @@ struct Service {
     strip: Option<Handle>,
     /// A pergunta aberta na Faixa.
     request: Option<u32>,
-    /// O aviso de que um pedido passou do teto.
-    alert: Option<u32>,
     /// A Faixa pode ter uma pergunta que já não vale: é preciso tirá-la antes
     /// de abrir outra.
     stale: bool,
     /// Quando falar de novo com a Faixa.
     ask_at: u64,
+    /// Quando tentar de novo o aviso de que um pedido passou do teto.
+    alert_at: u64,
     /// O número criado pelo pedido que está sendo atendido.
     fresh: Option<u64>,
 }
@@ -181,26 +183,54 @@ impl Service {
                 self.stale = true;
                 let denied = Err(policyd::Denial::NoDisplay);
                 self.core.answered(now, denied, &mut Log);
+                self.rest();
             }
         }
     }
 
-    /// Tira da Faixa tudo o que é deste serviço. Se o `displayd` não atende,
+    /// Tira da Faixa a pergunta deste serviço. Se o `displayd` não atende,
     /// [`Service::poll`] insiste.
     fn withdraw(&mut self) {
         self.request = None;
-        if self.alert.take().is_some() {
-            self.core.alert_lost();
-        }
+        self.stale = !self.clear(Kind::Confirm);
+    }
+
+    /// Tira da Faixa os pedidos `kind` deste serviço. `false`: o `displayd` não
+    /// atendeu, e eles podem estar lá.
+    fn clear(&mut self, kind: Kind) -> bool {
         let done = self
             .strip
-            .map(|ep| faixa(ep).withdraw(&mut self.session.buffer));
-        self.stale = matches!(done, Some(Err(Error::TimedOut)));
-        if self.stale {
-            self.rest();
-        } else if matches!(done, Some(Err(_))) {
+            .map(|ep| faixa(ep).withdraw(&mut self.session.buffer, kind));
+        match done {
+            None | Some(Ok(_)) => true,
+            Some(Err(Error::TimedOut)) => {
+                self.rest();
+                false
+            }
             // Os pedidos morreram com o `displayd`.
-            unplug(&mut self.strip);
+            Some(Err(_)) => {
+                unplug(&mut self.strip);
+                true
+            }
+        }
+    }
+
+    /// Avisa o usuário de que um pedido passou do teto. A resposta não importa:
+    /// o aviso anterior, lido ou não, sai antes de o novo entrar.
+    fn warn(&mut self, now: u64) {
+        self.alert_at = now.saturating_add(ALERT_NS);
+        if !self.clear(Kind::Alert) {
+            return;
+        }
+        let kind = Kind::Alert;
+        match raise(&mut self.session, &mut self.strip, kind, policyd::ALERT) {
+            Raised::Shown(_) => self.core.alerted(now),
+            Raised::Refused => {}
+            // Pode aparecer ainda: conta, para não repetir.
+            Raised::Lost => {
+                self.core.alerted(now);
+                self.rest();
+            }
         }
     }
 
@@ -221,27 +251,8 @@ impl Service {
             self.withdraw();
         } else if let Some(id) = self.request {
             self.poll_answer(id);
-        } else if let Some(id) = self.alert {
-            match self.answer(id) {
-                Some(Answer::Pending) => {}
-                Some(_) => self.alert = None,
-                None => {
-                    self.alert = None;
-                    self.core.alert_lost();
-                }
-            }
-        } else if self.core.alert_due() {
-            let kind = Kind::Alert;
-            match raise(&mut self.session, &mut self.strip, kind, policyd::ALERT) {
-                Raised::Shown(id) => self.alert = Some(id),
-                // Sem Faixa toda confirmação já é negada: não há o que avisar.
-                Raised::Refused => {}
-                Raised::Lost => {
-                    self.stale = true;
-                    return;
-                }
-            }
-            self.core.alerted(ostd::time::now_ns());
+        } else if self.core.alert_due() && now >= self.alert_at {
+            self.warn(now);
         }
     }
 
@@ -445,7 +456,7 @@ fn main(start: Start) -> ! {
         core: Core::new(factory()),
         strip: None,
         request: None,
-        alert: None,
+        alert_at: 0,
         stale: false,
         ask_at: 0,
         fresh: None,

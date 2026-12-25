@@ -281,10 +281,10 @@ impl Strip {
         self.keep(|r| r.owner == owner || r.owner & 0xFFFF_FFFF != owner & 0xFFFF_FFFF);
     }
 
-    /// Tira todos os pedidos de `owner`, também os que ele não sabe o número
-    /// por ter desistido de esperar a resposta de [`Strip::request`].
-    pub fn withdraw(&mut self, owner: u64) {
-        self.keep(|r| r.owner != owner);
+    /// Tira todos os pedidos `kind` de `owner`, também os que ele não sabe o
+    /// número por ter desistido de esperar a resposta de [`Strip::request`].
+    pub fn withdraw(&mut self, owner: u64, kind: Kind) {
+        self.keep(|r| (r.owner, r.kind) != (owner, kind));
     }
 
     fn keep(&mut self, keep: impl Fn(&Request) -> bool) {

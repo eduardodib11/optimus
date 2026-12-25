@@ -217,9 +217,10 @@ impl TrustedCliente {
     pub fn withdraw(
         &self,
         buf: &mut ostd::ipc::Buffer,
+        kind: Kind,
     ) -> Result<Result<(), TrustedError>, ostd::kabi::Error> {
-        let mut pedido = [0u8; 0];
-        let n = codifica_trusted_4(&mut pedido).map_err(erro_oidl)?;
+        let mut pedido = [0u8; 8];
+        let n = codifica_trusted_4(&mut pedido, &kind).map_err(erro_oidl)?;
         let mut saida = [0u8; 8];
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
@@ -323,8 +324,10 @@ fn decodifica_err_trusted_3(corpo: &[u8]) -> Result<TrustedError, Error> {
     Ok(v)
 }
 
-fn codifica_trusted_4(saida: &mut [u8]) -> Result<usize, Error> {
-    let w = Writer::new(saida, 0)?;
+fn codifica_trusted_4(saida: &mut [u8], kind: &Kind) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 1)?;
+    w.seek(0);
+    w.u8((kind).0)?;
     Ok(w.finish())
 }
 
