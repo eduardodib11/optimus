@@ -1,0 +1,14 @@
+# Serviço de teste do contrato de arquivos (T-814). Só entra no bootfs do
+# cenário de arquivos do `xtask`, no lugar do `drvcli`.
+[service]
+name = "fscli"
+binary = "fscli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:512KiB", "kernel:debug", "svc:optimus.fs.Directory@1"]
+provides = []
+
+[limits]
+max_threads = 1

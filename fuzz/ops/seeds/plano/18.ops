@@ -1,0 +1,3 @@
+plan "cinco níveis" {
+    if true { if true { if true { if true { if true { status.get() } } } } }
+}

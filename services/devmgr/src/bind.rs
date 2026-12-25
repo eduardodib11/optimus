@@ -33,6 +33,11 @@ const CONFIG_VA: u64 = 0x20_0000_0000;
 const TABLE_VA: u64 = 0x20_0010_0000;
 /// Onde a cópia do espaço de configuração fica mapeada enquanto é escrita.
 const SNAPSHOT_VA: u64 = 0x20_0020_0000;
+/// Onde fica o barramento que [`endpoints`] está lendo.
+const BUS_VA: u64 = 0x20_1000_0000;
+/// Bytes de configuração de um barramento (32 dispositivos × 8 funções ×
+/// 4 KiB).
+const BUS_BYTES: u64 = 1 << 20;
 /// Bytes copiados do espaço de configuração.
 const SNAPSHOT_BYTES: usize = 256;
 /// Vetores de MSI-X por função.
@@ -49,6 +54,70 @@ pub fn name_hash(text: &str) -> u32 {
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
+/// O endereço da função `bdf`, do formato de `Resources` para o do `opci`.
+fn address(bdf: u16) -> opci::Bdf {
+    let [bus, devfn] = bdf.to_be_bytes();
+    opci::Bdf {
+        bus,
+        dev: devfn >> 3,
+        func: devfn & 7,
+    }
+}
+
+/// A janela ECAM inteira, com um barramento mapeado de cada vez, só para
+/// leitura do cabeçalho. Um barramento fora da janela não mapeia e lê como
+/// ausente.
+struct Buses {
+    ecam: Handle,
+    current: Option<(u8, Option<Mapping>)>,
+}
+
+impl opci::Config for Buses {
+    fn read(&mut self, bdf: opci::Bdf, offset: u16) -> u32 {
+        if self.current.as_ref().is_none_or(|(b, _)| *b != bdf.bus) {
+            // Solta o anterior antes: os dois usam o mesmo endereço.
+            self.current = None;
+            let at = u64::from(bdf.bus) * BUS_BYTES;
+            let map = Mapping::new_at(SELF, self.ecam, BUS_VA, at, BUS_BYTES, WRITE).ok();
+            self.current = Some((bdf.bus, map));
+        }
+        let within = bdf.ecam_offset() & (BUS_BYTES - 1);
+        let at = usize::try_from(within).unwrap_or(usize::MAX) + usize::from(offset & 0xFFC);
+        self.current
+            .as_ref()
+            .and_then(|(_, m)| m.as_ref())
+            .and_then(|m| m.read32(at))
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Só [`opci::endpoints`] usa esta janela, e ele não grava.
+    fn write(&mut self, _: opci::Bdf, _: u16, _: u32) {}
+}
+
+/// As funções de ponta que existem na máquina ([`opci::endpoints`]). A lista
+/// não depende dos nós publicados: um `devmgr` reiniciado não os recebe de
+/// novo (T-856).
+pub fn endpoints(ecam: Handle) -> Vec<u16> {
+    let mut cfg = Buses {
+        ecam,
+        current: None,
+    };
+    let mut out = Vec::new();
+    opci::endpoints(&mut cfg, u8::MAX, |f| {
+        out.push(u16::from_be_bytes([f.bus, f.dev << 3 | f.func]));
+    });
+    out
+}
+
+/// A função `bdf` está com o bus master ligado.
+pub fn bus_master(ecam: Handle, bdf: u16) -> bool {
+    use opci::Config;
+    Function::open(ecam, bdf).is_ok_and(|mut f| {
+        let at = f.bdf;
+        f.read(at, COMMAND) & BUS_MASTER != 0
+    })
+}
+
 /// O espaço de configuração de uma função só, pela janela ECAM.
 struct Function {
     bdf: opci::Bdf,
@@ -57,12 +126,7 @@ struct Function {
 
 impl Function {
     fn open(ecam: Handle, bdf: u16) -> Result<Self, Error> {
-        let [bus, devfn] = bdf.to_be_bytes();
-        let bdf = opci::Bdf {
-            bus,
-            dev: devfn >> 3,
-            func: devfn & 7,
-        };
+        let bdf = address(bdf);
         let map = Mapping::new_at(SELF, ecam, CONFIG_VA, bdf.ecam_offset(), 4096, WRITE)?;
         Ok(Self { bdf, map })
     }

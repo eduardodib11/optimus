@@ -14,6 +14,12 @@
     {"tipo": "form", "id": "agenda", "titulo": "Agendar", "enviar": "Enviar", "campos": [
       {"nome": "nome", "rotulo": "Nome", "tipo": "texto", "max": 24, "obrigatorio": true},
       {"nome": "avisar", "rotulo": "Avisar", "tipo": "marca"}
-    ]}
+    ]},
+    {"tipo": "list", "titulo": "Fila",
+     "itens": ["Um", "Dois", "Três", "Quatro", "Cinco"]},
+    {"tipo": "list", "titulo": "Feitos",
+     "itens": ["Um", "Dois", "Três", "Quatro", "Cinco"]},
+    {"tipo": "list", "titulo": "Depois",
+     "itens": ["Um", "Dois", "Três", "Quatro", "Cinco"]}
   ]
 }
