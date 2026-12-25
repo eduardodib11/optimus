@@ -155,15 +155,14 @@ impl Value {
         self
     }
 
-    /// `true` se alguma parte não tem etiqueta nenhuma.
+    /// `true` se alguma parte não tem etiqueta nenhuma. Numa lista, a própria
+    /// é uma parte: diz quem decidiu quais itens há nela.
     pub(crate) fn has_unlabeled(&self) -> bool {
         if self.own != Labels::NONE {
             return false;
         }
         match &self.data {
-            Data::List(items) | Data::Record(_, items) => {
-                items.is_empty() || items.0.iter().any(Self::has_unlabeled)
-            }
+            Data::Record(_, fields) => fields.0.iter().any(Self::has_unlabeled),
             _ => true,
         }
     }

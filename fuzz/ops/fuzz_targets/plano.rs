@@ -5,7 +5,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use ops::{
-    Env, Host, Labels, Origin, Param, Reason, Record, Ret, Step, Stmt, StmtKind, Tool, Type, Value,
+    Env, Failed, Host, Labels, Origin, Param, Reason, Record, Ret, Step, Stmt, StmtKind, Tool,
+    Type, Value,
 };
 
 const TEXT: Type = Type::Text;
@@ -36,36 +37,42 @@ const CATALOG: &[Tool] = &[
         ],
         ret: Ret::Value(Type::List(&Type::Record(&MAIL))),
         origin: Origin::Fixed(Labels::EXTERNAL),
+        effect: false,
     },
     Tool {
         name: "reader.summarize",
         params: &[("source", Param::Any), ("schema", Param::Schema)],
         ret: Ret::Schema,
         origin: Origin::Fixed(Labels::AI),
+        effect: false,
     },
     Tool {
         name: "files.list",
         params: &[("folder", Param::Value(TEXT))],
         ret: Ret::Value(Type::List(&Type::Record(&FILE))),
         origin: Origin::Stored,
+        effect: false,
     },
     Tool {
         name: "files.read",
         params: &[("path", Param::Value(TEXT))],
         ret: Ret::Value(TEXT),
         origin: Origin::Stored,
+        effect: false,
     },
     Tool {
         name: "files.trash",
         params: &[("path", Param::Value(TEXT))],
         ret: Ret::Nothing,
         origin: Origin::Fixed(Labels::SYSTEM),
+        effect: true,
     },
     Tool {
         name: "status.get",
         params: &[],
         ret: Ret::Value(Type::Record(&STATUS)),
         origin: Origin::Fixed(Labels::SYSTEM),
+        effect: false,
     },
 ];
 
@@ -126,7 +133,7 @@ struct Answers(usize);
 impl Host for Answers {
     type Error = ();
 
-    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, ()> {
+    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Failed<()>> {
         self.0 += 1;
         assert!(self.0 <= ops::MAX_STEPS && step.context != Labels::NONE);
         let schema = step.args.iter().find_map(|a| match a.value {

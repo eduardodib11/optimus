@@ -14,18 +14,21 @@ static ASK_USER: Tool = Tool {
     params: &[("question", Param::Value(Type::Text))],
     ret: Ret::Value(Type::Bool),
     origin: Origin::Fixed(Labels::USER),
+    effect: false,
 };
 static UI_SHOW: Tool = Tool {
     name: "ui.show",
     params: &[("panel", Param::Value(Type::Text)), ("data", Param::Any)],
     ret: Ret::Nothing,
     origin: Origin::Fixed(Labels::SYSTEM),
+    effect: false,
 };
 static EXTRACT: Tool = Tool {
     name: "reader.extract",
     params: &[("source", Param::Any), ("schema", Param::Schema)],
     ret: Ret::Schema,
     origin: Origin::Fixed(Labels::AI),
+    effect: false,
 };
 /// `reader.extract(..., schema: Resposta)` leva também a pergunta.
 static EXTRACT_ANSWER: Tool = Tool {

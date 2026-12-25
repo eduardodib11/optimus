@@ -33,7 +33,7 @@ struct Seen {
 #[derive(Default)]
 struct Script {
     answers: BTreeMap<&'static str, Value>,
-    fail: Option<&'static str>,
+    fail: Option<(&'static str, Labels)>,
     seen: Vec<Seen>,
 }
 
@@ -71,10 +71,13 @@ fn plain(v: &Value) -> String {
 impl Host for Script {
     type Error = &'static str;
 
-    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, &'static str> {
+    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Failed<&'static str>> {
         self.seen.push(see(step));
-        if self.fail == Some(step.tool) {
-            return Err("falhou");
+        if let Some((tool, labels)) = self.fail
+            && tool == step.tool
+        {
+            let error = "falhou";
+            return Err(Failed { error, labels });
         }
         Ok(self.answers.get(step.tool).cloned())
     }
@@ -277,7 +280,9 @@ fn a_stored_value_without_labels_is_external() {
         Vec::from([file("a", Labels::LOCAL), file("b", Labels::NONE)]),
         Labels::NONE,
     );
-    for list in [half, Value::list(Vec::new(), Labels::NONE)] {
+    // Ninguém disse quem decidiu quais arquivos há na lista.
+    let shape = Value::list(Vec::from([file("a", Labels::LOCAL)]), Labels::NONE);
+    for list in [half, shape, Value::list(Vec::new(), Labels::NONE)] {
         let seen = steps(
             "let l = files.list(\"\") if l.len() < 9 { files.trash(\"x\") }",
             &[("files.list", list)],
@@ -385,7 +390,7 @@ fn a_failure_says_where_why_and_from_what() {
     let src = plan("files.trash(\"a\") let p = web.fetch(\"u\") files.trash(\"b\")");
     let p = load(src.as_bytes(), CATALOG).unwrap();
     let mut host = Script {
-        fail: Some("web.fetch"),
+        fail: Some(("web.fetch", Labels::NONE)),
         ..Script::default()
     };
     let e = run(&p, CATALOG, ENV, &mut host).unwrap_err();
@@ -394,6 +399,75 @@ fn a_failure_says_where_why_and_from_what() {
     assert!(e.labels.contains(Labels::EXTERNAL));
     assert_eq!(host.seen.len(), 2);
     assert!(e.to_string().ends_with("falhou"), "{e}");
+}
+
+/// Um operando externo decidiu que o seguinte, limpo, fosse avaliado.
+#[test]
+fn a_stop_inside_and_or_carries_the_operands_before_it() {
+    let page = ("web.fetch", text("x", Labels::NONE));
+    for (cond, external) in [
+        ("p == \"x\" and [1][9] == 1", true),
+        ("p != \"x\" or [1][9] == 1", true),
+        ("true and p == \"x\" and true and [1][9] == 1", true),
+        ("true and [1][9] == 1", false),
+    ] {
+        let body = format!("let p = web.fetch(\"u\") let b = {cond}");
+        let e = stop(&body, std::slice::from_ref(&page));
+        assert_eq!(e.reason, Reason::Index);
+        assert_eq!(e.labels.contains(Labels::EXTERNAL), external, "{cond}");
+    }
+}
+
+/// Um arquivo que não se lê falha pelo que há nele.
+#[test]
+fn a_stored_failure_is_external_unless_the_host_knows_better() {
+    let src = plan("let t = files.read(\"a\")");
+    let p = load(src.as_bytes(), CATALOG).unwrap();
+    for (labels, external) in [(Labels::NONE, true), (Labels::LOCAL, false)] {
+        let mut host = Script {
+            fail: Some(("files.read", labels)),
+            ..Script::default()
+        };
+        let e = run(&p, CATALOG, ENV, &mut host).unwrap_err();
+        assert_eq!(e.labels.contains(Labels::EXTERNAL), external);
+    }
+    // Não devolver nada também não diz de onde veio.
+    let e = stop("let t = files.read(\"a\")", &[]);
+    assert!(e.labels.contains(Labels::EXTERNAL));
+}
+
+/// O externo decidiu se um arquivo local ainda está na pasta.
+#[test]
+fn a_change_made_under_external_data_marks_what_is_read_after_it() {
+    let page = ("web.fetch", text("p", Labels::NONE));
+    let yes = ("ask_user", Value::bool(true, Labels::NONE));
+    let list = files(Vec::from([file("a", Labels::LOCAL)]));
+    let nothing = || Value::list(Vec::new(), Labels::NONE);
+    let fields = Vec::from([text("", Labels::NONE), nothing(), nothing()]);
+    let summary = Value::record(&SCHEMAS[0], fields, Labels::NONE);
+    let answers = [page, yes, list, ("reader.extract", summary)];
+    let ending = |body: &str| steps(body, &answers).pop().unwrap().all;
+    let after = "let l = files.list(\"\") if l.len() > 0 { files.trash(\"b\") }";
+    let external = |body: &str| ending(&format!("{body} {after}")).contains(Labels::EXTERNAL);
+    assert!(external(
+        "let p = web.fetch(\"u\") if p == \"p\" { files.trash(\"a\") }"
+    ));
+    // Não mudar também foi o externo quem decidiu.
+    assert!(external(
+        "let p = web.fetch(\"u\") if p != \"p\" { for x in [1] { files.trash(\"a\") } }"
+    ));
+    assert!(external(
+        "let p = web.fetch(\"u\") let r = reader.extract(p, schema: Resumo)
+         for x in r.pontos { files.trash(\"a\") }"
+    ));
+    assert!(external("let p = web.fetch(\"u\") files.trash(p)"));
+    // Só ler ou mostrar não muda nada, e uma mudança limpa não suja.
+    assert!(!external("let p = web.fetch(\"u\") ui.show(\"x\", p)"));
+    assert!(!external("files.trash(\"a\")"));
+    // O "sim" a uma pergunta limpa continua sendo do usuário.
+    let answer = "let p = web.fetch(\"u\") files.trash(p)
+        let a = ask_user(\"apagar?\") if a { files.trash(\"b\") }";
+    assert!(!ending(answer).contains(Labels::EXTERNAL));
 }
 
 fn number(s: &str) -> ojson::Number {
@@ -714,11 +788,13 @@ impl Writer {
 
 static SCHEMAS_STATIC: [Record; 6] = SCHEMAS;
 
-/// Um mundo em que tudo o que não é externo é função do que foi pedido. O
-/// externo muda com `variant`, em conteúdo, tamanho e posição.
+/// Um mundo em que tudo o que não é externo é função do que foi pedido e do que
+/// já foi mudado, por qualquer passo. O externo muda com `variant`, em conteúdo, tamanho e posição.
 struct World {
     seed: u64,
     variant: u64,
+    /// O que os passos com efeito já fizeram.
+    state: String,
     seen: Vec<Seen>,
 }
 
@@ -773,11 +849,24 @@ impl World {
 impl Host for World {
     type Error = &'static str;
 
-    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, &'static str> {
+    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Failed<&'static str>> {
+        let failed = |error| {
+            let labels = Labels::NONE;
+            Err(Failed { error, labels })
+        };
         let seen = see(step);
         let external = seen.all.contains(Labels::EXTERNAL);
-        let key = format!("{} {}", seen.tool, seen.args);
+        let mut key = format!("{} {}", seen.tool, seen.args);
         self.seen.push(seen);
+        if let Some(tool) = CATALOG.iter().find(|t| t.name == step.tool) {
+            if tool.effect {
+                self.state += &key;
+            }
+            // A calculadora só olha os argumentos.
+            if tool.origin != Origin::Fixed(Labels::NONE) {
+                key += &self.state;
+            }
+        }
         let mut outside = Rng::fork(self.seed ^ self.variant, &key);
         let mut fixed = if external {
             outside.clone()
@@ -785,7 +874,7 @@ impl Host for World {
             Rng::fork(self.seed, &key)
         };
         if external && outside.one_in(20) {
-            return Err("o externo derrubou o passo");
+            return failed("o externo derrubou o passo");
         }
         let none = Labels::NONE;
         Ok(match step.tool {
@@ -796,7 +885,7 @@ impl Host for World {
             "files.read" => Some(Self::word(&mut fixed, Labels::LOCAL)),
             "web.fetch" => {
                 if outside.one_in(10) {
-                    return Err("o servidor não respondeu");
+                    return failed("o servidor não respondeu");
                 }
                 Some(Self::word(&mut outside, none))
             }
@@ -849,6 +938,7 @@ fn external_data_never_changes_a_clean_step() {
             let mut world = World {
                 seed,
                 variant,
+                state: String::new(),
                 seen: Vec::new(),
             };
             let end = run(&p, CATALOG, ENV, &mut world);

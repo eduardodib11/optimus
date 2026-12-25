@@ -26,7 +26,7 @@ pub use check::check;
 pub use error::{Error, ErrorKind};
 pub use opl::Labels;
 pub use parse::parse;
-pub use run::{ArgValue, Env, Host, Reason, Step, StepArg, Stopped, run};
+pub use run::{ArgValue, Env, Failed, Host, Reason, Step, StepArg, Stopped, run};
 pub use types::{Catalog, Origin, Param, Record, Ret, SCHEMAS, Tool, Type};
 pub use value::{Data, Items, Value};
 

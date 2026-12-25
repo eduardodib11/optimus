@@ -6,7 +6,8 @@
 //! ferramenta que falha, um limite), e aí [`Stopped::labels`] o diz.
 //!
 //! Três regras sustentam isso. O valor derivado leva a união das etiquetas dos
-//! operandos, e o retorno de uma ferramenta, as dos argumentos também. O
+//! operandos; o retorno de uma ferramenta leva também as dos argumentos e as
+//! dos passos com efeito que vieram antes, que podem ter mudado o que ela lê. O
 //! contexto de um bloco leva as da condição, ou as da lista do `for`. E nada
 //! sai de um bloco: não há reatribuição, e o que ele declara some no fim.
 
@@ -47,7 +48,18 @@ pub trait Host {
     ///
     /// # Errors
     /// Um erro para o plano.
-    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Self::Error>;
+    fn step(&mut self, step: &Step<'_>) -> Result<Option<Value>, Failed<Self::Error>>;
+}
+
+/// Um passo que falhou.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed<E> {
+    /// Motivo.
+    pub error: E,
+    /// A origem gravada do que o fez falhar, numa ferramenta
+    /// [`Origin::Stored`]: um arquivo que não se lê falha pelo conteúdo dele.
+    /// Vazia, vale `EXTERNAL`. As outras ferramentas não precisam dela.
+    pub labels: Labels,
 }
 
 /// Um passo pronto para executar.
@@ -166,6 +178,10 @@ struct Runner<'a, H> {
     /// A de tudo o que o plano já recebeu. É a de quem estoura um limite, que
     /// depende de tudo o que rodou.
     seen: Labels,
+    /// `EXTERNAL` se dado externo já decidiu o que um passo com efeito mudou,
+    /// ou se ele ia acontecer. Toda ferramenta do catálogo pode estar lendo
+    /// isso. As outras etiquetas não entram: só dariam avisos à toa.
+    world: Labels,
     scope: Vec<(&'a str, Value)>,
     steps: usize,
     work: usize,
@@ -202,6 +218,7 @@ pub fn run<H: Host>(
         written,
         context: written,
         seen: written,
+        world: Labels::NONE,
         scope: Vec::new(),
         steps: 0,
         work: 0,
@@ -276,6 +293,10 @@ impl<'a, H: Host> Runner<'a, H> {
                         break;
                     }
                 }
+                for (_, body) in branches {
+                    self.may_change(body)?;
+                }
+                self.may_change(otherwise)?;
                 self.block(taken)?;
                 self.context = outside;
                 Ok(())
@@ -284,6 +305,7 @@ impl<'a, H: Host> Runner<'a, H> {
                 let v = self.eval(list)?;
                 let outside = self.context;
                 self.context = outside.union(v.labels());
+                self.may_change(body)?;
                 let mut i = 0;
                 while let Some(item) = v.child(i) {
                     self.spend(1, stmt.pos)?;
@@ -296,6 +318,45 @@ impl<'a, H: Host> Runner<'a, H> {
                 Ok(())
             }
         }
+    }
+
+    /// Um bloco que dado externo decide rodar ou não: se ele tem um passo com
+    /// efeito, não o dar também muda o que as ferramentas leem depois.
+    fn may_change(&mut self, body: &[Stmt]) -> Outcome<(), H> {
+        if self.world == Labels::EXTERNAL || !self.context.contains(Labels::EXTERNAL) {
+            return Ok(());
+        }
+        for stmt in body {
+            self.spend(1, stmt.pos)?;
+            let call = match &stmt.kind {
+                StmtKind::Call(call) => Some(call),
+                StmtKind::Let { value, .. } => match &value.kind {
+                    ExprKind::Call(call) => Some(call),
+                    _ => None,
+                },
+                StmtKind::If {
+                    branches,
+                    otherwise,
+                } => {
+                    for (_, body) in branches {
+                        self.may_change(body)?;
+                    }
+                    self.may_change(otherwise)?;
+                    None
+                }
+                StmtKind::For { body, .. } => {
+                    self.may_change(body)?;
+                    None
+                }
+            };
+            if call
+                .and_then(|c| resolve(c, self.catalog))
+                .is_some_and(|t| t.effect)
+            {
+                self.world = Labels::EXTERNAL;
+            }
+        }
+        Ok(())
     }
 
     /// Um passo.
@@ -338,24 +399,46 @@ impl<'a, H: Host> Runner<'a, H> {
             args,
             context: self.context,
         };
-        // O retorno deriva do que foi pedido, qualquer que seja a ferramenta.
-        let labels = match tool.origin {
-            Origin::Fixed(labels) => labels.union(step.labels()),
-            Origin::Stored => step.labels(),
+        // O retorno deriva do que foi pedido, qualquer que seja a ferramenta,
+        // e do que os passos anteriores mudaram. As da linguagem e a que não
+        // acrescenta etiqueta (`calc.eval`) só dependem dos argumentos.
+        let mut labels = step.labels();
+        if tool.effect && labels.contains(Labels::EXTERNAL) {
+            self.world = Labels::EXTERNAL;
+        }
+        if tool.origin != Origin::Fixed(Labels::NONE)
+            && self.catalog.iter().any(|t| t.name == tool.name)
+        {
+            labels = labels.union(self.world);
+        }
+        // Numa ferramenta `Stored`, a etiqueta que falta vale `EXTERNAL`.
+        let missing = match tool.origin {
+            Origin::Fixed(fixed) => {
+                labels = labels.union(fixed);
+                Labels::NONE
+            }
+            Origin::Stored => Labels::EXTERNAL,
         };
         self.seen = self.seen.union(labels);
         let value = match self.host.step(&step) {
             Ok(value) => value,
-            Err(e) => return self.stop(Reason::Host(e), pos, labels),
+            Err(e) => {
+                let stored = if e.labels == Labels::NONE {
+                    missing
+                } else {
+                    e.labels
+                };
+                return self.stop(Reason::Host(e.error), pos, labels.union(stored));
+            }
         };
         let Some(ty) = returns else {
             return Ok(None);
         };
         let Some(mut value) = value else {
-            return self.stop(Reason::BadResult, pos, labels);
+            return self.stop(Reason::BadResult, pos, labels.union(missing));
         };
-        if tool.origin == Origin::Stored && value.has_unlabeled() {
-            value = value.with(Labels::EXTERNAL);
+        if value.has_unlabeled() {
+            value = value.with(missing);
         }
         let value = value.with(labels);
         self.seen = self.seen.union(value.labels());
@@ -480,14 +563,20 @@ impl<'a, H: Host> Runner<'a, H> {
     /// resultado leva as etiquetas dos operandos avaliados: os outros não
     /// mudariam nada.
     fn chain(&mut self, items: &'a [Expr], last: bool) -> Outcome<Value, H> {
+        let outside = self.context;
         let mut labels = Labels::NONE;
+        let mut result = !last;
         for item in items {
             let v = self.eval(item)?;
             labels = labels.union(v.labels());
             if self.truth(&v, item.pos)? == last {
-                return Ok(Value::bool(last, labels));
+                result = last;
+                break;
             }
+            // Se o próximo operando parar o plano, foi este que o deixou rodar.
+            self.context = self.context.union(labels);
         }
-        Ok(Value::bool(!last, labels))
+        self.context = outside;
+        Ok(Value::bool(result, labels))
     }
 }
