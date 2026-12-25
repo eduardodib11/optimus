@@ -22,6 +22,7 @@
 //! devolver não tomam trava e servem a qualquer núcleo.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::Error;
@@ -347,6 +348,69 @@ impl Charge {
         self.quota.give_back(less);
         self.bytes -= less;
     }
+
+    /// Garante lugar para mais `extra` itens em `v`, um vetor cobrado pela
+    /// capacidade a `item` bytes por lugar: o dobro do que há ou, se a cota
+    /// ou o heap não derem, só o que falta.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::QuotaExceeded`] sem cota ou memória; nada muda.
+    pub(crate) fn reserve<T>(
+        &mut self,
+        v: &mut Vec<T>,
+        extra: usize,
+        item: u64,
+    ) -> Result<(), Error> {
+        let missing = extra.saturating_sub(v.capacity() - v.len());
+        if missing == 0 {
+            return Ok(());
+        }
+        for more in [v.capacity().max(missing), missing] {
+            let bytes = (more as u64)
+                .checked_mul(item)
+                .ok_or(Error::QuotaExceeded)?;
+            if self.grow(bytes).is_ok() {
+                // A capacidade nova é a cobrada: `more` além da de antes.
+                let room = v.capacity() - v.len() + more;
+                if v.try_reserve_exact(room).is_ok() {
+                    return Ok(());
+                }
+                self.shrink(bytes);
+            }
+        }
+        Err(Error::QuotaExceeded)
+    }
+
+    /// Depois de tirar itens de `v`, cobrado como em
+    /// [`reserve`](Self::reserve): devolve a memória que sobra ([`compact`])
+    /// e o que ela custava.
+    pub(crate) fn release_spare<T>(&mut self, v: &mut Vec<T>, item: u64) {
+        let before = v.capacity();
+        compact(v);
+        self.shrink((before - v.capacity()) as u64 * item);
+    }
+}
+
+/// Capacidade abaixo da qual [`compact`] não encolhe um vetor com itens.
+const MIN_COMPACT: usize = 8;
+
+/// Devolve ao heap a memória que sobra em `v` depois de tirar itens: vazio,
+/// toda; com um quarto ocupado ou menos, metade. Sem memória para o vetor
+/// menor, fica o de antes.
+pub(crate) fn compact<T>(v: &mut Vec<T>) {
+    let mut smaller = Vec::new();
+    if !v.is_empty() {
+        let before = v.capacity();
+        if before < MIN_COMPACT || v.len() > before / 4 {
+            return;
+        }
+        if smaller.try_reserve_exact(before / 2).is_err() {
+            return;
+        }
+        smaller.append(v);
+    }
+    *v = smaller;
 }
 
 impl Drop for Charge {

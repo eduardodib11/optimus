@@ -172,6 +172,38 @@ fn unmap_parte_regioes_e_libera_o_objeto() {
     assert_eq!(fake.frames_live.load(Ordering::Relaxed), 0);
 }
 
+/// T-869: o vetor de regiões é cobrado pela capacidade e encolhe: um espaço
+/// vivo que desmapeou tudo não segura memória sem pagar.
+#[test]
+fn vetor_de_regioes_encolhe_e_e_cobrado_pela_capacidade() {
+    let (_, quota, mut space, mo) = setup(1);
+    let paid = |space: &mut AddressSpace| {
+        let fixed = object_bytes::<SharedAddressSpace>() + space.live_tables() * P;
+        assert_eq!(
+            space.charged(),
+            fixed + space.regions.capacity() as u64 * Region::BYTES
+        );
+    };
+    for i in 0..500 {
+        space.map(U + i * P, &mo, 0, P, RW, ALL).unwrap();
+        paid(&mut space);
+    }
+    assert_eq!(Arc::strong_count(&mo), 501);
+    // Do meio, cortando nada: sobram as das pontas, em ordem.
+    space.unmap(U + 10 * P, 480 * P).unwrap();
+    paid(&mut space);
+    assert_eq!(space.regions(), 20);
+    assert!(space.regions.capacity() < 500);
+    assert_eq!(space.query(U + 9 * P).unwrap().1, RW);
+    assert_eq!(space.query(U + 10 * P), None);
+    assert_eq!(space.query(U + 490 * P).unwrap().1, RW);
+    space.unmap(U, 500 * P).unwrap();
+    paid(&mut space);
+    assert_eq!((space.regions.capacity(), Arc::strong_count(&mo)), (0, 1));
+    drop((space, mo));
+    assert_eq!(quota.used(), 0);
+}
+
 #[test]
 fn falta_de_frame_no_meio_desfaz_tudo() {
     let (fake, p) = platform(6);
