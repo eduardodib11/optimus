@@ -15,7 +15,7 @@ use crate::cartao::BARRA;
 use crate::fontes::{Resolvido, imagem, resolver};
 use crate::modo::Cockpit;
 use forge::Color;
-use holo::{Align, Border, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
+use holo::{Border, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
 use ohud::token::Snapshot;
 use ohud::{
     Body, Cell, ChartKind, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel,
@@ -172,21 +172,28 @@ impl Cartao<'_> {
         Some(())
     }
 
+    /// Um nó só para o gráfico inteiro: com um por barra, uma spec cheia de
+    /// gráficos derrubava o `cockpit` (T-880).
     fn barras(&mut self, pontos: &[Number]) -> Option<()> {
         let pontos = &pontos[pontos.len().saturating_sub(BARRAS)..];
         let maior = pontos.iter().map(|&p| milionesimos(p)).max().unwrap_or(0);
+        let altura = |&p| {
+            let parte = i128::from(milionesimos(p).max(0)) * i128::from(GRAFICO);
+            i32::try_from(parte / i128::from(maior.max(1)))
+                .unwrap_or(0)
+                .max(1)
+        };
         let estilo = Style {
-            align: Align::End,
             height: Dim::Px(GRAFICO),
-            gap: 2,
             ..Style::default()
         };
-        let linha = self.arvore.add(self.no, Kind::Box, estilo).ok()?;
-        for &p in pontos {
-            let parte = i128::from(milionesimos(p).max(0)) * i128::from(GRAFICO);
-            let h = i32::try_from(parte / i128::from(maior.max(1))).unwrap_or(0);
-            self.barra(linha, 6, h.max(1), self.tema.accent)?;
-        }
+        let kind = Kind::Bars {
+            heights: pontos.iter().map(altura).collect(),
+            width: 6,
+            gap: 2,
+            color: self.tema.accent,
+        };
+        self.arvore.add(self.no, kind, estilo).ok()?;
         Some(())
     }
 
@@ -430,6 +437,9 @@ pub(crate) fn montar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::estado::{Estado, Rede};
+    use crate::repouso::Tela;
+    use holo::Scale;
 
     #[test]
     fn numero_com_virgula() {
@@ -451,21 +461,80 @@ mod tests {
 
     #[test]
     fn cada_tipo_de_grafico_tem_o_seu_desenho() {
-        let tema = Theme::parse(include_str!("../../../data/themes/optimus.tema")).unwrap();
-        let arvore = |tipo: &str| {
+        let quadro = |tipo: &str| {
             let spec = format!(
                 r#"{{"hud":1,"id":"g","titulo":"g","layout":"coluna","paineis":[
                 {{"tipo":"chart","grafico":"{tipo}","series":[{{"nome":"s","pontos":[1,3,2]}}]}}]}}"#
             );
-            let spec = ohud::validate(spec.as_bytes()).unwrap();
-            let mut a = Tree::new(Style::default());
-            let raiz = a.root();
-            montar(&mut a, raiz, &tema, &spec, &Cockpit::default(), 600).unwrap();
-            // raiz, barra, corpo, fileira, painel, nome da série, gráfico, barras.
-            a.len()
+            let mut c = Cockpit::default();
+            c.mostrar(ohud::validate(spec.as_bytes()).unwrap());
+            let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+            let e = estado();
+            c.estado(&e);
+            t.desenhar_modo(&c, &e).unwrap().to_vec()
         };
-        assert_eq!(arvore("barras"), 10);
-        assert_eq!(arvore("linha"), 7);
-        assert_eq!(arvore("area"), 7);
+        let [barras, linha, area] = ["barras", "linha", "area"].map(quadro);
+        assert!(barras != linha && linha != area && area != barras);
+    }
+
+    fn estado() -> Estado {
+        Estado {
+            cpus: 1,
+            ram: 25,
+            rede: Rede::Segura,
+            dma_isolado: true,
+            minuto: None,
+        }
+    }
+
+    /// 32 painéis iguais, cheios, de cada tipo e em todo layout: o cartão tem
+    /// de caber nos nós do `holo`, senão o `cockpit` sai (T-880).
+    #[test]
+    fn nenhuma_spec_aceita_estoura_os_nos() {
+        let lista = |item: &str, n: usize| alloc::vec![item; n].join(",");
+        let serie = format!(r#"{{"nome":"s","pontos":[{}]}}"#, lista("1", BARRAS));
+        let series = lista(&serie, ohud::MAX_SERIES);
+        let campos: Vec<String> = (0..8)
+            .map(|i| format!(r#"{{"nome":"c{i}","rotulo":"r","tipo":"marca"}}"#))
+            .collect();
+        let evento = r#"{"hora":0,"texto":"e"}"#;
+        let paineis = [
+            format!(r#""tipo":"chart","grafico":"barras","series":[{series}]"#),
+            format!(r#""tipo":"chart","grafico":"linha","series":[{series}]"#),
+            format!(r#""tipo":"chart","grafico":"area","series":[{series}]"#),
+            format!(r#""tipo":"list","itens":[{}]"#, lista(r#""i""#, 16)),
+            format!(r#""tipo":"markdown","texto":"{}""#, r"a\n".repeat(16)),
+            format!(
+                r#""tipo":"table","colunas":["a"],"linhas":[{}]"#,
+                lista("[1]", 16)
+            ),
+            format!(r#""tipo":"timeline","eventos":[{}]"#, lista(evento, 16)),
+            format!(
+                r#""tipo":"form","id":"fID","enviar":"e","campos":[{}]"#,
+                campos.join(",")
+            ),
+            String::from(r#""tipo":"progress","rotulo":"r","fracao":0.5"#),
+            String::from(r#""tipo":"metric","rotulo":"r","valor":1,"variacao":1"#),
+        ];
+        let e = estado();
+        for corpo in &paineis {
+            for layout in ["coluna", "linha", "grade"] {
+                let todos: Vec<String> = (0..ohud::MAX_PANELS)
+                    .map(|i| {
+                        let corpo = corpo.replace("fID", &format!("f{i}"));
+                        format!(r#"{{"titulo":"t",{corpo}}}"#)
+                    })
+                    .collect();
+                let json = format!(
+                    r#"{{"hud":1,"id":"g","titulo":"g","layout":"{layout}","paineis":[{}]}}"#,
+                    todos.join(",")
+                );
+                let mut c = Cockpit::default();
+                c.estado(&e);
+                c.mostrar(ohud::validate(json.as_bytes()).unwrap());
+                let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+                assert!(t.desenhar_modo(&c, &e).is_some(), "{layout}: {corpo}");
+            }
+        }
     }
 }
