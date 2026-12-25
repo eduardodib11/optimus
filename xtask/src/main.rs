@@ -680,7 +680,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Ai | Bootfs::Pages) {
+    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
         // Só o essencial: a cota do `memcli` não cabe junto com os outros
         // serviços, e o cenário de IA não precisa deles.
         inputs.retain(|p| {
@@ -689,11 +689,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
         let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Pages {
-            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
-        } else if bootfs == Bootfs::Ai {
+        if bootfs == Bootfs::Ai {
             inputs.push(root().join("ai/oie-roteiro/teste.toml"));
             inputs.push(root().join("ai/oie-teste/teste.toml"));
+        } else if bootfs == Bootfs::Pages {
+            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
             inputs.push(dir.join("teste.toml"));
         }
@@ -2106,7 +2106,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Files | Bootfs::Ai | Bootfs::Pages => {}
+            Bootfs::Pressure | Bootfs::Pages | Bootfs::Files | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
