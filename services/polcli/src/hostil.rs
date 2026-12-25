@@ -14,6 +14,8 @@ pub const SHARED: &str = "alheia.txt";
 const REQUEST: u64 = 7;
 /// Um pouco mais que os 60 s de uma autorização.
 const LATE_NS: u64 = policyd::TTL_NS + 1_000_000_000;
+/// Menos do que o `policyd` leva para abrir uma pergunta na Faixa.
+const HASTE_NS: u64 = 200_000;
 /// Palpites por rodada.
 const GUESSES: u64 = 32;
 
@@ -132,6 +134,20 @@ impl Hostile<'_> {
         }
     }
 
+    /// Pede para apagar de vez e desiste antes de saber o número. A pergunta
+    /// não pode ficar na Faixa, prendendo a seguinte.
+    fn give_up(&mut self) {
+        let body = Body::new("pressa.txt");
+        let hasty = PolicyCliente {
+            ep: self.policy.ep,
+            prazo: ostd::time::now_ns().saturating_add(HASTE_NS),
+        };
+        let (tool, user) = ("files.delete_forever", [Origin::User.0]);
+        let buf = &mut self.s.buffer;
+        let r = hasty.authorize(buf, REQUEST + 1, tool, body.bytes(), &user, Origin(0));
+        denied("pergunta abandonada", !matches!(r, Ok(Ok(_))));
+    }
+
     /// Espera o usuário responder.
     fn wait(&mut self, auth: u64) -> Result<(), Denial> {
         loop {
@@ -146,6 +162,7 @@ impl Hostile<'_> {
     /// As três respostas do usuário: confirma, recusa e confirma um pedido que
     /// é trocado em seguida.
     fn strip(&mut self) -> Result<(), Denial> {
+        self.give_up();
         let auth = self.confirm("plano.txt")?;
         self.wait(auth)?;
         let first = self.run(Method::Forever, "plano.txt", auth);

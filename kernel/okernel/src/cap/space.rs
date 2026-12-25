@@ -20,7 +20,8 @@
 //! A árvore de derivação e a revogação fatiada (T-204) ficam em [`cdt`];
 //! os elos com slots de outros `CapSpace`s (cópias transferidas por IPC,
 //! ADR 0028), em [`xlink`], e as operações que os atravessam, em
-//! [`crate::cap::xcdt`].
+//! [`crate::cap::xcdt`]. A destruição de uma tabela, que pode levar outras
+//! junto, fica em [`teardown`].
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -37,8 +38,10 @@ use crate::sync::SpinLock;
 use crate::vm::MemoryObject;
 
 pub mod cdt;
+pub mod teardown;
 pub mod xlink;
 pub use cdt::{MAX_DERIVATION_DEPTH, Revoke, Walk};
+pub use teardown::Remains;
 pub use xlink::XRef;
 
 /// Fim de lista.
@@ -54,6 +57,15 @@ pub trait CapObject: Clone + Debug {
     fn object_type(&self) -> ObjectType;
     /// Verdadeiro se as duas referências apontam para o mesmo objeto.
     fn same(&self, other: &Self) -> bool;
+    /// Solta a referência. Se era a última a manter viva uma tabela, devolve
+    /// os restos dela em vez de os destruir, para quem chama o fazer num
+    /// laço ([`teardown`]).
+    fn into_remains(self) -> Option<Box<Remains<Self>>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 impl CapObject for Object {
@@ -63,6 +75,10 @@ impl CapObject for Object {
 
     fn same(&self, other: &Self) -> bool {
         Object::same(self, other)
+    }
+
+    fn into_remains(self) -> Option<Box<Remains<Self>>> {
+        Object::into_remains(self)
     }
 }
 
@@ -137,6 +153,8 @@ pub struct CapSpace<const N: usize = CAPSPACE_SLOTS_PER_LEVEL, O: CapObject = Ob
     /// O processo que esta tabela representa (ADR 0035, item 1): threads
     /// vivas, registro e evento de morte.
     process: Process,
+    /// Nó da lista de destruição, até a tabela morrer ([`teardown`]).
+    remains: Option<Box<Remains<O>>>,
 }
 
 impl<const N: usize, O: CapObject> CapSpace<N, O> {
@@ -149,6 +167,8 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
         assert!(N >= 2 && N * N <= Handle::MAX_INDEX as usize + 1);
         (N * N) as u32
     };
+    /// Bytes cobrados pela tabela vazia: o objeto mais o nó de destruição.
+    const OBJECT_BYTES: u64 = object_bytes::<SpinLock<Self>>() + size_of::<Remains<O>>() as u64;
     /// Bytes cobrados por folha: os slots mais a entrada na raiz.
     pub const LEAF_BYTES: u64 = (N * size_of::<Slot<O>>() + size_of::<Box<[Slot<O>]>>()) as u64;
 
@@ -159,7 +179,7 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     /// [`Error::QuotaExceeded`] sem bytes na cota.
     pub fn new(quota: &Arc<MemoryQuota>) -> Result<Self, Error> {
         Ok(Self {
-            charge: quota.charge(object_bytes::<SpinLock<Self>>())?,
+            charge: quota.charge(Self::OBJECT_BYTES)?,
             leaves: Vec::new(),
             fresh: 1,
             free: NIL,
@@ -167,6 +187,7 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
             revoking: None,
             xlinks: Vec::new(),
             process: Process::default(),
+            remains: Some(Box::new(Remains::empty())),
         })
     }
 

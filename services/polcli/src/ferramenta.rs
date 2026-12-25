@@ -9,6 +9,8 @@ use ostd::svc::Session;
 use crate::policy_cliente::RedeemCliente;
 use crate::{CALL_NS, Method, TOOL, hash};
 
+/// Quanto esperar o `policyd`: mais do que ele pode levar preso ao `displayd`.
+const REDEEM_NS: u64 = 10_000_000_000;
 /// Rótulo da recusa.
 const REFUSED: u64 = 1 << 62;
 
@@ -24,7 +26,9 @@ fn allowed(s: &mut Session, tool: &str, body: &[u8], caller: u64) -> bool {
     let ok = auth
         .zip(policyd::args_hash(body))
         .is_some_and(|(auth, hash)| {
-            let redeem = RedeemCliente::new(ep);
+            // Sem resposta no prazo, a ação é negada (ADR 0086, item 7).
+            let prazo = ostd::time::now_ns().saturating_add(REDEEM_NS);
+            let redeem = RedeemCliente { ep, prazo };
             redeem.redeem(&mut s.buffer, auth, tool, &hash, caller) == Ok(Ok(()))
         });
     let _ = ostd::cap::delete(ep);
