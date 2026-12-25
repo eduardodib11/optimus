@@ -11,12 +11,9 @@
 // Stubs do `oidlc`: o do `Feed` é o que o `cockpit` já tem.
 #[path = "../../cockpit/src/hud_servidor.rs"]
 mod hud_servidor;
-#[path = "../../netcli/src/netconfig_cliente.rs"]
-mod netconfig_cliente;
 #[allow(unused_imports, reason = "código gerado")]
 mod sys_servidor;
 
-use netconfig_cliente::ConfigCliente;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
@@ -33,8 +30,11 @@ const KIND_KERNEL: u8 = 5;
 const STATS_VA: u64 = 0x30_0000_0000;
 /// Resolução do que é publicado (ADR 0089, item 5).
 const PERIODO_NS: u64 = 1_000_000_000;
-/// Prazo das chamadas ao `svcmgr`.
+/// Prazo das chamadas ao `svcmgr` e ao `netd`.
 const CALL_NS: u64 = 200_000_000;
+/// Rótulos de `optimus.net.Config@1`, os do cliente gerado.
+const CONFIG_STATUS: u64 = 0xA18C_CC64_0001_0000;
+const CONFIG_DNS_MODE: u64 = 0xA18C_CC64_0001_0001;
 /// Bytes de um quadro do sistema.
 const QUADRO: u64 = 4096;
 
@@ -52,12 +52,44 @@ fn kernel_cap(s: &Session, name: &[u8]) -> Option<Handle> {
         .map(|c| Handle::from_raw(c.handle))
 }
 
+/// Um método sem parâmetros do `netd`, com prazo: o cliente gerado espera
+/// para sempre, e um `netd` preso levaria o `statd` junto. `Ok(None)` é o
+/// erro da própria interface.
+fn config<'a>(
+    s: &mut Session,
+    netd: Handle,
+    rotulo: u64,
+    saida: &'a mut [u8],
+) -> Result<Option<&'a [u8]>, Error> {
+    let until = ostd::time::now_ns().saturating_add(CALL_NS);
+    let (resposta, n) = ipc::call_corpo(netd, &mut s.buffer, rotulo, &[], saida, until)?;
+    Ok((resposta >> 62 == 0).then(|| &saida[..n]))
+}
+
+/// Há endereço, e como o `netd` consulta nomes.
+fn consulta(s: &mut Session, netd: Handle) -> Result<Rede, Error> {
+    let mut saida = [0u8; 24];
+    // `NetStatus`: o `ip` nos bytes 8 a 11 (ADR 0033).
+    let ip = config(s, netd, CONFIG_STATUS, &mut saida)?.and_then(|c| c.get(8..12));
+    if ip.is_none_or(|ip| ip == [0; 4]) {
+        return Ok(Rede::Desconectada);
+    }
+    let mut saida = [0u8; 8];
+    Ok(
+        match config(s, netd, CONFIG_DNS_MODE, &mut saida)?.and_then(|c| c.first()) {
+            Some(0) => Rede::Segura,
+            Some(2) => Rede::EmClaro,
+            _ => Rede::SemDns,
+        },
+    )
+}
+
 /// As fontes e o que saiu delas.
 struct Estado {
     stats: Option<Stats>,
     carga: Carga,
     /// O `netd`, ligado quando ele sobe; `sem_rede` se fora do manifesto.
-    rede: Option<ConfigCliente>,
+    rede: Option<Handle>,
     sem_rede: bool,
     retrato: Retrato,
     /// Versão do bloco, o `cursor` do `Feed`.
@@ -73,29 +105,19 @@ impl Estado {
         if self.rede.is_none() && !self.sem_rede {
             let until = ostd::time::now_ns().saturating_add(CALL_NS);
             match s.connect_svc_until(hash(b"optimus.net.Socket@1"), 0, until) {
-                Ok(Ok(h)) => self.rede = Some(ConfigCliente::new(h)),
+                Ok(Ok(h)) => self.rede = Some(h),
                 Ok(Err(SvcError::NotInManifest)) => self.sem_rede = true,
                 _ => {}
             }
         }
-        let Some(r) = &self.rede else {
+        let Some(netd) = self.rede else {
             return Rede::Desconectada;
         };
-        let estado = r.status(&mut s.buffer);
-        let modo = estado.and_then(|n| Ok((n, r.dns_mode(&mut s.buffer)?)));
-        match modo {
-            Ok((Ok(n), _)) if n.ip == 0 => Rede::Desconectada,
-            Ok((Ok(_), Ok(0))) => Rede::Segura,
-            Ok((Ok(_), Ok(2))) => Rede::EmClaro,
-            Ok((Ok(_), _)) => Rede::SemDns,
-            Ok((Err(_), _)) => Rede::Desconectada,
-            Err(_) => {
-                if let Some(r) = self.rede.take() {
-                    let _ = ostd::cap::delete(r.ep);
-                }
-                Rede::Desconectada
-            }
-        }
+        consulta(s, netd).unwrap_or_else(|_| {
+            let _ = ostd::cap::delete(netd);
+            self.rede = None;
+            Rede::Desconectada
+        })
     }
 
     fn amostra(&mut self, s: &mut Session) {

@@ -641,7 +641,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 55 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 56 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 

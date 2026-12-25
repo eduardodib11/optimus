@@ -8,7 +8,7 @@ priority = 130
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:512KiB", "kernel:debug", "kernel:stats", "svc:optimus.net.Socket@1?"]
+needs = ["mem:quota:512KiB", "kernel:debug", "kernel:stats?", "svc:optimus.net.Socket@1?"]
 provides = ["optimus.sys.Status@1.0"]
 
 [limits]

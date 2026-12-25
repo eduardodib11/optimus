@@ -673,6 +673,9 @@ impl Svcmgr<'_> {
         if !self.plan.broker.is_device_manager(caller) || !self.plan.drivers.contains(&id) {
             return Err(SvcError::NotInManifest);
         }
+        // O `devmgr` só para um driver quando ele faz DMA fora do domínio. A
+        // falta conta mesmo que ele já tenha morrido.
+        self.dma_faults = self.dma_faults.saturating_add(1);
         let cspace = self
             .started(id)
             .map(|s| s.child.cspace)
@@ -681,8 +684,6 @@ impl Svcmgr<'_> {
             return Err(SvcError::Busy);
         }
         self.retire(id);
-        // O `devmgr` só para um driver quando ele faz DMA fora do domínio.
-        self.dma_faults = self.dma_faults.saturating_add(1);
         let n = name(&self.plan, id);
         ostd::debug::print_fmt(format_args!("svcmgr: {n} parado pelo devmgr"));
         // Morte limpa: a política do driver não o parte sozinho.
