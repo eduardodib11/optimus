@@ -1,0 +1,13 @@
+# Cliente de teste do `Infer@1` (T-829). Só entra no bootfs do cenário de IA.
+[service]
+name = "oie-teste"
+binary = "oie-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.ai.Infer@1"]
+provides = []
+
+[limits]
+max_threads = 1

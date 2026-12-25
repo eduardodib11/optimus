@@ -63,13 +63,26 @@ pub const HUD: &str = "optimus.hud.Hud";
 pub const MEM: &str = "optimus.mem.Mem";
 const STATUS: &str = "optimus.sys.Status";
 
+/// Os contratos do AI Core (`idl/optimus/ai.oidl`): todos recebem anel,
+/// `Notification` ou `MemoryObject`.
+pub const AI: [&str; 7] = [
+    "optimus.ai.Infer",
+    "optimus.ai.Embed",
+    "optimus.ai.Chat",
+    "optimus.ai.Exec",
+    "optimus.ai.Planner",
+    "optimus.ai.Leitor",
+    "optimus.ai.Recall",
+];
+
 /// Direitos do cliente sobre o endpoint de um provedor.
 pub const CLIENT_RIGHTS: Rights = Rights::SEND;
 /// Clientes do `netd` e do `tlsd` também levam `GRANT`: abrir um socket ou uma
 /// conexão entrega os anéis de dados, a `Notification` e, no `tlsd`, o
 /// endpoint do `netd` (ADR 0068, item 3; ADR 0070, item 1). Os do `displayd`
 /// também: entregam a superfície e a `Notification` (ADR 0074, também na
-/// Faixa de Confiança), e os do `cockpit` entregam a spec (ADR 0077).
+/// Faixa de Confiança), os do `cockpit` entregam a spec (ADR 0077) e os dos
+/// serviços de IA, os anéis de texto (ADR 0084).
 pub const NET_CLIENT_RIGHTS: Rights = Rights::SEND.union(Rights::GRANT);
 
 /// Os direitos de um cliente de `p`.
@@ -80,6 +93,9 @@ fn client_rights(p: &Entry) -> Rights {
         || p.provide_ids.contains(&interface_id(TRUSTED, 1))
         || p.provide_ids.contains(&interface_id(HUD, 1))
         || p.provide_ids.contains(&interface_id(MEM, 1))
+        || AI
+            .iter()
+            .any(|n| p.provide_ids.contains(&interface_id(n, 1)))
     {
         NET_CLIENT_RIGHTS
     } else {

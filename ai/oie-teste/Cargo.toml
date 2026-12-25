@@ -1,0 +1,21 @@
+[package]
+name = "oie-teste"
+description = "oie-teste: cliente de teste de optimus.ai.Infer@1, que vale para o dublê e para o oie (T-829)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "oie-teste"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true
