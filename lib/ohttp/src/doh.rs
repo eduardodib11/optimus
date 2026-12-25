@@ -62,9 +62,24 @@ where
     ///
     /// # Errors
     ///
-    /// Os de [`Response::push`].
+    /// Os de [`Response::push`], e [`Error::Framing`] para um corpo que só
+    /// termina quando a conexão fecha: o enlace não entrega esse fim.
     pub fn push(&mut self, data: &[u8]) -> Result<bool, Error> {
-        self.response.push(data)
+        let done = self.response.push(data)?;
+        if !done
+            && self.response.status().is_some()
+            && self.response.header("content-length").is_none()
+            && self.response.header("transfer-encoding").is_none()
+        {
+            return Err(Error::Framing);
+        }
+        Ok(done)
+    }
+
+    /// Código de estado da resposta, depois de lida a cabeça.
+    #[must_use]
+    pub fn status(&self) -> Option<u16> {
+        self.response.status()
     }
 
     /// A mensagem DNS de uma resposta terminada. `None` se o servidor não
@@ -163,5 +178,8 @@ mod tests {
         let mut r = reader();
         let big = vec![0u8; MAX_ANSWER + 1];
         assert_eq!(r.push(&answer(OK, &big)), Err(Error::BodyTooLarge));
+        let mut r = reader();
+        let sem_tamanho = b"HTTP/1.0 200 OK\r\nContent-Type: application/dns-message\r\n\r\nx";
+        assert_eq!(r.push(sem_tamanho), Err(Error::Framing));
     }
 }

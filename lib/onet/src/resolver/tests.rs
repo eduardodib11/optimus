@@ -414,6 +414,38 @@ fn dot_repete_a_consulta_e_desiste_sem_cair_para_o_claro() {
 }
 
 #[test]
+fn a_fila_nao_guarda_repeticoes_e_solta_as_respondidas() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("lento.optimus.test", 2, (0x5555, 0)).unwrap();
+    let q = dot_query(&mut n);
+    // O enlace leva a consulta e demora: a repetição entra uma vez só.
+    n.run(1_100);
+    n.run(1_000);
+    assert_eq!(n.r.dot_out_peek(), Some(&q[..]));
+    n.r.dot_out_drop(&q);
+    assert!(n.r.dot_out_peek().is_none());
+}
+
+#[test]
+fn consulta_espera_a_reconexao_do_enlace() {
+    let (mut n, now) = secure(false);
+    n.r.dot_link(true, now);
+    n.start("exemplo.com", 8, (0xAAAA, 0)).unwrap();
+    let q = dot_query(&mut n);
+    n.r.dot_link(false, n.now);
+    // Mais de um envio sem enlace novo: a consulta ainda espera.
+    n.run(2_000);
+    assert!(done(&mut n).is_empty());
+    n.r.dot_link(true, n.now);
+    n.run(5);
+    assert_eq!(dot_query(&mut n), q);
+    n.r.dot_link(false, n.now);
+    n.run(3_100);
+    assert_eq!(done(&mut n), [(8, Answer::Unavailable)]);
+}
+
+#[test]
 fn claro_nega_sem_enlace_falha_na_hora_e_sem_trafego() {
     let (mut n, _) = secure(false);
     n.start("exemplo.com", 9, (0x6666, 0x7777)).unwrap();

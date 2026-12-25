@@ -24,6 +24,7 @@ use ostd::boxed::Box;
 use ostd::kabi::{Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, Producer};
 use ostd::vec;
+use ostd::vec::Vec;
 
 use crate::rings::SockRings;
 
@@ -94,6 +95,10 @@ struct Doh {
     reader: doh::Reader<Box<[u8]>, Box<[u8]>>,
     /// Prazo do pedido sem resposta; `None` não há pedido em voo.
     deadline: Option<u64>,
+    /// A consulta em voo.
+    sent: Vec<u8>,
+    /// Uma recusa do servidor vai ao log só uma vez.
+    warned: bool,
 }
 
 impl Doh {
@@ -111,6 +116,8 @@ impl Doh {
                 vec![0; doh::MAX_ANSWER].into_boxed_slice(),
             ),
             deadline: None,
+            sent: Vec::new(),
+            warned: false,
         }))
     }
 
@@ -132,6 +139,13 @@ impl Doh {
             Ok(true) => {
                 if let Some(msg) = self.reader.message() {
                     table.dot_message(msg);
+                    table.dot_out_drop(&self.sent);
+                } else if !self.warned {
+                    self.warned = true;
+                    ostd::debug::print_fmt(format_args!(
+                        "netd: dns: DoH recusou (status {})",
+                        self.reader.status().unwrap_or(0)
+                    ));
                 }
                 let keep = !self.reader.closes();
                 self.reset();
@@ -159,6 +173,7 @@ impl Doh {
                 return true;
             }
             self.deadline = Some(now.saturating_add(DOH_WAIT_NS));
+            self.sent = q.to_vec();
         }
         table.dot_out_pop();
         true
