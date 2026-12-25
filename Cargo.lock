@@ -433,6 +433,9 @@ dependencies = [
 [[package]]
 name = "oie"
 version = "0.1.0"
+dependencies = [
+ "ogguf",
+]
 
 [[package]]
 name = "oie-roteiro"
