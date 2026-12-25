@@ -13,18 +13,12 @@ pub const fn from_px(n: i32) -> Fx {
 }
 
 /// Raiz quadrada inteira (piso).
+///
+/// É a de `core`, que parte da contagem de bits: os gradientes radiais chamam
+/// isto uma vez por pixel (ADR 0091).
 #[must_use]
-pub fn isqrt(n: u64) -> u64 {
-    if n < 2 {
-        return n;
-    }
-    let mut x = n;
-    let mut y = x.div_ceil(2);
-    while y < x {
-        x = y;
-        y = u64::midpoint(x, n / x);
-    }
-    x
+pub const fn isqrt(n: u64) -> u64 {
+    n.isqrt()
 }
 
 /// Divisão com piso (arredonda para menos infinito).
