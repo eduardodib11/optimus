@@ -5,19 +5,54 @@ use alloc::vec::Vec;
 use core::fmt::Display;
 
 use crate::ast::{Call, Expr, ExprKind, Op, Plan, Pos, Stmt, StmtKind};
-use crate::types::{Catalog, Param, Record, Ret, Type, schema};
-use crate::{Error, ErrorKind};
+use crate::types::{Catalog, Origin, Param, Record, Ret, Tool, Type, schema};
+use crate::{Error, ErrorKind, Labels};
 
-/// Os parâmetros das chamadas da própria linguagem.
-const ASK_USER: &[(&str, Param)] = &[("question", Param::Value(Type::Text))];
-const UI_SHOW: &[(&str, Param)] = &[("panel", Param::Value(Type::Text)), ("data", Param::Any)];
-const EXTRACT: &[(&str, Param)] = &[("source", Param::Any), ("schema", Param::Schema)];
+/// As chamadas da própria linguagem que dão um passo.
+static ASK_USER: Tool = Tool {
+    name: "ask_user",
+    params: &[("question", Param::Value(Type::Text))],
+    ret: Ret::Value(Type::Bool),
+    origin: Origin::Fixed(Labels::USER),
+};
+static UI_SHOW: Tool = Tool {
+    name: "ui.show",
+    params: &[("panel", Param::Value(Type::Text)), ("data", Param::Any)],
+    ret: Ret::Nothing,
+    origin: Origin::Fixed(Labels::SYSTEM),
+};
+static EXTRACT: Tool = Tool {
+    name: "reader.extract",
+    params: &[("source", Param::Any), ("schema", Param::Schema)],
+    ret: Ret::Schema,
+    origin: Origin::Fixed(Labels::AI),
+};
 /// `reader.extract(..., schema: Resposta)` leva também a pergunta.
-const EXTRACT_ANSWER: &[(&str, Param)] = &[
-    ("source", Param::Any),
-    ("schema", Param::Schema),
-    ("question", Param::Value(Type::Text)),
-];
+static EXTRACT_ANSWER: Tool = Tool {
+    params: &[
+        ("source", Param::Any),
+        ("schema", Param::Schema),
+        ("question", Param::Value(Type::Text)),
+    ],
+    ..EXTRACT
+};
+
+/// O que uma chamada com efeito chama: a linguagem vem antes do catálogo.
+pub(crate) fn resolve<'c>(call: &Call, catalog: Catalog<'c>) -> Option<&'c Tool> {
+    match call.name.as_str() {
+        "today" | "date" => None,
+        "ask_user" => Some(&ASK_USER),
+        "ui.show" => Some(&UI_SHOW),
+        "reader.extract" => {
+            let answer = call
+                .args
+                .iter()
+                .any(|a| matches!(&a.value.kind, ExprKind::Var(v) if v == "Resposta"));
+            Some(if answer { &EXTRACT_ANSWER } else { &EXTRACT })
+        }
+        name => catalog.iter().find(|t| t.name == name),
+    }
+}
 
 fn fail<T>(kind: ErrorKind, pos: Pos) -> Result<T, Error> {
     Err(Error { kind, pos })
@@ -120,38 +155,19 @@ impl<'a> Checker<'a> {
     /// Uma chamada no nível da instrução (ou logo depois do `=`).
     fn call(&mut self, call: &'a Call, pos: Pos) -> Result<Option<Type>, Error> {
         let name = call.name.as_str();
-        match name {
-            "today" | "date" => pure_call(call, pos).map(Some),
-            "ask_user" => {
-                self.args(call, ASK_USER, pos)?;
-                Ok(Some(Type::Bool))
-            }
-            "ui.show" => {
-                self.args(call, UI_SHOW, pos)?;
-                Ok(None)
-            }
-            "reader.extract" => {
-                let answer = call
-                    .args
-                    .iter()
-                    .any(|a| matches!(&a.value.kind, ExprKind::Var(v) if v == "Resposta"));
-                let params = if answer { EXTRACT_ANSWER } else { EXTRACT };
-                let found = self.args(call, params, pos)?;
-                Ok(found.map(Type::Record))
-            }
-            _ => {
-                let Some(tool) = self.catalog.iter().find(|t| t.name == name) else {
-                    self.method_on_variable(name, pos)?;
-                    return fail(ErrorKind::UnknownTool(name.to_string()), pos);
-                };
-                let found = self.args(call, tool.params, pos)?;
-                Ok(match tool.ret {
-                    Ret::Nothing => None,
-                    Ret::Value(ty) => Some(ty),
-                    Ret::Schema => found.map(Type::Record),
-                })
-            }
+        if matches!(name, "today" | "date") {
+            return pure_call(call, pos).map(Some);
         }
+        let Some(tool) = resolve(call, self.catalog) else {
+            self.method_on_variable(name, pos)?;
+            return fail(ErrorKind::UnknownTool(name.to_string()), pos);
+        };
+        let found = self.args(call, tool.params, pos)?;
+        Ok(match tool.ret {
+            Ret::Nothing => None,
+            Ret::Value(ty) => Some(ty),
+            Ret::Schema => found.map(Type::Record),
+        })
     }
 
     /// `x.nome()` com `x` variável é um método que não existe, não uma
@@ -323,7 +339,7 @@ fn pure_call(call: &Call, pos: Pos) -> Result<Type, Error> {
     match (call.name.as_str(), call.args.as_slice()) {
         ("today", []) => Ok(Type::Date),
         ("date", [arg]) if arg.name.is_none() => match &arg.value.kind {
-            ExprKind::Text(t) if is_date(t) => Ok(Type::Date),
+            ExprKind::Text(t) if parse_date(t).is_some() => Ok(Type::Date),
             _ => fail(ErrorKind::Date, arg.value.pos),
         },
         ("date", _) => fail(ErrorKind::Date, pos),
@@ -335,27 +351,36 @@ fn pure_call(call: &Call, pos: Pos) -> Result<Type, Error> {
     }
 }
 
-/// `AAAA-MM-DD` de uma data que existe.
-fn is_date(s: &str) -> bool {
+/// Os dias de `AAAA-MM-DD` desde 1970-01-01, se a data existe.
+pub(crate) fn parse_date(s: &str) -> Option<i32> {
     let b = s.as_bytes();
     let digits = |from: usize, to: usize| {
-        b[from..to].iter().try_fold(0u32, |n, c| {
-            c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0'))
+        b[from..to].iter().try_fold(0i32, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + i32::from(c - b'0'))
         })
     };
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return false;
+        return None;
     }
-    let (Some(year), Some(month), Some(day)) = (digits(0, 4), digits(5, 7), digits(8, 10)) else {
-        return false;
-    };
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let days = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 if leap => 29,
         2 => 28,
-        _ => return false,
+        _ => return None,
     };
-    (1..=days).contains(&day)
+    if !(1..=days).contains(&day) {
+        return None;
+    }
+    // O ano começa em março, para o dia 29 de fevereiro ser o último dele.
+    // Mais 400 anos, para nada ficar negativo no ano 0.
+    let (y, m) = if month > 2 {
+        (year + 400, month - 3)
+    } else {
+        (year + 399, month + 9)
+    };
+    let before = y * 365 + y / 4 - y / 100 + y / 400;
+    Some(before + (153 * m + 2) / 5 + day - 1 - 719_468 - 146_097)
 }

@@ -1,6 +1,6 @@
 [package]
 name = "ops"
-description = "OPS, a linguagem de planos da IA (ADR 0085, T-831): leitor e checagem de tipos, com limites fixos; um plano inválido não roda nenhum passo."
+description = "OPS, a linguagem de planos da IA (ADR 0085, T-831 e T-833): leitor, checagem de tipos e interpretador que segue a origem de cada valor; um plano inválido não roda nenhum passo."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ bench = false
 
 [dependencies]
 ojson = { path = "../../lib/ojson" }
+# Só as etiquetas de origem, para o `policyd` e o plano falarem do mesmo conjunto.
+opl = { path = "../opl" }
 
 [lints]
 workspace = true

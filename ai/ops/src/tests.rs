@@ -11,7 +11,7 @@ const MAIL: Record = Record {
     name: "Mail",
     fields: &[("assunto", TEXT)],
 };
-const FILE: Record = Record {
+pub(crate) const FILE: Record = Record {
     name: "Arquivo",
     fields: &[
         ("nome", TEXT),
@@ -25,7 +25,7 @@ const STATUS: Record = Record {
 };
 
 /// Catálogo de exemplo; o de verdade é gerado pelo `oidlc` (T-832).
-const CATALOG: &[Tool] = &[
+pub(crate) const CATALOG: &[Tool] = &[
     Tool {
         name: "mail.list",
         params: &[
@@ -33,31 +33,49 @@ const CATALOG: &[Tool] = &[
             ("since", Param::Value(Type::Date)),
         ],
         ret: Ret::Value(Type::List(&Type::Record(&MAIL))),
+        origin: Origin::Fixed(Labels::EXTERNAL),
     },
     Tool {
         name: "reader.summarize",
         params: &[("source", Param::Any), ("schema", Param::Schema)],
         ret: Ret::Schema,
+        origin: Origin::Fixed(Labels::AI),
     },
     Tool {
         name: "files.list",
         params: &[("folder", Param::Value(TEXT))],
         ret: Ret::Value(Type::List(&Type::Record(&FILE))),
+        origin: Origin::Stored,
     },
     Tool {
         name: "files.read",
         params: &[("path", Param::Value(TEXT))],
         ret: Ret::Value(TEXT),
+        origin: Origin::Stored,
     },
     Tool {
         name: "files.trash",
         params: &[("path", Param::Value(TEXT))],
         ret: Ret::Nothing,
+        origin: Origin::Fixed(Labels::SYSTEM),
     },
     Tool {
         name: "status.get",
         params: &[],
         ret: Ret::Value(Type::Record(&STATUS)),
+        origin: Origin::Fixed(Labels::SYSTEM),
+    },
+    Tool {
+        name: "calc.eval",
+        params: &[("expression", Param::Value(TEXT))],
+        ret: Ret::Value(TEXT),
+        origin: Origin::Fixed(Labels::NONE),
+    },
+    Tool {
+        name: "web.fetch",
+        params: &[("url", Param::Value(TEXT))],
+        ret: Ret::Value(TEXT),
+        origin: Origin::Fixed(Labels::EXTERNAL),
     },
 ];
 
@@ -83,7 +101,7 @@ fn kind(src: &str) -> ErrorKind {
 }
 
 /// `plan "t" { body }`.
-fn plan(body: &str) -> String {
+pub(crate) fn plan(body: &str) -> String {
     format!("plan \"t\" {{ {body} }}")
 }
 
@@ -301,5 +319,24 @@ fn mutated_examples_never_panic() {
                 let _ = load(&m, CATALOG);
             }
         }
+    }
+}
+
+#[test]
+fn dates_are_days_since_1970() {
+    for (text, days) in [
+        ("1970-01-01", Some(0)),
+        ("1969-12-31", Some(-1)),
+        ("2000-02-29", Some(11_016)),
+        ("2026-12-25", Some(20_812)),
+        ("0001-01-01", Some(-719_162)),
+        ("0000-03-01", Some(-719_468)),
+        ("0000-01-01", Some(-719_528)),
+        ("2026-02-29", None),
+        ("2026-13-01", None),
+        ("2026-00-10", None),
+        ("2026-1-010", None),
+    ] {
+        assert_eq!(check::parse_date(text), days, "{text}");
     }
 }

@@ -1,6 +1,6 @@
 # OPS v1 (Optimus Plan Script)
 
-A linguagem em que o `ai-planner` diz ao `ai-exec` o que fazer (SDD v1.0, 12.2 a 12.5; ADR 0020 e ADR 0085). O leitor e a checagem de tipos são a crate `ai/ops`. Os blocos `ops` e `ops-erro` deste arquivo são testes: os primeiros têm de ser aceitos e os segundos recusados com o erro indicado.
+A linguagem em que o `ai-planner` diz ao `ai-exec` o que fazer (SDD v1.0, 12.2 a 12.5; ADR 0020 e ADR 0085). O leitor, a checagem de tipos e o interpretador são a crate `ai/ops`. Os blocos `ops` e `ops-erro` deste arquivo são testes: os primeiros têm de ser aceitos e os segundos recusados com o erro indicado.
 
 O plano é entrada hostil: o modelo que o escreveu pode ter sido manipulado por injeção de prompt. Por isso o plano é conferido **por inteiro** antes do primeiro passo e é recusado na primeira violação. A mensagem do erro, com linha e coluna, volta ao planejador e gasta um replanejamento.
 
@@ -56,16 +56,16 @@ arg       = [ nome ":" ] expr
 | Itens de uma lista | 256 |
 | Passos executados | 512 |
 
-Os cinco primeiros são conferidos antes de rodar. O tamanho das listas que as ferramentas devolvem e o número de passos dependem dos dados, então o interpretador (T-833) os confere durante a execução e para o plano no limite.
+Os cinco primeiros são conferidos antes de rodar. O tamanho das listas que as ferramentas devolvem e o número de passos dependem dos dados, então o interpretador os confere durante a execução e para o plano no limite. Ele também para um plano que gasta trabalho demais entre os passos (2²⁰ instruções, voltas de laço e nós de expressão): quatro laços vazios sobre listas cheias dariam 4 bilhões de voltas sem dar um passo.
 
 ## Tipos
 
-`texto`, `numero`, `logico`, `data`, `lista<T>` e `registro`. Não há conversão implícita.
+`texto`, `numero`, `logico`, `data`, `lista<T>` e `registro`. Não há conversão implícita. `data` é um dia, sem hora.
 
 - Uma lista escrita no plano tem pelo menos um item, todos do mesmo tipo simples (`texto`, `numero`, `logico` ou `data`).
 - `==` e `!=` comparam dois valores simples do mesmo tipo. `<`, `<=`, `>` e `>=` comparam dois `numero` ou duas `data`.
-- `and`, `or` e `not` pedem `logico`; a condição de um `if` também.
-- `x.len()` vale para `lista` e `texto` (em caracteres). `lista[i]` pede um `numero` inteiro a partir de 0; fora da lista, o passo falha na execução.
+- `and`, `or` e `not` pedem `logico`; a condição de um `if` também. `and` para no primeiro `false` e `or` no primeiro `true`: `l.len() > 0 and l[0] == "a"` não falha com a lista vazia.
+- `x.len()` vale para `lista` e `texto` (em caracteres). `lista[i]` pede um `numero` inteiro a partir de 0; fora da lista, o plano para ali.
 - `registro.campo` só com campo que o registro tem.
 - Não há aritmética nem junção de textos: conta se faz com a ferramenta `calc.eval`.
 
@@ -101,11 +101,33 @@ Os argumentos posicionais vêm antes dos nomeados, e cada parâmetro é dado exa
 
 ## Origem
 
-As etiquetas de origem, o fluxo implícito e o contexto do planejador são os itens 4 a 7 da ADR 0085 e entram com o interpretador (T-833). Não há sintaxe para isso: o plano não escolhe nem apaga etiqueta.
+Cada valor leva um conjunto de etiquetas (`USER`, `SYSTEM`, `LOCAL`, `EXTERNAL`, `AI`), e cada passo sai com as de cada argumento e as do **contexto**, que é a origem do que decidiu que ele acontece (ADR 0085, itens 4 a 6). Não há sintaxe para isso: o plano não escolhe nem apaga etiqueta.
+
+| De onde vem o valor | Etiquetas |
+|---|---|
+| Escrito no plano (texto, número, data, lista) | `AI` e as de tudo o que o planejador leu; se quem executa não disser o que ele leu, `EXTERNAL` |
+| `today()` | `SYSTEM` |
+| Comparação, `not`, `len()` | a união dos operandos |
+| `and`, `or` | a união dos operandos avaliados |
+| `registro.campo` | as do campo e as próprias do registro |
+| `lista[i]` | as da lista inteira e as do índice: um item externo a mais muda quem está em cada posição |
+| Item de um `for` | as do item e as próprias da lista |
+| Retorno de uma ferramenta | as que o catálogo declara, as de todos os argumentos e as do contexto |
+| `ask_user` | `USER`, as da pergunta e as do contexto: um "sim" a uma pergunta escrita por um e-mail é `EXTERNAL` |
+| `reader.extract` | `AI`, as da fonte, as da pergunta e as do contexto |
+
+Um retorno `stored` traz as etiquetas gravadas no arquivo ou na memória. Se alguma parte dele vier sem etiqueta, o valor inteiro é `EXTERNAL`.
+
+O **contexto** começa com as etiquetas do que está escrito no plano. Dentro de um `if`, soma as da condição e as das condições dos ramos anteriores, também no `else`; dentro de um `for`, as da lista inteira. No fim do bloco volta ao que era. Se o planejador leu algo `EXTERNAL`, todo passo é `EXTERNAL`.
+
+**Garantia:** mudar só dado `EXTERNAL` nunca muda um passo que saiu sem essa etiqueta (nem a ferramenta, nem os argumentos, nem a ordem). Ela é testada com planos gerados ao acaso em `ai/ops/src/run_tests.rs`. O que ela não cobre:
+
+- **Parar antes.** O dado externo pode fazer o plano parar no meio: um índice fora da lista, uma ferramenta que falha, um limite. Os passos limpos seguintes não acontecem. A falha leva as etiquetas do que a causou, e quem a conta ao planejador as soma ao contexto dele.
+- **Um item externo onde antes não havia nenhum.** A etiqueta própria de uma lista diz quem decidiu quais itens há nela, e é quem responde a chamada que a põe. Uma pasta só com arquivos `LOCAL` dá uma lista `LOCAL`; com o primeiro arquivo externo, a lista passa a ser `EXTERNAL`.
 
 ## Exemplos aceitos
 
-Os exemplos usam o catálogo ilustrativo dos testes (`ai/ops/src/tests.rs`). As assinaturas de verdade são as dos `@tool` em `idl/optimus` (`ai/catalogo`, T-832), e a ponte entre os tipos delas e os do plano entra com o `ai-exec` (T-833).
+Os exemplos usam o catálogo ilustrativo dos testes (`ai/ops/src/tests.rs`). As assinaturas de verdade são as dos `@tool` em `idl/optimus` (`ai/catalogo`, T-832), e a ponte entre os tipos delas e os do plano entra com o `ai-exec` (T-841).
 
 ```ops
 plan "apagar rascunhos velhos" {
