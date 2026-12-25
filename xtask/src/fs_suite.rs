@@ -220,7 +220,7 @@ pub fn run(opts: &Options) -> Result {
     let r = boot_scenario(&plain, &mounted).and_then(|_| {
         let small = Options {
             bootfs: Bootfs::FilesPressure,
-            mem: "96M".into(),
+            mem: "80M".into(),
             ..plain.clone()
         };
         build_test(&small)?;

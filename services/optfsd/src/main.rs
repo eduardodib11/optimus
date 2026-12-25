@@ -74,10 +74,9 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Server) -> Error 
                     caps: &caps[..n_caps],
                 };
                 match (rec.msg.label >> 32) as u32 {
-                    ID_DIRECTORY => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
                     ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
-                    // Outra interface: o `despacha_directory` responde
-                    // `UnknownInterface`.
+                    // O `Directory`; para outra interface, o mesmo despacho
+                    // responde `UnknownInterface`.
                     _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
                 }
             });
