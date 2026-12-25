@@ -262,7 +262,7 @@ pub fn map(virt: u64, phys: PhysAddr, size: PageSize, flags: Flags) -> Result<()
 /// falha, o que já foi mapeado fica: quem chama desfaz com [`unmap_range`].
 pub fn map_range(virt: u64, phys: PhysAddr, pages: u64, flags: Flags) -> Result<u64, MapError> {
     with_tables(|pt| {
-        let tables = pt.tables_needed(virt, virt + pages * FRAME_SIZE);
+        let tables = pt.tables_needed(virt, virt + pages * FRAME_SIZE, PageSize::Size4K);
         for i in 0..pages {
             let v = virt + i * FRAME_SIZE;
             let p = PhysAddr(phys.0 + i * FRAME_SIZE);
