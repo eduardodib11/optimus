@@ -7,9 +7,10 @@
 //! criação e voltam quando a filha morre. A cota raiz é do kernel e não tem
 //! mãe.
 //!
-//! Uma cota mantém a mãe viva, e a cadeia de mães não tem teto na classe
-//! comum. Por isso soltar uma cota percorre a cadeia num laço, com pilha
-//! constante, e nunca pela destruição de um campo dentro do outro (T-857).
+//! Uma cota mantém a mãe viva, e soltar a última de uma cadeia solta todas.
+//! É um trecho sem ponto de preempção, por isso a cadeia tem teto
+//! ([`MAX_SPLITS`], ADR 0094). E é um laço, com pilha constante, nunca a
+//! destruição de um campo dentro do outro (T-857).
 //!
 //! Há três classes de cota: a comum; a de dispositivo (ADR 0043), que só o
 //! kernel cria; e a de páginas grandes (ADR 0082; T-811), que conta blocos
@@ -27,6 +28,10 @@ use kabi::Error;
 
 use crate::mm::reserve::BLOCK_BYTES;
 
+/// Níveis de `SPLIT` abaixo da cota raiz. Limita o que uma só capability
+/// apagada solta: sem teto, um serviço pararia a CPU por um tempo que cresce
+/// com a cota dele (ADR 0094).
+pub const MAX_SPLITS: u8 = 8;
 /// Níveis de `SPLIT` abaixo da cota de páginas grandes do kernel. A filha
 /// gasta blocos da mãe e nada pelo próprio objeto, então sem este teto um
 /// bloco só pagaria uma cadeia sem fim de cotas no heap do kernel (ADR 0082,
@@ -42,10 +47,7 @@ enum Class {
     /// `MemoryObject` de MMIO. Só o kernel a cria; as filhas são comuns.
     Device,
     /// Blocos de 2 MiB da reserva (ADR 0082, item 1); as filhas também.
-    Pages {
-        /// `SPLIT`s desde a cota do kernel.
-        depth: u8,
-    },
+    Pages,
 }
 
 /// Orçamento de bytes e quanto dele está em uso.
@@ -57,6 +59,8 @@ pub struct MemoryQuota {
     /// morrer.
     parent: Option<Parent>,
     class: Class,
+    /// Mães acima desta cota, até a do kernel.
+    depth: u8,
 }
 
 /// Ligação de uma cota com a mãe. Não é um [`Charge`] para que só o `Drop`
@@ -77,6 +81,7 @@ impl MemoryQuota {
             used: AtomicU64::new(0),
             parent: None,
             class: Class::Common,
+            depth: 0,
         })
     }
 
@@ -89,7 +94,8 @@ impl MemoryQuota {
             limit,
             used: AtomicU64::new(0),
             parent: None,
-            class: Class::Pages { depth: 0 },
+            class: Class::Pages,
+            depth: 0,
         })
     }
 
@@ -99,13 +105,16 @@ impl MemoryQuota {
     ///
     /// # Errors
     ///
+    /// [`Error::InvalidArgument`] além de [`MAX_SPLITS`];
     /// [`Error::QuotaExceeded`] se `parent` não tiver `limit` livres.
     pub fn device(parent: &Arc<Self>, limit: u64) -> Result<Arc<Self>, Error> {
+        let depth = parent.child_depth()?;
         Ok(Arc::new(Self {
             limit,
             used: AtomicU64::new(0),
             parent: Some(parent.charge(limit)?.into_parent()),
             class: Class::Device,
+            depth,
         }))
     }
 
@@ -118,7 +127,7 @@ impl MemoryQuota {
     /// Verdadeiro para a cota de páginas grandes.
     #[must_use]
     pub const fn is_pages(&self) -> bool {
-        matches!(self.class, Class::Pages { .. })
+        matches!(self.class, Class::Pages)
     }
 
     /// Confere que esta é a cota de dispositivo.
@@ -131,7 +140,7 @@ impl MemoryQuota {
         match self.class {
             Class::Device => Ok(()),
             Class::Common => Err(Error::AccessDenied),
-            Class::Pages { .. } => Err(Error::WrongType),
+            Class::Pages => Err(Error::WrongType),
         }
     }
 
@@ -140,13 +149,12 @@ impl MemoryQuota {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] além de [`MAX_PAGES_SPLITS`].
+    /// [`Error::InvalidArgument`] além de [`MAX_SPLITS`] ou, nas de páginas
+    /// grandes, de [`MAX_PAGES_SPLITS`].
     pub(super) fn child(limit: u64, charge: Charge) -> Result<Self, Error> {
+        let depth = charge.quota.child_depth()?;
         let class = match charge.quota.class {
-            Class::Pages { depth } if depth >= MAX_PAGES_SPLITS => {
-                return Err(Error::InvalidArgument);
-            }
-            Class::Pages { depth } => Class::Pages { depth: depth + 1 },
+            Class::Pages => Class::Pages,
             Class::Common | Class::Device => Class::Common,
         };
         Ok(Self {
@@ -154,7 +162,34 @@ impl MemoryQuota {
             used: AtomicU64::new(0),
             parent: Some(charge.into_parent()),
             class,
+            depth,
         })
+    }
+
+    /// Cota filha comum que não conta o nível: só para os testes montarem
+    /// cadeias além de [`MAX_SPLITS`], porque a pilha gasta ao soltar não
+    /// pode depender do teto (ADR 0094, item 3).
+    #[cfg(test)]
+    pub(super) fn child_uncounted(limit: u64, charge: Charge) -> Arc<Self> {
+        Arc::new(Self {
+            limit,
+            used: AtomicU64::new(0),
+            parent: Some(charge.into_parent()),
+            class: Class::Common,
+            depth: 0,
+        })
+    }
+
+    /// Nível de uma filha desta cota, se ainda couber um.
+    const fn child_depth(&self) -> Result<u8, Error> {
+        let max = match self.class {
+            Class::Pages => MAX_PAGES_SPLITS,
+            Class::Common | Class::Device => MAX_SPLITS,
+        };
+        if self.depth >= max {
+            return Err(Error::InvalidArgument);
+        }
+        Ok(self.depth + 1)
     }
 
     /// Orçamento total, em bytes.
