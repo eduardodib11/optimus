@@ -2856,7 +2856,8 @@ fn trusted_strip(opts: &Options) -> Result {
 
 /// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
 /// memória está acabando. A máquina leva pouca memória para o lastro do
-/// `memcli` (até 40 MiB) bastar.
+/// `memcli` (até 40 MiB) bastar. No fim o `memcli` sai com uma região
+/// registrada, que o `memd` solta em até 1 s (T-855).
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Pressure,
@@ -2870,6 +2871,7 @@ fn memory_pressure(opts: &Options) -> Result {
         markers: &[
             "memd: pressão Low: soltando páginas de cache",
             "memcli: despejo sob pressão ok",
+            "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -2879,7 +2881,35 @@ fn memory_pressure(opts: &Options) -> Result {
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_orphan_release(&boot_scenario(&plain, &sc)?)
+}
+
+/// Prazo para o `memd` soltar as regiões de um cliente morto (T-855).
+const ORPHAN_DEADLINE_NS: u64 = 1_000_000_000;
+
+/// Do `t=` que o `memcli` imprime antes de sair ao `t=` da soltura no
+/// `memd`, os dois no relógio do sistema.
+fn check_orphan_release(serial: &str) -> Result {
+    let stamp = |mark: &str| {
+        serial
+            .lines()
+            .find(|l| l.contains(mark))
+            .and_then(|l| l.split_once("(t="))
+            .and_then(|(_, t)| t.split_once(')'))
+            .and_then(|(t, _)| t.parse::<u64>().ok())
+            .ok_or_else(|| format!("sem o t= de \"{mark}\""))
+    };
+    let exit = stamp("memcli: saindo com uma região registrada")?;
+    let released = stamp("região(ões) solta(s)")?;
+    let took = released.saturating_sub(exit);
+    if took > ORPHAN_DEADLINE_NS {
+        return Err(format!("o memd levou {took} ns para soltar a região"));
+    }
+    println!(
+        "xtask: região de cliente morto solta em {} ms",
+        took / 1_000_000
+    );
+    Ok(())
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
