@@ -74,6 +74,7 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// 94 MiB com as telas até 1920x1080 (T-872: o `cockpit` em 40 MiB, o
 /// `displayd` em 8 MiB e o `virtio-gpu` em 10 MiB); o heap do kernel passa a
 /// 138 MiB.
+// Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
 const SVCMGR_QUOTA: u64 = 94 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;

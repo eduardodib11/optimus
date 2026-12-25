@@ -74,10 +74,15 @@ name = "ojson"
 version = "0.1.0"
 
 [[package]]
+name = "opl"
+version = "0.1.0"
+
+[[package]]
 name = "ops"
 version = "0.1.0"
 dependencies = [
  "ojson",
+ "opl",
 ]
 
 [[package]]
@@ -85,6 +90,7 @@ name = "ops-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "ojson",
  "ops",
 ]
 
