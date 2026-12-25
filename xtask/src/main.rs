@@ -5232,7 +5232,9 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
-                  info  [7376636d] svcmgr: 11 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: statd em Running\r\n\
+                  info  [7376636d] svcmgr: 12 serviços em Running\r\n\
+                  info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";
