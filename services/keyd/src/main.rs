@@ -21,6 +21,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
+use core::time::Duration;
 use optcrypt::argon2::Block;
 use optcrypt::block::Algo;
 use optcrypt::drbg::Drbg;
@@ -53,8 +54,10 @@ const TESTE: bool = option_env!("OPTIMUS_KTEST_DEBUG").is_some();
 const KERNEL_BYTES: usize = 72;
 /// Bytes pedidos ao virtio-rng.
 const VIRTIO_BYTES: u8 = 64;
-/// Quanto esperar o driver partir. Sem o dispositivo o driver nunca parte.
-const WAIT_NS: u64 = 2_000_000_000;
+/// Quanto esperar o driver partir. Sem o dispositivo o driver nunca parte. O
+/// `pcid` só parte depois dos serviços de antes dele no boot, e sob TCG o
+/// driver chega perto de 2,5 s (T-827).
+const WAIT_NS: u64 = 5_000_000_000;
 const TRY_NS: u64 = 10_000_000;
 /// Prazo de cada `connect`: curto, para sair logo se o `svcmgr` desligar.
 const CALL_NS: u64 = 100_000_000;
@@ -72,12 +75,15 @@ fn interface_id(name: &[u8]) -> u32 {
     hash(&full[..name.len() + 2])
 }
 
-/// Cede a vez até passar `TRY_NS` (sem notificação nem timer: veja o `drvcli`).
+/// Bloqueia por `TRY_NS`, para quem tem prioridade menor rodar: com `yield`,
+/// um serviço de boot abaixo de 115 não chegava ao `ready`, e o `pcid` partia
+/// tarde demais para o virtio-rng (T-827). É o prazo de uma trava que a
+/// própria thread segura, só com o futex: o `sleep` e a `Condvar` pedem heap,
+/// que a cota do `keyd` não tem.
 fn pause() {
-    let until = ostd::time::now_ns().saturating_add(TRY_NS);
-    while ostd::time::now_ns() < until {
-        ostd::thread::yield_now();
-    }
+    let trava = Mutex::new(());
+    let _minha = trava.lock();
+    let _ = trava.lock_timeout(Duration::from_nanos(TRY_NS));
 }
 
 /// Espera o driver partir: `connect` devolve `NotRunning` até ele chamar `ready`.
