@@ -512,6 +512,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omdl"
+version = "0.1.0"
+dependencies = [
+ "optcrypt",
+]
+
+[[package]]
 name = "onet"
 version = "0.1.0"
 dependencies = [
@@ -617,6 +624,17 @@ dependencies = [
  "optcrypt",
  "ostd",
  "osvc",
+]
+
+[[package]]
+name = "policyd"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "displayd",
+ "oidl-rt",
+ "opl",
+ "optcrypt",
 ]
 
 [[package]]
@@ -940,6 +958,7 @@ dependencies = [
  "holo",
  "ofont",
  "ohud",
+ "omdl",
  "optcrypt",
  "optfs",
  "optfs-format",

@@ -398,7 +398,7 @@ struct Part {
     blocks: u64,
     name: [u8; 36],
     name_len: usize,
-    /// Só de leitura: as `sys-*` no M5 (o slot ativo é do `updated`, depois
+    /// Só de leitura: a `models` e as `sys-*` no M5 (o slot ativo é do `updated`, depois
     /// do Gate 2).
     read_only: bool,
 }
@@ -1268,7 +1268,8 @@ fn load_parts(dev: &mut Dev) -> Option<[Option<Part>; MAX_PARTS]> {
             blocks: p.sectors() * ss as u64 / PAGE as u64,
             name,
             name_len: len,
-            read_only: name[..len].starts_with(b"sys-"),
+            // `models`: volume público e só de leitura (ADR 0083, item 8).
+            read_only: name[..len].starts_with(b"sys-") || name[..len] == *b"models",
         });
         n += 1;
     }
