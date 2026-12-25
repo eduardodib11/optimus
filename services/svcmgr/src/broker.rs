@@ -298,6 +298,14 @@ impl Broker {
             .is_some_and(|e| e.provide_ids.contains(&sock))
     }
 
+    /// `id` é o `memd`: provê `optimus.mem.Mem@1`, que também pergunta se um
+    /// cliente ainda vive (T-855).
+    #[must_use]
+    pub fn is_memory_server(&self, id: u32) -> bool {
+        let mem = interface_id(MEM, 1);
+        self.entry(id).is_some_and(|e| e.provide_ids.contains(&mem))
+    }
+
     /// O texto da política `net:access:` de `id`, se o manifesto tem.
     #[must_use]
     pub fn net_policy(&self, id: u32) -> Option<&str> {

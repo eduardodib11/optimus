@@ -415,6 +415,18 @@ impl Pager {
         gone.into_iter().map(|r| r.object).collect()
     }
 
+    /// `owner` tem alguma região registrada.
+    #[must_use]
+    pub fn holds(&self, owner: u32) -> bool {
+        self.regions.iter().any(|r| r.owner == owner)
+    }
+
+    /// Há alguma região registrada.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+    }
+
     /// Tipo da região de `owner` que contém `addr`.
     #[must_use]
     pub fn kind_at(&self, owner: u32, addr: u64) -> Option<Kind> {

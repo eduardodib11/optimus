@@ -417,6 +417,17 @@ fn politica_de_rede_nao_vira_capability_e_o_netd_a_le() {
     assert_eq!(b.net_policy(99), None);
 }
 
+#[test]
+fn so_quem_prove_mem_e_o_servidor_de_memoria() {
+    let b = Broker::new(vec![
+        manifest("memd", &[], &["optimus.mem.Mem@1.0"]),
+        manifest("hello", &[], &[]),
+    ])
+    .expect("corretor");
+    assert!(b.is_memory_server(0) && !b.is_memory_server(1));
+    assert!(!b.is_memory_server(99));
+}
+
 /// Quem pede o `tlsd` leva `SEND|GRANT` (entrega o endpoint do `netd` e os
 /// anéis); quem pede o `timed` leva só `SEND` (ADR 0070, item 1).
 #[test]
