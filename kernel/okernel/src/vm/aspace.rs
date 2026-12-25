@@ -115,9 +115,20 @@ fn map_error(e: MapError) -> Error {
     }
 }
 
-/// Endereços das páginas de `[start, end)`.
-fn pages_of(start: u64, end: u64) -> impl Iterator<Item = u64> {
-    (0..(end - start) / PAGE_SIZE).map(move |i| start + i * PAGE_SIZE)
+/// Endereços das páginas de tamanho `size` de `[start, end)`.
+fn pages_of(start: u64, end: u64, size: PageSize) -> impl Iterator<Item = u64> {
+    let bytes = size.bytes();
+    (0..(end - start) / bytes).map(move |i| start + i * bytes)
+}
+
+/// Tira as folhas de tamanho `size` de `[start, end)`; verdadeiro se havia
+/// alguma. Quem chama invalida a faixa ([`Platform::flush`]).
+fn clear(tables: &mut PageTables<Counted>, start: u64, end: u64, size: PageSize) -> bool {
+    let mut any = false;
+    for page in pages_of(start, end, size) {
+        any |= tables.unmap(page, size).is_ok();
+    }
+    any
 }
 
 /// Confere uma faixa de usuário alinhada e não vazia; devolve o fim.
@@ -208,18 +219,35 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Desmapeia as páginas de `[start, end)` e invalida as traduções em
-    /// toda CPU de uma vez (um shootdown por chamada, ADR 0031, item 7),
-    /// antes que qualquer objeto que saia do espaço possa morrer.
-    fn unmap_pages(&mut self, start: u64, end: u64) {
+    /// Invalida as traduções de `[start, end)` em toda CPU de uma vez (ADR
+    /// 0031, item 7).
+    fn flush(&self, start: u64, end: u64) {
+        self.platform
+            .flush(self.root(), start, (end - start) / PAGE_SIZE);
+    }
+
+    /// Desmapeia o que as regiões mostram em `[start, end)`, com um
+    /// shootdown por chamada, antes que qualquer objeto que saia do espaço
+    /// possa morrer.
+    fn unmap_regions(&mut self, start: u64, end: u64) {
         let mut any = false;
-        for page in pages_of(start, end) {
-            any |= self.tables.unmap(page, PageSize::Size4K).is_ok();
+        for r in &self.regions {
+            let (from, to) = (r.start.max(start), r.end().min(end));
+            if from < to {
+                any |= clear(&mut self.tables, from, to, r.object.page_size());
+            }
         }
         if any {
-            self.platform
-                .flush(self.root(), start, (end - start) / PAGE_SIZE);
+            self.flush(start, end);
         }
+    }
+
+    /// Verdadeiro se `at` cai no meio de uma página de 2 MiB mapeada: ela
+    /// não se parte (ADR 0082, item 4).
+    fn cuts_page(&self, at: u64) -> bool {
+        self.regions.iter().any(|r| {
+            r.start < at && at < r.end() && !at.is_multiple_of(r.object.page_size().bytes())
+        })
     }
 
     /// Mapeia `len` bytes de `object`, a partir do byte `offset` dele, em
@@ -228,10 +256,11 @@ impl AddressSpace {
     /// # Errors
     ///
     /// [`Error::InvalidArgument`] para faixa fora do usuário, desalinhada,
-    /// além do objeto ou sobre região já mapeada; [`Error::AccessDenied`]
-    /// se `perms` passar de `max`; [`Error::QuotaExceeded`] sem cota para
-    /// tabelas e região; [`Error::NotSupported`] para objeto de páginas
-    /// grandes. Nada muda em caso de erro.
+    /// além do objeto ou sobre região já mapeada, tudo em múltiplos de 2 MiB
+    /// num objeto de páginas grandes; [`Error::AccessDenied`] se `perms`
+    /// passar de `max` ou pedir execução num desses;
+    /// [`Error::QuotaExceeded`] sem cota para tabelas e região. Nada muda em
+    /// caso de erro.
     pub fn map(
         &mut self,
         start: u64,
@@ -264,12 +293,14 @@ impl AddressSpace {
         max: Perms,
         frames: &dyn Fn(u64) -> Option<PhysAddr>,
     ) -> Result<(), Error> {
-        if object.is_large() {
-            // Só com folhas de 2 MiB (ADR 0082, item 4), que são da T-812.
-            return Err(Error::NotSupported);
-        }
         let lazy = object.is_lazy();
         let end = user_range(start, len)?;
+        let size = object.page_size();
+        let max = Perms {
+            // Pesos nunca viram código (ADR 0082, item 4).
+            exec: max.exec && !object.is_large(),
+            ..max
+        };
         if !perms.within(max) {
             return Err(Error::AccessDenied);
         }
@@ -285,7 +316,10 @@ impl AddressSpace {
         let fits = first
             .checked_add(pages)
             .is_some_and(|last| last <= object.pages());
-        if !offset.is_multiple_of(PAGE_SIZE) || !fits {
+        let aligned = [start, offset, len]
+            .iter()
+            .all(|v| v.is_multiple_of(size.bytes()));
+        if !aligned || !fits {
             return Err(Error::InvalidArgument);
         }
         if self
@@ -295,7 +329,16 @@ impl AddressSpace {
         {
             return Err(Error::InvalidArgument);
         }
-        let needed = self.tables.tables_needed(start, end);
+        if size == PageSize::Size2M {
+            // Tabelas vazias de páginas de 4 KiB que já saíram daqui
+            // ocupariam o lugar das folhas grandes.
+            let (platform, root) = (self.platform, self.root());
+            let freed = self.tables.free_empty_tables(start, end, &mut || {
+                platform.flush(root, start, len / PAGE_SIZE);
+            });
+            self.charge.shrink(freed * PAGE_SIZE);
+        }
+        let needed = self.tables.tables_needed(start, end, size);
         self.charge.grow(needed * PAGE_SIZE)?;
         if let Err(e) = self.reserve_regions(1) {
             self.charge.shrink(needed * PAGE_SIZE);
@@ -307,14 +350,12 @@ impl AddressSpace {
         while done < pages {
             let virt = start + done * PAGE_SIZE;
             let mapped = match frames(first + done) {
-                Some(f) => self
-                    .tables
-                    .map(virt, f, PageSize::Size4K, perms.page_flags()),
+                Some(f) => self.tables.map(virt, f, size, perms.page_flags()),
                 None if lazy => Ok(()),
                 None => Err(MapError::NotMapped),
             };
             match mapped {
-                Ok(()) => done += 1,
+                Ok(()) => done += size.bytes() / PAGE_SIZE,
                 Err(e) => {
                     failed = Some(e);
                     break;
@@ -326,7 +367,10 @@ impl AddressSpace {
             self.charge.shrink(needed.saturating_sub(used) * PAGE_SIZE);
         }
         if let Some(e) = failed {
-            self.unmap_pages(start, start + done * PAGE_SIZE);
+            let stop = start + done * PAGE_SIZE;
+            if clear(&mut self.tables, start, stop, size) {
+                self.flush(start, stop);
+            }
             self.charge.shrink(Region::BYTES);
             return Err(map_error(e));
         }
@@ -422,11 +466,14 @@ impl AddressSpace {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] para faixa inválida;
-    /// [`Error::QuotaExceeded`] se for preciso partir uma região em duas
+    /// [`Error::InvalidArgument`] para faixa inválida ou que corte uma
+    /// página de 2 MiB; [`Error::QuotaExceeded`] se for preciso partir uma região em duas
     /// sem cota para isso. Nada muda em caso de erro.
     pub fn unmap(&mut self, start: u64, len: u64) -> Result<(), Error> {
         let end = user_range(start, len)?;
+        if self.cuts_page(start) || self.cuts_page(end) {
+            return Err(Error::InvalidArgument);
+        }
         let splits = self
             .regions
             .iter()
@@ -436,7 +483,7 @@ impl AddressSpace {
         }
         // As regiões (e talvez os objetos, com os frames) só saem depois do
         // shootdown.
-        self.unmap_pages(start, end);
+        self.unmap_regions(start, end);
         let mut i = 0;
         while i < self.regions.len() {
             let r = &self.regions[i];
@@ -488,7 +535,8 @@ impl AddressSpace {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] para faixa inválida ou com buracos;
+    /// [`Error::InvalidArgument`] para faixa inválida, com buracos ou que
+    /// corte uma página de 2 MiB;
     /// [`Error::AccessDenied`] se `perms` passar do máximo de alguma
     /// região; [`Error::QuotaExceeded`] sem cota para partir regiões. Nada
     /// muda em caso de erro.
@@ -508,7 +556,7 @@ impl AddressSpace {
             }
             cursor = r.end();
         }
-        if cursor < end {
+        if cursor < end || self.cuts_page(start) || self.cuts_page(end) {
             return Err(Error::InvalidArgument);
         }
         let inside = |a: u64| self.regions.iter().any(|r| r.start < a && a < r.end());
@@ -524,17 +572,15 @@ impl AddressSpace {
                     ..perms
                 };
                 // Toda página da faixa está mapeada (conferido acima).
-                for page in pages_of(r.start, r.end()) {
-                    let _ = self
-                        .tables
-                        .protect(page, PageSize::Size4K, r.perms.page_flags());
+                let size = r.object.page_size();
+                for page in pages_of(r.start, r.end(), size) {
+                    let _ = self.tables.protect(page, size, r.perms.page_flags());
                 }
             }
         }
         // Uma rodada para a faixa toda, mesmo quando só amplia: uma tradução
         // velha mais restrita daria falta espúria.
-        self.platform
-            .flush(self.root(), start, (end - start) / PAGE_SIZE);
+        self.flush(start, end);
         Ok(())
     }
 }
