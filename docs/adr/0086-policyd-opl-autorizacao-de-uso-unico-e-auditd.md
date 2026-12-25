@@ -66,3 +66,12 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - Os tetos contam as perguntas que a Faixa mostrou. A que ela não chegou a mostrar é negada e não conta.
 - As regras de fábrica são `data/policy/fabrica.opl`, compiladas para dentro do binário do `policyd`, que já vai no bootfs com o hash conferido: não há arquivo separado a ler.
 - **Falta, e por ora só endurece:** as regras e listas do usuário e os contadores de taxa da OPL esperam a pasta `/data/policy` (T-816). Até lá uma regra que os consulta sempre se aplica: toda `web.fetch` pede confirmação, por não haver a lista de domínios visitados.
+
+## Notas de implementação (T-835, parte 2, 2026-12-25)
+
+- O serviço é `services/policyd/src/main.rs`: uma thread, sem heap, prioridade 140 (ADR 0081), cota de 768 KiB. `Policy@1` e `Redeem@1` são endpoints separados, e cada um só atende o seu contrato: quem pede não resgata.
+- A resposta da Faixa é perguntada a cada 50 ms, nunca esperada, e cada chamada ao `displayd` tem prazo de 2 s. Um usuário que não responde deixa a confirmação aberta, e as seguintes recebem `Busy`.
+- Se o `displayd` cai com a confirmação aberta, ela é negada com `NoDisplay`. O `policyd` não pergunta de novo por conta própria. Se quem cai é o `policyd`, as autorizações vivas se perdem, o que também nega.
+- **Sem `auditd`, nada R2 ou R3 passa.** Ele chega na T-836. Até lá, na imagem normal, todo pedido R2 ou R3 recebe `NoAudit` (item 10). Só na imagem de teste (`OPTIMUS_KTEST_DEBUG`) a serial faz as vezes do registro.
+- Para os serviços de ferramenta: o hash sai de `policyd::args_hash` sobre o corpo copiado da mensagem, e a ação usa essa mesma cópia. `caller` é o badge que chegou na mensagem. `services/polcli/src/ferramenta.rs` mostra o caminho inteiro.
+- O aceite roda em `cargo xtask test policyd` (e em `virtio` e `all`): o pedinte hostil com a Faixa, sem ela e sem o `policyd`, com a conta de quantas vezes a ferramenta executou.
