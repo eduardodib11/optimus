@@ -84,6 +84,23 @@ impl Papel {
     }
 }
 
+/// Struct `ModelInfo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// Campo `gguf`.
+    pub gguf: u64,
+    /// Campo `objeto`.
+    pub objeto: u64,
+}
+
+fn enc_model_info(w: &mut Writer<'_>, v: &ModelInfo, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u64(v.gguf)?;
+    w.seek(base + 8);
+    w.u64(v.objeto)?;
+    Ok(())
+}
+
 /// Enumeração `Rota`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rota(pub u8);
@@ -516,6 +533,155 @@ fn decodifica_ok_infer_6(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_infer_6(corpo: &[u8]) -> Result<AiError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+/// Cliente da interface `Model` (T-345).
+pub struct ModelCliente {
+    /// Endpoint para onde as chamadas vão.
+    pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
+}
+
+impl ModelCliente {
+    /// Cliente para `ep`, sem prazo.
+    #[must_use]
+    pub const fn new(ep: ostd::kabi::Handle) -> Self {
+        Self { ep, prazo: 0 }
+    }
+    /// Método `info` (ordinal 0).
+    pub fn info(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<ModelInfo, AiError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_model_0(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 16];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x9CF5575B00000000,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_model_0(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_model_0(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `nome` (ordinal 1).
+    pub fn nome(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<oidl_rt::Bytes<64>, AiError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_model_1(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 72];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x9CF5575B00000001,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_model_1(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_model_1(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `obter` (ordinal 2).
+    pub fn obter(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<ostd::kabi::Handle, AiError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_model_2(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x9CF5575B00000002,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
+        } else {
+            Ok(Err(decodifica_err_model_2(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+}
+
+fn codifica_model_0(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_model_0(corpo: &[u8]) -> Result<ModelInfo, Error> {
+    let mut r = Reader::new(corpo, 16)?;
+    let v = ModelInfo {
+        gguf: r.u64()?,
+        objeto: r.u64()?,
+    };
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_model_0(corpo: &[u8]) -> Result<AiError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_model_1(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_model_1(corpo: &[u8]) -> Result<oidl_rt::Bytes<64>, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = oidl_rt::Bytes::<64>::from_slice(r.bytes(64)?)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_model_1(corpo: &[u8]) -> Result<AiError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_model_2(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_model_2(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_model_2(corpo: &[u8]) -> Result<AiError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

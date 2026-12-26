@@ -83,3 +83,10 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 
 - **Item 5:** o texto de resposta sai em registros `TEXTO` e o plano em registros `PLANO` (`lib/oai`), para o `ai-exec` repassar a resposta em fluxo sem mostrar um plano por engano.
 - O `ai-planner` larga o pedido de um `ai-exec` que morreu quando o novo anexa o anel, como o `ai-reader` já faz.
+
+## Notas de implementação (T-841, execução, 2026-12-25)
+
+- **Item 6:** só a falha de um passo, o plano inválido e o limite de um plano voltam ao planejador. Negativa da política, falta de resposta do usuário (10 minutos), prazo e dúvida sobre um passo com efeito encerram o pedido.
+- **Item 8:** um passo com efeito cuja resposta se perdeu, ou veio fora do contrato, não é repetido nem replanejado: o cartão diz que não se sabe se aconteceu.
+- Um plano pronto do roteador que falha não é replanejado, porque não há modelo que o tenha escrito.
+- A resposta de um `ask_user` volta por `Exec.formulario` com o `id` `<spec>/<painel>` e os valores em JSON. Ela não é um pedido novo e não tem `FIM`.

@@ -122,6 +122,23 @@ impl Papel {
     }
 }
 
+/// Struct `ModelInfo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// Campo `gguf`.
+    pub gguf: u64,
+    /// Campo `objeto`.
+    pub objeto: u64,
+}
+
+fn enc_model_info(w: &mut Writer<'_>, v: &ModelInfo, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.u64(v.gguf)?;
+    w.seek(base + 8);
+    w.u64(v.objeto)?;
+    Ok(())
+}
+
 /// Enumeração `Rota`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rota(pub u8);
@@ -685,6 +702,193 @@ pub fn despacha_infer_palavras<S: Infer>(
     }
 }
 
+/// Identificador da interface `Model` (ADR 0033, seção 2).
+pub const ID_MODEL: u32 = 0x9CF5575B;
+
+/// Interface `Model`: implemente para servir.
+pub trait Model {
+    /// Método `info` (ordinal 0).
+    fn info(&mut self, ctx: &Contexto) -> Result<ModelInfo, AiError>;
+    /// Método `nome` (ordinal 1).
+    fn nome(&mut self, ctx: &Contexto) -> Result<&[u8], AiError>;
+    /// Método `obter` (ordinal 2).
+    fn obter(&mut self, ctx: &Contexto) -> Result<u64, AiError>;
+}
+
+fn resp_ok_model_0(saida: &mut [u8], v: &ModelInfo) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 16)?;
+    {
+        let w = &mut escritor;
+        enc_model_info(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_model_0(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_model_1(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        let off1 = {
+            w.seek(0);
+            w.vec((*v).len(), 1, 64)?
+        };
+        for (i1, el) in (*v).iter().enumerate() {
+            let at2 = off1 + i1 * 1;
+            w.seek(at2);
+            w.u8((*el))?;
+        }
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_model_1(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_model_2(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_model_2(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+/// Despacha uma mensagem para `Model`; `None` quando não há resposta (oneway).
+#[allow(clippy::too_many_lines)]
+pub fn despacha_model<S: Model>(
+    s: &mut S,
+    versao_menor: u16,
+    e: &Entrada<'_>,
+    saida: &mut [u8],
+    caps_out: &mut [u64],
+) -> Option<Despacho> {
+    if (e.rotulo >> 32) as u32 != ID_MODEL {
+        return protocolo(1);
+    }
+    let _ = (&saida, &caps_out);
+    match (e.rotulo & 0xFFFF) as u16 {
+        0 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.info(&ctx) {
+                Ok(x) => match resp_ok_model_0(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_model_0(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        1 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.nome(&ctx) {
+                Ok(x) => match resp_ok_model_1(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_model_1(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        2 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.obter(&ctx) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_model_2(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_model_2(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        _ => protocolo(2),
+    }
+}
+
+/// Despacho pelo caminho de registradores (T-345 parte 3): atende os
+/// métodos que cabem em seis palavras. Os outros devolvem `None` e vão pelo
+/// despacho de bytes.
+pub fn despacha_model_palavras<S: Model>(
+    s: &mut S,
+    rotulo: u64,
+    p: &[u64; 6],
+    ctx: &Contexto,
+) -> Option<(u64, [u64; 6])> {
+    if (rotulo >> 32) as u32 != ID_MODEL {
+        return None;
+    }
+    match (rotulo & 0xFFFF) as u16 {
+        _ => None,
+    }
+}
+
 /// Identificador da interface `Embed` (ADR 0033, seção 2).
 pub const ID_EMBED: u32 = 0x30109A6A;
 
@@ -711,12 +915,12 @@ fn resp_ok_embed_0(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 8)?;
     {
         let w = &mut escritor;
-        let off1 = {
+        let off2 = {
             w.seek(0);
             w.vec((*v).len(), 1, 384)?
         };
-        for (i1, el) in (*v).iter().enumerate() {
-            let at2 = off1 + i1 * 1;
+        for (i2, el) in (*v).iter().enumerate() {
+            let at2 = off2 + i2 * 1;
             w.seek(at2);
             w.u8((*el))?;
         }

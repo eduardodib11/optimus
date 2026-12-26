@@ -22,6 +22,7 @@ dependencies = [
  "oidl-rt",
  "ojson",
  "ops",
+ "optcrypt",
  "policyd",
 ]
 
@@ -32,6 +33,20 @@ dependencies = [
  "catalogo",
  "oai",
  "ogbnf",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "ai-reader"
+version = "0.1.0"
+dependencies = [
+ "mkmanifest",
+ "oai",
+ "oie-roteiro",
+ "ojson",
  "ops",
  "optcrypt",
  "ostd",
@@ -361,6 +376,20 @@ dependencies = [
 [[package]]
 name = "mkunicode"
 version = "0.1.0"
+
+[[package]]
+name = "modeld"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "oidl-rt",
+ "omdl",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "netcli"
@@ -734,6 +763,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "reader-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]

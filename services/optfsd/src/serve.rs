@@ -7,16 +7,22 @@
 //! outro, senão quem abriu um arquivo leria a pasta toda. Todo caminho parte
 //! da pasta do badge; o `OptFS` não tem link simbólico, e o `resolve` recusa
 //! `..` e caminho absoluto, então nada sai dela.
+//!
+//! Cada mudança é um commit do [`optfs::Store`]: quando a resposta sai, ela já
+//! está no disco.
 
 use ostd::string::String;
 use ostd::vec::Vec;
 
-use optfs::{Fs, FsError as Fail, ObjKind, Tx, list_packed, resolve};
+use optfs::{
+    Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, create, list_packed, mkdir,
+    remove, rename, resolve,
+};
 use ostd::kabi::{Handle, Rights};
 use ostd::vm::{Mapping, SELF};
 
 use crate::fs_servidor::{Contexto, Directory, File, FsError, Stat};
-use crate::mount::{Sha, Volume};
+use crate::mount::{Io, Sha, Volume};
 
 /// Pastas de badges lembradas; a mais velha sai.
 const MAX_GRANTS: usize = 16;
@@ -49,6 +55,8 @@ pub const fn is_folder_badge(badge: u64) -> bool {
 /// Um arquivo aberto.
 struct Open {
     obj: u64,
+    /// A pasta por onde foi aberto aceita escrita.
+    write: bool,
     generation: u32,
     /// A nossa cópia do endpoint entregue.
     cap: Handle,
@@ -71,18 +79,47 @@ fn wire(e: Fail) -> FsError {
         Fail::NotDir => FsError::NotDir,
         Fail::IsDir => FsError::IsDir,
         Fail::BadName => FsError::BadPath,
-        _ => FsError::Io,
+        Fail::Exists => FsError::Exists,
+        Fail::NotEmpty => FsError::NotEmpty,
+        Fail::ReadOnly => FsError::ReadOnly,
+        Fail::Io(IoError::Full) => FsError::NoSpace,
+        Fail::Io(_) => FsError::Io,
     }
 }
 
 /// Roda `f` numa transação de leitura do volume.
 fn read_tx<R>(
     v: &mut Volume,
-    f: impl FnOnce(&Fs, &mut Tx<'_, crate::mount::Io, Sha>) -> Result<R, Fail>,
+    f: impl FnOnce(&Fs, &mut Tx<'_, Io, Sha>) -> Result<R, Fail>,
 ) -> Result<R, FsError> {
-    let mut tx = Tx::new(&mut v.io, &Sha, &mut v.alloc, v.txg.saturating_add(1), 1)
-        .with_cipher(&mut v.cipher);
-    f(&v.fs, &mut tx).map_err(wire)
+    v.read(f).map_err(wire)
+}
+
+/// Roda `f` e confirma a mudança.
+fn write_tx<R>(
+    v: &mut Volume,
+    f: impl FnOnce(&mut Fs, &mut Tx<'_, Io, Sha>) -> Result<R, Fail>,
+) -> Result<R, FsError> {
+    let salt = || {
+        let mut salt = [0; 32];
+        ostd::rand::secure_fill(&mut salt).ok().map(|()| salt)
+    };
+    v.write(salt, f).map_err(|e| match e {
+        StoreError::Fs(e) => wire(e),
+        StoreError::ReadOnly => FsError::ReadOnly,
+    })
+}
+
+/// Cria a pasta de um badge `rw` que ainda não existe, nome a nome, num
+/// commit só. Um arquivo no caminho fica como está.
+fn make_folder(fs: &mut Fs, tx: &mut Tx<'_, Io, Sha>, path: &str) -> Result<u64, Fail> {
+    path.split('/')
+        .filter(|n| !n.is_empty())
+        .try_fold(ROOT_DIR, |dir, name| match fs.lookup(tx, dir, name)? {
+            Some((obj, ObjKind::Dir)) => Ok(obj),
+            Some(_) => Err(Fail::NotFound),
+            None => fs.mkdir(tx, dir, name),
+        })
 }
 
 impl Server {
@@ -123,13 +160,26 @@ impl Server {
             .iter()
             .find(|g| g.badge == ctx.badge && is_folder_badge(g.badge))
             .ok_or(FsError::NotFound)?;
-        let root = read_tx(v, |fs, tx| {
-            match resolve(fs, tx, optfs::ROOT_DIR, &grant.path)? {
-                (obj, ObjKind::Dir) => Ok(obj),
-                _ => Err(Fail::NotFound),
-            }
+        let found = read_tx(v, |fs, tx| match resolve(fs, tx, ROOT_DIR, &grant.path) {
+            Ok((obj, ObjKind::Dir)) => Ok(Some(obj)),
+            Err(Fail::NotFound) => Ok(None),
+            Ok(_) => Err(Fail::NotFound),
+            Err(e) => Err(e),
         })?;
+        let root = match found {
+            Some(obj) => obj,
+            None if grant.write => write_tx(v, |fs, tx| make_folder(fs, tx, &grant.path))?,
+            None => return Err(FsError::NotFound),
+        };
         Ok((v, root, grant.write))
+    }
+
+    /// Como [`Server::folder`], para o que muda a pasta.
+    fn writable(&mut self, ctx: &Contexto) -> Result<(&mut Volume, u64), FsError> {
+        match self.folder(ctx)? {
+            (v, root, true) => Ok((v, root)),
+            _ => Err(FsError::ReadOnly),
+        }
     }
 
     /// Vaga do arquivo do badge, se ele ainda vale.
@@ -171,7 +221,7 @@ impl Directory for Server {
     }
 
     fn open(&mut self, ctx: &Contexto, path: &str) -> Result<u64, FsError> {
-        let (v, root, _) = self.folder(ctx)?;
+        let (v, root, write) = self.folder(ctx)?;
         let obj = read_tx(v, |fs, tx| match resolve(fs, tx, root, path)? {
             (obj, ObjKind::File) => Ok(obj),
             _ => Err(Fail::IsDir),
@@ -187,11 +237,32 @@ impl Directory for Server {
             .map_err(|_| FsError::Io)?;
         self.files[slot] = Some(Open {
             obj,
+            write,
             generation: self.generation,
             cap,
             region: None,
         });
         Ok(u64::from(cap.raw()))
+    }
+
+    fn create(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| create(fs, tx, root, path).map(drop))
+    }
+
+    fn mkdir(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| mkdir(fs, tx, root, path).map(drop))
+    }
+
+    fn rename(&mut self, ctx: &Contexto, from: &str, to: &str) -> Result<(), FsError> {
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| rename(fs, tx, root, from, to))
+    }
+
+    fn remove(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| remove(fs, tx, root, path))
     }
 }
 
@@ -237,5 +308,39 @@ impl File for Server {
             let _ = ostd::cap::delete(f.cap);
         }
         Ok(())
+    }
+
+    fn write(&mut self, ctx: &Contexto, offset: u64, len: u32) -> Result<(), FsError> {
+        let slot = self.slot(ctx)?;
+        let (Some(v), Some(file)) = (self.volume.as_mut(), self.files[slot].as_mut()) else {
+            return Err(FsError::NotFound);
+        };
+        if !file.write {
+            return Err(FsError::ReadOnly);
+        }
+        let (map, max) = file.region.as_ref().ok_or(FsError::Io)?;
+        if len > *max {
+            return Err(FsError::Io);
+        }
+        let obj = file.obj;
+        let data = &map.bytes()[..len as usize];
+        write_tx(v, |fs, tx| fs.write(tx, obj, offset, data))
+    }
+
+    fn truncate(&mut self, ctx: &Contexto, size: u64) -> Result<(), FsError> {
+        let slot = self.slot(ctx)?;
+        let (Some(v), Some(file)) = (self.volume.as_mut(), self.files[slot].as_ref()) else {
+            return Err(FsError::NotFound);
+        };
+        if !file.write {
+            return Err(FsError::ReadOnly);
+        }
+        let obj = file.obj;
+        write_tx(v, |fs, tx| fs.truncate(tx, obj, size))
+    }
+
+    /// Cada escrita já saiu confirmada.
+    fn sync(&mut self, ctx: &Contexto) -> Result<(), FsError> {
+        self.slot(ctx).map(drop)
     }
 }
