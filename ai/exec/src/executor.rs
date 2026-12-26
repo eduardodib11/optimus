@@ -39,6 +39,8 @@ const QUADRO: u64 = SEGUNDO / 5;
 /// Bytes que as ferramentas e o leitor devolvem num pedido.
 const MAX_DADOS: usize = 1024 * 1024;
 /// Páginas de uma ferramenta.
+/// A interface das ferramentas de arquivos no catálogo.
+const ARQUIVOS: &str = "optimus.fs.Files@1";
 const MAX_PAGINAS: usize = 1024;
 /// Maior pergunta ao leitor (`string<512>`).
 const MAX_PERGUNTA: usize = 512;
@@ -123,6 +125,14 @@ pub struct Estado {
     pub valores: Vec<(String, Value)>,
     /// A ferramenta do último passo.
     pub ultima: String,
+    /// Algum passo leu ou mudou a memória: o pedido não vira episódio, senão a
+    /// cópia sobreviveria a um `memory.forget` (ADR 0087, item 10).
+    pub usou_memoria: bool,
+    /// Algum passo pediu para esquecer: a conversa em RAM também sai, para o
+    /// que foi apagado não voltar numa resposta.
+    pub esqueceu: bool,
+    /// O plano que já pediu o snapshot dos arquivos.
+    retratado: Option<u32>,
     prazo: u64,
     perguntas: u32,
     lidos: usize,
@@ -137,11 +147,14 @@ impl Estado {
             numero,
             ordem,
             planos: 0,
+            usou_memoria: false,
+            esqueceu: false,
             mudado: Labels::NONE,
             cartao: Cartao::novo(ordem),
             feitos: Vec::new(),
             valores: Vec::new(),
             ultima: String::new(),
+            retratado: None,
             prazo: agora.saturating_add(PRAZO),
             perguntas: 0,
             lidos: 0,
@@ -314,6 +327,8 @@ impl<M: Mundo> Host for Execucao<'_, M> {
 
     fn step(&mut self, step: &Step<'_>) -> Resultado {
         self.estado.ultima = step.tool.to_string();
+        self.estado.usou_memoria |= step.tool.starts_with("memory.");
+        self.estado.esqueceu |= step.tool == "memory.forget";
         self.estado.segue(self.mundo).map_err(limpa)?;
         let alvo = sobre(step);
         let nome = match (step.tool, catalogo::ferramenta(step.tool)) {
@@ -368,6 +383,11 @@ impl<M: Mundo> Execucao<'_, M> {
             let labels = step.labels().union(antes).union(Labels::SYSTEM);
             return Err(Failed { error, labels });
         }
+        // O perfil só guarda o que o usuário afirma e confirma (ADR 0087, item
+        // 5), e quem escreve o texto do plano é um modelo.
+        if f.nome == "memory.save" {
+            self.confirma_memoria(step)?;
+        }
         let auth = self.autoriza(f, step, &c)?;
         if auth != 0 {
             c.autoriza(auth);
@@ -379,7 +399,20 @@ impl<M: Mundo> Execucao<'_, M> {
                 Err(e) => Err(da_ferramenta(crate::ponte::motivo(&nome(e)).to_string())),
             };
         }
+        // Antes do primeiro passo de um plano que muda arquivos (ADR 0083,
+        // item 5). Sem como desfazer, ele não acontece.
+        if f.interface == ARQUIVOS && muda(f) && self.estado.retratado != Some(self.estado.planos) {
+            self.mundo.retrato().map_err(|_| {
+                da_ferramenta("não consegui guardar o estado para desfazer".to_string())
+            })?;
+            self.estado.retratado = Some(self.estado.planos);
+        }
         let r = self.chama(f, step, c);
+        // O `forget` descarta os snapshots da IA, o deste plano junto: o
+        // próximo passo em arquivos pede outro.
+        if f.nome == "memory.forget" {
+            self.estado.retratado = None;
+        }
         if r.is_ok() && muda(f) {
             self.estado.feitos.push(Feito {
                 ferramenta: f.nome.to_string(),
@@ -521,18 +554,33 @@ impl<M: Mundo> Execucao<'_, M> {
 
     /// `ask_user`: um formulário de sim ou não, numa spec só dele.
     fn pergunta(&mut self, step: &Step<'_>) -> Resultado {
+        let de_fora = step.labels().contains(Labels::EXTERNAL);
+        let sim = self.pergunte(texto(step, "question"), de_fora)?;
+        Ok(Some(Value::bool(sim, Labels::USER)))
+    }
+
+    /// Mostra o texto inteiro que o `memory.save` guardaria e espera o sim.
+    fn confirma_memoria(&mut self, step: &Step<'_>) -> Result<(), Failed<Parada>> {
+        let questao = format!("Quer que eu lembre disto?\n\n{}", texto(step, "text"));
+        let de_fora = step.labels().contains(Labels::EXTERNAL);
+        if self.pergunte(&questao, de_fora)? {
+            return Ok(());
+        }
+        let motivo = String::from("você não quis que eu guardasse isso");
+        Err(limpa(Parada::Encerrado(motivo)))
+    }
+
+    fn pergunte(&mut self, questao: &str, de_fora: bool) -> Result<bool, Failed<Parada>> {
         self.estado.perguntas += 1;
         let id = format!("pergunta-{}-{}", self.estado.ordem, self.estado.perguntas);
-        let de_fora = step.labels().contains(Labels::EXTERNAL);
         self.mundo.pergunta(&format!("{id}/{}", painel::FORMULARIO));
-        let spec = painel::pergunta(&id, texto(step, "question"), de_fora);
+        let spec = painel::pergunta(&id, questao, de_fora);
         self.mundo.mostra(&spec);
         let r = self.estado.espera(self.mundo, |m| {
             Ok(m.resposta().and_then(|v| painel::resposta(&v)))
         });
         self.mundo.fecha(&id);
-        let sim = r.map_err(limpa)?;
-        Ok(Some(Value::bool(sim, Labels::USER)))
+        r.map_err(limpa)
     }
 
     /// `reader.extract`: o texto vai ao leitor isolado, e o que volta só entra

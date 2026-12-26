@@ -16,6 +16,7 @@ dependencies = [
 name = "ai-exec"
 version = "0.1.0"
 dependencies = [
+ "ai-memory",
  "catalogo",
  "oai",
  "ohud",
@@ -33,9 +34,13 @@ name = "ai-memory"
 version = "0.1.0"
 dependencies = [
  "oai",
+ "oidl-rt",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "ostd",
+ "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -82,6 +87,16 @@ name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+
+[[package]]
+name = "auditd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "blake3"
@@ -388,6 +403,18 @@ dependencies = [
  "olz4",
  "optcrypt",
  "ostd",
+]
+
+[[package]]
+name = "memoria-teste"
+version = "0.1.0"
+dependencies = [
+ "ai-memory",
+ "oai",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]
@@ -707,6 +734,7 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "memd",
  "obcache",
  "oidl-rt",
@@ -716,6 +744,7 @@ dependencies = [
  "optfs-format",
  "ostd",
  "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -781,6 +810,7 @@ dependencies = [
 name = "polcli"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "oidl-rt",
  "optcrypt",
  "ostd",
@@ -1168,5 +1198,6 @@ dependencies = [
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

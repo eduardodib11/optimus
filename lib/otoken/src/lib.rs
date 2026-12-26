@@ -38,7 +38,7 @@ pub struct Vocab<'a> {
 }
 
 /// Vocabulário recusado ou texto grande demais.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// `model` diferente de `gpt2`.
     UnknownModel,
@@ -54,15 +54,18 @@ pub enum Error {
     BadMerge(u32),
     /// Falta o token de um dos 256 bytes.
     MissingByte(u8),
+    /// Índice empacotado cortado ou que aponta para fora dele.
+    BadIndex,
 }
 
-/// Tokenizador pronto para uso.
-pub struct Tokenizer {
-    index: index::Index,
+/// Tokenizador pronto para uso. `'a` é o dos índices prontos que ele lê sem
+/// copiar ([`Tokenizer::unpack`]); montado de um [`Vocab`], é `'static`.
+pub struct Tokenizer<'a> {
+    index: index::Index<'a>,
     pre: pre::Pre,
 }
 
-impl Tokenizer {
+impl<'a> Tokenizer<'a> {
     /// Confere o vocabulário e monta os índices. Não guarda referência a ele.
     ///
     /// # Errors
@@ -72,7 +75,26 @@ impl Tokenizer {
             return Err(Error::UnknownModel);
         }
         let pre = pre::Pre::from_name(vocab.pre).ok_or(Error::UnknownPre)?;
-        let index = index::Index::new(vocab)?;
+        // Só o `tokenizer.json` com `ignore_merges` aceita faltar um byte.
+        let index = index::Index::new(vocab, !pre.whole_words())?;
+        Ok(Self { index, pre })
+    }
+
+    /// Os índices prontos, para quem os grava no arquivo do modelo (o
+    /// `xtask`, na conversão).
+    #[must_use]
+    pub fn pack(&self) -> Vec<u8> {
+        self.index.pack()
+    }
+
+    /// O tokenizador de um [`Tokenizer::pack`], com o `tokenizer.ggml.pre` do
+    /// mesmo vocabulário. Não copia os índices.
+    ///
+    /// # Errors
+    /// [`Error::UnknownPre`] ou [`Error::BadIndex`].
+    pub fn unpack(pre: &str, index: &'a [u8]) -> Result<Self, Error> {
+        let pre = pre::Pre::from_name(pre).ok_or(Error::UnknownPre)?;
+        let index = index::Index::unpack(index)?;
         Ok(Self { index, pre })
     }
 
@@ -89,13 +111,36 @@ impl Tokenizer {
             return Err(Error::TooLarge);
         }
         let mut bpe = bpe::Bpe::default();
+        let mut known = Vec::new();
         let mut rest = text;
         while !rest.is_empty() {
             let (word, tail) = rest.split_at(self.pre.word_len(rest));
-            bpe.encode(&self.index, word.as_bytes(), out);
+            if self.pre.whole_words() {
+                self.encode_word(word.as_bytes(), &mut bpe, &mut known, out);
+            } else {
+                bpe.encode(&self.index, word.as_bytes(), out);
+            }
             rest = tail;
         }
         Ok(())
+    }
+
+    /// Uma palavra como o `tokenizers` a faz com `ignore_merges`: inteira, se
+    /// é um token; senão, as fusões, sem os bytes que não têm token.
+    fn encode_word(
+        &self,
+        word: &[u8],
+        bpe: &mut bpe::Bpe,
+        known: &mut Vec<u8>,
+        out: &mut Vec<u32>,
+    ) {
+        if let Some(id) = self.index.token(word) {
+            out.push(id);
+            return;
+        }
+        known.clear();
+        known.extend(word.iter().filter(|&&b| self.index.token(&[b]).is_some()));
+        bpe.encode(&self.index, known, out);
     }
 
     /// Bytes de um token comum; `None` para controle ou id fora da faixa.

@@ -1,6 +1,8 @@
 // Ferramentas de memória (ADR 0085, item 10; ADR 0087), servidas pelo
 // `ai-memory`. O `Recall@1` do planejador é outro contrato (`ai.oidl`). `auth`
-// e `labels` são preenchidos pelo `ai-exec`, como em `fs.oidl`.
+// e `labels` são preenchidos pelo `ai-exec`, como em `fs.oidl`. `record` não é
+// ferramenta: é como o `ai-exec` grava a episódica de um pedido (ADR 0087,
+// item 4); o plano não a chama.
 package optimus.memory @1.0;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
@@ -25,4 +27,6 @@ interface Memory {
 
     @tool(risk = R2, desc = "Esquece um item da memória", name = "memory.forget", origin = SYSTEM)
     forget(auth: u64, id: u64) -> result<(), MemoryError>;
+
+    record(labels: Origin, text: string<3968>) -> result<(), MemoryError>;
 }

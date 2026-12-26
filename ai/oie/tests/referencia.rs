@@ -8,6 +8,7 @@ use ogguf::Gguf;
 use oie::{Cache, Decoder, Kernels, KvType, Level, Model, Serial, Workers};
 
 #[path = "../../../xtask/src/sintetico.rs"]
+#[allow(dead_code)]
 mod sintetico;
 
 /// Uma thread nova por trabalho, para conferir a divisão.

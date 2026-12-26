@@ -19,6 +19,7 @@ extern crate std;
 extern crate alloc;
 
 mod conversa;
+mod embed;
 mod escolha;
 
 use alloc::collections::VecDeque;
@@ -32,6 +33,7 @@ use ogbnf::{Grammar, Mask, Matcher, Stop};
 use oie::{Cache, Decoder, KvType, Model, Workers};
 
 pub use conversa::{Modelo, ModeloError};
+pub use embed::{Codificador, EMBED_DIM, EMBED_TEXTO, Texto};
 
 #[cfg(test)]
 mod testes;

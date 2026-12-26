@@ -60,30 +60,44 @@ fn ln(x: u64) -> u64 {
     (((inteiro << 16) | fracao) * LN2) >> 16
 }
 
-/// As notas de `consulta` contra cada documento (as palavras dele), na ordem
-/// dos documentos; 0 quer dizer que nenhuma palavra aparece.
+/// As notas de `consulta` contra cada texto, na ordem deles; 0 quer dizer que
+/// nenhuma palavra aparece. Cada texto é partido uma vez e só as contagens
+/// ficam: 2 MiB de itens não viram 2 MiB de palavras na memória.
 #[must_use]
-pub fn notas(consulta: &str, documentos: &[Vec<String>]) -> Vec<u64> {
+pub fn notas<'a>(consulta: &str, textos: impl Iterator<Item = &'a str>) -> Vec<u64> {
     let mut termos = palavras(consulta);
     termos.sort_unstable();
     termos.dedup();
-    let n = documentos.len() as u64;
-    let total: u64 = documentos.iter().map(|d| d.len() as u64).sum();
+    // De cada texto: o número de palavras e quantas vezes cada termo aparece.
+    let docs: Vec<(u64, Vec<u64>)> = textos
+        .map(|t| {
+            let mut tf = alloc::vec![0; termos.len()];
+            let mut tamanho = 0;
+            for p in palavras(t) {
+                tamanho += 1;
+                if let Ok(i) = termos.binary_search(&p) {
+                    tf[i] += 1;
+                }
+            }
+            (tamanho, tf)
+        })
+        .collect();
+    let n = docs.len() as u64;
+    let total: u64 = docs.iter().map(|d| d.0).sum();
     let media = (total * UM / n.max(1)).max(1);
-    let mut notas = alloc::vec![0; documentos.len()];
-    for termo in &termos {
-        let conta = |d: &Vec<String>| d.iter().filter(|p| *p == termo).count() as u64;
-        let tf: Vec<u64> = documentos.iter().map(conta).collect();
-        let df = tf.iter().filter(|t| **t > 0).count() as u64;
+    let mut notas = alloc::vec![0; docs.len()];
+    for i in 0..termos.len() {
+        let df = docs.iter().filter(|d| d.1[i] > 0).count() as u64;
         if df == 0 {
             continue;
         }
         let idf = ln(UM + (2 * (n - df) + 1) * UM / (2 * df + 1));
-        for ((nota, tf), d) in notas.iter_mut().zip(tf).zip(documentos) {
+        for (nota, (tamanho, tf)) in notas.iter_mut().zip(&docs) {
+            let tf = tf[i];
             if tf == 0 {
                 continue;
             }
-            let relativo = (d.len() as u64 * UM) * UM / media;
+            let relativo = (tamanho * UM) * UM / media;
             let norma = K1 * (UM - B + B * relativo / UM) / UM;
             let parte = tf * (K1 + UM) * UM / (tf * UM + norma);
             *nota += idf * parte / UM;
@@ -116,19 +130,17 @@ mod tests {
 
     #[test]
     fn a_palavra_rara_pesa_mais_e_o_texto_curto_ganha() {
-        let docs: Vec<Vec<String>> = [
+        let docs = [
             "telha de zinco para o galpão norte e sul e leste",
             "telha ondulada",
             "telha",
             "contrato do galpão",
-        ]
-        .iter()
-        .map(|d| palavras(d))
-        .collect();
-        let n = notas("telha galpão contrato", &docs);
+        ];
+        let notas = |c| notas(c, docs.iter().copied());
+        let n = notas("telha galpão contrato");
         assert!(n[3] > n[0], "{n:?}");
         assert!(n[2] > n[1], "{n:?}");
-        assert_eq!(notas("nada", &docs), [0; 4]);
-        assert_eq!(notas("telha", &[]), [0; 0]);
+        assert_eq!(notas("nada"), [0; 4]);
+        assert_eq!(super::notas("telha", [].into_iter()), [0; 0]);
     }
 }

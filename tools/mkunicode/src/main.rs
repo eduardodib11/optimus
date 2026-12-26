@@ -8,9 +8,9 @@
 
 use std::process::ExitCode;
 
-/// Junta os pontos de código da classe `class` (primeira letra da categoria
-/// geral) em faixas fechadas.
-fn ranges(data: &str, class: char) -> Option<Vec<(u32, u32)>> {
+/// Junta os pontos de código cujas categorias gerais começam por um dos
+/// `classes` (`L`, `Ll`...) em faixas fechadas.
+fn ranges(data: &str, classes: &[&str]) -> Option<Vec<(u32, u32)>> {
     let mut out: Vec<(u32, u32)> = Vec::new();
     let mut first = None;
     for line in data.lines() {
@@ -24,7 +24,7 @@ fn ranges(data: &str, class: char) -> Option<Vec<(u32, u32)>> {
         }
         // Uma linha `Last>` fecha a faixa aberta pela `First>`.
         let start = first.take().unwrap_or(cp);
-        if !category.starts_with(class) {
+        if !classes.iter().any(|c| category.starts_with(c)) {
             continue;
         }
         match out.last_mut() {
@@ -51,10 +51,16 @@ fn main() -> ExitCode {
     let data = std::env::args()
         .nth(1)
         .and_then(|p| std::fs::read_to_string(p).ok());
-    let tables = data
-        .as_deref()
-        .and_then(|d| Some((ranges(d, 'L')?, ranges(d, 'N')?)));
-    let Some((letters, numbers)) = tables else {
+    let tables = data.as_deref().and_then(|d| {
+        Some((
+            ranges(d, &["L"])?,
+            ranges(d, &["N"])?,
+            ranges(d, &["Ll"])?,
+            ranges(d, &["Lu", "Lt"])?,
+            ranges(d, &["M"])?,
+        ))
+    });
+    let Some((letters, numbers, lower, upper, marks)) = tables else {
         eprintln!("uso: mkunicode <UnicodeData.txt>");
         return ExitCode::FAILURE;
     };
@@ -62,5 +68,8 @@ fn main() -> ExitCode {
     println!("//! Dados do Unicode sob a Unicode License V3 (unicode.org/license.txt).");
     print_table("LETTERS", r"Categoria geral L (`\p{L}`).", &letters);
     print_table("NUMBERS", r"Categoria geral N (`\p{N}`).", &numbers);
+    print_table("LOWER", r"Categoria geral Ll (`\p{Ll}`).", &lower);
+    print_table("UPPER", r"Categorias Lu e Lt (`\p{Lu}\p{Lt}`).", &upper);
+    print_table("MARKS", r"Categoria geral M (`\p{M}`).", &marks);
     ExitCode::SUCCESS
 }

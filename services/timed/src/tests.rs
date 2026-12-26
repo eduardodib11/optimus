@@ -31,6 +31,27 @@ fn sem_rtc_e_indisponivel_ate_o_set() {
     assert_eq!(c.now(6 * S).unwrap().unix_ns, T0);
 }
 
+/// Data de uma imagem, em s: a do boot dos outros testes.
+const IMAGE_S: i64 = T0 / 1_000_000_000;
+
+#[test]
+fn hora_abaixo_do_piso_da_imagem_e_recusada() {
+    let floor = floor_ns(IMAGE_S);
+    assert_eq!(floor, T0 - 86_400 * 1_000_000_000);
+    let at = |wall| Clock::from_image_boot(wall, 5 * S, Some(IMAGE_S)).now(5 * S);
+    assert_eq!(at(floor).unwrap().unix_ns, floor);
+    assert!(!at(floor).unwrap().synced);
+    assert_eq!(at(floor - 1), Err(TimeError::Unavailable));
+    // 2000-01-01, o RTC de quem perdeu a bateria.
+    assert_eq!(at(946_684_800 * 1_000_000_000), Err(TimeError::Unavailable));
+}
+
+#[test]
+fn imagem_sem_data_nao_aceita_o_rtc() {
+    let c = Clock::from_image_boot(T0, 5 * S, None);
+    assert_eq!(c.now(6 * S), Err(TimeError::Unavailable));
+}
+
 #[test]
 fn primeiro_set_salta_mesmo_para_tras() {
     let mut c = booted();

@@ -60,6 +60,17 @@ impl<'a> Matrix<'a> {
         }
     }
 
+    /// As `n` linhas a partir de `from`.
+    pub(crate) fn rows(&self, from: usize, n: usize) -> Option<Self> {
+        let end = from.checked_add(n).filter(|&end| end <= self.rows)?;
+        let data = self.data.get(from * self.stride()..end * self.stride())?;
+        Some(Self {
+            data,
+            rows: n,
+            ..*self
+        })
+    }
+
     /// Bytes de uma linha.
     fn stride(&self) -> usize {
         self.cols / self.kind.block_len() * self.kind.block_bytes()

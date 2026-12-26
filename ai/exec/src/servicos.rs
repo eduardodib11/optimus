@@ -4,12 +4,17 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
+use ai_exec::mundo::{
+    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
+};
+use ai_memory::fio::ID_MEMORY;
+use ai_memory::servico::RECORD;
 use catalogo::Ferramenta;
 use oai::anel;
 use oai::cliente::{self, Esquema, LeitorCliente, PlannerCliente};
 use oai::servidor::AiError;
 use oidl_rt::Writer;
+use ops::Labels;
 use ostd::ipc;
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, object_bytes};
@@ -52,6 +57,8 @@ const PLANEJADOR_VA: u64 = 0x31_0000_0000;
 const LEITOR_VA: u64 = 0x32_0000_0000;
 const ENVIO_VA: u64 = 0x33_0000_0000;
 
+/// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
+const RETRATO: u64 = 10;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
 const HUD_MOSTRAR: u64 = 0x6AFB_3683_0000_0002;
 const HUD_FECHAR: u64 = 0x6AFB_3683_0000_0003;
@@ -344,6 +351,20 @@ impl Mundo for Servicos {
         bilhete(r)
     }
 
+    fn retrato(&mut self) -> Result<(), Queda> {
+        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
+        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
+        let mut resposta = [0u8; 8];
+        let buf = &mut self.s.buffer;
+        let rotulo = f.rotulo & !0xFFFF | RETRATO;
+        let r = ipc::call_corpo(ep, buf, rotulo, &[], &mut resposta, ate(FERRAMENTA));
+        apaga(&[ep]);
+        match r.map_err(|_| Queda::SemResposta)?.0 {
+            0 => Ok(()),
+            _ => Err(Queda::SemResposta),
+        }
+    }
+
     fn chama(
         &mut self,
         f: &'static Ferramenta,
@@ -364,6 +385,25 @@ impl Mundo for Servicos {
         saida.clear();
         saida.extend_from_slice(&resposta[..n]);
         Ok(rotulo)
+    }
+
+    fn registra(&mut self, episodio: &str, origem: Labels) {
+        let mut corpo = [0; 4096];
+        let Ok(mut w) = Writer::new(&mut corpo, 12) else {
+            return;
+        };
+        if w.u8(origem.bits()).is_err() || w.string(episodio, MAX_EPISODIO).is_err() {
+            return;
+        }
+        let n = w.finish();
+        let Some(ep) = self.liga(b"optimus.memory.Memory@1") else {
+            return;
+        };
+        let rotulo = (u64::from(ID_MEMORY) << 32) | RECORD;
+        let mut resposta = [0u8; 16];
+        let buf = &mut self.s.buffer;
+        let _ = ipc::call_corpo(ep, buf, rotulo, &corpo[..n], &mut resposta, ate(TELA));
+        apaga(&[ep]);
     }
 
     fn inicia(&mut self, numero: u32, trabalho: Trabalho<'_>) -> Result<(), AiError> {

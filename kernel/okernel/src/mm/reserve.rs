@@ -165,9 +165,9 @@ mod tests {
         let free = 1 << 40;
         let n = plan_blocks(free, None, HEAP, 4 * MIB);
         assert!(n * META_PER_BLOCK <= 4 * MIB && (n + 1) * META_PER_BLOCK > 4 * MIB);
-        // 8 GiB (ADR 0082, item 3) cabem em metade da folga do heap padrão
-        // (1/8 de 92 MiB).
-        const { assert!(4096 * META_PER_BLOCK <= HEAP / 16) };
+        // 8 GiB (ADR 0082, item 3) cabem em metade da folga do kernel no
+        // heap padrão, de 6 MiB (`kcap`, T-888).
+        const { assert!(4096 * META_PER_BLOCK <= 3 * MIB) };
     }
 
     #[test]

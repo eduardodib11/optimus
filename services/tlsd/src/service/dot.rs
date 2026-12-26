@@ -252,7 +252,7 @@ impl Tls<'_> {
         let wall = if pin.is_some() {
             0
         } else {
-            self.wall_secs().map_err(|_| "relógio sem sincronia")?
+            self.wall_secs().map_err(|_| "sem hora válida")?
         };
         let ip_bytes = ip.to_be_bytes();
         let server = if name.is_empty() {

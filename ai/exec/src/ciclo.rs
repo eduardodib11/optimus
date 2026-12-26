@@ -9,13 +9,14 @@ use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie, Registro};
 use ops::{Data, Env, Labels, Plan, Reason, Value};
 
 use crate::executor::{Estado, Execucao, Feito, Parada};
-use crate::mundo::{Modelo, Mundo, Trabalho, motivo_da_ia};
+use crate::mundo::{MAX_EPISODIO, Modelo, Mundo, Trabalho, motivo_da_ia};
 use crate::painel::{corta, decimal, id_do_cartao, por_extenso};
 use crate::ponte::{Ponte, data_texto};
 
@@ -147,6 +148,20 @@ struct Conferido {
     hoje: Option<i32>,
 }
 
+/// O que vai para a memória episódica (ADR 0087, item 4): o pedido, o plano
+/// com o resultado de cada passo e a resposta.
+fn episodio(pedido: &str, estado: &Estado, resposta: &str) -> String {
+    let mut t = format!("Pedido: {}", corta(pedido, FALA));
+    if let Some(titulo) = estado.cartao.titulo() {
+        let _ = write!(t, "\nPlano: {titulo}");
+        for (passo, situacao) in estado.cartao.linhas() {
+            let _ = write!(t, "\n- {passo}: {situacao}");
+        }
+    }
+    let _ = write!(t, "\nResposta: {}", corta(resposta, FALA));
+    corta(&t, MAX_EPISODIO).to_string()
+}
+
 fn origem_de(bits: u8) -> Labels {
     match Labels::from_bits(bits) {
         Some(l) if l != Labels::NONE => l,
@@ -215,6 +230,14 @@ impl Condutor {
         };
         mundo.escreve(FIM, &fim.codifica());
         let resposta = if d.dito.is_empty() { d.resta } else { d.dito };
+        if !estado.usou_memoria {
+            let origem = d.origem.union(Labels::USER);
+            mundo.registra(&episodio(&pedido.texto, &estado, &resposta), origem);
+        }
+        if estado.esqueceu {
+            self.falas.clear();
+            return;
+        }
         self.falas.push_back(Fala {
             pedido: corta(&pedido.texto, FALA).to_string(),
             resposta: corta(&resposta, FALA).to_string(),
