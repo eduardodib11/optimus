@@ -70,6 +70,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("svcmgr", "services/svcmgr/src/main.rs", USER_TARGET),
     ("memd", "services/memd/src/main.rs", USER_TARGET),
     ("timed", "services/timed/src/main.rs", USER_TARGET),
+    ("statd", "services/statd/src/main.rs", USER_TARGET),
     ("logd", "services/logd/src/main.rs", USER_TARGET),
     ("pcid", "services/pcid/src/main.rs", USER_TARGET),
     ("acpid", "services/acpid/src/main.rs", USER_TARGET),
@@ -154,6 +155,7 @@ const HOST_TESTED: &[&str] = &[
     "opci",
     "svcmgr",
     "timed",
+    "statd",
     "virtio-core",
     "acpid",
     "mktz",
@@ -220,7 +222,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 13 serviços em Running",
+    "svcmgr: statd em Running",
+    "svcmgr: 14 serviços em Running",
+    // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
+    "statd: cpu=",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -619,14 +624,13 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "okernel" => &["-C", "code-model=kernel", "-C", "relocation-model=pie"],
         // Binários de usuário: ET_EXEC no endereço de `lib/ostd/user.ld`
         // (o kernel ainda não reloca processos; ASLR de usuário depois).
-        "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
-        | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
-        | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        "root" | "hello" | "svcmgr" | "timed" | "statd" | "logd" | "memd" | "pcid" | "acpid"
+        | "devmgr" | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console"
+        | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
+        | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
+        | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
+        | "planner-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -700,7 +704,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 60 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 61 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -723,6 +727,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("hello", "hello"),
     ("svcmgr", "svcmgr"),
     ("timed", "timed"),
+    ("statd", "statd"),
     ("logd", "logd"),
     ("memd", "memd"),
     ("pcid", "pcid"),
@@ -1253,8 +1258,9 @@ struct Scenario {
 /// A primeira linha é do `drvcli` (leitura do contrato); o resto é a senha de
 /// teste que o `keyd` pede (T-527): criar com `SENHA` duas vezes, desbloquear
 /// errando uma vez e, depois, errar três vezes para o volume ficar trancado.
-const CONSOLE_INPUT: &str =
-    "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nerrada\nsenha-de-teste\nx1\nx2\nx3\n";
+/// As três últimas linhas são do `unlock` que o `drvcli` abandona antes da
+/// resposta (T-870).
+const CONSOLE_INPUT: &str = "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nerrada\nsenha-de-teste\nx1\nx2\nx3\ny1\ny2\ny3\n";
 /// Entrada do console no cenário de volume cifrado (T-540): a primeira
 /// linha é do `drvcli`; o boot de criação digita a senha nova duas vezes e
 /// uma de desbloqueio, e o boot seguinte só a de desbloqueio.
@@ -1560,6 +1566,7 @@ macro_rules! m4_markers {
             "drvcli: keyd: volume criado",
             "drvcli: keyd: volume desbloqueado",
             "drvcli: keyd: volume trancado sem a senha",
+            "drvcli: keyd: vivo depois do pedido abandonado",
             "drvcli: display ok",
             // T-710: o quadro do driver, pintado pela fila do `gpu-hal`.
             "drvcli: gpu-hal: quadro de cor sólida ok",
@@ -1691,6 +1698,7 @@ const M4_FORBIDDEN: &[&str] = &[
     "drvcli: keyd: criar falhou",
     "drvcli: keyd: desbloqueio falhou",
     "drvcli: keyd: trancado falhou",
+    "drvcli: keyd: abandono falhou",
     TEST_PASSWORD,
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
@@ -1735,6 +1743,7 @@ const M4_IOMMU_FORBIDDEN: &[&str] = &[
     "drvcli: keyd: criar falhou",
     "drvcli: keyd: desbloqueio falhou",
     "drvcli: keyd: trancado falhou",
+    "drvcli: keyd: abandono falhou",
     TEST_PASSWORD,
     "drvcli: console: sem driver",
     "drvcli: display: falhou",
@@ -5487,7 +5496,9 @@ mod tests {
                   info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: statd em Running\r\n\
+                  info  [7376636d] svcmgr: 14 serviços em Running\r\n\
+                  info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

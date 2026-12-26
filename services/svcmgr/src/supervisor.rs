@@ -107,6 +107,7 @@ struct Slot {
     state: State,
     backoff: u64,
     failures: Vec<u64>,
+    restarted: bool,
 }
 
 /// Estado de supervisão dos serviços, por id (o do [`Broker`]).
@@ -126,6 +127,7 @@ impl Supervisor {
                 state: State::Pending,
                 backoff: BACKOFF_MIN_NS,
                 failures: Vec::new(),
+                restarted: false,
             })
             .collect();
         Self { slots }
@@ -140,8 +142,16 @@ impl Supervisor {
     /// O serviço `id` partiu em `now_ns`.
     pub fn started(&mut self, id: u32, now_ns: u64) {
         if let Some(s) = self.slot(id) {
+            s.restarted |= s.state != State::Pending;
             s.state = State::Running(now_ns);
         }
+    }
+
+    /// Serviços que partiram mais de uma vez desde o boot, por qualquer
+    /// caminho (política, `devmgr` ou morte induzida).
+    #[must_use]
+    pub fn restarted(&self) -> u32 {
+        u32::try_from(self.slots.iter().filter(|s| s.restarted).count()).unwrap_or(u32::MAX)
     }
 
     fn slot(&mut self, id: u32) -> Option<&mut Slot> {

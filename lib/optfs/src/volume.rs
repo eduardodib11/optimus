@@ -1,6 +1,6 @@
 //! Montagem de um volume cifrado (ADR 0052, item 6; ADR 0093): confere os
 //! HMACs do cabeçalho, do superbloco e da tabela de épocas com a `K_cab` e
-//! devolve o superbloco e a cifra. Criar o volume é da T-815.
+//! devolve o superbloco e a cifra. Criar e gravar ficam em [`crate::Store`].
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -41,6 +41,8 @@ pub struct Volume {
     pub cipher: VolumeCipher,
     /// O outro superbloco está inválido (ADR 0052, item 6).
     pub other_invalid: bool,
+    /// `K_cab`, para quem for gravar.
+    pub header: Secret<32>,
 }
 
 /// Por que o volume não monta.
@@ -64,11 +66,11 @@ pub fn sign(block: &mut [u8; BLOCK_SIZE], k_cab: &[u8; 32]) {
     block[MAC_AT..].copy_from_slice(&mac);
 }
 
-fn signed(block: &[u8; BLOCK_SIZE], k_cab: &[u8; 32]) -> bool {
+pub(crate) fn signed(block: &[u8; BLOCK_SIZE], k_cab: &[u8; 32]) -> bool {
     verify(k_cab, &block[..MAC_AT], &block[MAC_AT..])
 }
 
-fn block(io: &mut impl BlockIo, at: u64) -> Result<Box<[u8; BLOCK_SIZE]>, IoError> {
+pub(crate) fn block(io: &mut impl BlockIo, at: u64) -> Result<Box<[u8; BLOCK_SIZE]>, IoError> {
     let mut b = Box::new([0; BLOCK_SIZE]);
     io.read(at, &mut b)?;
     Ok(b)
@@ -122,8 +124,16 @@ pub fn read_headers(io: &mut impl BlockIo) -> Result<Vec<VolumeHeader>, VolumeEr
     Ok(found)
 }
 
+/// O AEAD que o cabeçalho diz usar.
+pub(crate) const fn algo_of(aead: HeaderAead) -> Algo {
+    match aead {
+        HeaderAead::ChaCha20Poly1305 => Algo::ChaCha20Poly1305,
+        HeaderAead::Aes256Gcm => Algo::Aes256Gcm,
+    }
+}
+
 /// Bloco `index` da tabela de épocas, com pelo menos `need` sais.
-fn epoch_block(
+pub(crate) fn epoch_block(
     io: &mut impl BlockIo,
     k_cab: &[u8; 32],
     uuid: [u8; 16],
@@ -161,10 +171,7 @@ pub fn mount_volume(
 ) -> Result<Volume, VolumeError> {
     let k_cab = keys.header.expose();
     let header = header_where(io, |b, hd| hd.uuid == uuid && signed(b, k_cab))?;
-    let algo = match header.aead {
-        HeaderAead::ChaCha20Poly1305 => Algo::ChaCha20Poly1305,
-        HeaderAead::Aes256Gcm => Algo::Aes256Gcm,
-    };
+    let algo = algo_of(header.aead);
     let mounted = mount_with(io, h, |b| signed(b, k_cab)).map_err(|e| match e {
         IoError::Integrity => VolumeError::Superblock,
         e => VolumeError::Io(e),
@@ -199,6 +206,7 @@ pub fn mount_volume(
         sb,
         cipher,
         other_invalid: mounted.other_invalid,
+        header: keys.header,
     })
 }
 
