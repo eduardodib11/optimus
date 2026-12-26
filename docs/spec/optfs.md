@@ -87,3 +87,5 @@ O ponteiro nulo é todo zero.
 Cabeçalho de 64 bytes: `OFNd` (0), nível u8 (4), 0 (5), itens u16 (6), árvore dona u64 (8), txg u64 (16), endereço do próprio bloco u64 (24), zeros até 64.
 
 Chave de 24 bytes: objeto u64 (0), tipo u8 (8: 0 inode, 1 dirent, 2 extent, 3 xattr), 7 zeros, deslocamento u64 (16). A ordem é a lexicográfica de `(objeto, tipo, deslocamento)`.
+
+Itens `xattr` do objeto 0 são o registro dos snapshots. Nos outros objetos, o de deslocamento 0 é a origem (ADR 0083, item 4): um byte com os bits de `Origin` do `fs.oidl` (1 User, 2 System, 4 Local, 8 External, 16 Ai). Ele sai junto com o objeto. Sem o item, ou com um valor que o leitor não entende, o objeto conta como `External`.

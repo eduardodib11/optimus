@@ -242,6 +242,7 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
     let ep = folder(s, b"/data/casa")?;
     let dir = DirectoryCliente::new(ep);
     let rw = DirectoryCliente::new(folder(s, b"/data/escrita")?);
+    let fixa = DirectoryCliente::new(folder(s, b"/data/baixados")?);
     // Interface que o endpoint não conhece: erro de protocolo 1,
     // `UnknownInterface` (ADR 0033, seção 2).
     let other = ipc::call(ep, &Message::new(1 << 32, &[]), 0).map_err(|_| "chamada alheia")?;
@@ -264,7 +265,7 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
             let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
             let (mut region, object) = shared(quota)?;
             mounted(s, &dir, &region, object)?;
-            gravacao::no_volume_semeado(s, &dir, &rw, &mut region, object)
+            gravacao::no_volume_semeado(s, &dir, &rw, &fixa, &mut region, object)
         }
         // Volume novo, criado pelo `optfs`: a pasta `ro` não existe.
         Err(FsError::NotFound) => {

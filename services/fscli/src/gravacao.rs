@@ -7,7 +7,7 @@ use ostd::svc::Session;
 use ostd::vec::Vec;
 use ostd::vm::Mapping;
 
-use crate::fs_cliente::{DirectoryCliente, FileCliente, FsError};
+use crate::fs_cliente::{DirectoryCliente, FileCliente, FsError, Origin};
 use crate::{REGION, names, read_all};
 
 /// Texto que não pode aparecer em claro no disco (o `xtask` procura).
@@ -163,15 +163,60 @@ fn so_leitura(s: &mut Session, ro: &DirectoryCliente, object: Handle) -> Result<
     a.fecha(s)
 }
 
+fn origem(
+    s: &mut Session,
+    dir: &DirectoryCliente,
+    path: &str,
+    want: Origin,
+) -> Result<(), &'static str> {
+    match dir.origin(&mut s.buffer, path) {
+        Ok(Ok(got)) if got == want => Ok(()),
+        _ => Err("origem errada"),
+    }
+}
+
+/// A origem (T-817): só cresce, e a fixada no manifesto (`baixados`, sempre
+/// `External`) vale no lugar da declarada.
+fn origens(
+    s: &mut Session,
+    rw: &DirectoryCliente,
+    fixa: &DirectoryCliente,
+    region: &mut Mapping,
+    object: Handle,
+) -> Result<(), &'static str> {
+    let dono = Origin(Origin::User.0 | Origin::Ai.0);
+    feito(rw.create_labeled(&mut s.buffer, "origem", Origin::User))?;
+    origem(s, rw, "origem", Origin::User)?;
+    let a = Arquivo::abre(s, rw, "origem", object)?;
+    region.bytes_mut().ok_or("região só leitura")?[..4].copy_from_slice(b"dado");
+    feito(a.file.write_labeled(&mut s.buffer, 0, 4, Origin::Ai))?;
+    origem(s, rw, "origem", dono)?;
+    // Sem declarar, o que se grava é de fora; cortar não limpa.
+    feito(a.file.write(&mut s.buffer, 0, 4))?;
+    feito(a.file.truncate(&mut s.buffer, 0))?;
+    a.fecha(s)?;
+    feito(rw.rename(&mut s.buffer, "origem", "renomeado"))?;
+    origem(s, rw, "renomeado", Origin(dono.0 | Origin::External.0))?;
+    feito(fixa.create_labeled(&mut s.buffer, "pagina", Origin::User))?;
+    let a = Arquivo::abre(s, fixa, "pagina", object)?;
+    feito(a.file.write_labeled(&mut s.buffer, 0, 4, Origin::User))?;
+    a.fecha(s)?;
+    origem(s, fixa, "pagina", Origin::External)
+}
+
 /// Sobre o volume semeado: as recusas em `ro` e a volta em `rw`.
 pub fn no_volume_semeado(
     s: &mut Session,
     ro: &DirectoryCliente,
     rw: &DirectoryCliente,
+    fixa: &DirectoryCliente,
     region: &mut Mapping,
     object: Handle,
 ) -> Result<(), &'static str> {
     so_leitura(s, ro, object)?;
+    // O volume do `xtask` não tem etiquetas: tudo é de fora.
+    origem(s, ro, "docs/nota.txt", Origin::External)?;
+    origens(s, rw, fixa, region, object)?;
     feito(rw.mkdir(&mut s.buffer, "docs"))?;
     volta(s, rw, region, object, "docs")?;
     confere(s, rw, region, object, "docs/nota", &corpo(2)[..3])?;
@@ -194,11 +239,15 @@ pub fn persiste(
         feito(dir.mkdir(&mut s.buffer, "casa"))?;
         grava(s, dir, region, object, "casa/segredo.txt", &corpo(1))?;
         volta(s, dir, region, object, "casa")?;
+        feito(dir.create_labeled(&mut s.buffer, "casa/dono", Origin::User))?;
         ostd::debug::print("fscli: gravado");
         return Ok(());
     }
     confere(s, dir, region, object, "casa/segredo.txt", &corpo(1))?;
     confere(s, dir, region, object, "casa/nota", &corpo(2)[..3])?;
+    // A origem atravessa o reinício.
+    origem(s, dir, "casa/dono", Origin::User)?;
+    origem(s, dir, "casa/nota", Origin::External)?;
     let depois = dir
         .stat(&mut s.buffer, "casa/depois.txt")
         .map_err(|_| "chamada stat")?;
