@@ -169,6 +169,56 @@ fn filhos(v: &Value) -> impl Iterator<Item = Value> + '_ {
     (0..).map_while(|i| v.child(i))
 }
 
+/// Os registros do catálogo não têm nome: um item da memória é o que tem
+/// tipo, data e texto.
+fn e_lembranca(r: &Record) -> bool {
+    ["kind", "date", "text"]
+        .iter()
+        .all(|nome| r.fields.iter().any(|f| f.0 == *nome))
+}
+
+/// A linha de um item da memória.
+fn lembranca(r: &Record, item: &Value) -> Vec<String> {
+    let campos = r.fields.iter().zip(filhos(item));
+    let mut linha: Vec<String> = campos
+        .map(|(campo, v)| match (campo.0, v.data()) {
+            ("kind", Data::Text(t)) => texto(tipo_de_lembranca(t), CELULA, false),
+            _ => celula(&v),
+        })
+        .collect();
+    linha.push(texto(&origem(item.labels()), CELULA, false));
+    linha
+}
+
+fn tipo_de_lembranca(t: &str) -> &str {
+    match t {
+        "Episodic" => "conversa",
+        "Profile" => "perfil",
+        "Semantic" => "documento",
+        outro => outro,
+    }
+}
+
+/// De quem veio, em palavras; `sistema` só se não há mais ninguém.
+fn origem(l: Labels) -> String {
+    let nomes = [
+        (Labels::USER, "você"),
+        (Labels::LOCAL, "arquivos"),
+        (Labels::EXTERNAL, "de fora"),
+        (Labels::AI, "IA"),
+    ];
+    let de: Vec<&str> = nomes
+        .iter()
+        .filter(|n| l.contains(n.0))
+        .map(|n| n.1)
+        .collect();
+    if de.is_empty() {
+        String::from("sistema")
+    } else {
+        de.join(", ")
+    }
+}
+
 fn celula(v: &Value) -> String {
     match v.data() {
         Data::Number(n) if cabe_como_numero(*n) => decimal(*n),
@@ -287,6 +337,13 @@ impl Resultados {
         let linhas = || filhos(v).map(|l| filhos(&l).map(|c| celula(&c)).collect::<Vec<_>>());
         match primeiro.as_ref().map(Value::data) {
             None => self.texto(titulo, "Nada para mostrar."),
+            Some(Data::Record(r, _)) if e_lembranca(r) => {
+                // O tipo por extenso e a origem, que é a etiqueta do item e
+                // não um campo (ADR 0087, item 11).
+                let colunas = r.fields.iter().map(|f| rotulo(f.0));
+                let colunas = colunas.chain([String::from("origem")]);
+                self.tabela(titulo, colunas, filhos(v).map(|l| lembranca(r, &l)));
+            }
             Some(Data::Record(r, _)) => {
                 let colunas = r.fields.iter().map(|f| rotulo(f.0));
                 self.tabela(titulo, colunas, linhas());
@@ -439,6 +496,19 @@ impl Cartao {
     pub fn fecha(&mut self, certo: bool, texto: &str) {
         let texto = texto.to_string();
         self.fecho = Some(Fecho { certo, texto });
+    }
+
+    /// O título do plano, se há um.
+    #[must_use]
+    pub fn titulo(&self) -> Option<&str> {
+        self.titulo.as_deref()
+    }
+
+    /// Cada passo na tela e a situação dele.
+    pub fn linhas(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.passos
+            .iter()
+            .map(|l| (l.passo.as_str(), l.situacao.as_str()))
     }
 
     /// Há o que mostrar?

@@ -1169,6 +1169,8 @@ pub trait Directory {
     -> Result<(), FsError>;
     /// Método `mkdir_labeled` (ordinal 9).
     fn mkdir_labeled(&mut self, ctx: &Contexto, path: &str, labels: Origin) -> Result<(), FsError>;
+    /// Método `drop_ai_snapshots` (ordinal 10).
+    fn drop_ai_snapshots(&mut self, ctx: &Contexto) -> Result<(), FsError>;
 }
 
 fn pedido_directory_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
@@ -1389,6 +1391,21 @@ fn resp_ok_directory_9(saida: &mut [u8]) -> Result<usize, Error> {
 }
 
 fn resp_err_directory_9(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_directory_10(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_directory_10(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -1789,6 +1806,33 @@ pub fn despacha_directory<S: Directory>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_directory_9(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        10 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.drop_ai_snapshots(&ctx) {
+                Ok(()) => match resp_ok_directory_10(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_directory_10(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

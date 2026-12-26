@@ -211,7 +211,7 @@ impl Disco for Volume {
     fn descarta_snapshots(&mut self) -> Result<(), Falha> {
         self.muda(|fs, tx| {
             for s in fs.snapshots(tx)? {
-                if s.name.starts_with("ia-") {
+                if s.name.starts_with(optfs::AI_SNAPSHOT) {
                     fs.delete_snapshot(tx, &s.name)?;
                 }
             }
@@ -224,7 +224,7 @@ const DIA: i64 = 86_400_000_000_000;
 const HOJE: i64 = 20_000 * DIA;
 
 fn abre(v: Volume) -> Memoria<Volume> {
-    Memoria::abre(v, HOJE).unwrap()
+    Memoria::abre(v, HOJE).ok().unwrap()
 }
 
 fn fecha(m: Memoria<Volume>) -> Volume {
@@ -495,4 +495,15 @@ fn o_formato_vai_e_volta_e_aguenta_bytes_quaisquer() {
     estranho[CABECA + 5] = 0x80 | etiqueta::LOCAL;
     let e = formato::le(&estranho).unwrap().itens[0].etiquetas;
     assert_eq!(e, etiqueta::LOCAL | etiqueta::EXTERNAL);
+}
+
+#[test]
+fn com_itens_demais_a_episodica_mais_antiga_sai() {
+    let mut m = abre(Volume::novo());
+    for i in 0..MAX_ITENS + 2 {
+        m.registra(etiqueta::USER, &format!("{i:05}"), HOJE + i as i64)
+            .unwrap();
+    }
+    assert_eq!(m.itens.len(), MAX_ITENS);
+    assert!(!m.itens.iter().any(|g| g.item.texto == "00001"));
 }

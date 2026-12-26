@@ -16,6 +16,7 @@ test = false
 bench = false
 
 [dependencies]
+ai-memory = { path = "../memory" }
 auditd = { path = "../../services/auditd" }
 catalogo = { path = "../catalogo" }
 oai = { path = "../../lib/oai" }
