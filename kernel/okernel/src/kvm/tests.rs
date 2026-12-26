@@ -1,16 +1,19 @@
 //! Testes de kernel da memória virtual de usuário (T-205).
 
-use kabi::vm::{EXEC, WRITE};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use kabi::vm::{EXEC, LAZY, WRITE};
 use kabi::{Error, Handle, ObjectType, Rights};
-use okernel::cap::{Cap, SharedCapSpace};
-use okernel::vm::{vm_map, vm_protect, vm_unmap};
+use okernel::cap::{Cap, Object, SharedCapSpace, obj_create};
+use okernel::vm::{MemoryObject, vm_map, vm_protect, vm_unmap};
 
 use super::activate;
 use crate::arch::x86_64::cpu;
 use crate::arch::x86_64::probe::{self, PF_PRESENT};
 use crate::kcap::{root_cap_space, root_quota};
-use crate::kmem;
 use crate::ktest::{Outcome, Test};
+use crate::{kheap, kmem};
 
 /// Testes de kernel da memória virtual de usuário.
 pub const TESTS: &[Test] = &[
@@ -25,6 +28,14 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "vm.objetos_devolvem_frames_e_cota",
         run: devolvem_frames,
+    },
+    Test {
+        name: "vm.espacos_mortos_nao_ficam_no_heap",
+        run: espacos_mortos,
+    },
+    Test {
+        name: "vm.espaco_vazio_nao_segura_regioes",
+        run: espaco_vazio,
     },
 ];
 
@@ -122,5 +133,71 @@ fn devolvem_frames() -> Outcome {
     }
     ensure!(kmem::frame_stats().0 == frames0);
     ensure!(quota.used() == used0);
+    Ok(())
+}
+
+/// Espaços por objeto e objetos do teste [`espacos_mortos`].
+const SPACES: usize = 64;
+const OBJECTS: usize = 16;
+
+/// Um objeto `LAZY` vivo não segura no heap os espaços que o mapearam e
+/// morreram, com ou sem `vm_unmap` antes (T-869).
+fn espacos_mortos() -> Outcome {
+    let quota = root_quota().ok_or("sem cota raiz")?;
+    let platform = okernel::platform::get().ok_or("plataforma")?;
+    let mut objects = Vec::with_capacity(OBJECTS);
+    for _ in 0..OBJECTS {
+        let lazy = MemoryObject::new_lazy(&quota, P, platform).map_err(|_| "new_lazy")?;
+        objects.push(Cap {
+            object: Object::MemoryObject(Arc::new(lazy)),
+            rights: Rights::ALL,
+            badge: 0,
+        });
+    }
+    let (live0, used0) = (kheap::live_blocks(), quota.used());
+    for (i, m) in objects.iter().enumerate() {
+        let mut spaces = Vec::with_capacity(SPACES);
+        for _ in 0..SPACES {
+            let object = obj_create(&quota, ObjectType::AddressSpace, 0).map_err(|_| "espaço")?;
+            let a = Cap {
+                object,
+                rights: Rights::ALL,
+                badge: 0,
+            };
+            ensure!(vm_map(&a, m, U, 0, P, WRITE | LAZY) == Ok(()));
+            if i % 2 == 0 {
+                ensure!(vm_unmap(&a, U, P) == Ok(()));
+            }
+            spaces.push(a);
+        }
+    }
+    ensure!(quota.used() == used0);
+    ensure!(kheap::live_blocks() == live0);
+    Ok(())
+}
+
+/// Regiões do teste [`espaco_vazio`].
+const REGIONS: u64 = 2000;
+
+/// O vetor de regiões volta ao heap quando elas saem, com o espaço vivo: o
+/// que sobra cobrado são só as tabelas (T-869).
+fn espaco_vazio() -> Outcome {
+    let (space, quota) = root_cap_space().map_err(|_| "cspace")?;
+    let (a, m) = create(&space, quota, 1).map_err(|_| "obj_create")?;
+    let (a, m) = (cap(&space, a)?, cap(&space, m)?);
+    // As tabelas ficam: só o vetor muda daqui em diante.
+    ensure!(vm_map(&a, &m, U, 0, P, 0) == Ok(()));
+    ensure!(vm_unmap(&a, U, P) == Ok(()));
+    let heap0 = kheap::usage().1;
+    for i in 0..REGIONS {
+        ensure!(vm_map(&a, &m, U + i * P, 0, P, 0) == Ok(()));
+    }
+    let full = kheap::usage().1;
+    ensure!(vm_unmap(&a, U, REGIONS * P) == Ok(()));
+    let empty = kheap::usage().1;
+    info!("ktest: · {REGIONS} regiões: heap {heap0} -> {full} -> {empty}");
+    ensure!(full > heap0 + REGIONS * 32);
+    // Folga para slabs e lotes livres dos caches.
+    ensure!(empty <= heap0 + (64 << 10));
     Ok(())
 }

@@ -8,6 +8,18 @@ use core::fmt;
 use ogguf::{Gguf, Tensor, Value};
 
 use crate::matrix::Matrix;
+use crate::quant::{Q8_0_BYTES, Q8_0_LEN};
+
+/// Como as chaves e os valores ficam guardados no [`crate::Cache`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KvType {
+    /// 16 bits por valor: a referência com que [`Self::Q8`] é conferido.
+    F16,
+    /// Blocos `Q8_0` de 32 valores, pouco mais de 8 bits por valor (ADR
+    /// 0084, item 10). Uma cabeça que não é múltipla de 32 é completada com
+    /// zeros.
+    Q8,
+}
 
 /// Por que um GGUF não serve ao decodificador.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,15 +55,23 @@ pub(crate) struct Shape {
 }
 
 impl Shape {
-    /// Bytes das chaves de uma cabeça (e os dos valores) em `F16`, para
-    /// `context` posições.
-    pub fn head_bytes(&self, context: usize) -> Option<usize> {
-        self.head.checked_mul(2)?.checked_mul(context)
+    /// Blocos `Q8_0` de uma cabeça.
+    pub fn blocks(&self) -> usize {
+        self.head.div_ceil(Q8_0_LEN)
+    }
+
+    /// Bytes da chave (ou do valor) de uma cabeça numa posição.
+    pub fn row_bytes(&self, kind: KvType) -> Option<usize> {
+        match kind {
+            KvType::F16 => self.head.checked_mul(2),
+            KvType::Q8 => self.blocks().checked_mul(Q8_0_BYTES),
+        }
     }
 
     /// Bytes do cache inteiro.
-    pub fn cache_bytes(&self, context: usize) -> Option<usize> {
-        self.head_bytes(context)?
+    pub fn cache_bytes(&self, kind: KvType, context: usize) -> Option<usize> {
+        self.row_bytes(kind)?
+            .checked_mul(context)?
             .checked_mul(2 * self.kv_heads)?
             .checked_mul(self.layers)
     }
@@ -216,9 +236,9 @@ impl<'a> Model<'a> {
     /// Bytes que o [`crate::Cache`] de `context` posições ocupa; `None` se o
     /// contexto é zero ou passa do modelo.
     #[must_use]
-    pub fn cache_bytes(&self, context: usize) -> Option<usize> {
+    pub fn cache_bytes(&self, kind: KvType, context: usize) -> Option<usize> {
         if (1..=self.context).contains(&context) {
-            self.shape.cache_bytes(context)
+            self.shape.cache_bytes(kind, context)
         } else {
             None
         }
