@@ -121,7 +121,11 @@ fn a_faixa_fica_livre_nos_tres_modos() {
             // Nos 16 px de cima só há o fundo e o núcleo: o mesmo de um
             // quadro sem painel nenhum.
             let mut sem = Tela::new(w, h, Scale::default()).unwrap();
-            sem.fundo_e_nucleo(sem.nucleo_da_cabine(), &E);
+            sem.fundo_e_nucleo(
+                sem.nucleo_da_cabine(),
+                &E,
+                crate::movimento::Movimento::default(),
+            );
             let n = usize::from(w) * 16;
             assert!(q[..n] == sem.pixels[..n], "{w}x{h} {modo:?}");
         }

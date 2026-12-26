@@ -13,6 +13,7 @@
 use crate::conversa::Conversa;
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
+use crate::movimento::{Atividade, Movimento};
 use crate::paineis;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -111,6 +112,8 @@ pub struct Cockpit {
     pub historico: Historico,
     /// O que o `statd` conta além do retrato, para os avisos.
     pub saude: Saude,
+    /// O que se mexe na tela e por quê (T-878).
+    pub movimento: Movimento,
     aperto: Option<Aperto>,
     /// Onde o ponteiro está, se já se mexeu.
     cursor: Option<(i32, i32)>,
@@ -119,6 +122,19 @@ pub struct Cockpit {
 }
 
 impl Cockpit {
+    /// Põe no movimento o que a IA faz agora (T-878): pensa enquanto o
+    /// pedido não vira tarefa, e executa depois. `true` se mudou.
+    pub fn atualizar_atividade(&mut self) -> bool {
+        let atividade = match (self.conversa.ocupada(), self.modo) {
+            (false, _) => Atividade::Nenhuma,
+            (true, Modo::Tarefa) => Atividade::Executando,
+            (true, _) => Atividade::Pensando,
+        };
+        let mudou = atividade != self.movimento.atividade;
+        self.movimento.atividade = atividade;
+        mudou
+    }
+
     /// Uma spec nova: substitui a de mesmo `id` (ou a mais antiga, se já há
     /// [`MAX_SPECS`]). No Boot ou no Repouso, abre o modo Tarefa.
     pub fn mostrar(&mut self, mut spec: Spec) {
@@ -433,5 +449,21 @@ mod tests {
             ..E
         });
         assert_eq!(c.modo, Modo::Repouso, "o mesmo estado não reabre");
+    }
+
+    #[test]
+    fn a_atividade_segue_o_pedido_em_curso() {
+        let mut c = ligado();
+        assert!(!c.atualizar_atividade());
+        c.modo = Modo::Conversa;
+        c.conversa.dizer(String::from("oi"));
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Pensando);
+        c.modo = Modo::Tarefa;
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Executando);
+        c.conversa.falhou("caiu");
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Nenhuma);
     }
 }
