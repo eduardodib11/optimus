@@ -133,6 +133,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
     ("ai-router", "ai/router/src/main.rs", USER_TARGET),
     ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
+    ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
+    ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -189,6 +191,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-planner",
     "ai-router",
     "router-treino",
+    "ai-reader",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -350,6 +353,8 @@ impl Bootfs {
                     "ai-router",
                     "chat-teste",
                     "exec-teste",
+                    "ai-reader",
+                    "reader-teste",
                 ],
                 &[],
             ),
@@ -651,7 +656,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
-        | "planner-teste" | "ai-router" | "router-teste" => &["-C", "relocation-model=static"],
+        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader" | "reader-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -779,7 +786,7 @@ const BOOTFS: &[(&str, &str)] = &[
 ];
 
 /// Os manifestos do cenário de IA, em `ai/`.
-const MANIFESTOS_DE_IA: [&str; 8] = [
+const MANIFESTOS_DE_IA: [&str; 10] = [
     "oie-roteiro/teste.toml",
     "oie-teste/teste.toml",
     "planner/teste.toml",
@@ -788,6 +795,8 @@ const MANIFESTOS_DE_IA: [&str; 8] = [
     "router-teste/cockpit.toml",
     "router-teste/intruso.toml",
     "router-teste/exec.toml",
+    "reader/manifest.toml",
+    "reader-teste/teste.toml",
 ];
 
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
@@ -3208,7 +3217,8 @@ const ROUTER_LIMIT_US: u64 = 20_000;
 
 /// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
 /// dublê do `oie`. T-842: o `ai-router` entrega os pedidos do `cockpit` ao
-/// dublê do `ai-exec`, nega outro nome e responde dentro do prazo.
+/// dublê do `ai-exec`, nega outro nome e responde dentro do prazo. T-844: um
+/// cliente usa `Leitor@1` do `ai-reader`, que lê com o mesmo dublê.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3223,6 +3233,8 @@ fn ai(opts: &Options) -> Result {
             "planner-teste: Planner@1 ok",
             "chat-teste: Chat@1 ok",
             "chat-teste: negado",
+            "ai-reader: capabilities: cota, log e Infer@1",
+            "reader-teste: Leitor@1 ok",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -3232,6 +3244,8 @@ fn ai(opts: &Options) -> Result {
             "oie-teste: falhou",
             "planner-teste: falhou",
             "chat-teste: falhou",
+            "reader-teste: falhou",
+            "ai-reader: capability a mais",
         ],
         rounds: None,
         hello: false,
