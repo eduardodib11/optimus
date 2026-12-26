@@ -10,12 +10,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use forge::{Canvas, Color, Face, Layer, Rect, Target, from_px};
+use forge::{Canvas, Color, Face, Layer, Point, Rect, Target, from_px};
 use holo::{Align, Dim, Direction, Justify, Kind, NodeId, Scale, Style, Theme, Tree};
 use ofont::Font;
 
 use crate::estado::{Estado, Rede};
-use crate::nucleo::Nucleo;
+use crate::modo::{Cockpit, Modo};
+use crate::movimento::{Atividade, Movimento};
+use crate::nucleo::{Nucleo, face, linhas};
 use crate::rolagem::Mapa;
 
 const FONTE: &[u8] = include_bytes!("../../../data/fonts/Inter-Regular.ttf");
@@ -52,6 +54,30 @@ fn relogio(e: &Estado) -> String {
     )
 }
 
+/// O que se mexe no quadro na tela.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Movel {
+    /// A atividade e a esfera do núcleo.
+    Nucleo(Nucleo),
+    /// A esfera solta da Conversa: centro e raio.
+    Esfera(Point, i32),
+}
+
+impl Movel {
+    /// A área que muda de um quadro para o outro: `parada` é sem tarefa, em
+    /// que só as linhas da esfera se mexem.
+    fn area(self, parada: bool) -> Rect {
+        match self {
+            Self::Nucleo(n) if parada => n.area_da_esfera(),
+            Self::Nucleo(n) => n.miolo(),
+            Self::Esfera(c, r) => {
+                let (x, y, r) = (c.x >> 8, c.y >> 8, (r >> 8) + 3);
+                Rect::new(x - r, y - r, x + r, y + r)
+            }
+        }
+    }
+}
+
 /// O que o cockpit precisa para desenhar o Repouso, numa área fixa.
 pub struct Tela {
     pub(crate) face: Face<'static>,
@@ -63,6 +89,11 @@ pub struct Tela {
     /// A parte fixa do núcleo, e de qual núcleo ela é.
     fundo: Layer,
     fundo_de: Option<Nucleo>,
+    /// O que se mexe no último quadro, e o que há debaixo disso.
+    pub(crate) movel: Option<Movel>,
+    base: Vec<u32>,
+    /// A `base` já tem a face da esfera e os arcos: o quadro é sem tarefa.
+    base_parada: bool,
     /// O que o último [`Tela::desenhar_modo`] pôs na tela.
     pub mapa: Mapa,
 }
@@ -85,6 +116,9 @@ impl Tela {
             pixels: alloc::vec![0; area],
             fundo: Layer::default(),
             fundo_de: None,
+            movel: None,
+            base: Vec::new(),
+            base_parada: true,
             mapa: Mapa::default(),
         })
     }
@@ -141,7 +175,7 @@ impl Tela {
     }
 
     /// Dispõe o texto como `d` pede.
-    fn montar(&self, e: &Estado, d: Disposicao) -> Option<Quadro> {
+    fn montar(&self, e: &Estado, d: Disposicao, ativo: Option<&str>) -> Option<Quadro> {
         let t = self.tema;
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
         let lado = matches!(d, Disposicao::Lado);
@@ -189,7 +223,9 @@ impl Tela {
         match d {
             Disposicao::Empilhada(colunas) => {
                 texto(&mut a, raiz, hora, 40, t.text)?;
-                texto(&mut a, raiz, String::from("UTC"), 12, t.text_dim)?;
+                // Com redução de movimento, a atividade é dita aqui.
+                let utc = ativo.map_or_else(|| String::from("UTC"), |a| format!("UTC · {a}"));
+                texto(&mut a, raiz, utc, 12, t.text_dim)?;
                 esfera = a.add(raiz, Kind::Box, meio).ok()?;
                 for grupo in itens.chunks(colunas) {
                     let linha = Style {
@@ -218,7 +254,10 @@ impl Tela {
                     texto(&mut a, direita, s, 13, cor)?;
                 }
                 // Em duas linhas, para não apertar o núcleo.
-                texto(&mut a, direita, aviso("Isolamento de"), 13, alerta)?;
+                match ativo.filter(|_| e.dma_isolado) {
+                    Some(dito) => texto(&mut a, direita, String::from(dito), 13, t.text_dim)?,
+                    None => texto(&mut a, direita, aviso("Isolamento de"), 13, alerta)?,
+                }
                 texto(&mut a, direita, aviso("DMA ausente"), 13, alerta)?;
             }
         }
@@ -243,7 +282,12 @@ impl Tela {
 
     /// Escolhe a disposição pela área lógica: a legenda em quantas colunas
     /// couberem e, se o núcleo ficar pequeno, o texto ao lado.
+    #[cfg(test)]
     fn dispor(&self, e: &Estado) -> Option<Quadro> {
+        self.dispor_com(e, None)
+    }
+
+    fn dispor_com(&self, e: &Estado, ativo: Option<&str>) -> Option<Quadro> {
         let cabe = i32::from(self.largura) * 100 / i32::from(self.escala.percent()) - 16;
         let larguras = self.larguras_maximas();
         let colunas = [4, 2, 1].into_iter().find(|&n| {
@@ -251,17 +295,23 @@ impl Tela {
                 g.iter().sum::<i32>() + 18 * (i32::try_from(g.len()).unwrap_or(1) - 1) <= cabe
             })
         });
-        let empilhada = self.montar(e, Disposicao::Empilhada(colunas.unwrap_or(1)))?;
+        let empilhada = self.montar(e, Disposicao::Empilhada(colunas.unwrap_or(1)), ativo)?;
         if empilhada.nucleo.raio_px() >= i32::from(self.altura) / RAIO_EMPILHADO {
             return Some(empilhada);
         }
-        self.montar(e, Disposicao::Lado)
+        self.montar(e, Disposicao::Lado, ativo)
     }
 
     /// Desenha o Repouso e devolve os pixels `ARGB8888`, linha a linha.
     pub fn desenhar(&mut self, e: &Estado) -> Option<&[u32]> {
-        let Quadro { arvore, nucleo, .. } = self.dispor(e)?;
-        self.fundo_e_nucleo(nucleo, e);
+        self.movel = None;
+        self.repouso(e, Movimento::default())
+    }
+
+    pub(crate) fn repouso(&mut self, e: &Estado, m: Movimento) -> Option<&[u32]> {
+        let ativo = m.atividade.texto().filter(|_| m.reduzido);
+        let Quadro { arvore, nucleo, .. } = self.dispor_com(e, ativo)?;
+        self.fundo_e_nucleo(nucleo, e, m);
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));
         let mut alvo = Target {
             pixels: &mut self.pixels,
@@ -275,7 +325,7 @@ impl Tela {
 
     /// A parte fixa do núcleo, guardada de um quadro para o outro, e as
     /// leituras de agora por cima.
-    pub(crate) fn fundo_e_nucleo(&mut self, nucleo: Nucleo, e: &Estado) {
+    pub(crate) fn fundo_e_nucleo(&mut self, nucleo: Nucleo, e: &Estado, m: Movimento) {
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));
         let toda = Rect::new(0, 0, w, h);
         let mut alvo = Target {
@@ -290,7 +340,113 @@ impl Tela {
             self.fundo_de = Some(nucleo);
         }
         nucleo.vivo(&mut Canvas::new(&mut alvo), &self.tema, e);
+        self.desenhar_movel(Movel::Nucleo(nucleo), m);
     }
+
+    /// Desenha `movel`, guardando o que os quadros de animação não refazem.
+    pub(crate) fn desenhar_movel(&mut self, movel: Movel, m: Movimento) {
+        self.movel = Some(movel);
+        self.base_parada = m.atividade == Atividade::Nenhuma;
+        if self.base_parada {
+            self.na_tela(|c, t| match movel {
+                Movel::Nucleo(n) => n.arcos_e_face(c, t, m),
+                Movel::Esfera(centro, r) => face(c, t, centro, r, m),
+            });
+        }
+        let area = self.area_do_movel(movel);
+        let w = usize::from(self.largura);
+        self.base.clear();
+        self.base.reserve_exact(area_px(area));
+        for y in area.y0..area.y1 {
+            let inicio =
+                usize::try_from(y).unwrap_or(0) * w + usize::try_from(area.x0).unwrap_or(0);
+            let linha = usize::try_from(area.x1 - area.x0).unwrap_or(0);
+            self.base
+                .extend_from_slice(&self.pixels[inicio..inicio + linha]);
+        }
+        self.mapa.movel = Some(area);
+        self.pintar_movel(m);
+    }
+
+    fn area_do_movel(&self, movel: Movel) -> Rect {
+        let tela = Rect::new(0, 0, i32::from(self.largura), i32::from(self.altura));
+        movel.area(self.base_parada).intersect(tela)
+    }
+
+    fn na_tela(&mut self, desenho: impl FnOnce(&mut Canvas<'_, '_>, &Theme)) {
+        let mut alvo = Target {
+            pixels: &mut self.pixels,
+            width: i32::from(self.largura),
+            height: i32::from(self.altura),
+            stride: usize::from(self.largura),
+        };
+        desenho(&mut Canvas::new(&mut alvo), &self.tema);
+    }
+
+    /// O que vai sobre a `base`.
+    fn pintar_movel(&mut self, m: Movimento) {
+        let Some(movel) = self.movel else { return };
+        let parada = self.base_parada;
+        self.na_tela(|c, t| match movel {
+            Movel::Nucleo(n) => {
+                if !parada {
+                    n.arcos_e_face(c, t, m);
+                }
+                n.linhas(c, t, m);
+            }
+            Movel::Esfera(centro, r) => {
+                if !parada {
+                    face(c, t, centro, r, m);
+                }
+                linhas(c, t, centro, r, m);
+            }
+        });
+    }
+
+    /// Desenha e guarda a parte fixa do núcleo do Repouso antes de ele ir à
+    /// tela. Quem chama desenha o quadro de verdade depois.
+    pub fn preparar(&mut self, c: &Cockpit, e: &Estado) -> Option<()> {
+        let mut repouso = c.clone();
+        repouso.modo = Modo::Repouso;
+        self.desenhar_modo(&repouso, e)?;
+        Some(())
+    }
+
+    /// A largura da área, em px.
+    #[must_use]
+    pub fn largura_px(&self) -> u16 {
+        self.largura
+    }
+
+    /// Se o último quadro tem algo que se mexe.
+    #[must_use]
+    pub fn tem_movel(&self) -> bool {
+        self.movel.is_some()
+    }
+
+    /// O quadro de animação: refaz só a área que se mexe no último quadro e a
+    /// devolve com os pixels da tela inteira. `None` sem o que mexer, ou se a
+    /// IA começou ou parou uma tarefa: aí o quadro inteiro vem antes.
+    pub fn animar(&mut self, m: Movimento) -> Option<(Rect, &[u32])> {
+        if self.base_parada != (m.atividade == Atividade::Nenhuma) {
+            return None;
+        }
+        let area = self.area_do_movel(self.movel?);
+        let w = usize::from(self.largura);
+        let linha = usize::try_from(area.x1 - area.x0).ok()?;
+        let x0 = usize::try_from(area.x0).ok()?;
+        for (y, origem) in (area.y0..area.y1).zip(self.base.chunks_exact(linha)) {
+            let inicio = usize::try_from(y).ok()? * w + x0;
+            self.pixels[inicio..inicio + linha].copy_from_slice(origem);
+        }
+        self.pintar_movel(m);
+        Some((area, &self.pixels))
+    }
+}
+
+/// Pixels de `r`.
+fn area_px(r: Rect) -> usize {
+    usize::try_from((r.x1 - r.x0).max(0) * (r.y1 - r.y0).max(0)).unwrap_or(0)
 }
 
 #[cfg(test)]

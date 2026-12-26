@@ -36,8 +36,9 @@ jobs:
           # Falta tripla com -no-reboot fecha o QEMU: o log guarda o estado.
           OPTIMUS_QEMU_ARGS: -d cpu_reset,guest_errors -D target/qemu-smp4.log
         run: cargo xtask bench --smp 4
-      # Tempos por quadro do Cockpit (T-743), em release, para a meta de 30
-      # quadros por segundo. O relatório sai no log.
+      # Tempos por quadro do Cockpit (T-743), em release. O relatório sai no
+      # log, e passar de um orçamento da ADR 0091, item 12, falha o passo
+      # (T-878).
       - name: Quadros do Cockpit em KVM
         if: always()
         run: cargo xtask bench-cockpit --release

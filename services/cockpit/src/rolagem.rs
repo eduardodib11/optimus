@@ -27,6 +27,9 @@ pub struct Mapa {
     /// O cartão do gráfico de fábrica, que muda a cada leitura (o `xtask`
     /// o deixa fora da comparação de pixels).
     pub grafico: Option<Rect>,
+    /// A área que se mexe: nos quadros de animação só ela muda (o `xtask` a
+    /// deixa fora da comparação de pixels).
+    pub movel: Option<Rect>,
 }
 
 impl Mapa {

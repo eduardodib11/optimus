@@ -119,7 +119,7 @@ impl Tela {
     /// spec mais nova.
     pub(crate) fn cabine(&mut self, c: &Cockpit, e: &Estado) -> Option<()> {
         let (w, h) = self.area_logica();
-        self.fundo_e_nucleo(self.nucleo_da_cabine(), e);
+        self.fundo_e_nucleo(self.nucleo_da_cabine(), e, c.movimento);
         self.abaixo_do_nucleo(c, e)?;
         let spec = c.specs.last().filter(|_| c.modo == Modo::Tarefa);
         let fora = spec.map(|_| cedido(w, h));
@@ -167,6 +167,16 @@ impl Tela {
             ],
             _ => Vec::new(),
         };
+        // Com redução de movimento, a atividade é dita em texto.
+        let mut linhas = linhas;
+        if let Some(a) = c
+            .movimento
+            .atividade
+            .texto()
+            .filter(|_| c.movimento.reduzido)
+        {
+            linhas.push((String::from(a), 12, t.text_dim));
+        }
         let coluna = Style {
             direction: Direction::Column,
             align: Align::Center,

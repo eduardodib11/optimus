@@ -1,6 +1,7 @@
 //! `cockpit` (T-718, T-719): lê o teclado e, a cada segundo, o estado local;
 //! quando algo muda, desenha o modo na camada `shell` do `displayd` (e o
-//! mini-HUD do Foco na `overlay`).
+//! mini-HUD do Foco na `overlay`). Entre um e outro, anima o que se mexe
+//! (T-878), refazendo só essa área.
 
 #![no_std]
 #![no_main]
@@ -18,6 +19,7 @@ use cockpit::estado::{Estado, Rede};
 use cockpit::fabrica::Saude;
 use cockpit::modo::{Cockpit, Modo, PASSOS_BOOT};
 use cockpit::modos::MINI;
+use cockpit::movimento;
 use cockpit::repouso::Tela;
 use cockpit::rolagem::Mapa;
 use ohud::Rows;
@@ -46,6 +48,10 @@ const PERIODO_NS: u64 = 1_000_000_000;
 const FALHAS: u8 = 5;
 /// De quanto em quanto o teclado é lido.
 const TECLADO_NS: u64 = 30_000_000;
+/// De quantos em quantos quadros de animação os tempos vão para o registro. O
+/// primeiro relato vem antes, para caber na janela dos testes sem aceleração.
+const ANIMA_PRIMEIRO: u32 = 10;
+const ANIMA_RELATO: u32 = 50;
 const MINUTO_NS: i64 = 60_000_000_000;
 
 ostd::entry!(main);
@@ -160,14 +166,23 @@ fn quadro(notify: Handle) -> bool {
     }
 }
 
-/// `present` da superfície inteira.
-fn present(display: &SurfaceCliente, s: &mut Session, id: u32) -> Option<()> {
-    let r = [0u64; 16];
+/// `present` de `dano` na superfície, ou dela inteira.
+fn present(
+    display: &SurfaceCliente,
+    s: &mut Session,
+    id: u32,
+    dano: Option<forge::Rect>,
+) -> Option<()> {
+    let mut r = [0u64; 16];
+    if let Some(d) = dano {
+        let v = |v: i32| u64::try_from(v).unwrap_or(0) & 0xffff;
+        r[0] = v(d.x0) | v(d.y0) << 16 | v(d.x1 - d.x0) << 32 | v(d.y1 - d.y0) << 48;
+    }
     display
         .present(
             &mut s.buffer,
             id,
-            0,
+            u8::from(dano.is_some()),
             r[0],
             r[1],
             r[2],
@@ -240,8 +255,43 @@ impl Display {
             camada.id = Some(id);
             id
         };
-        present(&self.cliente, s, id)?;
+        present(&self.cliente, s, id, None)?;
         quadro(self.notify).then_some(())
+    }
+
+    /// Como [`Display::mostrar`], mas só com a área `dano` de um quadro que
+    /// já está na camada.
+    fn atualizar(
+        &self,
+        s: &mut Session,
+        camada: &mut Camada,
+        largura: u16,
+        dano: forge::Rect,
+        pixels: &[u32],
+    ) -> Option<()> {
+        let id = camada.id?;
+        let stride = passo(largura) as usize;
+        let destino = camada.map.bytes_mut()?;
+        let (x0, x1) = (
+            usize::try_from(dano.x0).ok()?,
+            usize::try_from(dano.x1).ok()?,
+        );
+        for y in usize::try_from(dano.y0).ok()?..usize::try_from(dano.y1).ok()? {
+            let linha = &pixels[y * usize::from(largura) + x0..y * usize::from(largura) + x1];
+            for (d, p) in destino[y * stride + x0 * 4..]
+                .chunks_exact_mut(4)
+                .zip(linha)
+            {
+                d.copy_from_slice(&p.to_le_bytes());
+            }
+        }
+        present(&self.cliente, s, id, Some(dano))?;
+        quadro(self.notify).then_some(())
+    }
+
+    /// Se há pedido aberto na Faixa. Na dúvida, há: o movimento para.
+    fn pedido_aberto(&self, s: &mut Session) -> bool {
+        !matches!(self.cliente.capturing(&mut s.buffer), Ok(Ok(false)))
     }
 
     /// Tira a camada da tela.
@@ -280,11 +330,12 @@ fn passo(largura: u16) -> u32 {
 }
 
 /// Aplica as teclas e os cliques que chegaram sobre o quadro de `mapa`.
-/// `true` se a tela pode ter mudado.
-fn entrada(ring: &mut Consumer, cockpit: &mut Cockpit, mapa: &Mapa) -> bool {
+/// `true` se a tela pode ter mudado; `ultima` guarda quando houve entrada.
+fn entrada(ring: &mut Consumer, cockpit: &mut Cockpit, mapa: &Mapa, ultima: &mut u64) -> bool {
     let mut mudou = false;
     let mut rec = [0u8; 8];
     while let Ok(Some((kind, n))) = ring.pop(&mut rec) {
+        *ultima = now_ns();
         match client::decode(kind, &rec[..n]) {
             Some(Input::Key { code, pressed }) => mudou |= cockpit.tecla(code, pressed),
             Some(Input::Pointer { x, y, buttons }) => {
@@ -321,6 +372,87 @@ fn assimilar(
     // O gráfico de fábrica anda enquanto as leituras mudarem.
     mudou |= historico.is_some_and(|h| h != cockpit.historico);
     mudou
+}
+
+/// Os quadros de animação: quando sai o próximo e o que eles têm custado.
+#[derive(Default)]
+struct Animacao {
+    proximo: u64,
+    anterior: u64,
+    relatou: bool,
+    quadros: u32,
+    desenhos: u64,
+    menor_entrega: Option<u64>,
+    pior: u64,
+}
+
+impl Animacao {
+    /// Se for a hora, anima e apresenta a área que se mexe. A máquina de um
+    /// núcleo só é o Lite.
+    fn passo(
+        &mut self,
+        s: &mut Session,
+        cockpit: &mut Cockpit,
+        tela: &mut Tela,
+        (display, shell): (&Display, &mut Camada),
+        (estado, ultima): (Option<Estado>, u64),
+    ) -> Option<()> {
+        let lite = estado.is_some_and(|e| e.cpus <= 1);
+        let agora = now_ns();
+        if agora < self.proximo {
+            return Some(());
+        }
+        let ocioso = agora.saturating_sub(ultima);
+        // O pedido só é perguntado se, sem ele, algo se mexeria.
+        cockpit.movimento.pedido_aberto = false;
+        let periodo = |c: &Cockpit| c.movimento.periodo(tela.tem_movel(), lite, ocioso);
+        if periodo(cockpit).is_some() {
+            cockpit.movimento.pedido_aberto = display.pedido_aberto(s);
+        }
+        let Some(periodo) = periodo(cockpit) else {
+            self.anterior = 0;
+            self.proximo = agora.saturating_add(movimento::LENTO_NS);
+            return Some(());
+        };
+        self.proximo = agora.saturating_add(periodo);
+        if self.anterior != 0 {
+            cockpit.movimento.andar(agora.saturating_sub(self.anterior));
+        }
+        self.anterior = agora;
+        let largura = tela.largura_px();
+        let inicio = now_ns();
+        let Some((area, pixels)) = tela.animar(cockpit.movimento) else {
+            // A tarefa começou ou acabou: o próximo quadro inteiro resolve.
+            return Some(());
+        };
+        let desenhado = now_ns();
+        display.atualizar(s, shell, largura, area, pixels)?;
+        let entregue = now_ns();
+        let entrega = entregue.saturating_sub(desenhado);
+        self.desenhos += desenhado.saturating_sub(inicio);
+        self.menor_entrega = Some(self.menor_entrega.map_or(entrega, |m| m.min(entrega)));
+        self.pior = self.pior.max(entregue.saturating_sub(inicio));
+        self.quadros += 1;
+        let alvo = if self.relatou {
+            ANIMA_RELATO
+        } else {
+            ANIMA_PRIMEIRO
+        };
+        if self.quadros == alvo {
+            // Para o `bench-cockpit`: o desenho médio e a menor entrega dizem
+            // o que o processador gasta; o pior quadro, com a espera do ritmo
+            // do `displayd`, o quanto ele demora.
+            ostd::debug::print_fmt(format_args!(
+                "cockpit: anima {} {} {}",
+                self.desenhos / u64::from(alvo) / 1000,
+                self.menor_entrega.unwrap_or(0) / 1000,
+                self.pior / 1000
+            ));
+            (self.quadros, self.desenhos, self.menor_entrega, self.pior) = (0, 0, None, 0);
+            self.relatou = true;
+        }
+        Some(())
+    }
 }
 
 /// Liga a superfície `shell` e a mantém em dia; só volta em erro. `mostrou`
@@ -368,13 +500,19 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
         display.mostrar(s, &mut shell, tamanho, pixels)?;
         *mostrou = true;
     }
+    // A parte fixa do núcleo, a tela inteira em gradientes, é desenhada aqui
+    // para a primeira troca de modo não a pagar (T-878).
+    let e = ler(s, &mut statd, boot);
+    tela.preparar(&cockpit, &e)?;
     ostd::debug::print("cockpit: boot");
 
     let mut proxima = 0;
     let mut estado = None;
     let mut mudou_hud = false;
+    let mut ultima = now_ns();
+    let mut animacao = Animacao::default();
     loop {
-        let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa) || mudou_hud;
+        let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa, &mut ultima) || mudou_hud;
         mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
             let e = ler(s, &mut statd, boot);
@@ -421,8 +559,12 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
                 ostd::alloc::mapped_segments()
             ));
         }
-        // Espera o próximo pedido de spec, no máximo até a volta do teclado.
-        mudou_hud = hud.atender(s, &mut cockpit, now_ns().saturating_add(TECLADO_NS))?;
+        let superficie = (&display, &mut shell);
+        animacao.passo(s, &mut cockpit, &mut tela, superficie, (estado, ultima))?;
+        // Espera o próximo pedido de spec, no máximo até a volta do teclado ou
+        // o próximo quadro de animação.
+        let volta = now_ns().saturating_add(TECLADO_NS).min(animacao.proximo);
+        mudou_hud = hud.atender(s, &mut cockpit, volta.max(now_ns() + 1))?;
     }
 }
 
