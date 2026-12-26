@@ -65,3 +65,15 @@ Há mais dois custos. Cada página de 4 KiB de um `MemoryObject` leva 8 bytes de
 - **Reinício.** O serviço que cai recebe a mesma cota de volta, como a comum:
   se outro processo ainda mapeia os pesos, eles seguem cobrados dela. Uma
   tentativa de reinício que falha não perde a cota.
+
+## Notas da medição (T-888, 2026-12-26)
+
+- **O heap do kernel sobra.** Com todos os serviços do M8 ele usa 7,9 dos
+  176 MiB. O limite existe para a cota raiz, que sai dele.
+- **Folga do kernel.** Era 1/8 do heap (22 MiB); passou a no máximo 6 MiB, e a
+  cota raiz foi de 154 para 170 MiB sem subir o heap nem tirar da reserva.
+- **O que limita é a RAM do Lite.** Com 512 MiB e 290 MiB para `modeld` e
+  `oie`, sobram uns 195 MiB. A alternativa dos dois contadores não abriria
+  espaço nessa máquina; a ADR 0096 propõe de onde tirá-lo.
+- **Conferência no build.** O xtask soma os `mem:quota` da imagem e falha com a
+  conta quando ela passa de `SVCMGR_QUOTA`.
