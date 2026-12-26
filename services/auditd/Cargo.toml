@@ -1,0 +1,16 @@
+[package]
+name = "auditd"
+description = "auditd: o registro encadeado e assinado das ações da IA (T-836; ADR 0086)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true

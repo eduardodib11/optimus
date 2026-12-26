@@ -82,6 +82,7 @@ members = [
     "services/tlsd",
     "services/keyd",
     "services/policyd",
+    "services/auditd",
     "services/polcli",
     "services/logd",
     "fuzz/okfuzz",
