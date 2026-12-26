@@ -183,6 +183,8 @@ pub trait Surface {
     fn attach_input(&mut self, ctx: &Contexto, ring: u64, signal: u64) -> Result<(), SurfaceError>;
     /// Método `focus` (ordinal 6).
     fn focus(&mut self, ctx: &Contexto, role: Role) -> Result<(), SurfaceError>;
+    /// Método `capturing` (ordinal 7).
+    fn capturing(&mut self, ctx: &Contexto) -> Result<bool, SurfaceError>;
 }
 
 fn resp_ok_surface_0(saida: &mut [u8], v: &Output) -> Result<usize, Error> {
@@ -404,6 +406,26 @@ fn resp_err_surface_6(saida: &mut [u8], v: &SurfaceError) -> Result<usize, Error
     Ok(escritor.finish())
 }
 
+fn resp_ok_surface_7(saida: &mut [u8], v: &bool) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.bool((*v))?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_surface_7(saida: &mut [u8], v: &SurfaceError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Surface`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_surface<S: Surface>(
@@ -419,7 +441,7 @@ pub fn despacha_surface<S: Surface>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if !e.corpo.is_empty() {
@@ -446,7 +468,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         1 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 0 {
@@ -484,7 +506,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         2 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -523,7 +545,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         3 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 136 {
@@ -583,7 +605,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         4 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -621,7 +643,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         5 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 0 {
@@ -659,7 +681,7 @@ pub fn despacha_surface<S: Surface>(
             }
         }
         6 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -687,6 +709,33 @@ pub fn despacha_surface<S: Surface>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_surface_6(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        7 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.capturing(&ctx) {
+                Ok(x) => match resp_ok_surface_7(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_surface_7(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

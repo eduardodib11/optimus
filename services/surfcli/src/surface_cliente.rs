@@ -101,13 +101,16 @@ fn enc_output(w: &mut Writer<'_>, v: &Output, base: usize) -> Result<(), Error> 
 pub struct SurfaceCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl SurfaceCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `output` (ordinal 0).
     pub fn output(
@@ -120,10 +123,10 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700010000,
+            0x117B526700020000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_0(&saida[..m]).map_err(erro_oidl)?))
@@ -146,11 +149,11 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x117B526700010001,
+            0x117B526700020001,
             &pedido[..n],
             &[notify],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_1(&saida[..m]).map_err(erro_oidl)?))
@@ -178,11 +181,11 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x117B526700010002,
+            0x117B526700020002,
             &pedido[..n],
             &[buffer],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_2(&saida[..m]).map_err(erro_oidl)?))
@@ -243,10 +246,10 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700010003,
+            0x117B526700020003,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_3(&saida[..m]).map_err(erro_oidl)?))
@@ -269,10 +272,10 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700010004,
+            0x117B526700020004,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_4(&saida[..m]).map_err(erro_oidl)?))
@@ -296,11 +299,11 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x117B526700010005,
+            0x117B526700020005,
             &pedido[..n],
             &[ring, signal],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_5(&saida[..m]).map_err(erro_oidl)?))
@@ -323,16 +326,41 @@ impl SurfaceCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x117B526700010006,
+            0x117B526700020006,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_surface_6(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(
                 decodifica_err_surface_6(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `capturing` (ordinal 7).
+    pub fn capturing(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<bool, SurfaceError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_surface_7(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x117B526700020007,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_surface_7(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_surface_7(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -543,6 +571,25 @@ fn decodifica_ok_surface_6(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_surface_6(corpo: &[u8]) -> Result<SurfaceError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = SurfaceError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_surface_7(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_surface_7(corpo: &[u8]) -> Result<bool, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = r.bool()?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_surface_7(corpo: &[u8]) -> Result<SurfaceError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = SurfaceError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;
