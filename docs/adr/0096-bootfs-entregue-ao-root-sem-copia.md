@@ -18,7 +18,7 @@ Os serviços da IA do M8 pedem uns 28 MiB de cota comum, e a máquina de referê
 
 Os ajustes de cota da T-888 abriram lugar para todos os serviços já pedidos, com 0,6 MiB de sobra. O índice HNSW da T-849 pede mais 2 MiB (estimativa) e não cabe. Subir o limite do heap não ajuda: cada MiB a mais sai da reserva dos modelos, que está no fim.
 
-O bootfs está duas vezes na RAM. O `optboot` o carrega numa faixa `MemKind::Bootfs`, que nunca vai para o alocador de páginas, e o kernel o copia para um `MemoryObject` cobrado da cota raiz (ADR 0029, item 4). A cópia mede 12,1 MiB hoje e cresce a cada serviço, que assim paga a cota própria e mais o tamanho do binário. O `svcmgr` precisa do bootfs enquanto a máquina roda, para reiniciar serviços, então nenhuma das duas some sozinha.
+O bootfs está duas vezes na RAM. O `optboot` o carrega numa faixa `MemKind::Bootfs`, que nunca vai para o alocador de páginas, e o kernel o copia para um `MemoryObject` cobrado da cota raiz (ADR 0029, item 4). A cópia mede 10,7 MiB na imagem de hoje, 12,1 MiB com os outros serviços do M8 já escritos, e cresce a cada serviço, que assim paga a cota própria e mais o tamanho do binário. O `svcmgr` precisa do bootfs enquanto a máquina roda, para reiniciar serviços, então nenhuma das duas some sozinha.
 
 ## Decisão
 
