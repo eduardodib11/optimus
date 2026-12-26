@@ -330,3 +330,16 @@ geração da instância viva (`Supervisor.instance(id)`, 1.6, o mecanismo da
 T-736), com prazo de 20 ms; geração diferente da registrada solta as regiões
 e as capabilities dos objetos. O `svcmgr` responde `instance` a quem provê
 `optimus.mem.Mem@1`, além de quem provê `optimus.net.Socket@1`.
+
+## Nota de implementação (T-869, 2026-12-25)
+
+A lista do item 1 tem uma entrada por espaço, não por região, e já não
+espera outro `vm_map` para ser limpa: a referência fraca segura no heap o
+bloco do espaço morto, cuja cobrança já voltou à cota. O `vm_unmap` tira o
+espaço da lista quando sai a última região do objeto, depois de soltar a
+trava do `AddressSpace`. Um espaço pode morrer com qualquer trava na mão, até
+a do objeto, então o `Drop` dele só tenta a trava do objeto; se ela estiver
+ocupada, deixa um aviso, e quem a segura limpa a lista ao soltá-la. A entrada
+continua cobrada da cota do espaço, junto com a região, agora com a folga que
+o vetor da lista pode ter, e o vetor de regiões passa a ser cobrado pela
+capacidade e a encolher.
