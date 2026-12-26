@@ -66,8 +66,7 @@ const SERVICES: [&str; 19] = [
     "policyd",
 ];
 
-/// No bootfs do cenário, só o essencial: o `fetchd` ainda não cabe na imagem
-/// de sempre (entra com o `ai-exec`, T-846).
+/// No bootfs do cenário, só o essencial.
 pub(super) fn manifests(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     if bootfs != Bootfs::Web {
         return;

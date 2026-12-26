@@ -9,8 +9,8 @@ use crate::{
     boot_scenario, build_test,
 };
 
-/// Os manifestos que só este cenário leva, em `ai/`.
-pub const MANIFESTS: [&str; 2] = ["memory/teste.toml", "memoria-teste/teste.toml"];
+/// O `ai-memory` e o cliente que só este cenário leva, em `ai/`.
+pub const MANIFESTS: [&str; 2] = ["memory/manifest.toml", "memoria-teste/teste.toml"];
 
 pub fn run(opts: &Options) -> Result {
     let plain = Options {

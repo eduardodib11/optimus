@@ -1,6 +1,5 @@
 # O leitor da IA (ADR 0081, item 2): recebe só o `Infer@1` (e a cota e o log).
-# Sem memória, ferramentas, rede ou arquivos. Enquanto o `oie` não está na
-# imagem (T-827), só entra no bootfs do cenário de IA do `xtask`.
+# Sem memória, ferramentas, rede ou arquivos.
 [service]
 name = "ai-reader"
 binary = "ai-reader"
