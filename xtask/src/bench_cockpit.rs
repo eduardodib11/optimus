@@ -269,11 +269,13 @@ const QUADROS_POR_S: u64 = 10;
 struct Custo {
     /// Pior desenho de um quadro inteiro depois do Boot, em µs.
     troca: u64,
-    /// Pior quadro inteiro do Repouso (desenho e entrega): sai um por segundo,
-    /// com as leituras.
+    /// Pior desenho de um quadro inteiro do Repouso: sai um por segundo, com
+    /// as leituras.
     repouso: u64,
-    /// Pior quadro de animação (desenho e entrega), se houve.
-    animacao: Option<u64>,
+    /// Menor entrega de um quadro inteiro do Repouso, sem espera.
+    entrega: Option<u64>,
+    /// Da animação, se houve: desenho médio, menor entrega e pior quadro.
+    animacao: Option<(u64, u64, u64)>,
     /// Segmentos de 2 MiB de heap.
     heap_cockpit: u64,
     heap_displayd: u64,
@@ -295,12 +297,14 @@ fn custo(serial: &str) -> Custo {
                     c.troca = c.troca.max(desenho);
                 }
                 if modo == "repouso" {
-                    c.repouso = c.repouso.max(desenho + entrega);
+                    c.repouso = c.repouso.max(desenho);
+                    c.entrega = Some(c.entrega.map_or(entrega, |m| m.min(entrega)));
                 }
             }
         } else if let Some((_, r)) = l.split_once("cockpit: anima ") {
-            if let [desenho, entrega] = numeros(r)[..] {
-                c.animacao = c.animacao.max(Some(desenho + entrega));
+            if let [desenho, entrega, pior] = numeros(r)[..] {
+                let (d, e, p) = c.animacao.unwrap_or((0, entrega, 0));
+                c.animacao = Some((d.max(desenho), e.min(entrega), p.max(pior)));
             }
         } else if let Some((_, r)) = l.split_once("displayd: heap ") {
             c.heap_displayd = c.heap_displayd.max(r.trim().parse().unwrap_or(0));
@@ -331,6 +335,9 @@ fn memoria_maxima((w, _): (u16, u16), smp: u32) -> u64 {
 fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
     let mut md = String::from(
         "\n## Orçamentos da ADR 0091, item 12\n\n\
+         Animação: desenho médio, menor entrega e pior quadro. Repouso por \
+         segundo: o processador, sem as esperas (10 quadros de animação e um \
+         inteiro).\n\n\
          | Tela | CPUs | Troca (desenho) | Animação | Repouso por segundo | Memória |\n\
          |---|---:|---:|---:|---:|---:|\n",
     );
@@ -339,7 +346,8 @@ fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
         let c = custo(serial);
         let onde = format!("{}x{} com {smp} CPU", tela.0, tela.1);
         // No Lite o Repouso é parado: só o quadro por segundo das leituras.
-        let repouso = c.repouso + c.animacao.map_or(0, |a| a * QUADROS_POR_S);
+        let quadro = c.animacao.map_or(0, |(d, e, _)| d + e);
+        let repouso = c.repouso + c.entrega.unwrap_or(0) + quadro * QUADROS_POR_S;
         let bytes = memoria(*tela, &c);
         let _ = writeln!(
             md,
@@ -347,8 +355,10 @@ fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
             tela.0,
             tela.1,
             c.troca,
-            c.animacao
-                .map_or_else(|| String::from("parada"), |a| format!("{a} µs")),
+            c.animacao.map_or_else(
+                || String::from("parada"),
+                |(d, e, p)| format!("{d} / {e} / {p} µs")
+            ),
             bytes >> 10,
         );
         let mut teto = |nome: &str, v: u64, max: u64| {
@@ -357,7 +367,7 @@ fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
             }
         };
         teto("troca de modo", c.troca, TROCA_US);
-        teto("animação", c.animacao.unwrap_or(0), ANIMACAO_US);
+        teto("animação", c.animacao.map_or(0, |a| a.2), ANIMACAO_US);
         // O processador no Repouso: 10% a partir do Básico; no Lite nada anima.
         if *smp > 1 {
             teto("Repouso por segundo", repouso, REPOUSO_US);
@@ -424,14 +434,15 @@ mod tests {
         let serial = "cockpit: quadro boot 900000 1 2\n\
                       cockpit: quadro repouso 20000 5000 4\n\
                       cockpit: quadro tarefa 60000 5000 4\n\
-                      cockpit: anima 4000 1000\n\
+                      cockpit: anima 4000 1000 20000\n\
                       displayd: heap 1\n";
         assert_eq!(
             custo(serial),
             Custo {
                 troca: 60000,
-                repouso: 25000,
-                animacao: Some(5000),
+                repouso: 20000,
+                entrega: Some(5000),
+                animacao: Some((4000, 1000, 20000)),
                 heap_cockpit: 4,
                 heap_displayd: 1,
             }
@@ -440,7 +451,9 @@ mod tests {
         assert!(orcamentos(&maquina(2, serial)).1.is_empty());
         assert_eq!(orcamentos(&maquina(1, serial)).1.len(), 1, "Lite animou");
         let lento = serial.replace("anima 4000", "anima 40000");
-        assert_eq!(orcamentos(&maquina(2, &lento)).1.len(), 2);
+        assert_eq!(orcamentos(&maquina(2, &lento)).1.len(), 1);
+        let demorado = serial.replace("20000\n", "40000\n");
+        assert_eq!(orcamentos(&maquina(2, &demorado)).1.len(), 1);
     }
 
     #[test]

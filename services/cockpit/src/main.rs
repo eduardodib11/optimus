@@ -378,8 +378,9 @@ struct Animacao {
     proximo: u64,
     anterior: u64,
     quadros: u32,
-    pior_desenho: u64,
-    pior_entrega: u64,
+    desenhos: u64,
+    menor_entrega: Option<u64>,
+    pior: u64,
 }
 
 impl Animacao {
@@ -421,17 +422,22 @@ impl Animacao {
         let desenhado = now_ns();
         display.atualizar(s, shell, largura, area, pixels)?;
         let entregue = now_ns();
-        self.pior_desenho = self.pior_desenho.max(desenhado.saturating_sub(inicio));
-        self.pior_entrega = self.pior_entrega.max(entregue.saturating_sub(desenhado));
+        let entrega = entregue.saturating_sub(desenhado);
+        self.desenhos += desenhado.saturating_sub(inicio);
+        self.menor_entrega = Some(self.menor_entrega.map_or(entrega, |m| m.min(entrega)));
+        self.pior = self.pior.max(entregue.saturating_sub(inicio));
         self.quadros += 1;
         if self.quadros == ANIMA_RELATO {
-            // O pior dos últimos quadros, para o `bench-cockpit`.
+            // Para o `bench-cockpit`: o desenho médio e a menor entrega dizem
+            // o que o processador gasta; o pior quadro, com a espera do ritmo
+            // do `displayd`, o quanto ele demora.
             ostd::debug::print_fmt(format_args!(
-                "cockpit: anima {} {}",
-                self.pior_desenho / 1000,
-                self.pior_entrega / 1000
+                "cockpit: anima {} {} {}",
+                self.desenhos / u64::from(ANIMA_RELATO) / 1000,
+                self.menor_entrega.unwrap_or(0) / 1000,
+                self.pior / 1000
             ));
-            (self.quadros, self.pior_desenho, self.pior_entrega) = (0, 0, 0);
+            (self.quadros, self.desenhos, self.menor_entrega, self.pior) = (0, 0, None, 0);
         }
         Some(())
     }
@@ -482,6 +488,10 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
         display.mostrar(s, &mut shell, tamanho, pixels)?;
         *mostrou = true;
     }
+    // A parte fixa do núcleo, a tela inteira em gradientes, é desenhada aqui
+    // para a primeira troca de modo não a pagar (T-878).
+    let e = ler(s, &mut statd, boot);
+    tela.preparar(&cockpit, &e)?;
     ostd::debug::print("cockpit: boot");
 
     let mut proxima = 0;

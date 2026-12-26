@@ -15,6 +15,7 @@ use holo::{Align, Dim, Direction, Justify, Kind, NodeId, Scale, Style, Theme, Tr
 use ofont::Font;
 
 use crate::estado::{Estado, Rede};
+use crate::modo::{Cockpit, Modo};
 use crate::movimento::Movimento;
 use crate::nucleo::{Nucleo, esfera};
 use crate::rolagem::Mapa;
@@ -372,6 +373,15 @@ impl Tela {
             Movel::Nucleo(n) => n.movel(&mut c, &self.tema, m),
             Movel::Esfera(centro, r) => esfera(&mut c, &self.tema, centro, r, m),
         }
+    }
+
+    /// Desenha e guarda a parte fixa do núcleo do Repouso antes de ele ir à
+    /// tela. Quem chama desenha o quadro de verdade depois.
+    pub fn preparar(&mut self, c: &Cockpit, e: &Estado) -> Option<()> {
+        let mut repouso = c.clone();
+        repouso.modo = Modo::Repouso;
+        self.desenhar_modo(&repouso, e)?;
+        Some(())
     }
 
     /// A largura da área, em px.
