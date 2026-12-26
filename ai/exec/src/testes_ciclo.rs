@@ -1277,7 +1277,8 @@ fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
     assert!(m.desfeitos.is_empty());
     m.responde = Some(r#"{"resposta":"Sim"}"#);
     assert!(desfaz(&mut c, &mut m).starts_with("Desfeito"));
-    assert_eq!(m.fim().motivo, Motivo::Fim);
+    assert_eq!((m.fim().motivo, m.fim().forma), (Motivo::Fim, Forma::Plano));
+    assert!(m.cartao().contains("Desfeito"), "{}", m.cartao());
     m.volta = Volta::Sumiu;
     assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
     assert_eq!(m.desfeitos, [102, 101]);

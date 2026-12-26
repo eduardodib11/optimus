@@ -317,10 +317,15 @@ impl Condutor {
             Ok(false) => return Desfecho::dito("Nada foi desfeito."),
             Err(f) => return Desfecho::da_parada(&f.error),
         }
+        // O cartão leva o resultado à Tarefa, onde o usuário respondeu.
+        host.estado.cartao.plano("desfazer", Confianca::Nenhuma);
         match mundo.desfaz(foto) {
             Ok(Volta::Feita) => {
                 self.desfaziveis.pop_back();
-                Desfecho::dito(&format!("Desfeito: \"{pedido}\"."))
+                Desfecho {
+                    forma: Forma::Plano,
+                    ..Desfecho::dito(&format!("Desfeito: \"{pedido}\"."))
+                }
             }
             Ok(Volta::Sumiu) => {
                 self.desfaziveis.pop_back();
