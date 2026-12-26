@@ -761,6 +761,18 @@ const BOOTFS: &[(&str, &str)] = &[
     ("okfuzz", "okfuzz"),
 ];
 
+/// Os manifestos do cenário de IA, em `ai/`.
+const MANIFESTOS_DE_IA: [&str; 8] = [
+    "oie-roteiro/teste.toml",
+    "oie-teste/teste.toml",
+    "planner/teste.toml",
+    "planner-teste/teste.toml",
+    "router/manifest.toml",
+    "router-teste/cockpit.toml",
+    "router-teste/intruso.toml",
+    "router-teste/exec.toml",
+];
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -815,13 +827,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         });
         let dir = root().join("services/memcli");
         if bootfs == Bootfs::Ai {
-            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
-            inputs.push(root().join("ai/oie-teste/teste.toml"));
-            inputs.push(root().join("ai/planner/teste.toml"));
-            inputs.push(root().join("ai/planner-teste/teste.toml"));
-            inputs.push(root().join("ai/router/manifest.toml"));
-            let dir = root().join("ai/router-teste");
-            inputs.extend(["cockpit.toml", "intruso.toml", "exec.toml"].map(|m| dir.join(m)));
+            inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
