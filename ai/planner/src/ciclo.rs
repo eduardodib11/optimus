@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, TEXTO};
+use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::servidor::{AiError, Papel};
 
 use crate::gramatica;
@@ -99,6 +99,8 @@ struct Plano {
 pub struct Geracao {
     limite: u32,
     criticas: u8,
+    /// A origem do que o modelo leu.
+    etiquetas: u8,
     /// Tokens das gerações já fechadas.
     tokens: u32,
     linha: Vec<u8>,
@@ -112,17 +114,6 @@ pub struct Geracao {
     cancelado: bool,
     /// A saída não presta: esperando o `FIM` do modelo para encerrar.
     falhou: bool,
-}
-
-/// Grava o `FIM`. Se nem ele cabe, o `ai-exec` parou de ler.
-fn fim<S: Saida>(s: &mut S, motivo: Motivo, forma: Forma, confianca: Confianca, tokens: u32) {
-    let fim = Fim {
-        motivo,
-        forma,
-        confianca,
-        tokens,
-    };
-    s.grava(FIM, &fim.codifica());
 }
 
 impl Geracao {
@@ -140,6 +131,7 @@ impl Geracao {
         Ok(Self {
             limite: montagem.limite,
             criticas: montagem.criticas,
+            etiquetas: montagem.etiquetas,
             tokens: 0,
             linha: Vec::new(),
             cabeca: None,
@@ -149,6 +141,18 @@ impl Geracao {
             cancelado: false,
             falhou: false,
         })
+    }
+
+    /// Grava o `FIM`. Se nem ele cabe, o `ai-exec` parou de ler.
+    fn fim<S: Saida>(&self, s: &mut S, motivo: Motivo, forma: Forma, confianca: Confianca) {
+        let fim = Fim {
+            motivo,
+            forma,
+            confianca,
+            etiquetas: self.etiquetas,
+            tokens: self.tokens,
+        };
+        s.grava(FIM, &fim.codifica());
     }
 
     /// Interrompe no próximo token; o fim sai quando o modelo confirmar.
@@ -178,7 +182,7 @@ impl Geracao {
         } else {
             Motivo::Falha
         };
-        fim(s, motivo, forma, confianca, self.tokens);
+        self.fim(s, motivo, forma, confianca);
     }
 
     /// Um pedaço de texto do modelo.
@@ -241,14 +245,14 @@ impl Geracao {
         let (forma, confianca) = self.lida();
         let motivo = do_modelo.motivo;
         if self.cancelado {
-            fim(s, Motivo::Cancelado, forma, confianca, self.tokens);
+            self.fim(s, Motivo::Cancelado, forma, confianca);
             return true;
         }
         if let Some((Forma::Texto, _)) = self.cabeca
             && self.revisao.is_none()
         {
             let motivo = if self.falhou { Motivo::Falha } else { motivo };
-            fim(s, motivo, forma, confianca, self.tokens);
+            self.fim(s, motivo, forma, confianca);
             return true;
         }
         // Daqui em diante, plano.
@@ -276,7 +280,7 @@ impl Geracao {
                 Motivo::Limite => Motivo::Incompleto,
                 outro => outro,
             };
-            fim(s, motivo, forma, confianca, self.tokens);
+            self.fim(s, motivo, forma, confianca);
         }
         true
     }
@@ -322,8 +326,8 @@ impl Geracao {
     }
 
     fn entrega<S: Saida>(&self, s: &mut S, p: &Plano) {
-        let coube = p.texto.chunks(PEDACO).all(|c| s.grava(TEXTO, c));
+        let coube = p.texto.chunks(PEDACO).all(|c| s.grava(PLANO, c));
         let motivo = if coube { Motivo::Fim } else { Motivo::Falha };
-        fim(s, motivo, Forma::Plano, p.confianca, self.tokens);
+        self.fim(s, motivo, Forma::Plano, p.confianca);
     }
 }

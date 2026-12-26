@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, TEXTO};
+use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie, Registro};
 use oai::itens::{self, Item, Tipo, etiqueta};
 use oai::servidor::{AiError, Papel};
@@ -193,6 +193,9 @@ fn a_ordem_o_orcamento_e_o_teto() {
     )
     .unwrap();
     assert_eq!((m.limite, m.criticas), (LIMITE, 1));
+    // O texto externo só entrou como forma; o valor externo entrou.
+    let de = etiqueta::USER | etiqueta::SYSTEM | etiqueta::AI | etiqueta::EXTERNAL;
+    assert_eq!(m.etiquetas, de);
     let papeis: Vec<Papel> = m.mensagens.iter().map(|x| x.0).collect();
     // A fala velha de 9 000 bytes saiu para caber.
     let [sistema, ia, dado, eu] = [
@@ -298,6 +301,7 @@ impl Motor for Falso {
 #[derive(Default)]
 struct Exec {
     texto: Vec<u8>,
+    plano: bool,
     fim: Option<Fim>,
 }
 
@@ -305,7 +309,10 @@ impl Saida for Exec {
     fn grava(&mut self, kind: u16, carga: &[u8]) -> bool {
         assert!(self.fim.is_none(), "nada depois do FIM");
         match kind {
-            TEXTO => self.texto.extend_from_slice(carga),
+            TEXTO | PLANO => {
+                self.plano = kind == PLANO;
+                self.texto.extend_from_slice(carga);
+            }
             _ => self.fim = Fim::decodifica(carga),
         }
         true
@@ -317,6 +324,7 @@ fn montagem(criticas: u8, limite: u32) -> Montagem {
         mensagens: vec![(Papel::Usuario, "p".repeat(9000))],
         limite,
         criticas,
+        etiquetas: etiqueta::USER | etiqueta::AI,
     }
 }
 
@@ -335,6 +343,10 @@ fn roda(m: &Montagem, saidas: Saidas<'_>) -> (Falso, String, Fim) {
         }
     }
     let fim = exec.fim.expect("todo pedido termina com FIM");
+    // O ai-exec separa um plano de uma resposta pelo tipo do registro.
+    let plano = fim.motivo != Motivo::Falha && fim.forma == Forma::Plano;
+    assert!(exec.texto.is_empty() || exec.plano == plano);
+    assert_eq!(fim.etiquetas, m.etiquetas);
     (falso, String::from_utf8(exec.texto).unwrap(), fim)
 }
 

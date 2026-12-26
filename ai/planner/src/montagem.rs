@@ -27,6 +27,8 @@ pub struct Montagem {
     pub limite: u32,
     /// Autocríticas permitidas.
     pub criticas: u8,
+    /// A união das etiquetas do que entrou nas mensagens (ADR 0085, item 6).
+    pub etiquetas: u8,
 }
 
 /// Os registros depois do cabeçalho; `Err` se algum está malformado.
@@ -151,18 +153,24 @@ pub fn pedido(dados: &[u8]) -> Result<&str, AiError> {
 
 /// As lembranças de `Recall@1` (formato de `oai::itens`). O contrato já não
 /// devolve `EXTERNAL`; um item assim é descartado aqui de novo.
-fn lembrancas(mut buf: &[u8], externos: u32) -> Vec<String> {
+fn lembrancas(mut buf: &[u8], externos: u32) -> Vec<(u8, String)> {
     let mut out = Vec::new();
     while let Some((item, n)) = itens::le(buf) {
         if !externo(item.etiquetas) {
-            out.push(format!("lembrança: {}", item.texto));
+            // Uma lembrança sem etiqueta não diz de onde veio.
+            let etiquetas = match item.etiquetas {
+                0 => etiqueta::EXTERNAL,
+                e => e,
+            };
+            out.push((etiquetas, format!("lembrança: {}", item.texto)));
         }
         buf = &buf[n..];
     }
     if externos > 0 {
-        out.push(format!(
-            "há {externos} lembranças de origem externa; só memory.search as mostra"
-        ));
+        let aviso =
+            format!("há {externos} lembranças de origem externa; só memory.search as mostra");
+        // Só quantas são, como a forma de um valor: não contamina.
+        out.push((etiqueta::SYSTEM, aviso));
     }
     out
 }
@@ -183,30 +191,35 @@ pub fn montar(dados: &[u8], memoria: &[u8], externos: u32) -> Result<Montagem, A
         n => n.min(LIMITE),
     };
     let pedido = pedido(dados)?;
+    // Cada mensagem com a origem dela.
     let mut conversa = Vec::new();
     let mut fatos = Vec::new();
+    let mut origem = etiqueta::USER | etiqueta::SYSTEM;
     for r in registros(&dados[CABECA..])? {
         let papel = match r.especie {
-            Especie::Pedido => continue,
+            Especie::Pedido => {
+                origem |= r.etiquetas;
+                continue;
+            }
             Especie::Usuario => Papel::Usuario,
             Especie::Assistente => Papel::Assistente,
             _ => {
-                fatos.push((Papel::Dado, dado(&r)?));
+                fatos.push((r.lida(), Papel::Dado, dado(&r)?));
                 continue;
             }
         };
         // Uma fala antiga com dado externo não volta ao modelo.
         if !externo(r.etiquetas) {
-            conversa.push((papel, String::from(r.texto)));
+            conversa.push((r.etiquetas, papel, String::from(r.texto)));
         }
     }
-    let mut memoria: Vec<(Papel, String)> = lembrancas(memoria, externos)
+    let mut memoria: Vec<(u8, Papel, String)> = lembrancas(memoria, externos)
         .into_iter()
-        .map(|t| (Papel::Dado, t))
+        .map(|(e, t)| (e, Papel::Dado, t))
         .collect();
     let instrucoes = prefixo::instrucoes();
     let teto = (CONTEXTO - limite) as usize * BYTES_POR_TOKEN;
-    let bytes = |m: &[(Papel, String)]| m.iter().map(|(_, t)| t.len()).sum::<usize>();
+    let bytes = |m: &[(u8, Papel, String)]| m.iter().map(|(_, _, t)| t.len()).sum::<usize>();
     let fixo = instrucoes.len() + pedido.len() + bytes(&fatos);
     while fixo + bytes(&conversa) + bytes(&memoria) > teto {
         if !conversa.is_empty() {
@@ -216,13 +229,15 @@ pub fn montar(dados: &[u8], memoria: &[u8], externos: u32) -> Result<Montagem, A
         }
     }
     let mut mensagens = Vec::from([(Papel::Sistema, instrucoes)]);
-    mensagens.append(&mut conversa);
-    mensagens.append(&mut memoria);
-    mensagens.append(&mut fatos);
+    for (etiquetas, papel, texto) in conversa.into_iter().chain(memoria).chain(fatos) {
+        origem |= etiquetas;
+        mensagens.push((papel, texto));
+    }
     mensagens.push((Papel::Usuario, String::from(pedido)));
     Ok(Montagem {
         mensagens,
         limite,
         criticas: criticas.min(CRITICAS),
+        etiquetas: origem,
     })
 }

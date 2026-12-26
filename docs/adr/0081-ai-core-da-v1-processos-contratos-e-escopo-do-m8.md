@@ -78,3 +78,8 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 2. O `ai-exec` fica sem `NetAccess` e sem acesso direto à Faixa.
 3. Roteador por gramática e classificador linear, sem modelo de linguagem.
 4. A lista do que fica fora do M8.
+
+## Notas de implementação (T-841, planejador, 2026-12-25)
+
+- **Item 5:** o texto de resposta sai em registros `TEXTO` e o plano em registros `PLANO` (`lib/oai`), para o `ai-exec` repassar a resposta em fluxo sem mostrar um plano por engano.
+- O `ai-planner` larga o pedido de um `ai-exec` que morreu quando o novo anexa o anel, como o `ai-reader` já faz.
