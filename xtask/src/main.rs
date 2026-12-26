@@ -3543,22 +3543,13 @@ fn check_report(serial: &str, harness: &str, (start, end): (&str, &str)) -> Resu
     Ok(())
 }
 
-/// O `svcmgr` começa o desligamento, pelos drivers.
-const SHUTDOWN: &str = "svcmgr: encerrando os serviços";
-
-/// O `displayd` com um quadro a caminho quando o driver saiu.
-const VIDEO_LOST: &str = "displayd: falhou: o dispositivo de vídeo sumiu";
-
 /// Exige `markers`, recusa `forbidden` e exige ao menos um segmento do
 /// kernel e nenhum segmento W+X.
 fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     if let Some(missing) = markers.iter().find(|m| !serial.contains(*m)) {
         return Err(format!("faltou \"{missing}\""));
     }
-    let (running, ending) = serial.split_once(SHUTDOWN).unwrap_or((serial, ""));
-    let ending = ending.replace(VIDEO_LOST, "");
-    let seen = |m: &&&str| running.contains(**m) || ending.contains(**m);
-    if let Some(bad) = forbidden.iter().find(seen) {
+    if let Some(bad) = forbidden.iter().find(|m| serial.contains(*m)) {
         return Err(format!("não devia aparecer \"{bad}\""));
     }
     let mut segments = 0;
@@ -5488,19 +5479,6 @@ mod tests {
         assert!(check_utest(short).is_err());
         // O cenário também recusa a linha de falha, mesmo com o resto ok.
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
-    }
-
-    /// No desligamento os drivers saem antes do `displayd`, que pode ter um
-    /// quadro a caminho. Antes dele, ou com outra falha, o vídeo que some é erro.
-    #[test]
-    fn o_video_some_so_no_desligamento() {
-        let kernel = format!("optboot: {SEGMENT_PREFIX}0 R\n");
-        let check = |s: &str| check_serial(&format!("{kernel}{s}"), &[], &["displayd: falhou"]);
-        assert!(check(&format!("info  {SHUTDOWN}\ninfo  {VIDEO_LOST}\n")).is_ok());
-        assert!(check(&format!("info  {VIDEO_LOST}\ninfo  {SHUTDOWN}\n")).is_err());
-        assert!(check(&format!("info  {VIDEO_LOST}\n")).is_err());
-        let outra = "displayd: falhou: descritor sem os endpoints";
-        assert!(check(&format!("{SHUTDOWN}\n{VIDEO_LOST}\n{outra}\n")).is_err());
     }
 
     #[test]
