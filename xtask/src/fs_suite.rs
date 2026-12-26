@@ -378,3 +378,68 @@ pub fn persist(opts: &Options) -> Result {
     CONSOLE_MODE.store(0, Ordering::SeqCst);
     r
 }
+
+/// Aceite da T-836 no sistema de verdade: o `auditd` grava no volume cifrado,
+/// o `keyd` assina as épocas (de 4 registros na imagem de teste) e, no boot
+/// seguinte, o `auditd` confere a cadeia e as assinaturas e continua. O que a
+/// conferência pega (bit trocado, registro removido, queda no meio) está nos
+/// testes da biblioteca, no host.
+pub fn audit(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Audit,
+        devices: vec![
+            "virtio-blk-pci,drive=vd0,disable-legacy=on",
+            "virtio-rng-pci,disable-legacy=on",
+            "virtio-serial-pci,disable-legacy=on",
+            "virtconsole,chardev=vcon",
+        ],
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let boot = |name, markers: &'static [&'static str]| {
+        let sc = Scenario {
+            name,
+            markers,
+            forbidden: &[
+                "okernel: FALTA",
+                "PÂNICO",
+                "audcli: falhou",
+                "auditd: falhou",
+                "auditd: ALERTA",
+            ],
+            rounds: None,
+            hello: false,
+            key: None,
+            ..SCENARIOS[0]
+        };
+        boot_scenario(&plain, &sc).map(drop)
+    };
+    DISK_MODE.store(0, Ordering::SeqCst);
+    CONSOLE_MODE.store(5, Ordering::SeqCst);
+    let r = boot(
+        "audit: grava e fecha uma época",
+        &[
+            "auditd: aberto: 0 registros, 0 selos",
+            "auditd: época 1 fechada",
+            "audcli: gravado",
+            "okernel: root terminou",
+        ],
+    )
+    .and_then(|()| {
+        DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
+        CONSOLE_MODE.store(3, Ordering::SeqCst);
+        boot(
+            "audit: reinicia, confere e continua",
+            &[
+                "auditd: aberto: 6 registros, 1 selos",
+                "auditd: época 2 fechada",
+                "audcli: gravado",
+                "okernel: root terminou",
+            ],
+        )
+    });
+    DISK_MODE.store(0, Ordering::SeqCst);
+    CONSOLE_MODE.store(0, Ordering::SeqCst);
+    r
+}

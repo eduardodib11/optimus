@@ -9,8 +9,23 @@ license.workspace = true
 doctest = false
 bench = false
 
+[[bin]]
+name = "auditd"
+test = false
+bench = false
+
+# Só no cenário de auditoria do `xtask`.
+[[bin]]
+name = "audcli"
+path = "src/cli.rs"
+test = false
+bench = false
+
 [dependencies]
+oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
 
 [lints]
 workspace = true

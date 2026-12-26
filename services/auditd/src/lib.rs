@@ -384,6 +384,12 @@ impl Log {
         }
     }
 
+    /// O número do segmento aberto: o das épocas fechadas é menor.
+    #[must_use]
+    pub const fn segment(&self) -> u64 {
+        self.segment
+    }
+
     /// Uma escrita falhou e o log tem de ser aberto de novo.
     #[must_use]
     pub const fn lost(&self) -> bool {

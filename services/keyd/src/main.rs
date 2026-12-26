@@ -16,6 +16,9 @@
 //! pedida na Faixa de Confiança quando há tela e no console quando não há
 //! (ADR 0083, item 6; `senha`). Ela nunca passa pelo contrato, e nada dela
 //! nem das chaves vai ao log (ADR 0053).
+//!
+//! Para o `auditd`, e só para ele, assina o fecho das épocas do registro de
+//! auditoria com uma chave Ed25519 derivada da `K_mestra` (T-836; ADR 0086).
 
 #![no_std]
 #![no_main]
@@ -25,6 +28,7 @@ use core::time::Duration;
 use optcrypt::argon2::Block;
 use optcrypt::block::Algo;
 use optcrypt::drbg::Drbg;
+use optcrypt::ed25519;
 use optcrypt::keyring::{self, KEY_LEN, Slot, VolumeKeys};
 use optcrypt::secret::{Secret, wipe};
 use ostd::ipc::{self, Message};
@@ -171,8 +175,10 @@ struct Unlocked {
     owner: u64,
 }
 
-/// Versão menor do contrato `Keyring` que o `keyd` provê (`@1.1`, T-613).
-const VERSAO_MENOR: u16 = 1;
+/// Versão menor do contrato `Keyring` que o `keyd` provê (`@1.2`, T-836).
+const VERSAO_MENOR: u16 = 2;
+/// Quem pede a assinatura do registro de auditoria (nome no `svcmgr`).
+const AUDITOR: &[u8] = b"auditd";
 
 /// Uma linha digitada: segredo, zerada ao sair de escopo.
 struct Line {
@@ -356,6 +362,28 @@ impl Keyring for Keyd<'_> {
         self.dataset(ctx, uuid, dataset)
     }
 
+    fn sign_audit(
+        &mut self,
+        ctx: &Contexto,
+        epoch: u64,
+        first: u64,
+        last: u64,
+        head: &[u8],
+    ) -> Result<&[u8], KeydError> {
+        let head = head.try_into().map_err(|_| KeydError::BadSlot)?;
+        let key = self.audit_key_of(ctx)?;
+        let message = keyring::audit_message(epoch, first, last, head);
+        let signature = ed25519::sign(&key, &message);
+        self.out[..signature.len()].copy_from_slice(&signature);
+        Ok(&self.out[..signature.len()])
+    }
+
+    fn audit_key(&mut self, ctx: &Contexto) -> Result<&[u8], KeydError> {
+        let public = ed25519::public_key(&self.audit_key_of(ctx)?);
+        self.out[..public.len()].copy_from_slice(&public);
+        Ok(&self.out[..public.len()])
+    }
+
     fn unlock(&mut self, ctx: &Contexto, uuid: &str, slots: &str) -> Result<&[u8], KeydError> {
         let uuid = parse_uuid(uuid)?;
         let mut raw = [0u8; MAX_SLOTS * SLOT_BYTES];
@@ -399,6 +427,19 @@ impl Keyring for Keyd<'_> {
 }
 
 impl Keyd<'_> {
+    /// A chave de assinatura do registro de auditoria do volume desbloqueado,
+    /// só para o `auditd`.
+    fn audit_key_of(&mut self, ctx: &Contexto) -> Result<Secret<KEY_LEN>, KeydError> {
+        let mut name = [0; osvc::MAX_NAME];
+        #[allow(clippy::cast_possible_truncation, reason = "o id é a metade baixa")]
+        let id = ctx.badge as u32;
+        let auditor = matches!(self.session.name_of(id, &mut name), Ok(n) if &name[..n] == AUDITOR);
+        match &self.unlocked {
+            Some(u) if auditor => Ok(keyring::audit_key(&u.master, &u.uuid)),
+            _ => Err(KeydError::Locked),
+        }
+    }
+
     /// `K_ds`(`dataset`) do volume desbloqueado, só para quem o desbloqueou.
     fn dataset(&mut self, ctx: &Contexto, uuid: &str, dataset: u32) -> Result<&[u8], KeydError> {
         let uuid = parse_uuid(uuid)?;

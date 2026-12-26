@@ -1,4 +1,7 @@
-#![allow(clippy::cast_possible_truncation, reason = "posições de um disco pequeno")]
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "posições de um disco pequeno"
+)]
 
 use std::vec::Vec;
 
@@ -287,7 +290,11 @@ fn sem_keyd_a_epoca_espera_e_fecha_depois() {
     assert_eq!(verify(&mut disk).unwrap().seals, 0);
     disk.locked = false;
     log.tick(&mut disk, 5);
-    assert_eq!(verify(&mut disk).unwrap().seals, 0, "cedo para pedir de novo");
+    assert_eq!(
+        verify(&mut disk).unwrap().seals,
+        0,
+        "cedo para pedir de novo"
+    );
     log.tick(&mut disk, RETRY_NS + 5);
     let report = verify(&mut disk).unwrap();
     assert_eq!((report.seals, report.faults), (1, 0));

@@ -123,6 +123,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
+    ("auditd", "services/auditd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -182,6 +183,7 @@ const HOST_TESTED: &[&str] = &[
     "opl",
     "ogbnf",
     "policyd",
+    "auditd",
     "gpu-hal",
     "displayd",
     "cockpit",
@@ -234,11 +236,12 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: policyd em Running",
+    "svcmgr: auditd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
     "svcmgr: statd em Running",
-    "svcmgr: 15 serviços em Running",
+    "svcmgr: 16 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -334,6 +337,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// O `auditd` sobre o `optfs` e o `keyd` de verdade (T-836), com o
+    /// `audcli` a gravar.
+    Audit,
 }
 
 impl Bootfs {
@@ -362,6 +368,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Drivers => (&[], &[]),
+            Self::Audit => (&["audcli"], &["auditd/teste.toml"]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
                 &[
@@ -526,7 +533,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "fs" | "audit" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -658,7 +665,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" => &["-C", "relocation-model=static"],
         _ => &[],
@@ -777,6 +784,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("drvcli", "drvcli"),
     ("displayd", "displayd"),
     ("policyd", "policyd"),
+    ("auditd", "auditd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -801,6 +809,36 @@ const MANIFESTOS_DE_IA: [&str; 10] = [
     "reader/manifest.toml",
     "reader-teste/teste.toml",
 ];
+
+/// Nos cenários de arquivos com pouco em volta (pressão e auditoria): só o que
+/// o volume precisa, a senha no console e o cliente.
+fn only_the_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    let audit = bootfs == Bootfs::Audit;
+    inputs.retain(|p| {
+        let is = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
+        [
+            "memd",
+            "logd",
+            "timed",
+            "devmgr",
+            "pcid",
+            "acpid",
+            "virtio-blk",
+            "virtio-rng",
+            "virtio-console",
+            "storaged",
+            "optfsd",
+        ]
+        .iter()
+        .any(is)
+            // O `audcli` já está na lista.
+            || audit && (is(&"auditd") || p.ends_with("auditd/teste.toml"))
+    });
+    inputs.push(root().join("services/keyd/console.toml"));
+    if !audit {
+        inputs.push(root().join("services/fscli/pressao.toml"));
+    }
+}
 
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
@@ -846,6 +884,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::NoPolicy {
         inputs.retain(|p| !p.ends_with("policyd/manifest.toml"));
     }
+    // Sem `optfs` (drivers) ou sem volume (o pedinte do `policyd`, que usa a
+    // serial no lugar dele) o `auditd` não tem onde gravar (T-836).
+    if matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::NoPolicy) {
+        inputs.retain(|p| !p.ends_with("auditd/manifest.toml"));
+    }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
@@ -866,26 +909,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
             inputs.push(dir.join("teste.toml"));
         }
     }
-    if bootfs == Bootfs::FilesPressure {
-        inputs.retain(|p| {
-            [
-                "memd",
-                "logd",
-                "timed",
-                "devmgr",
-                "pcid",
-                "acpid",
-                "virtio-blk",
-                "virtio-rng",
-                "virtio-console",
-                "storaged",
-                "optfsd",
-            ]
-            .iter()
-            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
-        inputs.push(root().join("services/keyd/console.toml"));
-        inputs.push(root().join("services/fscli/pressao.toml"));
+    if matches!(bootfs, Bootfs::FilesPressure | Bootfs::Audit) {
+        only_the_volume(&mut inputs, bootfs);
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2328,7 +2353,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
-            | Bootfs::Ai => {}
+            | Bootfs::Ai
+            | Bootfs::Audit => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -4339,6 +4365,9 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "persist" | "all") {
         fs_suite::persist(opts)?;
     }
+    if matches!(opts.suite.as_str(), "audit" | "all") {
+        fs_suite::audit(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-storaged" | "all") {
         caos_storaged(opts, &CAOS_STORAGED)?;
     }
@@ -5355,6 +5384,7 @@ fn check_unsafe() -> Result {
             "tools/mkroots/src/main.rs",
             // As decisões do `policyd` (TCB) ficam na biblioteca dele.
             "services/policyd/src/lib.rs",
+            "services/auditd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)
@@ -5498,11 +5528,12 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: policyd em Running\r\n\
+                  info  [7376636d] svcmgr: auditd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
-                  info  [7376636d] svcmgr: 15 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 16 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
