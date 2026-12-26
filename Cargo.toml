@@ -101,6 +101,7 @@ members = [
     "tools/router-treino",
     "ai/reader",
     "ai/reader-teste",
+    "ai/exec-cli",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
 # são compiladas por `cargo xtask build`.
@@ -446,6 +447,15 @@ debug = 0
 [profile.dev.package.ai-reader]
 debug = 0
 opt-level = 2
+
+# Só no bootfs do cenário de execução (T-841): o mesmo catálogo, e um quadro de
+# pilha menor nos clientes gerados.
+[profile.dev.package.ai-exec]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.exec-cli]
+debug = 0
 
 [profile.dev.package.reader-teste]
 debug = 0

@@ -1,0 +1,15 @@
+# O `optfs` do cenário do `ai-exec` (T-841): conta na serial o que cada passo
+# mudou. `optimus.test.Escrita@1` não tem provedor: o pedido é o aviso que
+# `svcmgr.mata` espera.
+[service]
+name = "arquivos"
+binary = "exec-arquivos"
+priority = 110
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.policy.Redeem@1"]
+provides = ["optimus.fs.Files@1.0"]
+
+[limits]
+max_threads = 1

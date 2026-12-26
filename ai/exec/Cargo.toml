@@ -9,6 +9,12 @@ license.workspace = true
 doctest = false
 bench = false
 
+[[bin]]
+name = "ai-exec"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 catalogo = { path = "../catalogo" }
 oai = { path = "../../lib/oai" }
@@ -16,6 +22,8 @@ oidl-rt = { path = "../../lib/oidl-rt" }
 ojson = { path = "../../lib/ojson" }
 ops = { path = "../ops" }
 optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
 
 [dev-dependencies]
 # O corpo e as etiquetas que saem daqui têm de passar no `policyd` de verdade,
