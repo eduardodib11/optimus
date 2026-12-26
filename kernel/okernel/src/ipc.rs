@@ -18,12 +18,11 @@
 //!
 //! Travas (seção 6.9): a fila do objeto (`Endpoint` ou `Reply`) antes do
 //! `IpcSlot` de uma thread; nada aqui segura duas delas ao mesmo tempo.
-//! As filas crescem no heap sem cobrança de cota, como as de notificação:
-//! uma thread espera em um objeto por vez.
+//! As filas crescem no heap por conta de quem espera, não de quem criou o
+//! objeto ([`WaitQueue`], T-881).
 
 #![forbid(unsafe_code)]
 
-use alloc::collections::VecDeque;
 use alloc::sync::{Arc, Weak};
 use core::fmt;
 
@@ -37,6 +36,7 @@ use crate::notify::Notification;
 use crate::sched::SchedContext;
 use crate::sync::{LockClass, SpinLock};
 use crate::thread::Thread;
+use crate::waitq::WaitQueue;
 
 pub mod fast;
 pub mod ops;
@@ -138,8 +138,8 @@ impl IpcSlot {
 
 #[derive(Default)]
 struct Queues {
-    senders: VecDeque<Arc<Thread>>,
-    receivers: VecDeque<Arc<Thread>>,
+    senders: WaitQueue<Arc<Thread>>,
+    receivers: WaitQueue<Arc<Thread>>,
     /// Fechado por `cap_delete(DESTROY)` (ADR 0035, item 4): ninguém mais
     /// entra nas filas.
     closed: bool,
@@ -158,38 +158,34 @@ impl fmt::Debug for Endpoint {
     }
 }
 
-fn push(queue: &mut VecDeque<Arc<Thread>>, t: &Arc<Thread>) -> Result<(), Error> {
-    queue.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-    queue.push_back(Arc::clone(t));
-    Ok(())
-}
-
-/// Como [`push`], com `mark` logo antes de entrar (e só se couber).
+/// Põe `t` no fim da fila, com `mark` logo antes de entrar (e só se couber).
 fn push_marked(
-    queue: &mut VecDeque<Arc<Thread>>,
+    queue: &mut WaitQueue<Arc<Thread>>,
     t: &Arc<Thread>,
     mark: impl FnOnce(),
 ) -> Result<(), Error> {
-    queue.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-    mark();
-    queue.push_back(Arc::clone(t));
-    Ok(())
+    queue.push_with(|| {
+        mark();
+        Arc::clone(t)
+    })
 }
 
-fn remove(queue: &mut VecDeque<Arc<Thread>>, t: &Thread) -> bool {
+fn remove(queue: &mut WaitQueue<Arc<Thread>>, t: &Thread) -> bool {
     let at = queue.iter().position(|q| core::ptr::eq(Arc::as_ptr(q), t));
     at.and_then(|i| queue.remove(i)).is_some()
 }
 
 impl Endpoint {
-    /// Endpoint sem ninguém, cobrado de `quota`.
+    /// Endpoint sem ninguém, cobrado de `quota` com os lugares que as filas
+    /// guardam vazias.
     ///
     /// # Errors
     ///
     /// [`Error::QuotaExceeded`] sem cota.
     pub fn new(quota: &Arc<MemoryQuota>) -> Result<Self, Error> {
+        let kept = 2 * WaitQueue::<Arc<Thread>>::KEPT_BYTES;
         Ok(Self {
-            _charge: quota.charge(object_bytes::<Self>())?,
+            _charge: quota.charge(object_bytes::<Self>() + kept)?,
             queues: SpinLock::with_class(LockClass::Object, Queues::default()),
         })
     }
@@ -232,7 +228,7 @@ impl Endpoint {
         if q.closed {
             return Err(Error::PeerClosed);
         }
-        push(&mut q.senders, t)
+        q.senders.push(Arc::clone(t))
     }
 
     /// Põe `t` no fim da fila de receptores.
@@ -246,7 +242,7 @@ impl Endpoint {
         if q.closed {
             return Err(Error::PeerClosed);
         }
-        push(&mut q.receivers, t)
+        q.receivers.push(Arc::clone(t))
     }
 
     /// `cap_delete(DESTROY)` (ADR 0035, item 4): fecha o endpoint. Quem

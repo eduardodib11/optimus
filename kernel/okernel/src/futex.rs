@@ -19,11 +19,10 @@
 //! perde. Nada segura dois baldes ao mesmo tempo.
 //!
 //! Como na [`Notification`](crate::notify::Notification), a fila cresce no
-//! heap do kernel, no máximo uma entrada por thread viva.
+//! heap do kernel por conta de quem espera ([`WaitQueue`], T-881).
 
 #![forbid(unsafe_code)]
 
-use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 
 use kabi::Error;
@@ -31,6 +30,7 @@ use kabi::Error;
 use crate::ipc::Blocked;
 use crate::sync::{LockClass, SpinLock};
 use crate::thread::{RunState, Thread};
+use crate::waitq::WaitQueue;
 
 /// Estatísticas da tabela (para os testes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub struct Stats {
 }
 
 struct Table {
-    waiters: VecDeque<(u64, Arc<Thread>)>,
+    waiters: WaitQueue<(u64, Arc<Thread>)>,
     stats: Stats,
 }
 
@@ -79,7 +79,7 @@ impl FutexTable {
                 SpinLock::with_class(
                     LockClass::Object,
                     Table {
-                        waiters: VecDeque::new(),
+                        waiters: WaitQueue::new(),
                         stats: Stats {
                             blocked: 0,
                             stale: 0,
@@ -117,16 +117,16 @@ impl FutexTable {
             t.stats.stale += 1;
             return Err(Error::WouldBlock);
         }
-        t.waiters.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-        // Publicada no slot, para o encerramento achar a fila (T-348).
-        {
+        t.waiters.push_with(|| {
+            // Publicada no slot, para o encerramento achar a fila (T-348).
             let mut slot = thread.ipc().lock();
             slot.blocked = Blocked::Futex(key);
             // Sem sobra de uma espera antiga: o prazo (T-431) escreve aqui.
             slot.result = Ok(());
-        }
-        thread.set_state(RunState::Blocked);
-        t.waiters.push_back((key, Arc::clone(thread)));
+            drop(slot);
+            thread.set_state(RunState::Blocked);
+            (key, Arc::clone(thread))
+        })?;
         t.stats.blocked += 1;
         Ok(())
     }
@@ -139,7 +139,7 @@ impl FutexTable {
         let mut woken = 0;
         let mut i = 0;
         while woken < max && i < t.waiters.len() {
-            if t.waiters[i].0 == key
+            if t.waiters.get(i).is_some_and(|(k, _)| *k == key)
                 && let Some((_, thread)) = t.waiters.remove(i)
             {
                 thread.ipc().lock().blocked = Blocked::None;

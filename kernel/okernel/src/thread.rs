@@ -31,6 +31,7 @@ use crate::platform::{KERNEL_STACK_BYTES, KernelStack, Platform};
 use crate::sched::SchedContext;
 use crate::sync::{LockClass, SpinLock};
 use crate::vm::SharedAddressSpace;
+use crate::waitq::THREAD_BYTES;
 
 /// Estado de execução.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +197,8 @@ impl fmt::Debug for Thread {
 }
 
 impl Thread {
-    /// Thread inativa, com pilha e área de FPU, cobrada de `quota`.
+    /// Thread inativa, com pilha e área de FPU, cobrada de `quota` com o
+    /// lugar que ela ocupa nas filas de espera.
     ///
     /// # Errors
     ///
@@ -204,7 +206,8 @@ impl Thread {
     pub fn new(quota: &Arc<MemoryQuota>, platform: &'static dyn Platform) -> Result<Self, Error> {
         let fpu_bytes = platform.fpu_area_bytes();
         let blocks = fpu_bytes.div_ceil(size_of::<Block>());
-        let cost = object_bytes::<Self>() + KERNEL_STACK_BYTES + (blocks * 64) as u64;
+        let cost =
+            object_bytes::<Self>() + KERNEL_STACK_BYTES + (blocks * 64) as u64 + THREAD_BYTES;
         let charge = quota.charge(cost)?;
         let mut fpu = Vec::new();
         fpu.try_reserve_exact(blocks)

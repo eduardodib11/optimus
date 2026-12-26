@@ -18,13 +18,11 @@
 //! para nenhum sinal se perder entre a decisão e o bloqueio) e devolve a
 //! thread a acordar, que o kernel põe na fila de prontas.
 //!
-//! A fila de espera cresce no heap do kernel sem cobrança de cota: uma
-//! thread espera em um objeto por vez, então ela cresce no máximo uma
-//! entrada por thread viva, e as threads já são cobradas.
+//! A fila de espera cresce no heap do kernel por conta de quem espera, não
+//! de quem criou o objeto ([`WaitQueue`], T-881).
 
 #![forbid(unsafe_code)]
 
-use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use core::fmt;
 
@@ -35,6 +33,7 @@ use crate::cap::{Charge, MemoryQuota};
 use crate::ipc::Blocked;
 use crate::sync::{LockClass, SpinLock};
 use crate::thread::{RunState, Thread};
+use crate::waitq::WaitQueue;
 
 /// Resultado de [`Notification::wait`].
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +46,7 @@ pub enum Wait {
 
 struct State {
     pending: u64,
-    waiters: VecDeque<Arc<Thread>>,
+    waiters: WaitQueue<Arc<Thread>>,
 }
 
 /// Palavra de 64 bits de sinais assíncronos.
@@ -63,19 +62,21 @@ impl fmt::Debug for Notification {
 }
 
 impl Notification {
-    /// Notificação sem bits, cobrada de `quota`.
+    /// Notificação sem bits, cobrada de `quota` com os lugares que a fila
+    /// guarda vazia.
     ///
     /// # Errors
     ///
     /// [`Error::QuotaExceeded`] sem cota.
     pub fn new(quota: &Arc<MemoryQuota>) -> Result<Self, Error> {
+        let kept = WaitQueue::<Arc<Thread>>::KEPT_BYTES;
         Ok(Self {
-            _charge: quota.charge(object_bytes::<Self>())?,
+            _charge: quota.charge(object_bytes::<Self>() + kept)?,
             state: SpinLock::with_class(
                 LockClass::Object,
                 State {
                     pending: 0,
-                    waiters: VecDeque::new(),
+                    waiters: WaitQueue::new(),
                 },
             ),
         })
@@ -139,11 +140,12 @@ impl Notification {
         if s.pending != 0 {
             return Ok(Wait::Ready(core::mem::take(&mut s.pending)));
         }
-        s.waiters.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-        let _ = thread.take_wake_error();
-        thread.ipc().lock().blocked = Blocked::Notify(Arc::downgrade(self));
-        thread.set_state(RunState::Blocked);
-        s.waiters.push_back(Arc::clone(thread));
+        s.waiters.push_with(|| {
+            let _ = thread.take_wake_error();
+            thread.ipc().lock().blocked = Blocked::Notify(Arc::downgrade(self));
+            thread.set_state(RunState::Blocked);
+            Arc::clone(thread)
+        })?;
         Ok(Wait::Blocked)
     }
 }
