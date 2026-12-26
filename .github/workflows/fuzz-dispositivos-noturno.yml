@@ -5,6 +5,9 @@ name: Fuzzing dos parsers de dispositivo (noturno)
 # fica para o Gate 2 (`minutes` = 240). Alvos novos entram na matriz.
 # Uma falha grava o artefato em `crash-*` e sai com código diferente de zero.
 # T-742 (backlog M7): o parser OpenType do ofont (fonte), o texto do forge (texto) e os leitores do ohud (json e spec, validador de HUD Spec) entram na matriz.
+# T-865 (backlog M8): o leitor de GGUF (ogguf), a gramática do oie (ogbnf), o tokenizador BPE (otoken, idavolta e vocabulario),
+# o pacote de modelo (omdl), o OPS (ops), o OPL (opl, compile e load) e a resposta HTTP e o conversor de HTML (ohttp) entram na matriz.
+# Cada alvo do M8 roda os mesmos 30 min por noite; defeito achado vai ao coordenador, não se corrige no PR da campanha.
 # Cada diretório em fuzz/ já é a crate do cargo-fuzz, daí `--fuzz-dir .`
 # (sem ele o cargo-fuzz procura ./fuzz/Cargo.toml e sai em segundos).
 
@@ -80,6 +83,26 @@ jobs:
             target: handshake
           - dir: fuzz/otls
             target: registro
+          - dir: fuzz/ogguf
+            target: gguf
+          - dir: fuzz/ogbnf
+            target: gramatica
+          - dir: fuzz/omdl
+            target: pacote
+          - dir: fuzz/ops
+            target: plano
+          - dir: fuzz/opl
+            target: compile
+          - dir: fuzz/opl
+            target: load
+          - dir: fuzz/otoken
+            target: idavolta
+          - dir: fuzz/otoken
+            target: vocabulario
+          - dir: fuzz/ohttp
+            target: resposta
+          - dir: fuzz/ohttp
+            target: html
     steps:
       - uses: actions/checkout@v5
       - name: Nightly e cargo-fuzz (só ferramenta de fuzzing)
