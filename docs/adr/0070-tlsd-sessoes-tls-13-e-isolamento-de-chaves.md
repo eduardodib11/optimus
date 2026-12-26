@@ -35,3 +35,7 @@ A ADR 0017 fixa TLS 1.3 só, com X25519+ML-KEM-768, AES-256-GCM e ChaCha20-Poly1
 - O `lib/optcrypt` cresce (SHA-384/512, X25519, ML-KEM-768) com o rito de aceite da ADR 0053.
 - O aceite de ponta a ponta do M6 depende de OpenSSL 3.5 ou posterior no ambiente de CI (ou de um servidor TLS de host próprio em `tools/`).
 - Qualquer mudança no que está acima exige ADR nova.
+
+## Nota de 2026-12-26 (ADR 0095)
+
+Muda o item 9: a hora do RTC que o `timed` entrega vale para conferir certificados, mesmo sem sincronização. `ClockUnsynced` fica para quando o `timed` não tem hora válida.

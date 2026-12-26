@@ -29,6 +29,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-memory"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+]
+
+[[package]]
 name = "ai-planner"
 version = "0.1.0"
 dependencies = [
@@ -200,6 +210,30 @@ dependencies = [
  "catalogo",
  "oai",
  "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "policyd",
+]
+
+[[package]]
+name = "fetch-teste"
+version = "0.1.0"
+dependencies = [
+ "fetchd",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "fetchd"
+version = "0.1.0"
+dependencies = [
+ "ohttp",
+ "oidl-rt",
+ "opl",
  "optcrypt",
  "ostd",
  "osvc",

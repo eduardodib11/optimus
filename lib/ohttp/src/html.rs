@@ -61,15 +61,7 @@ pub struct Text {
 /// Converte `html` em texto e o escreve em `out`. Um BOM de UTF-8 vale mais
 /// que `charset`, como no navegador.
 pub fn to_text(html: &[u8], charset: Charset, out: &mut [u8]) -> Text {
-    let (html, charset) = match html.strip_prefix(b"\xef\xbb\xbf") {
-        Some(rest) => (rest, Charset::Utf8),
-        None => (html, charset),
-    };
-    let charset = match charset {
-        Charset::Unknown if core::str::from_utf8(html).is_ok() => Charset::Utf8,
-        Charset::Unknown => Charset::Windows1252,
-        other => other,
-    };
+    let (html, charset) = sniff(html, charset);
     let mut c = Converter {
         html,
         at: 0,
@@ -95,6 +87,46 @@ pub fn to_text(html: &[u8], charset: Charset, out: &mut [u8]) -> Text {
     Text {
         len: c.w.len,
         truncated: c.w.truncated,
+    }
+}
+
+/// O corpo sem o BOM de UTF-8 (que vale mais que `charset`) e a codificação
+/// com que lê-lo.
+fn sniff(body: &[u8], charset: Charset) -> (&[u8], Charset) {
+    let (body, charset) = match body.strip_prefix(b"\xef\xbb\xbf") {
+        Some(rest) => (rest, Charset::Utf8),
+        None => (body, charset),
+    };
+    let charset = match charset {
+        Charset::Unknown if core::str::from_utf8(body).is_ok() => Charset::Utf8,
+        Charset::Unknown => Charset::Windows1252,
+        other => other,
+    };
+    (body, charset)
+}
+
+/// Texto simples ou JSON em UTF-8, sem interpretar marcas, com o mesmo que
+/// [`to_text`] tira: controles (salvo `\n` e `\t`) e invisíveis.
+pub fn plain_to_text(body: &[u8], charset: Charset, out: &mut [u8]) -> Text {
+    let (body, charset) = sniff(body, charset);
+    let mut w = Writer {
+        out,
+        len: 0,
+        truncated: false,
+        breaks: 0,
+        space: false,
+        marker: false,
+        pre: true,
+    };
+    let mut at = 0;
+    while at < body.len() && !w.truncated {
+        let (c, n) = decode(&body[at..], charset);
+        at += n;
+        w.char(c);
+    }
+    Text {
+        len: w.len,
+        truncated: w.truncated,
     }
 }
 

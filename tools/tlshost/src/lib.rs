@@ -421,6 +421,14 @@ pub fn handle(
     if path == "/rekey" {
         tls.conn.refresh_traffic_keys().map_err(io::Error::other)?;
     }
+    // Páginas do `web.fetch` (T-852): HTML e os dois redirecionamentos.
+    if let Some(answer) = web_page(&path) {
+        tls.write_all(answer.as_bytes())?;
+        tls.conn.send_close_notify();
+        tls.flush()?;
+        drain(&mut tls.sock);
+        return Ok(());
+    }
     let body: Vec<u8> = if path == "/big" {
         (0..1 << 20).map(|i: u32| (i % 251) as u8).collect()
     } else {
@@ -436,6 +444,32 @@ pub fn handle(
     tls.flush()?;
     drain(&mut tls.sock);
     Ok(())
+}
+
+/// HTML que `/pagina` devolve: o texto fica, o `script` some.
+pub const PAGE: &str = "<html><head><title>T</title><script>var s = 'segredo';</script></head>\
+<body><p>Telhas de zinco</p></body></html>";
+
+/// Para onde `/fora` manda: outro domínio, que o `fetchd` não segue.
+pub const OUTSIDE: &str = "https://outro.optimus.test:47109/pagina";
+
+fn web_page(path: &str) -> Option<String> {
+    let location = match path {
+        "/pagina" => {
+            return Some(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
+                PAGE.len()
+            ));
+        }
+        "/interno" => "/pagina",
+        "/fora" => OUTSIDE,
+        _ => return None,
+    };
+    Some(format!(
+        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    ))
 }
 
 /// Fecha só a escrita e lê o que o cliente ainda mandar, até ele fechar. Com
