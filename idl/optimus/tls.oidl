@@ -17,11 +17,14 @@
 // handshake terminou; só então se escreve no `tx`); 2 o servidor fechou com
 // `close_notify` e tudo foi lido; 3 a conexão falhou, com o motivo no
 // argumento: 1 rede, 2 relógio, 3 certificado, 4 revogação, 5 só TLS 1.2,
-// 6 sem grupo ou suíte em comum, 7 outro. O motivo é grosso de propósito: não
+// 6 sem grupo ou suíte em comum, 7 outro, 8 nome. O motivo é grosso de propósito: não
 // há detalhe sobre falhas de cifra (item 11).
 //
 // `name` é o nome do servidor (DNS, ASCII) ou vazio para um endereço IP, que
-// se confere contra os `IP:` do certificado. `pin` vazio usa as raízes do
+// se confere contra os `IP:` do certificado. `ip` zero com `name` conecta por
+// nome (T-852): o `netd` o resolve (`connect_name`, até 64 bytes), e a
+// política do cliente e o bloqueio de endereço interno (*DNS rebinding*) são
+// os dele. Nome que não resolve, ou só para endereço interno, falha com 8. `pin` vazio usa as raízes do
 // sistema e exige hora de parede sincronizada (`ClockUnsynced` senão); com 64
 // dígitos hexadecimais, é o SHA-256 do SPKI do servidor: a cadeia e o relógio
 // deixam de importar (item 7). O OCSP grampeado vale como a ADR 0071, item 6.

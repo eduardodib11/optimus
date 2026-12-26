@@ -206,6 +206,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "fetch-teste"
+version = "0.1.0"
+dependencies = [
+ "fetchd",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "fetchd"
+version = "0.1.0"
+dependencies = [
+ "ohttp",
+ "oidl-rt",
+ "opl",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "policyd",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

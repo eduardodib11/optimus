@@ -7,7 +7,8 @@
 //!
 //! - `connect=<proto>:<destino>:<portas>`: `proto` é `tcp` ou `udp`;
 //!   `destino` é um IPv4 (`10.0.2.2`), uma faixa (`10.0.2.0/24`), `*`
-//!   (qualquer endereço), um nome (`exemplo.com`) ou um sufixo
+//!   (qualquer nome, ou qualquer endereço público: os [`internal`] só entram
+//!   por uma regra que os liste, ADR 0090, item 4), um nome (`exemplo.com`) ou um sufixo
 //!   (`*.exemplo.com`, só os subdomínios); `portas` é `80`, `1-1024` ou `*`.
 //! - `listen=tcp:<portas>`: portas em que o cliente pode escutar (SDD 10.2:
 //!   entrada só para serviço aprovado).
@@ -138,7 +139,7 @@ const fn valid_label_byte(c: u8) -> bool {
 /// Para onde a regra deixa ir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dest {
-    /// Qualquer endereço IPv4.
+    /// Qualquer nome e qualquer endereço público.
     Any,
     /// Uma faixa IPv4 (`/32` para um endereço só).
     Net {
@@ -180,7 +181,7 @@ impl Dest {
 
     fn contains_ip(&self, ip: [u8; 4]) -> bool {
         match self {
-            Self::Any => true,
+            Self::Any => !internal(ip),
             Self::Net { ip: net, bits } => {
                 let m = if *bits == 0 {
                     0
@@ -207,6 +208,20 @@ impl Dest {
             }
         }
     }
+}
+
+/// Endereço que um nome público não deveria dar: o próprio host, rede
+/// privada, *link-local*, "este" endereço, grupo e reservado.
+#[must_use]
+pub const fn internal(ip: [u8; 4]) -> bool {
+    ip[0] == 0
+        || ip[0] == 10
+        || ip[0] == 127
+        || (ip[0] == 100 && ip[1] >= 64 && ip[1] < 128)
+        || (ip[0] == 169 && ip[1] == 254)
+        || (ip[0] == 172 && ip[1] >= 16 && ip[1] < 32)
+        || (ip[0] == 192 && ip[1] == 168)
+        || ip[0] >= 224
 }
 
 fn eq_ignore_case(a: &[u8], b: &[u8]) -> bool {
@@ -387,6 +402,28 @@ mod tests {
     use super::*;
 
     const GW: [u8; 4] = [10, 0, 2, 2];
+
+    #[test]
+    fn o_curinga_nao_alcanca_a_rede_interna() {
+        let p = Policy::parse("connect=tcp:*:443").unwrap();
+        assert!(p.allows_ip(Proto::Tcp, [93, 184, 216, 34], 443));
+        assert!(p.allows_name(Proto::Tcp, b"exemplo.com", 443));
+        for ip in [
+            GW,
+            [127, 0, 0, 1],
+            [192, 168, 1, 1],
+            [172, 31, 0, 1],
+            [169, 254, 169, 254],
+            [100, 64, 0, 1],
+            [0, 0, 0, 0],
+        ] {
+            assert!(!p.allows_ip(Proto::Tcp, ip, 443), "{ip:?}");
+        }
+        // Só uma regra que liste o endereço o abre.
+        let p = Policy::parse("connect=tcp:*:443;connect=tcp:10.0.2.2:443").unwrap();
+        assert!(p.allows_ip(Proto::Tcp, GW, 443));
+        assert!(!p.allows_ip(Proto::Tcp, [10, 0, 2, 3], 443));
+    }
 
     #[test]
     fn sem_politica_nega_tudo() {

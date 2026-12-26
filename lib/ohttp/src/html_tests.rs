@@ -1,4 +1,4 @@
-use super::{Charset, Text, to_text};
+use super::{Charset, Text, plain_to_text, to_text};
 
 fn text_as(input: &[u8], charset: Charset) -> String {
     let mut out = vec![0u8; 4096];
@@ -198,4 +198,17 @@ fn entrada_hostil_e_linear() {
         let mut out = vec![0u8; 64];
         to_text(input.as_bytes(), Charset::Unknown, &mut out);
     }
+}
+
+#[test]
+fn texto_simples_guarda_as_marcas_e_tira_o_que_nao_se_ve() {
+    let mut out = [0; 64];
+    let body = b"\xef\xbb\xbf<b>a &amp; b</b>\r\n\tc\x1b\xe2\x80\x8bd";
+    let t = plain_to_text(body, Charset::Unknown, &mut out);
+    assert_eq!(&out[..t.len], b"<b>a &amp; b</b>\n\tcd");
+    assert!(!t.truncated);
+    let t = plain_to_text(b"caf\xe9", Charset::Unknown, &mut out);
+    assert_eq!(&out[..t.len], "café".as_bytes());
+    let t = plain_to_text(b"abcdef", Charset::Utf8, &mut out[..3]);
+    assert!(t.truncated && t.len == 3);
 }
