@@ -117,7 +117,13 @@ fn quadro(modo: Modo) -> Result<(u64, u64)> {
     c.modo = modo;
     c.passo = 2;
     c.digitado = "medindo o quadro".into();
-    c.linhas = vec!["ola".into(); 3];
+    c.conversa.falas = vec![
+        cockpit::conversa::Fala {
+            quem: cockpit::conversa::Quem::Voce,
+            texto: "ola".into(),
+        };
+        3
+    ];
     if modo == Modo::Tarefa {
         c.mostrar(ohud::validate(HUD_SPEC).map_err(|e| format!("{e:?}"))?);
     }

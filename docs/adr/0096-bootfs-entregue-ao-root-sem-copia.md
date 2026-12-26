@@ -1,6 +1,6 @@
 # ADR 0096: Bootfs entregue ao `root` sem segunda cópia
 
-- Status: proposta (espera a decisão do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-26)
 - Data: 2026-12-26
 - Origem: T-888 (SDD v1.0, seções 5.3, 6.4 e 7.2)
 - Relaciona-se com: ADR 0006 (`MemoryQuota`), 0029 (altera o item 4 da decisão), 0082 (cota comum e reserva)
