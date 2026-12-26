@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+pub mod journal;
 mod summary;
 
 use args::Args;
