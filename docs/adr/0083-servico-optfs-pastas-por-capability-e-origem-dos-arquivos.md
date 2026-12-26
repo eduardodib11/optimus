@@ -65,5 +65,5 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - Cada `fs:dir:` vira um endpoint próprio (`kind` 4 no descritor, `name_hash` do caminho do manifesto). O badge é o do cliente com a posição da necessidade mais 1 a partir do bit 48.
 - O "registro" do item 2 é por consulta: no primeiro pedido de um badge, o `optfs` pergunta ao `svcmgr` (`Supervisor.folder`, 1.7), que só responde a quem provê `Directory`. O `svcmgr` não chama o `optfs` (como na ADR 0068, item 2), e a resposta vale de novo depois de um reinício do `optfs`.
 - O OptFS ainda não tem link simbólico (os objetos são arquivo ou pasta), então não há link para fora. Quando houver, o `resolve` tem de recusar o que sai da pasta.
-- A pasta que não existe no volume dá `NotFound`. Criar a de um `fs:dir:…:rw` fica com a escrita (T-815). A escrita numa pasta `ro` responde `ReadOnly`.
+- A pasta que não existe no volume dá `NotFound`. Criar a de um `fs:dir:…:rw` e recusar com `ReadOnly` a escrita numa pasta `ro` ficam com a escrita (T-815).
 - As regras e listas do usuário do `policyd` (`/data/policy`, ADR 0086) não entram aqui: precisam de escrita.
