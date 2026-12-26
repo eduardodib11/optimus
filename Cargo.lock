@@ -22,6 +22,7 @@ dependencies = [
  "oidl-rt",
  "ojson",
  "ops",
+ "optcrypt",
  "policyd",
 ]
 
@@ -375,6 +376,20 @@ dependencies = [
 [[package]]
 name = "mkunicode"
 version = "0.1.0"
+
+[[package]]
+name = "modeld"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "oidl-rt",
+ "omdl",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "netcli"

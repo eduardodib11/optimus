@@ -9,6 +9,7 @@
 //   Infer   `oie` (e o dublê `oie-roteiro`), para planejador e leitor
 //   Embed   `oie`, para a `ai-memory`
 //   Recall  `ai-memory`, para o planejador
+//   Model   `modeld`, para o `oie`
 //
 // As ferramentas `memory.*` (ADR 0085, item 10) ficam em
 // `memory.oidl`, com o `@tool` (T-832).
@@ -57,6 +58,20 @@ interface Infer {
     gerar(sessao: u32, limite: u32, temperatura: u16, semente: u64) -> result<(), AiError>;
     cancelar(sessao: u32) -> result<(), AiError>;
     fechar(sessao: u32) -> result<(), AiError>;
+}
+
+// Tamanho do GGUF que começa no objeto de `obter`, e o tamanho do objeto.
+struct ModelInfo { gguf: u64, objeto: u64 }
+
+// Os pesos, que o `modeld` lê da partição `models` e confere (ADR 0084, item
+// 7). A primeira chamada carrega o modelo; as seguintes entregam o mesmo
+// objeto, sem ler o disco de novo.
+interface Model {
+    info() -> result<ModelInfo, AiError>;
+    // O nome do pacote, em UTF-8.
+    nome() -> result<vec<u8, 64>, AiError>;
+    // O objeto, só com `MAP|READ`.
+    obter() -> result<handle<MemoryObject>, AiError>;
 }
 
 interface Embed {
