@@ -1,0 +1,13 @@
+# Cliente de teste do `Planner@1` (T-843). Só entra no bootfs do cenário de IA.
+[service]
+name = "planner-teste"
+binary = "planner-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.ai.Planner@1"]
+provides = []
+
+[limits]
+max_threads = 1

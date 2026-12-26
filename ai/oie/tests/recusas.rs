@@ -2,7 +2,7 @@
 //! sintético com uma chave ou um nome trocado.
 
 use ogguf::Gguf;
-use oie::{Cache, DecodeError, Decoder, Kernels, Model, ModelError, Serial};
+use oie::{Cache, DecodeError, Decoder, Kernels, KvType, Model, ModelError, Serial};
 
 #[path = "../../../xtask/src/sintetico.rs"]
 mod sintetico;
@@ -147,15 +147,18 @@ fn pedidos_fora_do_vocabulario_do_contexto_e_do_cache() {
     let file = file();
     let model = Model::load(&Gguf::parse(&file).unwrap()).unwrap();
     let kernels = Kernels::detect();
-    let bytes = model.cache_bytes(4).unwrap();
-    // 2 camadas, K e V, 2 cabeças de 16 valores em F16, 4 posições.
-    assert_eq!(bytes, 2 * 2 * 2 * 16 * 2 * 4);
-    assert_eq!(model.cache_bytes(0), None);
-    assert_eq!(model.cache_bytes(model.context() + 1), None);
-    let short = Cache::new(&model, 4, vec![0; bytes - 1]);
-    assert_eq!(short.unwrap_err(), DecodeError::Cache);
+    let size = |kind| model.cache_bytes(kind, 4).unwrap();
+    // 2 camadas, K e V, 2 cabeças, 4 posições: 16 valores em F16, ou um bloco
+    // Q8_0 de 34 bytes.
+    assert_eq!(size(KvType::F16), 2 * 2 * 2 * 16 * 2 * 4);
+    assert_eq!(size(KvType::Q8), 2 * 2 * 2 * 34 * 4);
+    let bytes = size(KvType::F16);
+    assert_eq!(model.cache_bytes(KvType::Q8, 0), None);
+    assert_eq!(model.cache_bytes(KvType::Q8, model.context() + 1), None);
+    let new = |len: usize| Cache::new(&model, KvType::F16, 4, 0, vec![0; len]);
+    assert_eq!(new(bytes - 1).unwrap_err(), DecodeError::Cache);
 
-    let mut cache = Cache::new(&model, 4, vec![0; bytes]).unwrap();
+    let mut cache = new(bytes).unwrap();
     let mut decoder = Decoder::new(&model, kernels, Serial, 4);
     let vocab = u32::try_from(model.vocab()).unwrap();
     assert_eq!(decoder.push(&mut cache, vocab), Err(DecodeError::Token));
@@ -167,7 +170,7 @@ fn pedidos_fora_do_vocabulario_do_contexto_e_do_cache() {
     assert_eq!((cache.len(), cache.context()), (4, 4));
 
     let mut small = Decoder::new(&model, kernels, Serial, 3);
-    let mut cache = Cache::new(&model, 4, vec![0; bytes]).unwrap();
+    let mut cache = new(bytes).unwrap();
     assert_eq!(small.push(&mut cache, 0), Err(DecodeError::Cache));
 }
 
@@ -178,7 +181,10 @@ fn sessoes_nao_se_misturam() {
     let file = file();
     let model = Model::load(&Gguf::parse(&file).unwrap()).unwrap();
     let mut decoder = Decoder::new(&model, Kernels::detect(), Serial, 8);
-    let new = || Cache::new(&model, 8, vec![0xff; model.cache_bytes(8).unwrap()]).unwrap();
+    let new = || {
+        let storage = vec![0xff; model.cache_bytes(KvType::Q8, 8).unwrap()];
+        Cache::new(&model, KvType::Q8, 8, 0, storage).unwrap()
+    };
     let texts = [[5u32, 9, 77, 3, 200], [8, 8, 41, 250, 0]];
     let alone = texts.map(|text| {
         let mut cache = new();

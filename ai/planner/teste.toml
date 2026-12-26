@@ -1,0 +1,14 @@
+# O `ai-planner` contra o dublê do `oie` (T-843). Só entra no bootfs do cenário
+# de IA; o manifesto da imagem vem com o `oie` e a memória (T-827, T-848).
+[service]
+name = "ai-planner"
+binary = "ai-planner"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.ai.Infer@1"]
+provides = ["optimus.ai.Planner@1.0"]
+
+[limits]
+max_threads = 1

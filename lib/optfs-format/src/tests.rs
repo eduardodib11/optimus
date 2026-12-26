@@ -173,3 +173,92 @@ fn no_e_chave() {
     };
     assert!(a < c && c < k && k < d);
 }
+
+fn vh() -> VolumeHeader {
+    let mut slots = [[0u8; KEYSLOT_LEN]; MAX_KEYSLOTS];
+    slots[0] = [1; KEYSLOT_LEN];
+    slots[1] = [2; KEYSLOT_LEN];
+    VolumeHeader {
+        aead: HeaderAead::Aes256Gcm,
+        uuid: [9; 16],
+        keyslots: slots,
+        used: 2,
+    }
+}
+
+#[test]
+fn cabecalho_do_volume_segue_a_tabela_da_adr_0093() {
+    let b = vh().encode();
+    assert_eq!(&b[0..8], b"OPTFSVH1");
+    assert_eq!(b[8..12], 1u32.to_le_bytes());
+    assert_eq!(b[12..16], [1, 1, 2, 0]);
+    assert_eq!(b[16..32], [9; 16]);
+    assert_eq!(b[32..133], [1; 101]);
+    assert_eq!(b[133..234], [2; 101]);
+    assert!(b[234..].iter().all(|x| *x == 0));
+    assert_eq!(VH_MAC_OFFSET, 4064);
+    assert_eq!(VolumeHeader::decode(&b), Ok(vh()));
+}
+
+#[test]
+fn cabecalho_do_volume_recusa_o_que_nao_conhece() {
+    let ruim = |at: usize, v: u8| {
+        let mut b = vh().encode();
+        b[at] = v;
+        VolumeHeader::decode(&b).unwrap_err()
+    };
+    assert_eq!(ruim(0, b'X'), Error::BadMagic);
+    assert_eq!(ruim(8, 2), Error::BadVersion);
+    assert_eq!(ruim(12, 2), Error::BadField);
+    assert_eq!(ruim(13, 0), Error::BadField);
+    assert_eq!(ruim(14, 0), Error::BadField);
+    assert_eq!(ruim(14, 9), Error::BadField);
+    assert_eq!(ruim(15, 1), Error::Reserved);
+    // Keyslot além dos usados e a área depois dos 8.
+    assert_eq!(ruim(32 + 2 * 101, 1), Error::Reserved);
+    assert_eq!(ruim(840, 1), Error::Reserved);
+    assert_eq!(ruim(4063, 1), Error::Reserved);
+    assert_eq!(VolumeHeader::decode(&[0; 100]), Err(Error::BadLen));
+}
+
+fn epochs() -> EpochBlock {
+    let mut e = EpochBlock {
+        uuid: [9; 16],
+        index: 2,
+        count: 2,
+        salts: [[0; SALT_LEN]; SALTS_PER_BLOCK],
+    };
+    e.salts[0] = [3; 32];
+    e.salts[1] = [4; 32];
+    e
+}
+
+#[test]
+fn bloco_de_epocas_segue_a_tabela_da_adr_0093() {
+    let b = epochs().encode();
+    assert_eq!(&b[0..8], b"OPTFSEP1");
+    assert_eq!(b[8..24], [9; 16]);
+    assert_eq!(b[24..28], 2u32.to_le_bytes());
+    assert_eq!(b[28..32], 2u32.to_le_bytes());
+    assert_eq!(b[32..64], [3; 32]);
+    assert_eq!(b[64..96], [4; 32]);
+    assert!(b[96..].iter().all(|x| *x == 0));
+    assert_eq!(EpochBlock::decode(&b), Ok(epochs()));
+    assert_eq!((SALTS_PER_BLOCK, EPOCH_BLOCKS, MAX_EPOCHS), (126, 6, 756));
+    assert_eq!((EPOCH_PRIMARY, EPOCH_COPY), (4, 10));
+}
+
+#[test]
+fn bloco_de_epocas_recusa_contagem_ou_indice_fora_do_limite() {
+    let ruim = |at: usize, v: u8| {
+        let mut b = epochs().encode();
+        b[at] = v;
+        EpochBlock::decode(&b).unwrap_err()
+    };
+    assert_eq!(ruim(0, b'X'), Error::BadMagic);
+    assert_eq!(ruim(24, 6), Error::BadField);
+    assert_eq!(ruim(28, 127), Error::BadField);
+    // Sal além da contagem.
+    assert_eq!(ruim(96, 1), Error::Reserved);
+    assert_eq!(EpochBlock::decode(&[0; 100]), Err(Error::BadLen));
+}
