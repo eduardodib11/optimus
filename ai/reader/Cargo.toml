@@ -1,0 +1,31 @@
+[package]
+name = "ai-reader"
+description = "ai-reader: o leitor isolado da IA, que serve optimus.ai.Leitor@1 com os seis esquemas fechados e só fala com o Infer (ADR 0081 e 0085, T-844)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "ai-reader"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ojson = { path = "../../lib/ojson" }
+ops = { path = "../ops" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[dev-dependencies]
+mkmanifest = { path = "../../tools/mkmanifest" }
+oie-roteiro = { path = "../oie-roteiro" }
+
+[lints]
+workspace = true
