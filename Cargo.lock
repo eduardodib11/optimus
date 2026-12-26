@@ -115,6 +115,7 @@ version = "0.1.0"
 dependencies = [
  "forge",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "oidl-rt",
@@ -1105,11 +1106,13 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ai-exec",
  "cockpit",
  "displayd",
  "forge",
  "gpu-hal",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "omdl",

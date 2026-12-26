@@ -9,6 +9,7 @@
 extern crate alloc;
 
 pub mod cartao;
+pub mod conversa;
 pub mod estado;
 pub mod fabrica;
 pub mod fontes;

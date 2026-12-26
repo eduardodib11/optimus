@@ -81,9 +81,12 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// 99 MiB com as telas até 1920x1080 (T-872: o `cockpit` em 40 MiB, o
 /// `displayd` em 8 MiB e o `virtio-gpu` em 10 MiB); o heap do kernel passa a
 /// 143 MiB e
-/// 103 MiB com o `modeld` (T-827, 4 MiB; o heap do kernel passa a 148 MiB).
+/// 103 MiB com o `modeld` (T-827, 4 MiB; o heap do kernel passa a 148 MiB) e
+/// 115 MiB com o `ai-router` (4 MiB) e o `ai-exec` (8 MiB) na imagem (T-846;
+/// o heap do kernel passa a 154 MiB, porque a 148 a cota raiz não paga os
+/// 115 MiB).
 // Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 103 << 20;
+const SVCMGR_QUOTA: u64 = 115 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.
