@@ -2,8 +2,10 @@
 //! ADR 0021 e ADR 0084).
 //!
 //! O decodificador (T-824) está em [`Model`], os pesos conferidos de um GGUF;
-//! [`Cache`], as chaves e os valores de uma sessão; e [`Decoder`], que passa
-//! um token por vez pelas camadas e devolve os logits.
+//! [`Cache`], as chaves e os valores de uma sessão, em 8 bits
+//! ([`KvType::Q8`]) e reaproveitáveis pelo mesmo cliente
+//! ([`Cache::resume`], o cache de prefixo); e [`Decoder`], que passa um token
+//! por vez pelas camadas e devolve os logits.
 //!
 //! Os kernels de cálculo (T-823) são as operações sobre vetores que ele
 //! repete milhões de vezes, em três níveis que dão o mesmo resultado dentro
@@ -45,5 +47,5 @@ pub use arch::{Avx2, probe};
 pub use decoder::{Cache, DecodeError, Decoder};
 pub use float::store_f16;
 pub use kernels::{Kernels, Level, ShapeError};
-pub use model::{Model, ModelError};
+pub use model::{KvType, Model, ModelError};
 pub use workers::{Serial, Workers};
