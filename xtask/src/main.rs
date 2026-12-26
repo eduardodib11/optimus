@@ -17,12 +17,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
 mod ai_exec;
+mod arquivos;
 mod asm_policy;
 mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
 mod conversa;
+mod converter;
 mod cotas;
 mod fs_suite;
 mod modelos;
@@ -362,6 +364,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// As ferramentas de arquivos da IA (T-845): como `Files`, com o
+    /// `arquivista` no lugar do `fscli`.
+    Arquivos,
     /// O `auditd` sobre o `optfs` e o `keyd` de verdade (T-836), com o
     /// `audcli` a gravar.
     Audit,
@@ -437,6 +442,8 @@ impl Bootfs {
                 &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
             ),
             Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            // O manifesto entra por `manifests`.
+            Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
             Self::Policy | Self::NoPolicy => (
@@ -822,9 +829,9 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (170
-/// MiB), de onde saem também os 152 MiB do `svcmgr`: acima de 16,3 MiB o boot
-/// já não sobe.
-const BOOTFS_MAX: u64 = 16 << 20;
+/// MiB), de onde saem também os 154 MiB do `svcmgr`: acima de uns 14,3 MiB o
+/// boot já não sobe.
+const BOOTFS_MAX: u64 = 14 << 20;
 
 /// Falha antes do boot, com o motivo, em vez do `QuotaExceeded` do `svcmgr`.
 fn fits_bootfs(len: u64) -> Result {
@@ -995,16 +1002,20 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if matches!(bootfs, Bootfs::Files | Bootfs::FilesChaos) {
-        // Sem tela: a senha é digitada no console.
+    if matches!(
+        bootfs,
+        Bootfs::Files | Bootfs::FilesChaos | Bootfs::Arquivos
+    ) {
+        // A senha é digitada no console, e o `drvcli` usaria a `data` crua.
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        let fscli = match bootfs {
+        let client = match bootfs {
             Bootfs::FilesChaos => "services/fscli/caos.toml",
+            Bootfs::Arquivos => "services/polcli/arquivista.toml",
             _ => "services/fscli/teste.toml",
         };
-        inputs.push(root().join(fscli));
+        inputs.push(root().join(client));
     } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
@@ -1286,9 +1297,13 @@ fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
     }
     let (_, first, last) = DISK_PARTS[3];
     let pacote = modelos::pacote_sintetico()?;
+    let codificador = modelos::pacote_sintetico_embed()?;
     let volume = modelos::volume(
         (last + 1 - first) * SS as u64 / 4096,
-        &[("sintetico.omdl", &pacote)],
+        &[
+            ("sintetico.omdl", &pacote),
+            ("sintetico-embed.omdl", &codificador),
+        ],
     )?;
     let at = first as usize * SS;
     d[at..at + volume.len()].copy_from_slice(&volume);
@@ -1468,9 +1483,12 @@ const CONSOLE_INPUT: &str = "optimus-entrada\nsenha-de-teste\nsenha-de-teste\ner
 const FS_INPUT: &str = "senha-de-teste\n";
 /// Ao criar o volume (T-815): a senha nova duas vezes e uma para abrir.
 const FS_CREATE_INPUT: &str = "senha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
-/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 3 a 5 = as
+/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 3 a 6 = as
 /// dos cenários de arquivos.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
+/// Como o modo 3, mas só depois de o `arquivista` falar com o volume trancado
+/// (T-845).
+const CONSOLE_GATED: u8 = 6;
 /// Senha de teste: não pode aparecer na serial nem ser repetida no console.
 const TEST_PASSWORD: &str = "senha-de-teste";
 
@@ -1496,14 +1514,16 @@ impl ConsoleFeed {
     /// parar, e no cenário com VT-d qualquer dispositivo que o desligamento
     /// largue ligado sem domínio vira falta de DMA.
     fn step(&mut self, serial: &str) {
+        let mode = CONSOLE_MODE.load(Ordering::SeqCst);
         if self.enabled
             && !self.sent
+            && (mode != CONSOLE_GATED || serial.contains("arq: "))
             && serial.contains("virtio-console: texto enviado")
             && let Ok(mut c) =
                 std::os::unix::net::UnixStream::connect(root().join("target/vcon.sock"))
             && c.write_all(
-                match CONSOLE_MODE.load(Ordering::SeqCst) {
-                    3 => FS_INPUT,
+                match mode {
+                    3 | CONSOLE_GATED => FS_INPUT,
                     // Ninguém digita a senha (T-814).
                     4 => "",
                     5 => FS_CREATE_INPUT,
@@ -2448,8 +2468,9 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut conversa_walk = conversa::Walk::default();
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
-    // As confirmações do `policyd` (T-835).
+    // As confirmações do `policyd` (T-835) e as das ferramentas de arquivos.
     let mut policy_walk = politica::Walk::default();
+    let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
     let stdout = child.stdout.take().unwrap();
@@ -2505,6 +2526,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Conversa => conversa_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
@@ -2515,10 +2537,11 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = (matches!(
+        let waits_shot = matches!(
             opts.bootfs,
-            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Web
-        ) && gpu_shot.is_none())
+            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Arquivos | Bootfs::Web
+        );
+        let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
@@ -3538,6 +3561,7 @@ fn oie_real(opts: &Options) -> Result {
         name: "IA: Infer@1 no oie",
         markers: &[
             "oie-cliente: volta 1 ok",
+            "oie-cliente: Embed@1 ok",
             "svcmgr: mata: oie voltou",
             "oie-cliente: volta 2 ok",
         ],
@@ -3555,9 +3579,13 @@ fn oie_real(opts: &Options) -> Result {
         ..SCENARIOS[0]
     };
     let serial = boot_scenario(&plain, &sc)?;
-    let cargas = serial.matches("modeld: sintetico carregado").count();
-    if cargas != 1 {
-        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    for modelo in ["sintetico", "sintetico-embed"] {
+        let cargas = serial
+            .matches(&format!("modeld: {modelo} carregado"))
+            .count();
+        if cargas != 1 {
+            return Err(format!("o modeld carregou {modelo} {cargas} vezes"));
+        }
     }
     println!("xtask: o oie voltou sem o modeld recarregar os pesos");
     Ok(())
@@ -4603,6 +4631,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "fs" | "all") {
         fs_suite::run(opts)?;
+        arquivos::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "web" | "all") {
         web::scenarios(opts)?;

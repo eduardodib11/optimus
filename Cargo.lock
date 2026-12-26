@@ -719,6 +719,7 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "memd",
  "obcache",
  "oidl-rt",
@@ -728,6 +729,7 @@ dependencies = [
  "optfs-format",
  "ostd",
  "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -793,6 +795,7 @@ dependencies = [
 name = "polcli"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "oidl-rt",
  "optcrypt",
  "ostd",
@@ -1180,5 +1183,6 @@ dependencies = [
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

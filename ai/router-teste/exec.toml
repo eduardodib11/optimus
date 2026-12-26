@@ -7,7 +7,7 @@ restart = "never"
 
 [capabilities]
 needs = ["mem:quota:4MiB", "kernel:debug"]
-provides = ["optimus.ai.Exec@1.0"]
+provides = ["optimus.ai.Exec@1.1"]
 
 [limits]
 max_threads = 1

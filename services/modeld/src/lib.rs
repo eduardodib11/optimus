@@ -24,6 +24,8 @@ mod testes;
 
 /// Tamanho de uma página grande (ADR 0082).
 pub const PAGINA: u64 = 2 << 20;
+/// A arquitetura do codificador de embeddings no manifesto (ADR 0088).
+pub const CODIFICADOR: &str = "modern-bert";
 /// Maior nome de modelo, o de `Model.nome`.
 pub const NOME: usize = 64;
 /// Bytes lidos de cada vez.
@@ -65,6 +67,8 @@ pub struct Pacote {
     blake3: [u8; 32],
     /// O nome do manifesto.
     pub nome: String,
+    /// A arquitetura do manifesto.
+    pub arquitetura: String,
     /// Tamanho do GGUF.
     pub gguf: u64,
 }
@@ -74,6 +78,12 @@ impl Pacote {
     #[must_use]
     pub fn objeto(&self) -> u64 {
         self.gguf.div_ceil(PAGINA).saturating_mul(PAGINA)
+    }
+
+    /// Se é o codificador de embeddings, e não um decodificador.
+    #[must_use]
+    pub fn codificador(&self) -> bool {
+        self.arquitetura == CODIFICADOR
     }
 }
 
@@ -154,6 +164,7 @@ impl<IO: BlockIo, H: Sha256> Volume<'_, IO, H> {
             off: cab.gguf_off,
             blake3: m.gguf_blake3,
             nome: m.name.to_string(),
+            arquitetura: m.arch.to_string(),
             gguf: cab.gguf_len,
         })
     }

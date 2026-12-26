@@ -64,7 +64,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -96,7 +101,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -199,7 +209,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -236,7 +251,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -307,7 +327,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -339,7 +364,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -423,7 +453,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -455,7 +490,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -487,7 +527,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },
@@ -524,7 +569,12 @@
           "NotDirectory",
           "TooLarge",
           "Denied",
-          "Io"
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
         ]
       }
     },

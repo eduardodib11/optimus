@@ -1,7 +1,7 @@
 //! Valores dos metadados.
 
 use crate::reader::Reader;
-use crate::{Error, MAX_ARRAY_LEN, MAX_STRING_LEN};
+use crate::{Error, MAX_ARRAY_LEN, MAX_BYTE_ARRAY_LEN, MAX_STRING_LEN};
 
 /// Um valor de metadado.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +30,7 @@ pub struct Array<'a> {
     bytes: &'a [u8],
 }
 
+const UINT8: u32 = 0;
 const STRING: u32 = 8;
 const ARRAY: u32 = 9;
 
@@ -40,12 +41,22 @@ impl<'a> Value<'a> {
             return Self::scalar(r, kind);
         }
         let kind = r.u32()?;
-        let len = r.count(MAX_ARRAY_LEN)?;
+        let max = if kind == UINT8 {
+            MAX_BYTE_ARRAY_LEN
+        } else {
+            MAX_ARRAY_LEN
+        };
+        let len = r.count(max)?;
         let start = r.pos();
-        // Cada elemento é lido uma vez aqui: tipo, UTF-8 e booleanos ficam
-        // conferidos e a iteração depois não falha.
-        for _ in 0..len {
-            Self::scalar(r, kind)?;
+        if kind == UINT8 {
+            // Todo byte é um `u8`: basta caberem no arquivo.
+            r.take(len)?;
+        } else {
+            // Cada elemento é lido uma vez aqui: tipo, UTF-8 e booleanos
+            // ficam conferidos e a iteração depois não falha.
+            for _ in 0..len {
+                Self::scalar(r, kind)?;
+            }
         }
         if len == 0 && !matches!(kind, 0..=8 | 10..=12) {
             return Err(Error::BadValue);
@@ -141,6 +152,12 @@ impl<'a> Array<'a> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// Os bytes de um array de `u8`, sem copiar.
+    #[must_use]
+    pub fn as_bytes(&self) -> Option<&'a [u8]> {
+        (self.kind == UINT8).then_some(self.bytes)
     }
 
     /// Os elementos, na ordem do arquivo.
