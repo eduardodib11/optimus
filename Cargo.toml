@@ -82,6 +82,7 @@ members = [
     "services/tlsd",
     "services/keyd",
     "services/policyd",
+    "services/auditd",
     "services/polcli",
     "services/logd",
     "fuzz/okfuzz",
@@ -388,6 +389,11 @@ debug = 0
 opt-level = 2
 
 # `policyd` e o que ele linka (T-835), e os serviços de teste dele.
+# `auditd` (T-836): o mesmo motivo do `policyd`.
+[profile.dev.package.auditd]
+debug = 0
+opt-level = 2
+
 [profile.dev.package.policyd]
 debug = 0
 opt-level = 2

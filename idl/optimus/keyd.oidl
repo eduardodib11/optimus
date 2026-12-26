@@ -6,7 +6,7 @@
 // serialização de `optcrypt::keyring::Slot` (101 bytes cada). O `oidlc` ainda
 // não aceita `vec` em parâmetro (ADR 0033), então o UUID e os slots vão em
 // hexadecimal minúsculo nos pedidos; as respostas são bytes.
-package optimus.keyd @1.1;
+package optimus.keyd @1.2;
 
 enum KeydError : u8 {
     // Sem onde pedir a senha, ou, em `create_volume`, sem o console que
@@ -41,4 +41,11 @@ interface Keyring {
     // desbloqueou por `unlock` (o id do serviço no badge) e só do volume
     // desbloqueado. A K_mestra continua no `keyd`.
     dataset_key(uuid: string<32>, dataset: u32) -> result<vec<u8, 32>, KeydError>;
+    // Registro de auditoria (1.2; ADR 0086, item 9), só para o `auditd`
+    // (nome conferido no `svcmgr`); para os outros é `Locked`, como sem volume
+    // desbloqueado. A chave Ed25519 é derivada da K_mestra e nunca sai daqui:
+    // o `keyd` monta ele mesmo o que assina (`keyring::audit_message`), que
+    // diz a época, o primeiro e o último registros e a cabeça da cadeia.
+    sign_audit(epoch: u64, first: u64, last: u64, head: vec<u8, 32>) -> result<vec<u8, 64>, KeydError>;
+    audit_key() -> result<vec<u8, 32>, KeydError>;
 }

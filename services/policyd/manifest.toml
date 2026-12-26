@@ -1,6 +1,7 @@
 # `policyd` (T-835; ADR 0086): autoriza os passos da IA, uma vez cada um.
 # `Policy@1` é do `ai-exec` e `Redeem@1`, dos serviços que executam ferramentas
-# R2 e R3. A Faixa é opcional: sem ela o que precisa de confirmação é negado.
+# R2 e R3. A Faixa é opcional: sem ela o que precisa de confirmação é negado. O
+# `auditd` também: sem ele nada R2 ou R3 passa (T-836).
 [service]
 name = "policyd"
 binary = "policyd"
@@ -8,7 +9,7 @@ priority = 140
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:768KiB", "kernel:debug", "svc:optimus.display.Trusted@1?"]
+needs = ["mem:quota:768KiB", "kernel:debug", "svc:optimus.display.Trusted@1?", "svc:optimus.audit.Audit@1?"]
 provides = ["optimus.policy.Policy@1.0", "optimus.policy.Redeem@1.0"]
 
 [limits]

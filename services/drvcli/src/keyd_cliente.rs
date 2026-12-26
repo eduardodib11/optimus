@@ -64,13 +64,16 @@ impl KeydError {
 pub struct KeyringCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl KeyringCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `create_volume` (ordinal 0).
     pub fn create_volume(
@@ -84,10 +87,10 @@ impl KeyringCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7656513400010000,
+            0x7656513400020000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_keyring_0(&saida[..m]).map_err(erro_oidl)?))
@@ -111,10 +114,10 @@ impl KeyringCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7656513400010001,
+            0x7656513400020001,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_keyring_1(&saida[..m]).map_err(erro_oidl)?))
@@ -138,16 +141,70 @@ impl KeyringCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7656513400010002,
+            0x7656513400020002,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_keyring_2(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(
                 decodifica_err_keyring_2(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `sign_audit` (ordinal 3).
+    pub fn sign_audit(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        epoch: u64,
+        first: u64,
+        last: u64,
+        head: &[u8],
+    ) -> Result<Result<oidl_rt::Bytes<64>, KeydError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 64];
+        let n = codifica_keyring_3(&mut pedido, &epoch, &first, &last, &head).map_err(erro_oidl)?;
+        let mut saida = [0u8; 72];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x7656513400020003,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_keyring_3(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_keyring_3(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `audit_key` (ordinal 4).
+    pub fn audit_key(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<oidl_rt::Bytes<32>, KeydError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_keyring_4(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 40];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x7656513400020004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_keyring_4(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(
+                decodifica_err_keyring_4(&saida[..m]).map_err(erro_oidl)?
             ))
         }
     }
@@ -214,6 +271,65 @@ fn decodifica_ok_keyring_2(corpo: &[u8]) -> Result<oidl_rt::Bytes<32>, Error> {
 }
 
 fn decodifica_err_keyring_2(corpo: &[u8]) -> Result<KeydError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = KeydError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_keyring_3(
+    saida: &mut [u8],
+    epoch: &u64,
+    first: &u64,
+    last: &u64,
+    head: &&[u8],
+) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 32)?;
+    w.seek(0);
+    w.u64((*epoch))?;
+    w.seek(8);
+    w.u64((*first))?;
+    w.seek(16);
+    w.u64((*last))?;
+    let off1 = {
+        w.seek(24);
+        w.vec((*head).len(), 1, 32)?
+    };
+    for (i1, el) in (*head).iter().enumerate() {
+        let at2 = off1 + i1 * 1;
+        w.seek(at2);
+        w.u8((*el))?;
+    }
+    Ok(w.finish())
+}
+
+fn decodifica_ok_keyring_3(corpo: &[u8]) -> Result<oidl_rt::Bytes<64>, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = oidl_rt::Bytes::<64>::from_slice(r.bytes(64)?)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_keyring_3(corpo: &[u8]) -> Result<KeydError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = KeydError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_keyring_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_keyring_4(corpo: &[u8]) -> Result<oidl_rt::Bytes<32>, Error> {
+    let mut r = Reader::new(corpo, 8)?;
+    let v = oidl_rt::Bytes::<32>::from_slice(r.bytes(32)?)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_keyring_4(corpo: &[u8]) -> Result<KeydError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = KeydError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

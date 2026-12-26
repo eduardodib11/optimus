@@ -1,0 +1,31 @@
+[package]
+name = "auditd"
+description = "auditd: o registro encadeado e assinado das ações da IA (T-836; ADR 0086)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "auditd"
+test = false
+bench = false
+
+# Só no cenário de auditoria do `xtask`.
+[[bin]]
+name = "audcli"
+path = "src/cli.rs"
+test = false
+bench = false
+
+[dependencies]
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

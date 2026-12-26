@@ -364,6 +364,27 @@ pub fn dataset_key(master: &Secret<KEY_LEN>, uuid: &[u8; UUID_LEN], id: u32) -> 
     derive(&prk, b"optimus/optfs/v1/ds", Some(id))
 }
 
+/// Semente Ed25519 com que o `keyd` assina as épocas do registro de auditoria
+/// (ADR 0086, item 9). Só o `keyd` a tem.
+#[must_use]
+pub fn audit_key(master: &Secret<KEY_LEN>, uuid: &[u8; UUID_LEN]) -> Secret<KEY_LEN> {
+    let prk = hkdf::extract(uuid, master.expose());
+    derive(&prk, b"optimus/audit/v1/ed25519", None)
+}
+
+/// Bytes assinados ao fechar a época `epoch`, que cobre os registros de `first`
+/// a `last` e cuja cabeça (o hash do último) é `head`.
+#[must_use]
+pub fn audit_message(epoch: u64, first: u64, last: u64, head: &[u8; 32]) -> [u8; 78] {
+    let mut m = [0; 78];
+    m[..22].copy_from_slice(b"optimus.audit.epoch.v1");
+    m[22..30].copy_from_slice(&epoch.to_le_bytes());
+    m[30..38].copy_from_slice(&first.to_le_bytes());
+    m[38..46].copy_from_slice(&last.to_le_bytes());
+    m[46..].copy_from_slice(head);
+    m
+}
+
 /// HMAC-SHA-256 com K_cab sobre o cabeçalho (sem o campo do MAC).
 #[must_use]
 pub fn header_mac(cab: &Secret<KEY_LEN>, header: &[u8]) -> [u8; 32] {
