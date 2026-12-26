@@ -1,0 +1,3 @@
+{"hud":1,"id":"fabrica.desempenho","titulo":"Processador e memória, 2 min","layout":"coluna","paineis":[
+{"tipo":"chart","grafico":"area","series":[{"nome":"Processador (%)","pontos":@cpu_pontos@}]},
+{"tipo":"chart","grafico":"linha","series":[{"nome":"Memória (%)","pontos":@ram_pontos@}]}]}
