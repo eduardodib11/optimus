@@ -994,6 +994,7 @@ version = "0.1.0"
 name = "virtio-gpu"
 version = "0.1.0"
 dependencies = [
+ "gpu-hal",
  "oidl-rt",
  "optcrypt",
  "ostd",
