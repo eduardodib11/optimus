@@ -14,7 +14,7 @@ needs = [
   "svc:optimus.dev.EntropySource@1?",
   "svc:optimus.console.Console@1?",
 ]
-provides = ["optimus.keyd.Keyring@1.1"]
+provides = ["optimus.keyd.Keyring@1.2"]
 
 [limits]
 max_threads = 1
