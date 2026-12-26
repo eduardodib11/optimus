@@ -5,7 +5,6 @@
 // Coordenadas: `c`, `e`, `h`, `r`, `w`, `x`, `y`.
 #![allow(clippy::many_single_char_names)]
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -14,6 +13,7 @@ use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
 use crate::cartao::{self, Autor};
+use crate::conversa::{Quem, campo};
 use crate::estado::Estado;
 use crate::fabrica::Painel;
 use crate::modo::{Cockpit, Modo};
@@ -29,6 +29,10 @@ const AMPLA: (i32, i32) = (1920, 1052);
 /// e o texto, em px lógicos.
 const ACIMA: i32 = 60;
 const ABAIXO: i32 = 200;
+/// Letras por linha e linhas da conversa que cabem embaixo do núcleo, com o
+/// campo e a dica.
+const COLUNAS: usize = 96;
+const FALAS: usize = 4;
 
 /// Um lugar fixo: o retângulo do cartão, em px lógicos da superfície.
 type Lugar = (Painel, Rect);
@@ -152,13 +156,16 @@ impl Tela {
         let t = self.tema;
         let linhas: Vec<(String, i32, Color)> = match c.modo {
             Modo::Conversa => {
-                let mut l: Vec<_> = c.linhas.iter().rev().take(3).rev().collect();
-                let mut v: Vec<_> = l
-                    .drain(..)
-                    .map(|s| (format!("Você: {s}"), 14, t.text))
+                let falas = c.conversa.linhas(COLUNAS, FALAS);
+                let mut v: Vec<_> = falas
+                    .into_iter()
+                    .map(|(quem, linha)| match quem {
+                        Quem::Voce => (linha, 14, t.text_dim),
+                        Quem::Assistente => (linha, 14, t.text),
+                    })
                     .collect();
-                v.push((format!("> {}_", c.digitado), 14, t.accent_2));
-                v.push((String::from("Sem IA ligada. Esc volta."), 12, t.text_dim));
+                v.push((campo(&c.digitado, COLUNAS), 14, t.accent_2));
+                v.push((String::from(c.conversa.dica()), 12, t.text_dim));
                 v
             }
             Modo::Tarefa if c.specs.is_empty() => alloc::vec![

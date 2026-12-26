@@ -2,6 +2,7 @@
 //! tela, o pedido em curso e o texto que chega em fluxo. Sem IPC: o `main.rs`
 //! tira daqui o que enviar e cancelar e devolve o que o anel trouxe.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -207,6 +208,14 @@ impl Conversa {
         linhas.drain(..sobra);
         linhas
     }
+}
+
+/// O campo de entrada: do que não cabe numa linha, aparece o fim.
+#[must_use]
+pub fn campo(digitado: &str, colunas: usize) -> String {
+    let sobra = digitado.chars().count().saturating_sub(colunas - 3);
+    let fim: String = digitado.chars().skip(sobra).collect();
+    format!("> {fim}_")
 }
 
 /// Os pedaços de `texto` com até `colunas` caracteres, quebrando nos espaços

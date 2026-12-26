@@ -14,7 +14,7 @@ use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
 use crate::cartao::{self, Autor, BARRA};
-use crate::conversa::Quem;
+use crate::conversa::{Quem, campo};
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
 use crate::nucleo::esfera;
@@ -93,10 +93,7 @@ impl Tela {
                     };
                     por(&linha, 14, cor);
                 }
-                // Do que não cabe numa linha, aparece o fim.
-                let sobra = c.digitado.chars().count().saturating_sub(colunas - 3);
-                let fim: String = c.digitado.chars().skip(sobra).collect();
-                por(&format!("> {fim}_"), 14, t.accent_2);
+                por(&campo(&c.digitado, colunas), 14, t.accent_2);
                 por(c.conversa.dica(), 12, t.text_dim);
             }
             Modo::Tarefa => {
