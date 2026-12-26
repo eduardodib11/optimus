@@ -149,6 +149,9 @@ fn text_never_becomes_control_token() {
 #[test]
 fn control_tokens_only_by_name() {
     let t = Fixture::read(&testdata()).tokenizer("dbrx");
+    // O `arena` nasce do tamanho certo (T-888).
+    let (used, room) = t.index.arena_room();
+    assert_eq!(used, room);
     let id = t.control_id("<|start_of_role|>").unwrap();
     assert_eq!(id, 100_264);
     assert_eq!(t.control_name(id), Some("<|start_of_role|>"));

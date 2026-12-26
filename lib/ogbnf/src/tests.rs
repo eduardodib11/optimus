@@ -466,6 +466,9 @@ fn granite() -> Vec<(u32, Vec<u8>)> {
 fn mascara_igual_a_forca_bruta() {
     let tokens = granite();
     let vocabulary = Vocabulary::new(tokens.iter().map(|(id, b)| (*id, b.as_slice())));
+    // Nasceu do tamanho certo: crescendo, a carga do modelo não cabe na cota
+    // do `oie` (T-888).
+    assert_eq!(vocabulary.nodes.capacity(), vocabulary.nodes.len());
     let mut mask = Mask::default();
     for (grammar, prefix) in [
         (JSON, ""),
