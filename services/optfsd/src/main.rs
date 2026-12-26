@@ -41,7 +41,7 @@ const MAX_BODY: usize = 2080;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
 /// Versão menor de `optimus.fs` servida (a do `fs.oidl` e do manifesto).
-const MINOR: u16 = 1;
+const MINOR: u16 = 2;
 /// Quanto esperar o `svcmgr` dizer de que pasta é um badge.
 const FOLDER_NS: u64 = 500_000_000;
 /// Prioridade do processo (a do manifesto), também a da thread da senha.

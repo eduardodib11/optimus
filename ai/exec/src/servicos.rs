@@ -4,12 +4,17 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
+use ai_exec::mundo::{
+    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
+};
+use ai_memory::fio::ID_MEMORY;
+use ai_memory::servico::RECORD;
 use catalogo::Ferramenta;
 use oai::anel;
 use oai::cliente::{self, Esquema, LeitorCliente, PlannerCliente};
 use oai::servidor::AiError;
 use oidl_rt::Writer;
+use ops::Labels;
 use ostd::ipc;
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, object_bytes};
@@ -353,6 +358,25 @@ impl Mundo for Servicos {
         saida.clear();
         saida.extend_from_slice(&resposta[..n]);
         Ok(rotulo)
+    }
+
+    fn registra(&mut self, episodio: &str, origem: Labels) {
+        let mut corpo = [0; 4096];
+        let Ok(mut w) = Writer::new(&mut corpo, 12) else {
+            return;
+        };
+        if w.u8(origem.bits()).is_err() || w.string(episodio, MAX_EPISODIO).is_err() {
+            return;
+        }
+        let n = w.finish();
+        let Some(ep) = self.liga(b"optimus.memory.Memory@1") else {
+            return;
+        };
+        let rotulo = (u64::from(ID_MEMORY) << 32) | RECORD;
+        let mut resposta = [0u8; 16];
+        let buf = &mut self.s.buffer;
+        let _ = ipc::call_corpo(ep, buf, rotulo, &corpo[..n], &mut resposta, ate(TELA));
+        apaga(&[ep]);
     }
 
     fn inicia(&mut self, numero: u32, trabalho: Trabalho<'_>) -> Result<(), AiError> {

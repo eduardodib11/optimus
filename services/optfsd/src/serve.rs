@@ -19,8 +19,8 @@ use ostd::string::String;
 use ostd::vec::Vec;
 
 use optfs::{
-    Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, SYSTEM, StoreError, Tx, create, list_packed,
-    mkdir, remove, rename, resolve, stamp,
+    AI_SNAPSHOT, Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, SYSTEM, StoreError, Tx, create,
+    list_packed, mkdir, remove, rename, resolve, stamp,
 };
 use ostd::kabi::{Handle, Rights};
 use ostd::vm::{Mapping, SELF};
@@ -41,6 +41,8 @@ const MAX_FILES: usize = 8;
 const MAX_ATTACH: u32 = 128 * 1024;
 const FILE_VA: u64 = 0x32_0000_0000;
 const FILE_STRIDE: u64 = 0x10_0000;
+/// A pasta da memória da IA (`/data/ai`), a partir da raiz do volume.
+const MEMORY_FOLDER: &str = "ai";
 /// Maior resposta de `list`.
 const LIST_BYTES: usize = 3072;
 
@@ -281,6 +283,27 @@ impl Directory for Server {
     fn remove(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
         let (v, root) = self.writable(ctx)?;
         write_tx(v, |fs, tx| remove(fs, tx, root, path))
+    }
+
+    /// Snapshot é do volume todo: só o dono da memória, que precisa apagar de
+    /// vez, os descarta.
+    fn drop_ai_snapshots(&mut self, ctx: &Contexto) -> Result<(), FsError> {
+        let memoria = self
+            .grants
+            .iter()
+            .any(|g| g.badge == ctx.badge && g.write && g.path == MEMORY_FOLDER);
+        let (v, _) = self.writable(ctx)?;
+        if !memoria {
+            return Err(FsError::ReadOnly);
+        }
+        write_tx(v, |fs, tx| {
+            for s in fs.snapshots(tx)? {
+                if s.name.starts_with(AI_SNAPSHOT) {
+                    fs.delete_snapshot(tx, &s.name)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn origin(&mut self, ctx: &Contexto, path: &str) -> Result<Origin, FsError> {

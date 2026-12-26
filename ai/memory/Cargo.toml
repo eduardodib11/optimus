@@ -9,12 +9,22 @@ license.workspace = true
 doctest = false
 bench = false
 
+[[bin]]
+name = "ai-memory"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
 oai = { path = "../../lib/oai" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+policyd = { path = "../../services/policyd" }
 
 [dev-dependencies]
 # O esquecimento é conferido no volume OptFS de verdade, com snapshots.
-optcrypt = { path = "../../lib/optcrypt" }
 optfs = { path = "../../lib/optfs" }
 optfs-format = { path = "../../lib/optfs-format" }
 

@@ -46,6 +46,7 @@ members = [
     "ai/opl",
     "ai/catalogo",
     "ai/memory",
+    "ai/memoria-teste",
     "ai/oie",
     "services/pcid",
     "services/devmgr",
@@ -471,6 +472,14 @@ opt-level = 2
 # Só no bootfs do cenário de execução (T-841): o mesmo catálogo, e um quadro de
 # pilha menor nos clientes gerados.
 [profile.dev.package.ai-exec]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.ai-memory]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.memoria-teste]
 debug = 0
 opt-level = 2
 

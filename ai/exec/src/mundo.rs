@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use catalogo::Ferramenta;
 use oai::servidor::AiError;
+use ops::Labels;
 
 /// Um passo que precisa da resposta do `policyd`.
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +106,9 @@ pub enum Evento {
     Caiu,
 }
 
+/// Maior episódio (`Memory.record`, `string<3968>`).
+pub const MAX_EPISODIO: usize = 3968;
+
 /// O resto do sistema.
 pub trait Mundo {
     /// Relógio monotônico, em nanossegundos.
@@ -166,6 +170,10 @@ pub trait Mundo {
 
     /// Um registro no anel do `cockpit`.
     fn escreve(&mut self, kind: u16, carga: &[u8]);
+
+    /// Grava o episódio de um pedido na memória (ADR 0087, item 4). Sem
+    /// memória, ou com o volume trancado, o pedido segue.
+    fn registra(&mut self, episodio: &str, origem: Labels);
 }
 
 /// O que um erro dos serviços de IA diz ao usuário.
