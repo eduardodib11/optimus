@@ -1,8 +1,8 @@
 //! Origem gravada no arquivo (ADR 0083, item 4; T-817): o conjunto de
 //! etiquetas do SDD 12.3, num item `Xattr` de um byte por objeto.
 //!
-//! As etiquetas só crescem: não há como tirar uma por aqui. Quem vai tirar
-//! `EXTERNAL` é o `files.trust` (R3; T-845). Objeto sem o item é `EXTERNAL`.
+//! As etiquetas só crescem. A única que sai é `EXTERNAL`, pelo `files.trust`
+//! (R3; [`crate::files::trust`]). Objeto sem o item é `EXTERNAL`.
 
 use optfs_format::{KeyKind, Sha256};
 
@@ -70,6 +70,18 @@ impl Fs {
         if new == old {
             return Ok(());
         }
+        self.put(tx, key(obj, KeyKind::Xattr, ORIGIN_XATTR), &[new])
+    }
+
+    /// Tira `EXTERNAL` de `obj`, que tinha `old`, e põe `USER`: o usuário
+    /// confirmou na Faixa que confia nele. Só o [`crate::files::trust`] chama.
+    pub(crate) fn trust_origin<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+        old: u8,
+    ) -> Result<(), FsError> {
+        let new = old & !EXTERNAL | USER;
         self.put(tx, key(obj, KeyKind::Xattr, ORIGIN_XATTR), &[new])
     }
 

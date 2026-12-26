@@ -69,7 +69,10 @@ fn quem_grava_conteudo_leva_a_origem_dos_dados() {
         .filter(|f| f.params.iter().any(|p| p.papel == Papel::Rotulos))
         .map(|f| f.nome)
         .collect();
-    assert_eq!(grava, ["files.create", "files.write", "memory.save"]);
+    assert_eq!(
+        grava,
+        ["files.create", "files.move", "files.write", "memory.save"]
+    );
 }
 
 #[test]

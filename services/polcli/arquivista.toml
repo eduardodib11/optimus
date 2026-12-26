@@ -1,0 +1,13 @@
+# O `ai-exec` de um plano sobre arquivos (T-845): tem `Files@1` e `Policy@1`.
+[service]
+name = "arquivista"
+binary = "polcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:2MiB", "kernel:debug", "svc:optimus.policy.Policy@1", "svc:optimus.fs.Files@1"]
+provides = []
+
+[limits]
+max_threads = 1

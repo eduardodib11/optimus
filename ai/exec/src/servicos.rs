@@ -52,6 +52,8 @@ const PLANEJADOR_VA: u64 = 0x31_0000_0000;
 const LEITOR_VA: u64 = 0x32_0000_0000;
 const ENVIO_VA: u64 = 0x33_0000_0000;
 
+/// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
+const RETRATO: u64 = 10;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
 const HUD_MOSTRAR: u64 = 0x6AFB_3683_0000_0002;
 const HUD_FECHAR: u64 = 0x6AFB_3683_0000_0003;
@@ -342,6 +344,20 @@ impl Mundo for Servicos {
         let r = PolicyCliente { ep, prazo }.status(&mut self.s.buffer, auth);
         apaga(&[ep]);
         bilhete(r)
+    }
+
+    fn retrato(&mut self) -> Result<(), Queda> {
+        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
+        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
+        let mut resposta = [0u8; 8];
+        let buf = &mut self.s.buffer;
+        let rotulo = f.rotulo & !0xFFFF | RETRATO;
+        let r = ipc::call_corpo(ep, buf, rotulo, &[], &mut resposta, ate(FERRAMENTA));
+        apaga(&[ep]);
+        match r.map_err(|_| Queda::SemResposta)?.0 {
+            0 => Ok(()),
+            _ => Err(Queda::SemResposta),
+        }
     }
 
     fn chama(

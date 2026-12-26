@@ -137,7 +137,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010000,
+            0xA17CD8BB00020000,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -166,7 +166,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010001,
+            0xA17CD8BB00020001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -194,7 +194,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010002,
+            0xA17CD8BB00020002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -224,7 +224,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010003,
+            0xA17CD8BB00020003,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -252,7 +252,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010004,
+            0xA17CD8BB00020004,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -281,7 +281,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010005,
+            0xA17CD8BB00020005,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -309,7 +309,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010006,
+            0xA17CD8BB00020006,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -337,7 +337,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010007,
+            0xA17CD8BB00020007,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -366,7 +366,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010008,
+            0xA17CD8BB00020008,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -395,7 +395,7 @@ impl DirectoryCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xA17CD8BB00010009,
+            0xA17CD8BB00020009,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -661,7 +661,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x7467284300010000,
+            0x7467284300020000,
             &pedido[..n],
             &[region],
             &mut saida,
@@ -687,7 +687,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010001,
+            0x7467284300020001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -710,7 +710,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010002,
+            0x7467284300020002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -735,7 +735,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010003,
+            0x7467284300020003,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -759,7 +759,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010004,
+            0x7467284300020004,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -782,7 +782,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010005,
+            0x7467284300020005,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -808,7 +808,7 @@ impl FileCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x7467284300010006,
+            0x7467284300020006,
             &pedido[..n],
             &mut saida,
             self.prazo,
