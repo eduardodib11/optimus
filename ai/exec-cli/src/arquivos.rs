@@ -90,6 +90,12 @@ fn responde(
     saida: &mut [u8],
 ) -> (u64, usize) {
     let rotulo_de = |nome| catalogo::ferramenta(nome).map(|f| f.rotulo);
+    // `Files.snapshot` (ordinal 10), que não é ferramenta: aqui não há o que
+    // guardar.
+    if rotulo_de("files.list").is_some_and(|r| rotulo == r & !0xFFFF | 0x000a) {
+        saida[..8].copy_from_slice(&1u64.to_le_bytes());
+        return (0, 8);
+    }
     let erro = |e: u8, saida: &mut [u8]| {
         saida[..8].copy_from_slice(&u64::from(e).to_le_bytes());
         (ERRO, 8)

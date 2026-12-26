@@ -181,10 +181,7 @@ impl<'a> Model<'a> {
             return Err(ModelError::Tensor(EMBEDDING.into()));
         };
 
-        let mut weights = Weights {
-            gguf,
-            used: Vec::new(),
-        };
+        let mut weights = Weights::new(gguf);
         let embedding = weights.matrix(EMBEDDING, width, vocab)?;
         let output = match gguf.tensor(OUTPUT) {
             Some(_) => weights.matrix(OUTPUT, width, vocab)?,
@@ -265,12 +262,12 @@ fn size(gguf: &Gguf, key: &'static str, layers: usize) -> Result<Option<usize>, 
     }
 }
 
-fn required(gguf: &Gguf, key: &'static str, layers: usize) -> Result<usize, ModelError> {
+pub(crate) fn required(gguf: &Gguf, key: &'static str, layers: usize) -> Result<usize, ModelError> {
     size(gguf, key, layers)?.ok_or(ModelError::Parameter(key))
 }
 
 /// Um multiplicador finito e positivo; zero conta como ausente.
-fn scale(gguf: &Gguf, key: &'static str) -> Result<Option<f32>, ModelError> {
+pub(crate) fn scale(gguf: &Gguf, key: &'static str) -> Result<Option<f32>, ModelError> {
     match gguf.get(key).map(Value::as_f32) {
         None => Ok(None),
         Some(Some(v)) if v.is_finite() && v >= 0.0 => Ok((v > 0.0).then_some(v)),
@@ -305,12 +302,19 @@ fn inverse_square_root(n: usize) -> f32 {
 }
 
 /// Os tensores do arquivo, com os nomes dos que o modelo usa.
-struct Weights<'g, 'a> {
+pub(crate) struct Weights<'g, 'a> {
     gguf: &'g Gguf<'a>,
     used: Vec<&'a str>,
 }
 
-impl<'a> Weights<'_, 'a> {
+impl<'g, 'a> Weights<'g, 'a> {
+    pub(crate) fn new(gguf: &'g Gguf<'a>) -> Self {
+        Self {
+            gguf,
+            used: Vec::new(),
+        }
+    }
+
     /// O tensor de um nome, como `shape` o lê.
     fn take(
         &mut self,
@@ -323,11 +327,16 @@ impl<'a> Weights<'_, 'a> {
         shape(tensor).ok_or_else(missing)
     }
 
-    fn matrix(&mut self, name: &str, cols: usize, rows: usize) -> Result<Matrix<'a>, ModelError> {
+    pub(crate) fn matrix(
+        &mut self,
+        name: &str,
+        cols: usize,
+        rows: usize,
+    ) -> Result<Matrix<'a>, ModelError> {
         self.take(name, |t| Matrix::new(t, cols, rows))
     }
 
-    fn norm(&mut self, name: &str, len: usize) -> Result<Vec<f32>, ModelError> {
+    pub(crate) fn norm(&mut self, name: &str, len: usize) -> Result<Vec<f32>, ModelError> {
         let weights = self.take(name, |t| Matrix::vector(t, len))?;
         let mut out = vec![0.0; len];
         match weights.row(0, &mut out) {
@@ -362,7 +371,7 @@ impl<'a> Weights<'_, 'a> {
     }
 
     /// Recusa o arquivo se sobrou tensor.
-    fn finish(mut self) -> Result<(), ModelError> {
+    pub(crate) fn finish(mut self) -> Result<(), ModelError> {
         self.used.sort_unstable();
         let mut names = self.gguf.tensors().iter().map(Tensor::name);
         match names.find(|n| self.used.binary_search(n).is_err()) {

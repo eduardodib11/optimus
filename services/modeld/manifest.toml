@@ -14,7 +14,7 @@ restart = "on-failure"
 
 [capabilities]
 needs = ["mem:quota:4MiB", "mem:pages:228MiB?", "kernel:debug", "svc:optimus.storage.Storage@1?"]
-provides = ["optimus.ai.Model@1.0"]
+provides = ["optimus.ai.Model@1.1"]
 
 [limits]
 max_threads = 1

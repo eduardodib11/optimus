@@ -23,6 +23,7 @@ ofont = { path = "../lib/ofont" }
 omdl = { path = "../lib/omdl" }
 ogguf = { path = "../lib/ogguf" }
 oied = { path = "../ai/oied" }
+otoken = { path = "../lib/otoken" }
 
 [lints]
 workspace = true

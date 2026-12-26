@@ -7,8 +7,8 @@ priority = 100
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:20MiB", "mem:pages:1024MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
-provides = ["optimus.ai.Infer@1.0"]
+needs = ["mem:quota:22MiB", "mem:pages:1024MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
+provides = ["optimus.ai.Infer@1.1", "optimus.ai.Embed@1.1"]
 
 [limits]
 max_threads = 4

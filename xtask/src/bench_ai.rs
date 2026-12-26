@@ -59,12 +59,18 @@ const BASIC: Perfil = Perfil {
     prazo: Duration::from_mins(55),
 };
 
-/// Os manifestos do bench: os do `oie`, o do cliente e, no Básico, os do
-/// `modeld` e do `oie` com as cotas do 3B.
+/// Os manifestos dos cenários do `oie` de verdade (T-827 e o bench): os do
+/// `oie`, o do cliente e, no bench do Básico, os do `modeld` e do `oie` com
+/// as cotas do 3B.
 pub fn manifestos(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    let cliente = match bootfs {
+        Bootfs::Oie => "real.toml",
+        Bootfs::BenchAi | Bootfs::BenchAiBasic => "bench.toml",
+        _ => return,
+    };
     so_os_servicos(inputs, SERVICOS_OIE);
     let dir = root().join("ai/oie-teste");
-    inputs.push(dir.join("bench.toml"));
+    inputs.push(dir.join(cliente));
     if bootfs == Bootfs::BenchAiBasic {
         inputs
             .retain(|p| !p.ends_with("modeld/manifest.toml") && !p.ends_with("oied/manifest.toml"));
