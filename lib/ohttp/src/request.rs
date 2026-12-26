@@ -97,6 +97,10 @@ pub fn write_request(r: &Request<'_>, out: &mut [u8]) -> Result<usize, Error> {
         // Há servidor que responde 411 a um `POST` sem tamanho.
         o.bytes(b"Content-Length: 0\r\n")?;
     }
+    // Sem isto o servidor pode comprimir, e a `Response` recusa a resposta.
+    if r.method == Method::Get {
+        o.bytes(b"Accept-Encoding: identity\r\n")?;
+    }
     if r.close {
         o.bytes(b"Connection: close\r\n")?;
     }
