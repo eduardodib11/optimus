@@ -535,6 +535,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oied"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "ogbnf",
+ "ogguf",
+ "oie",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "otoken",
+]
+
+[[package]]
 name = "oinput"
 version = "0.1.0"
 dependencies = [

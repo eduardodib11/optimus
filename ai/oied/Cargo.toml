@@ -1,0 +1,29 @@
+[package]
+name = "oied"
+description = "oied: o serviço oie, que serve optimus.ai.Infer@1 com o decodificador do oie (T-827)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "oied"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ogbnf = { path = "../../lib/ogbnf" }
+ogguf = { path = "../../lib/ogguf" }
+oie = { path = "../oie" }
+otoken = { path = "../../lib/otoken" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

@@ -63,6 +63,8 @@ pub const TRUSTED: &str = "optimus.display.Trusted";
 pub const HUD: &str = "optimus.hud.Hud";
 /// A interface do `memd` (ADR 0038, item 4): o `manage` leva o objeto.
 pub const MEM: &str = "optimus.mem.Mem";
+/// A interface de inferência do `oie` (ADR 0084, item 8).
+pub const INFER: &str = "optimus.ai.Infer";
 const STATUS: &str = "optimus.sys.Status";
 
 /// Os contratos do AI Core (`idl/optimus/ai.oidl`): todos recebem anel,
@@ -330,6 +332,15 @@ impl Broker {
     pub fn is_memory_server(&self, id: u32) -> bool {
         let mem = interface_id(MEM, 1);
         self.entry(id).is_some_and(|e| e.provide_ids.contains(&mem))
+    }
+
+    /// `id` é o `oie`: provê `optimus.ai.Infer@1` e solta as sessões de
+    /// cliente morto (ADR 0084, item 9).
+    #[must_use]
+    pub fn is_infer_server(&self, id: u32) -> bool {
+        let infer = interface_id(INFER, 1);
+        self.entry(id)
+            .is_some_and(|e| e.provide_ids.contains(&infer))
     }
 
     /// `id` é o `optfs`: provê `optimus.fs.Directory@1`, o único que pode

@@ -20,7 +20,8 @@
 //! conta por linha ou por bloco, nunca para um laço quente. Os laços quentes
 //! ficam em `asm!`, em [`arch`], o único lugar da crate com `unsafe`.
 //!
-//! Nada aqui cria threads: quem chama as empresta por [`Workers`]. Um
+//! Nada aqui cria threads: quem chama as empresta por [`Workers`] (ou monta
+//! uma [`Crew`] com as que criou). Um
 //! produto de matriz por vetor é dividido dando a cada thread uma faixa de
 //! linhas; cada linha é calculada inteira por uma chamada, então o resultado
 //! não depende da divisão.
@@ -42,6 +43,7 @@ mod rope;
 mod scalar;
 mod workers;
 
+pub use arch::pool::{Crew, Park};
 #[doc(hidden)]
 pub use arch::{Avx2, probe};
 pub use decoder::{Cache, DecodeError, Decoder};

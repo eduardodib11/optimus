@@ -107,6 +107,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
     ("modeld", "services/modeld/src/main.rs", USER_TARGET),
+    ("oied", "ai/oied/src/main.rs", USER_TARGET),
     ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
@@ -155,6 +156,7 @@ const HOST_TESTED: &[&str] = &[
     "optcrypt",
     "oie",
     "modeld",
+    "oied",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -237,8 +239,9 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
+    "svcmgr: oie em Running",
     "svcmgr: statd em Running",
-    "svcmgr: 15 serviços em Running",
+    "svcmgr: 16 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -321,6 +324,8 @@ enum Bootfs {
     /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
     /// e os dois.
     Ai,
+    /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
+    Oie,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
@@ -361,6 +366,7 @@ impl Bootfs {
                 ],
                 &[],
             ),
+            Self::Oie => (&["oie-cliente"], &[]),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -658,7 +664,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" => &["-C", "relocation-model=static"],
         _ => &[],
@@ -784,9 +790,49 @@ const BOOTFS: &[(&str, &str)] = &[
     ("keyd", "keyd"),
     ("optfsd", "optfsd"),
     ("modeld", "modeld"),
+    ("oied", "oied"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
+
+/// Os serviços do cenário do `oie` (T-827): o disco até o modelo, e nada da
+/// tela nem da rede.
+const SERVICOS_OIE: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "storaged",
+    "modeld",
+    "oied",
+];
+
+/// Os do cenário dos arquivos sob pressão.
+const SERVICOS_ARQUIVOS: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "virtio-rng",
+    "virtio-console",
+    "storaged",
+    "optfsd",
+];
+
+/// Deixa só os manifestos dos diretórios `nomes`.
+fn so_os_servicos(inputs: &mut Vec<PathBuf>, nomes: &[&str]) {
+    inputs.retain(|p| {
+        nomes
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+    });
+}
 
 /// Os manifestos do cenário de IA, em `ai/`.
 const MANIFESTOS_DE_IA: [&str; 10] = [
@@ -812,6 +858,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
+    // O `oie` mora em `ai/`, com os outros processos de IA (ADR 0081).
+    inputs.push(root().join("ai/oied/manifest.toml"));
     let (_, clients) = bootfs.clients();
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
@@ -846,6 +894,10 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
+    if bootfs == Bootfs::Oie {
+        so_os_servicos(&mut inputs, SERVICOS_OIE);
+        inputs.push(root().join("ai/oie-teste/real.toml"));
+    }
     if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
         // Só o essencial: a cota do `memcli` não cabe junto com os outros
         // serviços, e o cenário de IA não precisa deles.
@@ -864,23 +916,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         }
     }
     if bootfs == Bootfs::FilesPressure {
-        inputs.retain(|p| {
-            [
-                "memd",
-                "logd",
-                "timed",
-                "devmgr",
-                "pcid",
-                "acpid",
-                "virtio-blk",
-                "virtio-rng",
-                "virtio-console",
-                "storaged",
-                "optfsd",
-            ]
-            .iter()
-            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
+        so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.push(root().join("services/fscli/pressao.toml"));
     }
@@ -2329,7 +2365,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
-            | Bootfs::Ai => {}
+            | Bootfs::Ai
+            | Bootfs::Oie => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -3277,6 +3314,46 @@ fn check_router_time(serial: &str) -> Result {
             "o ai-router levou {us} us (teto {ROUTER_LIMIT_US})"
         ));
     }
+    Ok(())
+}
+
+/// T-827: o cliente usa o `oie` de verdade com o modelo sintético do disco, o
+/// `svcmgr` mata o `oie` e o cliente refaz tudo, sem o `modeld` recarregar.
+fn oie_real(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Oie,
+        devices: vec!["virtio-blk-pci,drive=vd0,disable-legacy=on"],
+        window: Some(60_000),
+        kill: Some("oie 30000".into()),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no oie",
+        markers: &[
+            "oie-cliente: volta 1 ok",
+            "svcmgr: mata: oie voltou",
+            "oie-cliente: volta 2 ok",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-cliente: falhou",
+            "svcmgr: mata: oie não voltou",
+        ],
+        rounds: None,
+        hello: false,
+        key: None,
+        exit: None,
+        timeout: Duration::from_secs(90),
+        ..SCENARIOS[0]
+    };
+    let serial = boot_scenario(&plain, &sc)?;
+    let cargas = serial.matches("modeld: sintetico carregado").count();
+    if cargas != 1 {
+        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    }
+    println!("xtask: o oie voltou sem o modeld recarregar os pesos");
     Ok(())
 }
 
@@ -4430,6 +4507,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
+        oie_real(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
@@ -5608,8 +5686,9 @@ mod tests {
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
+                  info  [7376636d] svcmgr: oie em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
-                  info  [7376636d] svcmgr: 15 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 16 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
