@@ -31,6 +31,7 @@ mod senha_faixa;
 mod sintetico;
 mod telas;
 mod unsafe_budget;
+mod web;
 
 /// Alvo do kernel no lugar de `x86_64-optimus-kernel`: alvos próprios em JSON
 /// exigem `-Zbuild-std`, que não existe no Rust estável (ADR 0025).
@@ -123,6 +124,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("ai-memory", "ai/memory/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
@@ -139,6 +141,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
     ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
     ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
+    ("fetchd", "ai/fetchd/src/main.rs", USER_TARGET),
+    ("fetch-teste", "ai/fetch-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
@@ -199,6 +203,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-router",
     "router-treino",
     "ai-reader",
+    "fetchd",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -348,6 +353,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
+    /// usam, com rede, disco e a Faixa.
+    Web,
 }
 
 impl Bootfs {
@@ -406,6 +414,8 @@ impl Bootfs {
                 &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
             ),
             Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            // Os manifestos entram por `manifests`.
+            Self::Web => (&["fetchd", "fetch-teste"], &[]),
             Self::Policy | Self::NoPolicy => (
                 &["polcli"],
                 &[
@@ -556,7 +566,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -713,7 +723,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
+        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -972,6 +984,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("ai/oie-teste/real.toml"));
     }
     so_o_essencial(&mut inputs, bootfs);
+    web::manifests(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -2384,6 +2397,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut password_walk = senha_faixa::Walk::default();
     // As confirmações do `policyd` (T-835).
     let mut policy_walk = politica::Walk::default();
+    // As confirmações das buscas (T-852).
+    let mut web_walk = web::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2435,6 +2450,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2444,8 +2460,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
-            && gpu_shot.is_none())
+        let shot_missing = (matches!(
+            opts.bootfs,
+            Bootfs::Cockpit | Bootfs::Password | Bootfs::Web
+        ) && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
@@ -4518,6 +4536,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "fs" | "all") {
         fs_suite::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "web" | "all") {
+        web::scenarios(opts)?;
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;

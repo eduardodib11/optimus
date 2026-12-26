@@ -655,6 +655,7 @@ pub(crate) fn motivo(nome: &str) -> &'static str {
         "Status" => "o site respondeu com erro",
         "BadType" => "tipo de conteúdo não aceito",
         "Timeout" => "o site demorou demais",
+        "Storage" => "não consegui guardar a página",
         _ => "",
     }
 }
