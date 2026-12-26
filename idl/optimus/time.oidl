@@ -1,11 +1,12 @@
-// Hora (ADR 0085, item 10), servida pelo `timed`.
+// Hora (ADR 0085, item 10; ADR 0037, item 2), servida pelo `timed`, sempre em
+// UTC: o fuso do usuário ainda não é guardado em lugar nenhum.
 package optimus.time @1.0;
 
 enum TimeError : u8 { Unavailable }
 
-struct Now { utc: Timestamp, offset_minutes: i32 }
+struct WallTime { utc: Timestamp, mono_ns: u64, uncertainty_ns: u64, synced: bool }
 
 interface Clock {
-    @tool(risk = R0, desc = "Data e hora de agora, com o fuso", name = "time.now", origin = SYSTEM)
-    now() -> result<Now, TimeError>;
+    @tool(risk = R0, desc = "Data e hora de agora, em UTC", name = "time.now", origin = SYSTEM)
+    now() -> result<WallTime, TimeError>;
 }

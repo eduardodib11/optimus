@@ -185,3 +185,17 @@ fn gerado_bate_com_o_golden() {
     .expect("golden");
     assert_eq!(gerado, golden, "rode o gerador de novo e atualize o golden");
 }
+
+/// O `statd` guarda o esqueleto gerado do `sys.oidl` (T-819).
+#[test]
+fn servidor_do_statd_esta_em_dia() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ler = |p: &str| stdfs::read_to_string(raiz.join(p)).expect("leitura");
+    let file = oidlc::parse(&ler("idl/optimus/sys.oidl")).expect("sintaxe");
+    let gerado = oidlc::servidor::formata(&oidlc::servidor::gera_servidor(&file).expect("gera"));
+    assert_eq!(
+        gerado,
+        ler("services/statd/src/sys_servidor.rs"),
+        "gere de novo"
+    );
+}

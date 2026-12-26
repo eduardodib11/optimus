@@ -158,6 +158,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(count <= ops::MAX_STATEMENTS && depth <= ops::MAX_NESTING);
             let env = Env {
                 context: Labels::USER,
+                world: Labels::NONE,
                 today: 0,
             };
             if let Err(e) = ops::run(&plan, CATALOG, env, &mut Answers(0)) {

@@ -126,3 +126,15 @@ fn morte_induzida_volta_ja_sem_contar_falha() {
         }
     );
 }
+
+#[test]
+fn restarted_conta_quem_partiu_de_novo() {
+    let mut sup = Supervisor::new(&[Policy::Always, Policy::Never]);
+    sup.started(0, 0);
+    sup.started(1, 0);
+    assert_eq!(sup.restarted(), 0);
+    let _ = sup.exited(0, Exit::Failed, 10);
+    sup.started(0, 20);
+    sup.started(0, 30);
+    assert_eq!(sup.restarted(), 1);
+}

@@ -108,6 +108,26 @@ pub struct Param {
     pub tipo: Tipo,
 }
 
+impl Param {
+    /// O plano escreve este parâmetro? Ficam de fora a autorização, as
+    /// etiquetas e a paginação, que o `ai-exec` preenche.
+    #[must_use]
+    pub fn do_plano(&self) -> bool {
+        self.papel == Papel::Plano && !matches!(self.nome, "cursor" | "offset")
+    }
+}
+
+/// O plano vê este campo de um retorno? Ficam de fora a origem, que vira
+/// etiqueta, a paginação, que o `ai-exec` percorre, e a precisão do relógio.
+#[must_use]
+pub fn campo_do_plano(nome: &str) -> bool {
+    !matches!(nome, "origin" | "next" | "mono_ns" | "uncertainty_ns")
+}
+
+/// Um campo `x` do tipo [`Tipo::Data`] chega ao plano como `x`, o dia, e
+/// `x_time`, a hora em texto: a `data` do OPS não tem hora.
+pub const SUFIXO_HORA: &str = "_time";
+
 /// Uma ferramenta.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ferramenta {
