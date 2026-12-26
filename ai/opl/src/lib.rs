@@ -1,9 +1,9 @@
 //! `opl`: a linguagem de políticas do `policyd` (SDD v1.0, seção 12.6;
 //! ADR 0086, item 5; T-834). A especificação é `docs/spec/opl.md`.
 //!
-//! [`compile`] transforma o texto em um formato binário; [`Policy::load`]
-//! confere o binário inteiro e [`Policy::evaluate`] decide, sem heap e sem
-//! recursão. **Uma regra só endurece:** não existe `permit`, e a decisão é a
+//! [`compile_into`] transforma o texto em um formato binário, sem heap;
+//! [`Policy::load`] confere o binário inteiro e [`Policy::evaluate`] decide,
+//! sem heap e sem recursão. **Uma regra só endurece:** não existe `permit`, e a decisão é a
 //! mais severa entre as regras que casam. As classes de base (R0 a R4) são do
 //! `policyd`, que fica com a maior entre a base e o que este avaliador diz.
 //!
@@ -18,7 +18,7 @@ extern crate alloc;
 mod compile;
 mod policy;
 
-pub use compile::{CompileError, compile};
+pub use compile::{CompileError, compile, compile_into};
 pub use policy::{Invalid, Policy, Rule, domain};
 
 /// Maior texto de política, em bytes.

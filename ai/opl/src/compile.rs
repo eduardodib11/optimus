@@ -1,7 +1,8 @@
 //! Do texto para o binário de [`crate::policy`]. Descida recursiva, com a
-//! recursão limitada por [`MAX_NESTING`].
+//! recursão limitada por [`MAX_NESTING`]. Não usa heap: o `policyd` compila as
+//! regras do usuário dentro de um buffer dele (T-883), e os textos ficam no
+//! fonte até serem escritos. [`compile`] é a forma com `Vec`, para o build.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::policy::{Cmp, MAGIC, op};
@@ -22,7 +23,9 @@ pub struct CompileError {
 #[derive(Debug, PartialEq, Eq)]
 enum Token<'s> {
     Word(&'s str),
-    Text(String),
+    /// O que está entre as aspas, ainda com os escapes. Só existe uma forma de
+    /// escrever cada texto, então comparar o cru compara o texto.
+    Text(&'s str),
     Number(Number),
     Sym(&'static str),
     End,
@@ -42,11 +45,73 @@ const RESERVED: [&str; 13] = [
     "false",
 ];
 
-struct Parser<'s> {
+/// O binário sendo escrito. Um byte que não cabe marca `full`, conferido no
+/// fim de cada regra.
+struct Out<'b> {
+    buf: &'b mut [u8],
+    len: usize,
+    full: bool,
+}
+
+impl Out<'_> {
+    fn push(&mut self, byte: u8) {
+        match self.buf.get_mut(self.len) {
+            Some(slot) => {
+                *slot = byte;
+                self.len += 1;
+            }
+            None => self.full = true,
+        }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.push(b);
+        }
+    }
+
+    fn set(&mut self, at: usize, byte: u8) {
+        if let Some(slot) = self.buf.get_mut(at) {
+            *slot = byte;
+        }
+    }
+
+    /// Tamanho e bytes de um texto, sem os escapes. Todo texto que chega aqui
+    /// passou por [`MAX_STRING`] no léxico.
+    fn text(&mut self, raw: &str) {
+        let at = self.len;
+        self.push(0);
+        let mut n = 0u8;
+        let mut escaped = false;
+        for &b in raw.as_bytes() {
+            if b == b'\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            escaped = false;
+            self.push(b);
+            n = n.saturating_add(1);
+        }
+        self.set(at, n);
+    }
+
+    fn number(&mut self, n: Number) {
+        self.extend(&n.mantissa.to_le_bytes());
+        self.push(n.scale);
+    }
+}
+
+/// Os itens de `show`.
+struct Show<'s> {
+    names: [&'s str; MAX_ITEMS],
+    len: usize,
+}
+
+struct Parser<'s, 'b> {
     rest: &'s str,
     line: u32,
     token: Token<'s>,
-    code: Vec<u8>,
+    out: Out<'b>,
     nesting: usize,
 }
 
@@ -59,18 +124,7 @@ fn is_name(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn push_str(out: &mut Vec<u8>, s: &str) {
-    // Todo texto que chega aqui passou por `MAX_STRING` no léxico.
-    out.push(u8::try_from(s.len()).unwrap_or(u8::MAX));
-    out.extend_from_slice(s.as_bytes());
-}
-
-fn push_number(out: &mut Vec<u8>, n: Number) {
-    out.extend_from_slice(&n.mantissa.to_le_bytes());
-    out.push(n.scale);
-}
-
-impl<'s> Parser<'s> {
+impl<'s> Parser<'s, '_> {
     fn fail<T>(&self, reason: &'static str) -> Parsed<T> {
         Err(CompileError {
             line: self.line,
@@ -120,22 +174,23 @@ impl<'s> Parser<'s> {
     }
 
     fn string(&mut self) -> Parsed<Token<'s>> {
-        let mut out = String::new();
-        let mut chars = self.rest[1..].char_indices();
+        let body = &self.rest[1..];
+        let mut len = 0;
+        let mut chars = body.char_indices();
         while let Some((i, c)) = chars.next() {
             match c {
                 '"' => {
-                    self.rest = &self.rest[i + 2..];
-                    return Ok(Token::Text(out));
+                    self.rest = &body[i + 1..];
+                    return Ok(Token::Text(&body[..i]));
                 }
                 '\\' => match chars.next() {
-                    Some((_, e @ ('"' | '\\'))) => out.push(e),
+                    Some((_, '"' | '\\')) => len += 1,
                     _ => return self.fail("escape que não é \\\" nem \\\\"),
                 },
                 c if forbidden(c) => return self.fail("caractere de controle no texto"),
-                c => out.push(c),
+                c => len += c.len_utf8(),
             }
-            if out.len() > MAX_STRING {
+            if len > MAX_STRING {
                 return self.fail("texto longo demais");
             }
         }
@@ -213,7 +268,7 @@ impl<'s> Parser<'s> {
         }
     }
 
-    fn text(&mut self) -> Parsed<String> {
+    fn text(&mut self) -> Parsed<&'s str> {
         match self.advance()? {
             Token::Text(t) => Ok(t),
             _ => self.fail("falta um texto entre aspas"),
@@ -232,28 +287,36 @@ impl<'s> Parser<'s> {
         })
     }
 
-    /// `[ "a", "b" ]` ou, para `show`, `[ a, b ]`: emite a contagem e os itens.
-    fn items(&mut self, names: bool) -> Parsed<Vec<u8>> {
+    /// O `]` ou o `,` depois do item número `count`: `false` no fim.
+    fn more(&mut self, count: usize) -> Parsed<bool> {
+        if count > MAX_ITEMS {
+            return self.fail("lista longa demais");
+        }
+        if self.sym(",")? {
+            return Ok(true);
+        }
+        self.expect("]")?;
+        Ok(false)
+    }
+
+    /// `[ a, b ]` de `show`: nomes de argumentos.
+    fn show_items(&mut self) -> Parsed<Show<'s>> {
         self.expect("[")?;
-        let mut out = Vec::from([0]);
+        let mut show = Show {
+            names: [""; MAX_ITEMS],
+            len: 0,
+        };
         loop {
-            if names {
-                let name = self.any_word()?;
-                if !is_name(name) {
-                    return self.fail("nome de argumento inválido");
-                }
-                push_str(&mut out, name);
-            } else {
-                let item = self.text()?;
-                push_str(&mut out, &item);
+            let name = self.any_word()?;
+            if !is_name(name) {
+                return self.fail("nome de argumento inválido");
             }
-            out[0] += 1;
-            if usize::from(out[0]) > MAX_ITEMS {
-                return self.fail("lista longa demais");
+            if let Some(slot) = show.names.get_mut(show.len) {
+                *slot = name;
             }
-            if !self.sym(",")? {
-                self.expect("]")?;
-                return Ok(out);
+            show.len += 1;
+            if !self.more(show.len)? {
+                return Ok(show);
             }
         }
     }
@@ -266,14 +329,24 @@ impl<'s> Parser<'s> {
             if !is_name(name) {
                 return self.fail("nome de lista inválido");
             }
-            self.code.push(0);
-            push_str(&mut self.code, name);
-        } else {
-            let items = self.items(false)?;
-            self.code.push(1);
-            self.code.extend_from_slice(&items);
+            self.out.push(0);
+            self.out.text(name);
+            return Ok(());
         }
-        Ok(())
+        self.expect("[")?;
+        self.out.push(1);
+        let at = self.out.len;
+        self.out.push(0);
+        let mut count = 0;
+        loop {
+            let item = self.text()?;
+            self.out.text(item);
+            count += 1;
+            if !self.more(count)? {
+                self.out.set(at, u8::try_from(count).unwrap_or(u8::MAX));
+                return Ok(());
+            }
+        }
     }
 
     fn label(&self, word: &str) -> Parsed<u8> {
@@ -284,23 +357,23 @@ impl<'s> Parser<'s> {
     }
 
     fn emit_label(&mut self, arg: Option<&str>, label: u8, negate: bool) {
-        self.code.push(op::LABEL);
-        self.code.push(u8::from(arg.is_some()));
+        self.out.push(op::LABEL);
+        self.out.push(u8::from(arg.is_some()));
         if let Some(a) = arg {
-            push_str(&mut self.code, a);
+            self.out.text(a);
         }
-        self.code.push(label);
+        self.out.push(label);
         self.negate(negate);
     }
 
     fn negate(&mut self, yes: bool) {
         if yes {
-            self.code.push(op::NOT);
+            self.out.push(op::NOT);
         }
     }
 
     /// Nome de argumento: `nome` (já lido) ou `arg("nome")`.
-    fn arg_name(&mut self, word: &str) -> Parsed<String> {
+    fn arg_name(&mut self, word: &'s str) -> Parsed<&'s str> {
         let name = if word == "arg" {
             self.expect("(")?;
             let name = self.text()?;
@@ -309,9 +382,9 @@ impl<'s> Parser<'s> {
         } else if RESERVED.contains(&word) {
             return self.fail("palavra reservada no lugar de um argumento");
         } else {
-            word.into()
+            word
         };
-        if is_name(&name) {
+        if is_name(name) {
             Ok(name)
         } else {
             self.fail("nome de argumento inválido")
@@ -338,14 +411,14 @@ impl<'s> Parser<'s> {
             let Some((risk, _)) = (0..).zip(RISKS).find(|(_, r)| *r == word) else {
                 return self.fail("classe de risco desconhecida");
             };
-            self.code.extend_from_slice(&[op::RISK, cmp as u8, risk]);
+            self.out.extend(&[op::RISK, cmp as u8, risk]);
             self.negate(negated);
             return Ok(());
         }
         let negated = self.word("not")?;
         if negated || self.token == Token::Word("in") {
             self.keyword("in")?;
-            self.code.push(op::TOOL_IN);
+            self.out.push(op::TOOL_IN);
             self.set()?;
             self.negate(negated);
             return Ok(());
@@ -355,8 +428,8 @@ impl<'s> Parser<'s> {
             return self.fail("tool só aceita ==, != e in");
         }
         let name = self.text()?;
-        self.code.push(op::TOOL_EQ);
-        push_str(&mut self.code, &name);
+        self.out.push(op::TOOL_EQ);
+        self.out.text(name);
         self.negate(negated);
         Ok(())
     }
@@ -376,8 +449,8 @@ impl<'s> Parser<'s> {
         let Some(count) = count else {
             return self.fail("a taxa compara com um inteiro não negativo");
         };
-        self.code.extend_from_slice(&[op::RATE, window, cmp as u8]);
-        self.code.extend_from_slice(&count.to_le_bytes());
+        self.out.extend(&[op::RATE, window, cmp as u8]);
+        self.out.extend(&count.to_le_bytes());
         self.negate(negated);
         Ok(())
     }
@@ -392,14 +465,14 @@ impl<'s> Parser<'s> {
             self.keyword("domain")?;
             domain = true;
         }
-        let start = self.code.len();
-        self.code.push(0);
-        push_str(&mut self.code, name);
-        self.code.push(u8::from(domain));
+        let start = self.out.len;
+        self.out.push(0);
+        self.out.text(name);
+        self.out.push(u8::from(domain));
         let negated = self.word("not")?;
         if negated || self.token == Token::Word("in") {
             self.keyword("in")?;
-            self.code[start] = op::IN;
+            self.out.set(start, op::IN);
             self.set()?;
             self.negate(negated);
             return Ok(());
@@ -410,23 +483,23 @@ impl<'s> Parser<'s> {
             let Token::Number(n) = value else {
                 return self.fail("<, <=, > e >= comparam com um número");
             };
-            self.code[start] = op::ORD;
-            self.code.push(cmp as u8);
-            push_number(&mut self.code, n);
+            self.out.set(start, op::ORD);
+            self.out.push(cmp as u8);
+            self.out.number(n);
             return Ok(());
         }
-        self.code[start] = op::EQ;
+        self.out.set(start, op::EQ);
         match value {
             Token::Text(t) => {
-                self.code.push(0);
-                push_str(&mut self.code, &t);
+                self.out.push(0);
+                self.out.text(t);
             }
             Token::Number(n) => {
-                self.code.push(1);
-                push_number(&mut self.code, n);
+                self.out.push(1);
+                self.out.number(n);
             }
             Token::Word(w @ ("true" | "false")) => {
-                self.code.extend_from_slice(&[2, u8::from(w == "true")]);
+                self.out.extend(&[2, u8::from(w == "true")]);
             }
             _ => return self.fail("falta um valor"),
         }
@@ -453,12 +526,12 @@ impl<'s> Parser<'s> {
                     self.keyword("taint")?;
                     Some(name)
                 };
-                self.emit_label(arg.as_deref(), label, negated);
+                self.emit_label(arg, label, negated);
                 Ok(())
             }
             w => {
                 let name = self.arg_name(w)?;
-                self.field_atom(&name)
+                self.field_atom(name)
             }
         }
     }
@@ -474,7 +547,7 @@ impl<'s> Parser<'s> {
         }
         if negated {
             self.unary()?;
-            self.code.push(op::NOT);
+            self.out.push(op::NOT);
         } else {
             self.expect("(")?;
             self.condition()?;
@@ -488,7 +561,7 @@ impl<'s> Parser<'s> {
         self.unary()?;
         while self.word("and")? {
             self.unary()?;
-            self.code.push(op::AND);
+            self.out.push(op::AND);
         }
         Ok(())
     }
@@ -497,13 +570,13 @@ impl<'s> Parser<'s> {
         self.conjunction()?;
         while self.word("or")? {
             self.conjunction()?;
-            self.code.push(op::OR);
+            self.out.push(op::OR);
         }
         Ok(())
     }
 
     /// `deny` ou `confirm(…)`: decisão, aviso e `show`.
-    fn effect(&mut self) -> Parsed<(u8, String, Vec<u8>)> {
+    fn effect(&mut self) -> Parsed<(u8, &'s str, Show<'s>)> {
         let (mut decision, mut warn, mut show) = (3, None, None);
         if !self.word("deny")? {
             self.keyword("confirm")?;
@@ -522,7 +595,7 @@ impl<'s> Parser<'s> {
                             level.replace(value).is_some()
                         }
                         "warn" => warn.replace(self.text()?).is_some(),
-                        "show" => show.replace(self.items(true)?).is_some(),
+                        "show" => show.replace(self.show_items()?).is_some(),
                         _ => return self.fail("parâmetro desconhecido em confirm"),
                     };
                     if repeated {
@@ -536,62 +609,102 @@ impl<'s> Parser<'s> {
             }
             decision = level.unwrap_or(2);
         }
-        Ok((
-            decision,
-            warn.unwrap_or_default(),
-            show.unwrap_or_else(|| Vec::from([0])),
-        ))
+        let none = Show {
+            names: [""; MAX_ITEMS],
+            len: 0,
+        };
+        Ok((decision, warn.unwrap_or_default(), show.unwrap_or(none)))
+    }
+
+    /// Escreve o cabeçalho da regra antes do código da condição, que já está em
+    /// `code..`: o `effect` vem depois no texto e antes no binário.
+    fn header(&mut self, code: usize, decision: u8, warn: &str, show: &Show<'s>) -> Parsed {
+        let end = self.out.len;
+        let Ok(len) = u16::try_from(end - code) else {
+            return self.fail("condição longa demais");
+        };
+        self.out.push(decision);
+        self.out.text(warn);
+        self.out.push(u8::try_from(show.len).unwrap_or(u8::MAX));
+        for name in show.names.iter().take(show.len) {
+            self.out.text(name);
+        }
+        self.out.extend(&len.to_le_bytes());
+        if !self.out.full {
+            // Troca de lugar o código e o cabeçalho.
+            self.out.buf[code..self.out.len].rotate_left(end - code);
+        }
+        Ok(())
     }
 }
 
-/// Compila o texto de uma política.
+/// Compila o texto de uma política em `out` e devolve quantos bytes usou. Não
+/// usa heap; `out` de [`MAX_BINARY`] bytes cabe toda política aceita.
 ///
 /// # Errors
 ///
 /// A primeira violação da gramática ou dos limites; nada é aceito pela metade.
-pub fn compile(source: &str) -> Result<Vec<u8>, CompileError> {
+pub fn compile_into(source: &str, out: &mut [u8]) -> Result<usize, CompileError> {
+    let limit = out.len().min(MAX_BINARY);
     let mut p = Parser {
         rest: source,
         line: 1,
         token: Token::End,
-        code: Vec::new(),
+        out: Out {
+            buf: &mut out[..limit],
+            len: 0,
+            full: false,
+        },
         nesting: 0,
     };
     if source.len() > MAX_SOURCE {
         return p.fail("política maior que 16 KiB");
     }
     p.advance()?;
-    let mut out = Vec::from(*MAGIC);
-    out.push(0);
-    let mut names: Vec<String> = Vec::new();
+    p.out.extend(MAGIC);
+    p.out.push(0);
+    let mut names = [""; MAX_RULES];
+    let mut rules = 0;
     while p.token != Token::End {
         p.keyword("rule")?;
         let name = p.text()?;
-        if name.is_empty() || names.contains(&name) {
+        if name.is_empty() || names[..rules].contains(&name) {
             return p.fail("nome de regra vazio ou repetido");
         }
         p.expect("{")?;
         p.keyword("when")?;
-        p.code.clear();
+        p.out.text(name);
+        let code = p.out.len;
         p.condition()?;
         p.keyword("then")?;
         let (decision, warn, show) = p.effect()?;
         p.expect("}")?;
-
-        push_str(&mut out, &name);
-        out.push(decision);
-        push_str(&mut out, &warn);
-        out.extend_from_slice(&show);
-        let Ok(len) = u16::try_from(p.code.len()) else {
-            return p.fail("condição longa demais");
+        p.header(code, decision, warn, &show)?;
+        let Some(slot) = names.get_mut(rules) else {
+            return p.fail("regras demais");
         };
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&p.code);
-        names.push(name);
-        if names.len() > MAX_RULES || out.len() > MAX_BINARY {
+        *slot = name;
+        rules += 1;
+        if p.out.full {
             return p.fail("regras demais");
         }
-        out[MAGIC.len()] += 1;
+        p.out
+            .set(MAGIC.len(), u8::try_from(rules).unwrap_or(u8::MAX));
     }
+    if p.out.full {
+        return p.fail("regras demais");
+    }
+    Ok(p.out.len)
+}
+
+/// Como [`compile_into`], num `Vec`.
+///
+/// # Errors
+///
+/// Os de [`compile_into`].
+pub fn compile(source: &str) -> Result<Vec<u8>, CompileError> {
+    let mut out = alloc::vec![0; MAX_BINARY];
+    let len = compile_into(source, &mut out)?;
+    out.truncate(len);
     Ok(out)
 }
