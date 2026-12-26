@@ -22,6 +22,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod conversa;
 mod fs_suite;
 mod modelos;
 mod paginas_grandes;
@@ -31,6 +32,7 @@ mod senha_faixa;
 mod sintetico;
 mod telas;
 mod unsafe_budget;
+mod web;
 
 /// Alvo do kernel no lugar de `x86_64-optimus-kernel`: alvos próprios em JSON
 /// exigem `-Zbuild-std`, que não existe no Rust estável (ADR 0025).
@@ -123,6 +125,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("ai-memory", "ai/memory/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
@@ -139,6 +142,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
     ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
     ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
+    ("fetchd", "ai/fetchd/src/main.rs", USER_TARGET),
+    ("fetch-teste", "ai/fetch-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
@@ -199,6 +204,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-router",
     "router-treino",
     "ai-reader",
+    "fetchd",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -244,7 +250,9 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: modeld em Running",
     "svcmgr: oie em Running",
     "svcmgr: statd em Running",
-    "svcmgr: 16 serviços em Running",
+    "svcmgr: ai-router em Running",
+    "svcmgr: ai-exec em Running",
+    "svcmgr: 18 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -318,6 +326,8 @@ enum Bootfs {
     /// A imagem de sempre com `virtio-gpu`: a captura confere o Repouso
     /// (T-718, T-740).
     Cockpit,
+    /// Como `Cockpit`, com o planejador sobre o dublê do `oie` (T-846).
+    Conversa,
     /// Despejo sob pressão de memória (T-749): só `timed`, `logd`, `memd` e
     /// o `memcli`, numa máquina com pouca memória.
     Pressure,
@@ -348,6 +358,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
+    /// usam, com rede, disco e a Faixa.
+    Web,
 }
 
 impl Bootfs {
@@ -355,9 +368,19 @@ impl Bootfs {
     /// de teste, em `services/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
-            Self::Default => (&["cockpit"], &[]),
+            Self::Default => (&["cockpit", "ai-router", "ai-exec"], &[]),
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
-            Self::Cockpit => (&["cockpit", "hudcli"], &[]),
+            Self::Cockpit => (&["cockpit", "ai-router", "ai-exec", "hudcli"], &[]),
+            Self::Conversa => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "oie-roteiro-exec",
+                ],
+                &[],
+            ),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
@@ -406,6 +429,8 @@ impl Bootfs {
                 &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
             ),
             Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            // Os manifestos entram por `manifests`.
+            Self::Web => (&["fetchd", "fetch-teste"], &[]),
             Self::Policy | Self::NoPolicy => (
                 &["polcli"],
                 &[
@@ -553,7 +578,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -687,7 +712,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
+        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -903,8 +930,23 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     let (_, clients) = bootfs.clients();
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
-    if !matches!(bootfs, Bootfs::Default | Bootfs::Cockpit) {
+    // Com ele vão o roteador e o executor (T-846).
+    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa) {
+        let ai = |m| root().join("ai").join(m);
+        inputs.extend(["router/manifest.toml", "exec/manifest.toml"].map(ai));
+    } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
+    }
+    if bootfs == Bootfs::Conversa {
+        // Sem rede: a cota do planejador e do dublê não cabe junto. Sem o
+        // `drvcli`, que sonda o vídeo sem parar e deixaria a IA sem CPU.
+        // O `oie` e o `modeld` saem: quem serve o `Infer@1` é o dublê.
+        inputs.retain(|p| {
+            !["netd", "netcli", "tlsd", "drvcli", "oied", "modeld"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.extend(conversa::MANIFESTS.map(|m| root().join("ai").join(m)));
     }
     // Só nos cenários de drivers o `drvcli` pede o vídeo; na imagem de
     // sempre a tela é do `displayd`.
@@ -946,6 +988,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("ai/oie-teste/real.toml"));
     }
     so_o_essencial(&mut inputs, bootfs);
+    web::manifests(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -2350,10 +2393,14 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
     let mut cockpit_walk = CockpitWalk::new(opts.tela, opts.smp);
+    // A conversa com o assistente (T-846).
+    let mut conversa_walk = conversa::Walk::default();
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
     // As confirmações do `policyd` (T-835).
     let mut policy_walk = politica::Walk::default();
+    // As confirmações das buscas (T-852).
+    let mut web_walk = web::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2403,8 +2450,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             }
             Bootfs::DisplayCaos => shoot_display(&monitor, &raw, &CAOS_FRAME, &mut gpu_shot),
             Bootfs::Cockpit => cockpit_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Conversa => conversa_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2414,8 +2463,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = (matches!(opts.bootfs, Bootfs::Cockpit | Bootfs::Password)
-            && gpu_shot.is_none())
+        let shot_missing = (matches!(
+            opts.bootfs,
+            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Web
+        ) && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
@@ -2849,6 +2900,7 @@ fn displayd_scenarios(opts: &Options) -> Result {
     senha_faixa::scenario(opts)?;
     politica::scenarios(opts)?;
     cockpit_rest(opts).map(drop)?;
+    conversa::scenario(opts)?;
     telas::scenarios(opts)
 }
 
@@ -3042,6 +3094,16 @@ impl CockpitWalk {
                 monitor_command(monitor, &format!("sendkey {key}"));
                 self.model.tecla(code, true);
                 self.model.tecla(code, false);
+                // Sem o planejador nesta imagem, o `ai-exec` diz que não há
+                // modelo (T-846).
+                if self.model.conversa.tirar_envio().is_some() {
+                    conversa::responde(
+                        &mut self.model,
+                        conversa::SEM_MODELO,
+                        oai::anel::Motivo::Falha,
+                        oai::anel::Forma::Texto,
+                    );
+                }
             }
             // O convidado desenha entre uma entrada e outra; o modelo também.
             if let Err(e) = self.settle(&state) {
@@ -3148,6 +3210,10 @@ fn check_cockpit_frame(
     state: &cockpit::estado::Estado,
     pointer: Option<(i32, i32)>,
 ) -> Result {
+    // Com a IA ativa a área que se mexe é maior (T-878).
+    let mut model = model.clone();
+    model.atualizar_atividade();
+    let model = &model;
     let strip = usize::from(STRIP_ROWS);
     let (width, height) = (usize::from(size.0), usize::from(size.1));
     let rows = height - strip;
@@ -4497,6 +4563,7 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "display" {
         cockpit_rest(opts).map(drop)?;
+        conversa::scenario(opts)?;
         telas::scenarios(opts)?;
     }
     if matches!(opts.suite.as_str(), "pressure" | "all") {
@@ -4505,6 +4572,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "fs" | "all") {
         fs_suite::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "web" | "all") {
+        web::scenarios(opts)?;
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
@@ -5693,7 +5763,9 @@ mod tests {
                   info  [7376636d] svcmgr: modeld em Running\r\n\
                   info  [7376636d] svcmgr: oie em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
-                  info  [7376636d] svcmgr: 16 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: ai-router em Running\r\n\
+                  info  [7376636d] svcmgr: ai-exec em Running\r\n\
+                  info  [7376636d] svcmgr: 18 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\

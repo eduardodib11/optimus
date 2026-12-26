@@ -28,10 +28,16 @@ const LIGA: u64 = 1_000 * MS;
 const POLITICA: u64 = 10_000 * MS;
 /// Uma ferramenta espera o `policyd` antes de agir.
 const FERRAMENTA: u64 = 20_000 * MS;
+/// O `web.fetch` espera o `policyd` e até 30 s pela página (ADR 0090).
+const BUSCA: u64 = 45_000 * MS;
 /// O planejador pode esperar o `oie` subir e só volta com o contexto entregue.
 const TRABALHO: u64 = 30_000 * MS;
-/// `cancelar` e a sonda de um modelo.
-const RECADO: u64 = 200 * MS;
+/// A sonda de um modelo.
+const SONDA_PRAZO: u64 = 200 * MS;
+/// `cancelar`: o modelo só atende depois do passo em que está, e abrir a
+/// geração passa de 200 ms na emulação; um `cancelar` perdido deixa o modelo
+/// ocupado até acabar sozinho.
+const CANCELA: u64 = 2_000 * MS;
 const TELA: u64 = 2_000 * MS;
 /// Quanto esperar um modelo largar o pedido anterior.
 const OCUPADO: u64 = 2_000 * MS;
@@ -234,11 +240,11 @@ impl Servicos {
     }
 
     /// `cancelar`; o pedido zero não existe e só mostra que o modelo vive.
-    fn recado(&mut self, de: Modelo, numero: u32) -> Result<(), Error> {
+    fn recado(&mut self, de: Modelo, numero: u32, espera: u64) -> Result<(), Error> {
         let Some(ep) = self.linha(de).as_ref().map(|l| l.ep) else {
             return Ok(());
         };
-        let prazo = ate(RECADO);
+        let prazo = ate(espera);
         let buf = &mut self.s.buffer;
         match de {
             Modelo::Planejador => PlannerCliente { ep, prazo }.cancelar(buf, numero),
@@ -347,7 +353,12 @@ impl Mundo for Servicos {
         let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
         let mut resposta = [0u8; 4096];
         let buf = &mut self.s.buffer;
-        let r = ipc::call_corpo(ep, buf, f.rotulo, corpo, &mut resposta, ate(FERRAMENTA));
+        let prazo = if f.nome == "web.fetch" {
+            BUSCA
+        } else {
+            FERRAMENTA
+        };
+        let r = ipc::call_corpo(ep, buf, f.rotulo, corpo, &mut resposta, ate(prazo));
         apaga(&[ep]);
         let (rotulo, n) = r.map_err(|_| Queda::SemResposta)?;
         saida.clear();
@@ -410,7 +421,7 @@ impl Mundo for Servicos {
             l.sonda = ate(SONDA);
         }
         // Só um modelo ocupado não responde no prazo.
-        match self.recado(de, 0) {
+        match self.recado(de, 0, SONDA_PRAZO) {
             Ok(()) | Err(Error::TimedOut) => Evento::Nada,
             Err(_) => match self.registro(de) {
                 Evento::Nada => Evento::Caiu,
@@ -420,7 +431,7 @@ impl Mundo for Servicos {
     }
 
     fn interrompe(&mut self, de: Modelo, numero: u32) {
-        let _ = self.recado(de, numero);
+        let _ = self.recado(de, numero, CANCELA);
     }
 
     fn larga(&mut self, de: Modelo) {

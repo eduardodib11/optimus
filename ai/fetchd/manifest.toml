@@ -1,0 +1,24 @@
+# `fetchd` (T-852; ADR 0090): a rede da IA, o único do AI Core com `NetAccess`.
+# Só HTTPS na porta 443, a qualquer nome público: endereço interno o `netd` não
+# alcança pelo `*`. Grava o texto em `/data/casa/web`, sempre `EXTERNAL`. Entra
+# na imagem junto com o `ai-exec` (T-846).
+[service]
+name = "fetchd"
+binary = "fetchd"
+priority = 125
+restart = "always"
+
+[capabilities]
+needs = [
+  "mem:quota:6MiB",
+  "kernel:debug",
+  "svc:optimus.policy.Redeem@1?",
+  "svc:optimus.net.Socket@1?",
+  "svc:optimus.net.Tls@1?",
+  "fs:dir:/data/casa/web:rw:external",
+  "net:access:connect=tcp:*:443;conns=2;rate=5",
+]
+provides = ["optimus.web.Web@1.0"]
+
+[limits]
+max_threads = 1

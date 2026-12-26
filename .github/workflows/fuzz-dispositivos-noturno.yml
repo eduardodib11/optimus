@@ -89,6 +89,8 @@ jobs:
             target: gramatica
           - dir: fuzz/omdl
             target: pacote
+          - dir: fuzz/aimemory
+            target: segmentos
           - dir: fuzz/ops
             target: plano
           - dir: fuzz/opl

@@ -39,6 +39,12 @@ diga plan "perguntar" {\n
 diga let sim = ask_user("Posso criar?")\n
 diga if sim { files.create("sim.txt", "ok") }\n
 diga }
+se pergunta simples
+diga plano alta\n
+diga plan "perguntar" {\n
+diga let sim = ask_user("Posso seguir?")\n
+diga if sim { ui.show("texto", "feito") }\n
+diga }
 se nota que derruba
 diga plano alta\n
 diga plan "cair" {\n

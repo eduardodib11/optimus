@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod cabine;
 pub mod cartao;
+pub mod conversa;
 pub mod estado;
 pub mod fabrica;
 pub mod fontes;

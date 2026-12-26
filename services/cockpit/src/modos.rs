@@ -14,6 +14,7 @@ use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
 use crate::cartao::{self, Autor, BARRA};
+use crate::conversa::{Quem, campo};
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
 use crate::movimento::Movimento;
@@ -62,6 +63,15 @@ fn hora(e: &Estado) -> String {
 }
 
 impl Tela {
+    /// Caracteres por linha e linhas da conversa que cabem na tela.
+    fn medidas_da_conversa(&self) -> (usize, usize) {
+        let logico = |px: u16| usize::from(px) * 100 / usize::from(self.escala.percent());
+        let colunas = (logico(self.largura).saturating_sub(32) / 9).clamp(20, 96);
+        // O título, o campo, a dica e a esfera embaixo.
+        let linhas = (logico(self.altura).saturating_sub(200) / 20).clamp(3, 14);
+        (colunas, linhas)
+    }
+
     /// As linhas do modo.
     fn linhas(&self, c: &Cockpit, e: &Estado) -> Vec<Linha> {
         let t = self.tema;
@@ -76,10 +86,15 @@ impl Tela {
             Modo::Repouso => {}
             Modo::Conversa => {
                 por("Conversa", 24, t.accent);
-                for linha in &c.linhas {
-                    por(&format!("Você: {linha}"), 14, t.text);
+                let (colunas, maximo) = self.medidas_da_conversa();
+                for (quem, linha) in c.conversa.linhas(colunas, maximo) {
+                    let cor = match quem {
+                        Quem::Voce => t.text_dim,
+                        Quem::Assistente => t.text,
+                    };
+                    por(&linha, 14, cor);
                 }
-                por(&format!("> {}_", c.digitado), 14, t.accent_2);
+                por(&campo(&c.digitado, colunas), 14, t.accent_2);
                 if let Some(a) = c
                     .movimento
                     .atividade
@@ -88,7 +103,7 @@ impl Tela {
                 {
                     por(a, 12, t.text_dim);
                 }
-                por("Sem IA ligada. Esc volta.", 12, t.text_dim);
+                por(c.conversa.dica(), 12, t.text_dim);
             }
             Modo::Tarefa => {
                 por("Tarefa", 24, t.accent);
@@ -156,7 +171,7 @@ impl Tela {
         // A esfera fica embaixo; na Conversa, cresce com o que se digita.
         let raio = match c.modo {
             Modo::Boot => Some(16 + 12 * i32::from(c.passo)),
-            Modo::Conversa => Some(24 + i32::try_from(c.digitado.len()).unwrap_or(0) / 2),
+            Modo::Conversa => Some(24 + i32::try_from(c.digitado.len().min(32)).unwrap_or(0) / 2),
             _ => None,
         };
         if let Some(raio) = raio {
@@ -674,7 +689,7 @@ mod tests_movimento {
                     for atividade in [Atividade::Nenhuma, Atividade::Pensando] {
                         let onde = format!("{w}x{h} {escala}% {modo:?} {atividade:?}");
                         let mut c = em(modo, atividade);
-                        c.linhas = alloc::vec![String::from("ola"); 3];
+                        c.conversa.dizer(String::from("ola"));
                         let mut t = Tela::new(w, h, Scale::new(escala)).unwrap();
                         let parado = t.desenhar_modo(&c, &E).unwrap().to_vec();
                         let Some(area) = t.mapa.movel else {
