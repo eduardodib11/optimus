@@ -1,0 +1,15 @@
+# O `fscli` do cenário de queda do `storaged` (T-879): a pasta `/data/caos`
+# o manda gravar durante a queda. Só entra no bootfs desse
+# cenário do `xtask`, no lugar do `drvcli`.
+[service]
+name = "fscli"
+binary = "fscli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:3MiB", "kernel:debug", "fs:dir:/data/casa:ro", "fs:dir:/data/escrita:rw", "fs:dir:/data/baixados:rw:external", "fs:dir:/data/caos:rw"]
+provides = []
+
+[limits]
+max_threads = 1

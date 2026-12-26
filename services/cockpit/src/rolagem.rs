@@ -24,6 +24,9 @@ pub struct Mapa {
     /// Onde está o cartão da spec, sem o avanço de quando o ponteiro está
     /// sobre ele.
     pub cartao: Option<Rect>,
+    /// O cartão do gráfico de fábrica, que muda a cada leitura (o `xtask`
+    /// o deixa fora da comparação de pixels).
+    pub grafico: Option<Rect>,
 }
 
 impl Mapa {

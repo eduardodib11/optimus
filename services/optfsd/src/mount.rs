@@ -29,10 +29,7 @@ use ostd::vm::SELF;
 use crate::disk::Disk;
 use crate::keyd_cliente::{KeydError, KeyringCliente};
 use crate::mem_cliente::{MemCliente, RegionKind};
-use crate::storage_cliente::StorageCliente;
 
-/// Partição que este `optfs` serve.
-const PARTITION: &str = "data";
 /// Dataset do volume (a `K_ds` dele vem do `keyd`).
 const DATASET: u32 = 0;
 /// Blocos do cache (256 KiB).
@@ -87,12 +84,12 @@ fn hash(text: &[u8]) -> u32 {
 
 /// Dorme entre as tentativas: o `storaged` e o `keyd` têm prioridade menor, e
 /// um laço só de `yield` não os deixaria rodar.
-fn pause() {
+pub fn pause() {
     ostd::time::sleep(Duration::from_millis(10));
 }
 
 /// O endpoint de `interface` (`nome@1`), esperando o provedor partir.
-fn connect(s: &mut Session, interface: &[u8]) -> Option<Handle> {
+pub fn connect(s: &mut Session, interface: &[u8]) -> Option<Handle> {
     let iid = hash(interface);
     let until = ostd::time::now_ns().saturating_add(WAIT_NS);
     while ostd::time::now_ns() < until {
@@ -240,15 +237,9 @@ fn refuse<T>(why: &str) -> Option<T> {
 /// coisa na partição ou sem o `keyd`; o serviço segue trancado, e o motivo vai
 /// para o log.
 pub fn start(s: &mut Session, quota: Handle, ep: Handle, priority: u8) -> Option<Pending> {
-    let Some(storage) = connect(s, b"optimus.storage.Storage@1") else {
-        return refuse("sem o storaged");
-    };
-    let part = match StorageCliente::new(storage).open(&mut s.buffer, PARTITION) {
-        Ok(Ok(p)) => p,
-        r => return refuse_fmt(format_args!("sem a partição {PARTITION} ({r:?})")),
-    };
-    let Some(mut disk) = Disk::open(&mut s.buffer, quota, part) else {
-        return refuse("a fila da partição não abriu");
+    let mut disk = match Disk::open(s, quota) {
+        Ok(d) => d,
+        Err(why) => return refuse(why),
     };
     if let Some((asking, create)) = asking(s, quota, ep, priority, &mut disk) {
         return Some(Pending {
@@ -349,14 +340,14 @@ impl Pending {
 
     /// Monta o volume com o que a thread da senha trouxe. `None`: sem a chave
     /// ou com o volume adulterado; o serviço segue trancado.
-    pub fn finish(self, s: &mut Session, quota: Handle) -> Option<Volume> {
+    pub fn finish(self, s: &mut Option<Box<Session>>, quota: Handle) -> Option<Volume> {
         let Pending {
             mut disk,
             asking,
             create,
         } = self;
         let Some(mut found) = asking.join().ok().flatten() else {
-            disk.release(&mut s.buffer);
+            disk.release(&mut s.as_deref_mut()?.buffer);
             return refuse("sem a chave");
         };
         // Cópias das chaves da caixa, que é zerada quando cai, no fim daqui.
@@ -366,21 +357,33 @@ impl Pending {
             meta: Secret::take(&mut k.meta.expose().clone()),
             data: Secret::take(&mut k.data.expose().clone()),
         };
-        if create && let Err(e) = make(&mut disk, &found.header, keys(), *found.name.expose()) {
-            disk.release(&mut s.buffer);
-            return refuse_fmt(format_args!("o volume não foi criado ({e})"));
-        }
-        let v = match mount_volume(
-            &mut disk,
-            &Sha,
-            found.header.uuid,
-            u64::from(DATASET),
-            keys(),
-        ) {
-            Ok(v) => v,
-            Err(e) => {
+        // A espera pela senha é longa: o `storaged` pode ter caído nela.
+        disk.lend(s.take());
+        let made = if create {
+            make(&mut disk, &found.header, keys(), *found.name.expose())
+        } else {
+            Ok(())
+        };
+        let mounted = made.map(|()| {
+            mount_volume(
+                &mut disk,
+                &Sha,
+                found.header.uuid,
+                u64::from(DATASET),
+                keys(),
+            )
+        });
+        *s = disk.take_back();
+        let s = s.as_deref_mut()?;
+        let v = match mounted {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => {
                 disk.release(&mut s.buffer);
                 return refuse_fmt(format_args!("o volume não monta ({e:?})"));
+            }
+            Err(e) => {
+                disk.release(&mut s.buffer);
+                return refuse_fmt(format_args!("o volume não foi criado ({e})"));
             }
         };
         let Some(cache) = cache(s, quota) else {

@@ -23,6 +23,8 @@ use ohud::{
 
 /// Caracteres por linha num painel da largura da tela.
 const COLUNAS: usize = 72;
+/// Abaixo desta largura lógica, a linha encolhe junto com o cartão.
+const ESTREITO: usize = 560;
 /// Linhas de texto por cartão.
 const LINHAS: usize = 6;
 /// Barras de um gráfico (os últimos pontos).
@@ -31,8 +33,9 @@ const BARRAS: usize = 32;
 const DENTRO: i32 = 8;
 /// Pontos de um gráfico de linha ou de área (os últimos).
 const PONTOS: usize = 120;
-/// Largura da barra de progresso e altura do gráfico, em px lógicos.
-const PROGRESSO: i32 = 240;
+/// Largura máxima da barra de progresso e do gráfico de linha ou de área.
+const LARGO: i32 = 400;
+/// Altura do gráfico, em px lógicos.
 const GRAFICO: i32 = 48;
 /// Altura máxima de uma imagem, em px lógicos.
 const IMAGEM: i32 = 64;
@@ -188,7 +191,7 @@ impl Cartao<'_> {
         let pontos = &pontos[pontos.len().saturating_sub(PONTOS)..];
         let (alturas, base) = alturas(pontos);
         let estilo = Style {
-            width: Dim::Px(self.largura.min(PROGRESSO)),
+            width: Dim::Px(self.largura.min(LARGO)),
             height: Dim::Px(GRAFICO),
             ..Style::default()
         };
@@ -341,8 +344,10 @@ impl Cartao<'_> {
                     ProgressValue::Fraction(f) => {
                         let cor = self.cor(*emphasis);
                         let parte = milionesimos(*f).clamp(0, 1_000_000);
-                        let w = i32::try_from(parte * i64::from(PROGRESSO) / 1_000_000).ok()?;
-                        let trilho = self.barra(self.no, PROGRESSO, 8, self.tema.border)?;
+                        let largo = i64::from(self.largura.min(LARGO));
+                        let w = i32::try_from(parte * largo / 1_000_000).ok()?;
+                        let largo = self.largura.min(LARGO);
+                        let trilho = self.barra(self.no, largo, 8, self.tema.border)?;
                         self.barra(trilho, w, 8, cor)?;
                     }
                     ProgressValue::Indeterminate => self.linha("Em andamento", 13, texto)?,
@@ -387,6 +392,13 @@ pub(crate) struct Montado {
     /// Os painéis.
     pub corpo: NodeId,
     pub alvos: Vec<Alvo>,
+}
+
+/// Os caracteres por linha num cartão de `largura` px lógicos: o da Cabine é
+/// mais estreito que a tela.
+fn colunas(largura: i32) -> usize {
+    let largura = usize::try_from(largura).unwrap_or(0);
+    (COLUNAS * largura.min(ESTREITO) / ESTREITO).max(8)
 }
 
 /// Põe o lugar da barra de título e os painéis da spec dentro de `pai`, que
@@ -445,7 +457,7 @@ pub(crate) fn montar(
                 arvore: a,
                 no,
                 tema,
-                colunas: COLUNAS / por_linha.max(1),
+                colunas: colunas(largura) / por_linha.max(1),
                 linhas: 0,
                 largura: painel - 12,
                 alvos: &mut alvos,
