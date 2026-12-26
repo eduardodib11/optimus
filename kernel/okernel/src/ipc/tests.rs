@@ -1,6 +1,7 @@
 //! Testes no host de `Endpoint`, `Reply` e do cancelamento por prazo.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use kabi::ObjectType;
 
@@ -153,4 +154,25 @@ fn buffer_de_ipc_so_alinhado_e_de_usuario() {
     }
     t.set_ipc_buffer(0).unwrap();
     assert_eq!(t.ipc_buffer(), None);
+}
+
+/// Filas que encheram e esvaziaram não seguram no heap mais do que o
+/// endpoint pagou, e quem sai do meio também devolve o lugar (T-881).
+#[test]
+fn filas_vazias_devolvem_a_memoria() {
+    let quota = MemoryQuota::root(4 << 20);
+    let ep = Endpoint::new(&quota).unwrap();
+    let all: Vec<_> = (0..64).map(|_| thread(&quota)).collect();
+    for t in &all {
+        ep.push_sender(t).unwrap();
+        ep.push_receiver(t).unwrap();
+    }
+    // Metade sai por prazo ou encerramento, a outra é atendida.
+    for t in &all[..32] {
+        assert!(ep.remove(t) && ep.remove(t));
+    }
+    while ep.pop_sender().is_some() && ep.pop_receiver().is_some() {}
+    let q = ep.queues.lock();
+    let kept = q.senders.capacity() + q.receivers.capacity();
+    assert!((kept * size_of::<Arc<Thread>>()) as u64 <= 2 * WaitQueue::<Arc<Thread>>::KEPT_BYTES);
 }
