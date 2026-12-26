@@ -36,6 +36,21 @@ impl Rect {
     }
 }
 
+/// Os tamanhos de tela do vídeo 2D, do maior ao menor (ADR 0091, T-872).
+pub const SIZES: [(u16, u16); 3] = [(1920, 1080), (1280, 720), (640, 480)];
+
+/// Os tamanhos de [`SIZES`] que cabem numa tela de `width` x `height`, do
+/// maior ao menor. O de 640x480 sempre entra: é o mínimo em que o texto da
+/// Faixa de Confiança cabe (ADR 0074).
+#[must_use]
+pub fn fitting_sizes(width: u32, height: u32) -> &'static [(u16, u16)] {
+    let first = SIZES
+        .iter()
+        .position(|&(w, h)| u32::from(w) <= width && u32::from(h) <= height)
+        .unwrap_or(SIZES.len() - 1);
+    &SIZES[first..]
+}
+
 /// Modo de vídeo (`XRGB8888`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mode {
@@ -429,6 +444,21 @@ mod tests {
 
     fn frame(buf: &mut [u8]) -> Buffer<'_> {
         Buffer::new(buf, 4, 4, 16).unwrap()
+    }
+
+    #[test]
+    fn os_tamanhos_que_cabem_na_tela() {
+        assert_eq!(fitting_sizes(1920, 1080), SIZES);
+        assert_eq!(fitting_sizes(2560, 1440), SIZES);
+        // O padrão do QEMU, 1280x800.
+        assert_eq!(fitting_sizes(1280, 800), &SIZES[1..]);
+        assert_eq!(fitting_sizes(1280, 720), &SIZES[1..]);
+        assert_eq!(fitting_sizes(1920, 1000), &SIZES[1..]);
+        assert_eq!(fitting_sizes(1024, 768), &SIZES[2..]);
+        // Tela menor que o mínimo, em pé ou sem informação: 640x480.
+        assert_eq!(fitting_sizes(320, 200), &SIZES[2..]);
+        assert_eq!(fitting_sizes(800, 1280), &SIZES[2..]);
+        assert_eq!(fitting_sizes(0, 0), &SIZES[2..]);
     }
 
     #[test]

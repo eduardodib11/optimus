@@ -268,6 +268,17 @@ impl<M: TableMemory> PageTables<M> {
         Ok(())
     }
 
+    /// Cria as tabelas que faltarem até a da folha de `virt`, sem escrever
+    /// nela: um [`map`](Self::map) posterior dessa página não aloca.
+    ///
+    /// # Errors
+    ///
+    /// Endereço inválido, folha grande no caminho ou falta de frame.
+    pub fn ensure(&mut self, virt: u64, size: PageSize, user: bool) -> Result<(), MapError> {
+        check(virt, size)?;
+        self.walk(virt, size.level(), Some(user)).map(drop)
+    }
+
     /// Desfaz o mapeamento da página `virt` e devolve o frame físico.
     /// Uma página de 4 KiB dentro de uma de 2 MiB divide a grande antes.
     ///

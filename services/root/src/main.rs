@@ -76,9 +76,13 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// porque a imagem sem depuração, da T-859, deixou folga na cota raiz) e
 /// 60 MiB com o `optfs` montando o volume (T-814: 4 MiB com o heap, o cache e
 /// a thread da senha; os manifestos somam 59,4 MiB na imagem do Cockpit, e o
-/// heap do kernel passa a 98 MiB para a cota raiz manter a folga).
+/// heap do kernel passa a 98 MiB para a cota raiz manter a folga) e
+/// 61 MiB com o `statd` (T-819, 512 KiB; o heap do kernel passa a 99 MiB) e
+/// 99 MiB com as telas até 1920x1080 (T-872: o `cockpit` em 40 MiB, o
+/// `displayd` em 8 MiB e o `virtio-gpu` em 10 MiB); o heap do kernel passa a
+/// 143 MiB.
 // Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 60 << 20;
+const SVCMGR_QUOTA: u64 = 99 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.

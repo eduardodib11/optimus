@@ -44,6 +44,10 @@ jobs:
       - name: Estado das CPUs no reset (só em falha)
         if: failure()
         run: tail -n 200 target/qemu-smp4.log || true
+      # O ai-router tem de responder em menos de 20 ms no Lite (T-842).
+      - name: IA em KVM (perfil lite)
+        if: always()
+        run: cargo xtask test ai --profile lite
       - name: Testes de kernel em KVM
         if: always()
         run: |

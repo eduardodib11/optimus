@@ -5,15 +5,17 @@
 - CPU do host: Intel(R) Xeon(R) Processor @ 2.10GHz
 - QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
 
-Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 24 MiB, falha.
+Contagens determinísticas de um quadro de 640x480 no tema e escala padrão. Gate: mais de 5% de piora em qualquer linha, ou cota acima de 48 MiB, falha.
 
 Na T-874 (ADR 0091) a base foi medida de novo, porque o desenho mudou: `repouso_misturados` passou de 66237 para 789926 (fundo, halo e moldura em tela cheia, desenhados uma vez e depois copiados), `boot_misturados` de 7218 para 10900 e `conversa_misturados` de 6423 para 9264 (a esfera com meridianos), e `superficies_bytes` ganhou a cópia da parte fixa. `tarefa_misturados` não mudou.
 
 Na T-875 só `tarefa_misturados` mudou, de 255386 para 329647: a spec ganhou o cartão, com os degraus, a face de vidro e a barra de título.
 
+Na T-872, `cota_bytes` passou de 18874368 (18 MiB) para 50331648 (48 MiB) porque as cotas são as da tela de 1920x1080, e o teto passou a ser o de 48 MiB da ADR 0091. Em 1920x1080 cada quadro tem 7,7 MiB, e o `cockpit` guarda três (superfície, quadro de trás e a parte fixa do núcleo, da T-874), além do acumulador que o `forge` aloca do tamanho do que preenche (até outros 7,7 MiB num cartão de tela cheia). Medido no QEMU (TCG) com um cartão de tela cheia, o `cockpit` passa com 34 MiB de cota; o manifesto dá 40. O heap mapeado do `displayd` é de 2 MiB em 1280x720 e 4 MiB em 1920x1080. Nada confere ainda o uso contra os 24 MiB do Lite (T-878).
+
 | Métrica | Valor |
 |---|---:|
-| `cota_bytes` | 18874368 |
+| `cota_bytes` | 50331648 |
 | `superficies_bytes` | 3542016 |
 | `boot_misturados` | 10900 |
 | `boot_apresentados` | 289280 |
@@ -73,4 +75,4 @@ Do cenário `cockpit: modos` (TCG, build de teste em depuração). Não valem pa
 
 Heap mapeado (segmentos de 2 MiB): `cockpit` 8 MiB, `displayd` 2 MiB.
 
-<!-- metricas: cota_bytes=18874368 superficies_bytes=3542016 boot_misturados=10900 boot_apresentados=289280 repouso_misturados=789926 repouso_apresentados=289280 conversa_misturados=9264 conversa_apresentados=289280 tarefa_misturados=329647 tarefa_apresentados=289280 foco_misturados=2033 foco_apresentados=289280 alerta_misturados=2647 alerta_apresentados=289280 resgate_misturados=4036 resgate_apresentados=289280 -->
+<!-- metricas: cota_bytes=50331648 superficies_bytes=3542016 boot_misturados=10900 boot_apresentados=289280 repouso_misturados=789926 repouso_apresentados=289280 conversa_misturados=9264 conversa_apresentados=289280 tarefa_misturados=329647 tarefa_apresentados=289280 foco_misturados=2033 foco_apresentados=289280 alerta_misturados=2647 alerta_apresentados=289280 resgate_misturados=4036 resgate_apresentados=289280 -->

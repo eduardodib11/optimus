@@ -89,10 +89,12 @@ impl FsError {
     pub const TooMany: FsError = FsError(5);
     /// Variante `Io`.
     pub const Io: FsError = FsError(6);
+    /// Variante `ReadOnly`.
+    pub const ReadOnly: FsError = FsError(7);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<FsError> {
         match v {
-            0 | 1 | 2 | 3 | 4 | 5 | 6 => Some(FsError(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => Some(FsError(v)),
             _ => None,
         }
     }

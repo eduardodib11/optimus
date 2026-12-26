@@ -107,10 +107,11 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
 
     /// Lê o bloco de `p` (do que está em memória ou do disco) e o confere;
     /// com a cifra devolve o texto claro.
-    fn fetch(&mut self, p: &BlockPtr) -> Result<[u8; BLOCK_SIZE], IoError> {
-        let mut b = [0u8; BLOCK_SIZE];
+    fn fetch(&mut self, p: &BlockPtr) -> Result<Box<[u8; BLOCK_SIZE]>, IoError> {
+        // Na caixa: a pilha do `optfs` é de 64 KiB, e a árvore é funda.
+        let mut b = Box::new([0u8; BLOCK_SIZE]);
         match self.staged.get(&p.addr) {
-            Some(s) => b = **s,
+            Some(s) => b.copy_from_slice(&s[..]),
             None => self.io.read(p.addr, &mut b)?,
         }
         match (self.cipher.as_deref(), p.integrity) {
@@ -119,7 +120,7 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
                 c.open(p.kind, p.addr, p.birth, &p.nonce, &tag, &mut b)?;
             }
             (None, Integrity::Hash) => {
-                if self.h.sha256(&b) != p.auth {
+                if self.h.sha256(&b[..]) != p.auth {
                     return Err(IoError::Integrity);
                 }
             }
@@ -146,9 +147,22 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
         prev: &optfs_format::Superblock,
         new: optfs_format::Superblock,
     ) -> Result<optfs_format::Superblock, IoError> {
+        self.commit_with(prev, new, |_| {})
+    }
+
+    /// Como [`Tx::commit`], com `seal` sobre o superbloco (o HMAC).
+    ///
+    /// # Errors
+    /// Os de [`Tx::commit`].
+    pub(crate) fn commit_with(
+        &mut self,
+        prev: &optfs_format::Superblock,
+        new: optfs_format::Superblock,
+        seal: impl FnOnce(&mut [u8; BLOCK_SIZE]),
+    ) -> Result<optfs_format::Superblock, IoError> {
         let blocks: Vec<(u64, &[u8; BLOCK_SIZE])> =
             self.staged.iter().map(|(a, b)| (*a, &**b)).collect();
-        let sb = crate::txg::commit(self.io, self.h, prev, new, blocks)?;
+        let sb = crate::txg::commit_with(self.io, self.h, prev, new, blocks, seal)?;
         self.staged.clear();
         self.alloc.confirmed(self.txg);
         Ok(sb)
@@ -160,7 +174,7 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
             return Err(IoError::Integrity);
         }
         let b = self.fetch(p)?;
-        let hd = NodeHeader::decode(&b).map_err(|_| IoError::Integrity)?;
+        let hd = NodeHeader::decode(&b[..]).map_err(|_| IoError::Integrity)?;
         if hd.addr != p.addr || hd.level != p.level || hd.txg != p.birth || hd.tree != self.tree {
             return Err(IoError::Integrity);
         }
@@ -281,11 +295,17 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
     ///
     /// # Errors
     /// [`IoError::Integrity`] se o bloco não confere.
-    pub fn read_data(&mut self, p: &BlockPtr) -> Result<[u8; BLOCK_SIZE], IoError> {
+    pub fn read_data(&mut self, p: &BlockPtr) -> Result<Box<[u8; BLOCK_SIZE]>, IoError> {
         if p.kind != PtrKind::Data || p.physical != 4096 {
             return Err(IoError::Integrity);
         }
         self.fetch(p)
+    }
+
+    /// Blocos tomados e liberados neste txg ([`Allocator::balance`]).
+    #[must_use]
+    pub(crate) fn balance(&self) -> (usize, usize) {
+        self.alloc.balance()
     }
 
     /// Txg do último snapshot: blocos nascidos até ele podem estar em um
@@ -331,14 +351,51 @@ impl<'a, IO: BlockIo, H: Sha256> Tx<'a, IO, H> {
     /// # Errors
     /// [`IoError::Integrity`] se algum nó não confere.
     pub fn mark_reachable(&mut self, roots: &[BlockPtr]) -> Result<(), IoError> {
-        let mut set = alloc::collections::BTreeSet::new();
         for r in roots {
-            self.collect(r, &mut set)?;
-        }
-        for b in set {
-            self.alloc.mark_used(b);
+            self.mark(r, None)?;
         }
         Ok(())
+    }
+
+    /// Marca no alocador o que a árvore de `root` alcança e ainda não estava
+    /// marcado; com `freed`, esses blocos ficam como liberados naquele txg.
+    /// Sem conjunto à parte: o mapa do alocador já diz por onde se passou, e a
+    /// memória não cresce com o que há no volume.
+    ///
+    /// # Errors
+    /// [`IoError::Integrity`] se algum nó não confere.
+    pub(crate) fn mark(&mut self, root: &BlockPtr, freed: Option<u64>) -> Result<(), IoError> {
+        if root.is_null() || !self.take(root.addr, freed) {
+            return Ok(());
+        }
+        match self.read(root)? {
+            Node::Internal(v) => {
+                for (_, c) in &v {
+                    self.mark(c, freed)?;
+                }
+            }
+            Node::Leaf(v) => {
+                for (k, x) in &v {
+                    if k.kind == optfs_format::KeyKind::Extent && x.first() == Some(&1) {
+                        let p = BlockPtr::decode(&x[1..]).map_err(|_| IoError::Integrity)?;
+                        self.take(p.addr, freed);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Marca `block`; `false` se já estava.
+    fn take(&mut self, block: u64, freed: Option<u64>) -> bool {
+        if self.alloc.is_used(block) {
+            return false;
+        }
+        self.alloc.mark_used(block);
+        if let Some(txg) = freed {
+            self.alloc.free(txg, block);
+        }
+        true
     }
 
     /// Libera, no txg corrente, os blocos em uso que nenhuma das árvores

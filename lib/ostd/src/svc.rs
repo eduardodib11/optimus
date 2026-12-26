@@ -242,6 +242,28 @@ impl Session {
         crate::cap::info(self.control).map(|i| i.badge)
     }
 
+    /// `health()` (1.7): o que o `svcmgr` conta para o `statd`. Só quem provê
+    /// `optimus.sys.Status` recebe.
+    ///
+    /// # Errors
+    ///
+    /// `AccessDenied` se o `svcmgr` recusou; os da chamada IPC.
+    pub fn health_until(&mut self, until: u64) -> Result<osvc::Health, Error> {
+        let mut body = [0u8; osvc::MAX_SHORT_BYTES];
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::Health),
+            &[],
+            &mut body,
+            until,
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        osvc::decode_health(&body[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
     /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
     /// 0 se não há nenhuma (morreu e não voltou). Com prazo, para quem
     /// pergunta em laço (o `netd` e o `memd`). Só quem provê
@@ -267,6 +289,37 @@ impl Session {
             return Err(Error::AccessDenied);
         }
         osvc::decode_instance(&body[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
+    /// `folder(badge)` (1.7): a pasta do badge que o `svcmgr` cunhou de uma
+    /// necessidade `fs:dir:`, decodificada de `out` (que precisa de
+    /// [`osvc::MAX_FOLDER_BYTES`]): se aceita escrita e o caminho relativo à
+    /// raiz do volume. Só o `optfs` recebe resposta.
+    ///
+    /// # Errors
+    ///
+    /// Os do kernel (`TimedOut` no prazo), `AccessDenied` se o `svcmgr`
+    /// recusar e `InvalidArgument` para resposta fora do protocolo.
+    pub fn folder_until<'b>(
+        &mut self,
+        badge: u64,
+        out: &'b mut [u8],
+        until: u64,
+    ) -> Result<(bool, &'b str), Error> {
+        let mut req = [0u8; osvc::MAX_SHORT_BYTES];
+        let n = osvc::encode_folder_request(badge, &mut req).map_err(|_| Error::InvalidArgument)?;
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::Folder),
+            &req[..n],
+            out,
+            until,
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        osvc::decode_folder(&out[..m]).map_err(|_| Error::InvalidArgument)
     }
 
     /// `driver(index)` (1.1): o driver `index` do conjunto compilado, com

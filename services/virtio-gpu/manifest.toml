@@ -1,6 +1,7 @@
 # Driver do virtio-gpu 2D (T-416; ADR 0042, 0046 e 0047): casa com o
 # dispositivo virtio moderno de vídeo (`1af4:1050`). Não parte no boot; o
-# `devmgr` o parte com `bar4`, `irq0`, `dma` e `cfg` do nó.
+# `devmgr` o parte com `bar4`, `irq0`, `dma` e `cfg` do nó. A cota cobre o
+# quadro de 1920x1080 (8 MiB, T-872).
 [service]
 name = "virtio-gpu"
 binary = "virtio-gpu"
@@ -8,7 +9,7 @@ priority = 120
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:2304KiB", "kernel:debug"]
+needs = ["mem:quota:10MiB", "kernel:debug"]
 provides = ["optimus.display.DisplayDevice@1.0"]
 
 [match]

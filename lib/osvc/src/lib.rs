@@ -41,10 +41,17 @@ pub enum Method {
     /// `optimus.net.Socket` ou `optimus.mem.Mem`): a geração da instância viva de `id`, 0 se
     /// não há nenhuma.
     Instance = 10,
+    /// `health() -> Health` (1.7; só para quem provê `optimus.sys.Status`):
+    /// serviços reiniciados e faltas de DMA (T-819; ADR 0089, item 3).
+    Health = 11,
+    /// `folder(badge) -> Folder` (1.8; só para quem provê
+    /// `optimus.fs.Directory`): a pasta do badge que o `svcmgr` cunhou de uma
+    /// necessidade `fs:dir:` (ADR 0083, item 2).
+    Folder = 12,
 }
 
 /// Versão menor do protocolo.
-pub const MINOR: u16 = 6;
+pub const MINOR: u16 = 8;
 
 /// `SvcError` no fio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +99,8 @@ pub fn label(m: Method) -> u64 {
         Method::NetPolicy => 4,
         Method::NetDns => 5,
         Method::Instance => 6,
+        Method::Health => 7,
+        Method::Folder => 8,
         _ => 0,
     };
     (u64::from(interface_id()) << 32) | (minor << 16) | m as u64
@@ -116,6 +125,8 @@ pub fn method_of(label: u64) -> Option<Method> {
         8 => Method::NetPolicy,
         9 => Method::NetDns,
         10 => Method::Instance,
+        11 => Method::Health,
+        12 => Method::Folder,
         _ => return None,
     })
 }
@@ -143,6 +154,9 @@ pub const KIND_CONTROL: u8 = 0;
 /// `kind` de `mem:`; a cota do processo tem `index` [`QUOTA_INDEX`] e a de
 /// páginas grandes, a posição em `needs`.
 pub const KIND_MEM: u8 = 2;
+/// `kind` de `fs:`: o endpoint de uma pasta; `name_hash` é o do caminho do
+/// manifesto (`/data/ai`).
+pub const KIND_FS: u8 = 4;
 /// `kind` de uma interface provida.
 pub const KIND_PROVIDE: u8 = 6;
 /// `index` da cota do processo.
@@ -198,6 +212,15 @@ impl Boot {
         self.caps()
             .iter()
             .find(|c| c.kind == KIND_MEM && c.index != QUOTA_INDEX)
+            .map(|c| c.handle)
+    }
+
+    /// O endpoint da pasta cujo caminho no manifesto tem o hash `name_hash`.
+    #[must_use]
+    pub fn folder(&self, name_hash: u32) -> Option<u32> {
+        self.caps()
+            .iter()
+            .find(|c| c.kind == KIND_FS && c.name_hash == name_hash)
             .map(|c| c.handle)
     }
 
@@ -377,6 +400,99 @@ pub fn decode_instance(body: &[u8]) -> oidl_rt::Result<u16> {
     let generation = r.u16()?;
     r.finish()?;
     Ok(generation)
+}
+
+/// Cabeça de `folder(badge: u64)`.
+const FOLDER_REQUEST: usize = 8;
+/// Cabeça de `Folder`: `write` e o ponteiro de `path`.
+const FOLDER_HEAD: usize = 12;
+/// Maior caminho de pasta.
+pub const MAX_FOLDER: usize = 255;
+/// Maior corpo da resposta de `folder`.
+pub const MAX_FOLDER_BYTES: usize = FOLDER_HEAD + MAX_FOLDER + 8;
+
+/// Codifica o pedido de `folder`.
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] sem espaço em `out`.
+pub fn encode_folder_request(badge: u64, out: &mut [u8]) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, FOLDER_REQUEST)?;
+    w.u64(badge)?;
+    Ok(w.finish())
+}
+
+/// Decodifica o pedido de `folder`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_folder_request(body: &[u8]) -> oidl_rt::Result<u64> {
+    let mut r = Reader::new(body, FOLDER_REQUEST)?;
+    let badge = r.u64()?;
+    r.finish()?;
+    Ok(badge)
+}
+
+/// Codifica a resposta de `folder`: se aceita escrita e o caminho relativo à
+/// raiz do volume.
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] acima de [`MAX_FOLDER`] ou sem espaço.
+pub fn encode_folder(write: bool, path: &str, out: &mut [u8]) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, FOLDER_HEAD)?;
+    w.bool(write)?;
+    w.seek(4);
+    w.string(path, MAX_FOLDER)?;
+    Ok(w.finish())
+}
+
+/// Decodifica a resposta de `folder`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_folder(body: &[u8]) -> oidl_rt::Result<(bool, &str)> {
+    let mut r = Reader::new(body, FOLDER_HEAD)?;
+    let write = r.bool()?;
+    r.seek(4);
+    let path = r.string(MAX_FOLDER)?;
+    r.finish()?;
+    Ok((write, path))
+}
+
+/// Cabeça da resposta de `health`: os dois `u32`.
+const HEALTH_HEAD: usize = 8;
+
+/// O que o `svcmgr` conta para o `statd`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Serviços que partiram mais de uma vez desde o boot.
+    pub restarted: u32,
+    /// Drivers que o `devmgr` parou por falta de DMA (ADR 0051).
+    pub dma_faults: u32,
+}
+
+/// Codifica a resposta de `health` (o pedido é vazio).
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] sem espaço em `out`.
+pub fn encode_health(h: Health, out: &mut [u8]) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, HEALTH_HEAD)?;
+    w.u32(h.restarted)?;
+    w.u32(h.dma_faults)?;
+    Ok(w.finish())
+}
+
+/// Decodifica a resposta de `health`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_health(body: &[u8]) -> oidl_rt::Result<Health> {
+    let mut r = Reader::new(body, HEALTH_HEAD)?;
+    let h = Health {
+        restarted: r.u32()?,
+        dma_faults: r.u32()?,
+    };
+    r.finish()?;
+    Ok(h)
 }
 
 /// Cabeça de `driver(index: u16)`.

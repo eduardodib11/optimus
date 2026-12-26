@@ -40,6 +40,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-router"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -320,6 +332,7 @@ version = "0.1.0"
 dependencies = [
  "kabi",
  "odev",
+ "oman",
  "onet",
  "optcrypt",
  "toml",
@@ -734,6 +747,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "router-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "router-treino"
+version = "0.1.0"
+dependencies = [
+ "ai-router",
+]
+
+[[package]]
 name = "rtcd"
 version = "0.1.0"
 dependencies = [
@@ -785,6 +815,18 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "statd"
+version = "0.1.0"
+dependencies = [
+ "kabi",
+ "ohud",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "storaged"
@@ -953,6 +995,7 @@ version = "0.1.0"
 name = "virtio-gpu"
 version = "0.1.0"
 dependencies = [
+ "gpu-hal",
  "oidl-rt",
  "optcrypt",
  "ostd",
