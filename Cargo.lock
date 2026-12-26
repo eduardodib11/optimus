@@ -22,6 +22,7 @@ dependencies = [
  "oidl-rt",
  "ojson",
  "ops",
+ "optcrypt",
  "policyd",
 ]
 
