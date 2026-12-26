@@ -402,9 +402,7 @@ impl<M: Mundo> Execucao<'_, M> {
         // Antes do primeiro passo de um plano que muda arquivos (ADR 0083,
         // item 5). Sem como desfazer, ele não acontece.
         if f.interface == ARQUIVOS && muda(f) && self.estado.retratado != Some(self.estado.planos) {
-            self.mundo.retrato().map_err(|_| {
-                da_ferramenta("não consegui guardar o estado para desfazer".to_string())
-            })?;
+            self.retrata()?;
             self.estado.retratado = Some(self.estado.planos);
         }
         let r = self.chama(f, step, c);
@@ -536,6 +534,23 @@ impl<M: Mundo> Execucao<'_, M> {
             let r = self.mundo.chama(f, corpo, saida);
             if r != Err(Queda::Ausente) || self.mundo.agora() >= ate {
                 return Ok(r);
+            }
+            self.mundo.dorme(RITMO);
+            self.estado.segue(self.mundo).map_err(limpa)?;
+        }
+    }
+
+    /// Pede o snapshot, e espera o serviço de arquivos que está voltando: o
+    /// passo ainda não saiu, então pedir de novo não repete nada.
+    fn retrata(&mut self) -> Result<(), Failed<Parada>> {
+        let ate = self.mundo.agora().saturating_add(VOLTA);
+        loop {
+            if self.mundo.retrato().is_ok() {
+                return Ok(());
+            }
+            if self.mundo.agora() >= ate {
+                let motivo = "não consegui guardar o estado para desfazer";
+                return Err(da_ferramenta(motivo.to_string()));
             }
             self.mundo.dorme(RITMO);
             self.estado.segue(self.mundo).map_err(limpa)?;
