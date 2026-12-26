@@ -5,6 +5,7 @@ use core::arch::asm;
 
 use crate::arch::Avx2;
 use crate::float::{Halves, Lanes};
+use crate::quant::{Q8_0_BYTES, Q8_0_LEN};
 use crate::scalar::float::exp_consts::{HIGH, LN2_HIGH, LN2_LOW, LOG2_E, LOW, POLY};
 
 const fn all(x: f32) -> [u32; 8] {
@@ -230,6 +231,59 @@ binary!(
     rotate, Lanes, "32",
     concat!("vmovsldup ymm1, [{x}]\n", "vmovshdup ymm2, [{x}]\n", "vpermilps ymm3, ymm0, 0xb1\n", "vmulps ymm3, ymm3, ymm2\n", "vfmaddsub213ps ymm0, ymm1, ymm3\n")
 );
+
+/// `y += a * x`, com `x` em blocos `Q8_0`: 32 valores por volta.
+pub fn axpy_q80(_: Avx2, y: &mut [[f32; Q8_0_LEN]], a: f32, x: &[[u8; Q8_0_BYTES]]) {
+    let n = y.len().min(x.len());
+    if n == 0 {
+        return;
+    }
+    // SAFETY: `Avx2` prova as extensões. O bloco dá `n` voltas e cada uma lê
+    // um bloco de `x` (34 bytes) e lê e grava um de `y` (32 `f32`); `n` é o
+    // menor dos tamanhos. Lê também `a`. Os registradores que escreve vão
+    // declarados.
+    unsafe {
+        asm!(
+            "vbroadcastss ymm15, dword ptr [{a}]",
+            "2:",
+            "movzx eax, word ptr [{x}]",
+            "vmovd xmm0, eax",
+            "vcvtph2ps xmm0, xmm0",
+            "vbroadcastss ymm0, xmm0",
+            "vmulps ymm0, ymm0, ymm15",
+            "prefetcht0 [{x} + 2048]",
+            "vpmovsxbd ymm1, qword ptr [{x} + 2]",
+            "vpmovsxbd ymm2, qword ptr [{x} + 10]",
+            "vpmovsxbd ymm3, qword ptr [{x} + 18]",
+            "vpmovsxbd ymm4, qword ptr [{x} + 26]",
+            "vcvtdq2ps ymm1, ymm1",
+            "vcvtdq2ps ymm2, ymm2",
+            "vcvtdq2ps ymm3, ymm3",
+            "vcvtdq2ps ymm4, ymm4",
+            "vfmadd213ps ymm1, ymm0, [{y}]",
+            "vfmadd213ps ymm2, ymm0, [{y} + 32]",
+            "vfmadd213ps ymm3, ymm0, [{y} + 64]",
+            "vfmadd213ps ymm4, ymm0, [{y} + 96]",
+            "vmovups [{y}], ymm1",
+            "vmovups [{y} + 32], ymm2",
+            "vmovups [{y} + 64], ymm3",
+            "vmovups [{y} + 96], ymm4",
+            "add {x}, 34",
+            "sub {y}, -128",
+            "dec {n}",
+            "jnz 2b",
+            "vzeroupper",
+            x = inout(reg) x.as_ptr() => _,
+            y = inout(reg) y.as_mut_ptr() => _,
+            n = inout(reg) n => _,
+            a = in(reg) &raw const a,
+            out("rax") _,
+            out("ymm0") _, out("ymm1") _, out("ymm2") _, out("ymm3") _,
+            out("ymm4") _, out("ymm15") _,
+            options(nostack),
+        );
+    }
+}
 
 /// Um bloco só sobre `y`.
 macro_rules! unary {

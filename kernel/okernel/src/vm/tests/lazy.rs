@@ -100,7 +100,7 @@ fn publicar_instala_em_todos_os_espacos() {
     assert!(frame_b == frame && !perms_b.write);
     assert_eq!(mo.publish(3, 1), Err(Error::InvalidArgument), "ausente");
     // Fora da faixa de `b` (página 0) e espaço já sem região do objeto.
-    b.lock().unmap(U + 16 * P, 3 * P).unwrap();
+    unmap_from(&b, U + 16 * P, 3 * P).unwrap();
     mo.commit(3, 1, true).unwrap();
     assert!(a.lock().query(U + 3 * P).is_some());
     assert!(b.lock().query(U + 18 * P).is_none());
@@ -109,9 +109,164 @@ fn publicar_instala_em_todos_os_espacos() {
         a.lock().map(U + 32 * P, &mo, 0, P, RW, RW),
         Err(Error::InvalidArgument)
     );
-    drop(b);
-    // A entrada do espaço morto sai na limpeza do próximo mapeamento.
-    mo.map_into(&a, U + 64 * P, 0, P, RW, RW).unwrap();
+}
+
+/// Entradas e lugares da lista de espaços de um objeto `LAZY`.
+fn listed(mo: &MemoryObject) -> (usize, usize) {
+    match &mo.store {
+        Store::Lazy(lazy) => lazy.lock().listed(),
+        _ => panic!("objeto sem `LAZY`"),
+    }
+}
+
+/// T-869: a lista do objeto guarda uma referência fraca por espaço, que
+/// seguraria o bloco dele no heap. O espaço morto sai na hora, sem esperar
+/// outro `vm_map`, e a lista vazia não ocupa nada.
+#[test]
+fn espaco_morto_sai_da_lista_do_objeto() {
+    let (_, p) = platform(1000);
+    let quota = MemoryQuota::root(1 << 24);
+    let mo = Arc::new(MemoryObject::new_lazy(&quota, 4 * P, p).unwrap());
+    let used = quota.used();
+    let spaces: Vec<_> = (0..64).map(|_| space(&quota, p)).collect();
+    for s in &spaces {
+        mo.map_into(s, U, 0, P, RW, RW).unwrap();
+        mo.map_into(s, U + 8 * P, P, P, RW, RW).unwrap();
+    }
+    assert_eq!(listed(&mo).0, 64, "um por espaço, não por região");
+    drop(spaces);
+    assert_eq!(listed(&mo), (0, 0));
+    assert_eq!(quota.used(), used);
+}
+
+/// O espaço sai da lista na última região do objeto, e só nela; `vm_map`
+/// que falha não o põe lá.
+#[test]
+fn unmap_da_ultima_regiao_tira_o_espaco_da_lista() {
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let [mo, other] = [4, 4].map(|n| Arc::new(MemoryObject::new_lazy(&quota, n * P, p).unwrap()));
+    let a = space(&quota, p);
+    assert!(mo.map_into(&a, U + 1, 0, P, RW, RW).is_err());
+    assert_eq!(listed(&mo), (0, 0));
+    mo.map_into(&a, U, 0, 4 * P, RW, RW).unwrap();
+    other.map_into(&a, U + 4 * P, 0, P, RW, RW).unwrap();
+    mo.map_into(&a, U + 8 * P, 0, P, RW, RW).unwrap();
+    // Um buraco no meio: a região vira duas.
+    unmap_from(&a, U + P, P).unwrap();
+    assert_eq!((listed(&mo).0, a.lock().regions()), (1, 4));
+    // Sai o resto da primeira e o outro objeto; `mo` segue noutra região.
+    unmap_from(&a, U, 5 * P).unwrap();
+    assert_eq!((listed(&mo).0, listed(&other)), (1, (0, 0)));
+    mo.commit(0, 1, true).unwrap();
+    assert!(a.lock().query(U + 8 * P).is_some());
+    unmap_from(&a, U, 16 * P).unwrap();
+    assert_eq!((listed(&mo), a.lock().regions()), ((0, 0), 0));
+    // De volta, continua recebendo as páginas publicadas.
+    mo.map_into(&a, U, 0, 4 * P, RW, RW).unwrap();
+    mo.commit(1, 1, true).unwrap();
+    assert!(a.lock().query(U + P).is_some());
+}
+
+/// Sem memória para a lista do que sai, o `vm_unmap` anda uma região por
+/// vez em vez de falhar: é ele que devolve memória.
+#[test]
+fn unmap_sem_memoria_no_heap() {
+    use crate::vm::aspace::tests::NO_MEMORY;
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let eager = Arc::new(MemoryObject::new(&quota, P, p).unwrap());
+    let lazies: Vec<_> = (0..5)
+        .map(|_| Arc::new(MemoryObject::new_lazy(&quota, 4 * P, p).unwrap()))
+        .collect();
+    let used = quota.used();
+    let a = space(&quota, p);
+    for (i, mo) in (0..).zip(&lazies) {
+        mo.map_into(&a, U + 8 * i * P, 0, 4 * P, RW, RW).unwrap();
+        eager
+            .map_into(&a, U + (8 * i + 5) * P, 0, P, RW, RW)
+            .unwrap();
+    }
+    // Corta a primeira e a última: as duas continuam na lista.
+    NO_MEMORY.set(true);
+    let done = unmap_from(&a, U + P, 33 * P);
+    NO_MEMORY.set(false);
+    assert_eq!(done, Ok(()));
+    let left: Vec<_> = lazies.iter().map(|mo| listed(mo).0).collect();
+    assert_eq!(left, [1, 0, 0, 0, 1]);
+    assert_eq!(a.lock().regions(), 3, "a comum depois da última ficou");
+    unmap_from(&a, U, 64 * P).unwrap();
+    assert!(lazies.iter().all(|mo| listed(mo) == (0, 0)));
+    drop(a);
+    assert_eq!(quota.used(), used);
+}
+
+/// Um `vm_map` entre o `unmap` e a saída da lista vence: o espaço fica.
+#[test]
+fn mapear_de_novo_antes_de_sair_da_lista() {
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let mo = Arc::new(MemoryObject::new_lazy(&quota, 2 * P, p).unwrap());
+    let a = space(&quota, p);
+    mo.map_into(&a, U, 0, P, RW, RW).unwrap();
+    let gone = a.lock().unmap(U, P).unwrap();
+    mo.map_into(&a, U, 0, P, RW, RW).unwrap();
+    gone.unlist();
+    assert_eq!(listed(&mo).0, 1);
+    mo.commit(0, 1, true).unwrap();
+    assert!(a.lock().query(U).is_some());
+}
+
+/// O espaço que morre com a trava do objeto na mão (a última referência era
+/// a que `mem_op` promoveu) não espera por ela: sai quando ela é solta.
+#[test]
+fn espaco_que_morre_com_a_trava_do_objeto_na_mao() {
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let mo = Arc::new(MemoryObject::new_lazy(&quota, 2 * P, p).unwrap());
+    let (a, b) = (space(&quota, p), space(&quota, p));
+    mo.map_into(&a, U, 0, P, RW, RW).unwrap();
+    mo.map_into(&b, U, 0, P, RW, RW).unwrap();
+    let Store::Lazy(lazy) = &mo.store else {
+        panic!("LAZY")
+    };
+    let held = lazy.lock();
+    drop(a);
+    assert_eq!(held.listed().0, 2, "ainda na lista");
+    drop(held);
+    assert_eq!(listed(&mo).0, 1);
+}
+
+/// Espaços que nascem, mapeiam, desmapeiam e morrem em várias threads,
+/// com `mem_op` no mesmo objeto: no fim a lista está vazia e a cota, de
+/// volta.
+#[test]
+fn lista_vazia_depois_de_threads_concorrentes() {
+    let (_, p) = platform(10_000);
+    let quota = MemoryQuota::root(1 << 26);
+    let mo = Arc::new(MemoryObject::new_lazy(&quota, 2 * P, p).unwrap());
+    let used = quota.used();
+    std::thread::scope(|s| {
+        for t in 0..4 {
+            let (mo, quota) = (&mo, &quota);
+            s.spawn(move || {
+                for i in 0..500 {
+                    if t == 0 {
+                        mo.commit(0, 2, true).unwrap();
+                        mo.decommit(0, 2).unwrap();
+                        continue;
+                    }
+                    let a = space(quota, p);
+                    mo.map_into(&a, U, 0, 2 * P, RW, RW).unwrap();
+                    if i % 2 == 0 {
+                        unmap_from(&a, U, 2 * P).unwrap();
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(listed(&mo), (0, 0));
+    assert_eq!(quota.used(), used);
 }
 
 const RAW: Perms = Perms {

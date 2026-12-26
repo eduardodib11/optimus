@@ -22,6 +22,7 @@
 //! devolver não tomam trava e servem a qualquer núcleo.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::Error;
@@ -346,6 +347,84 @@ impl Charge {
         let less = less.min(self.bytes);
         self.quota.give_back(less);
         self.bytes -= less;
+    }
+
+    /// Garante lugar para mais `extra` itens em `v`, um vetor cobrado pela
+    /// capacidade a `item` bytes por lugar: o dobro do que há ou, se a cota
+    /// ou o heap não derem, só o que falta.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::QuotaExceeded`] sem cota ou memória; nada muda.
+    pub(crate) fn reserve<T>(
+        &mut self,
+        v: &mut Vec<T>,
+        extra: usize,
+        item: u64,
+    ) -> Result<(), Error> {
+        let missing = extra.saturating_sub(v.capacity() - v.len());
+        if missing == 0 {
+            return Ok(());
+        }
+        for more in [v.capacity().max(missing), missing] {
+            let bytes = (more as u64)
+                .checked_mul(item)
+                .ok_or(Error::QuotaExceeded)?;
+            if self.grow(bytes).is_ok() {
+                // A capacidade nova é a cobrada: `more` além da de antes.
+                let room = v.capacity() - v.len() + more;
+                if v.try_reserve_exact(room).is_ok() {
+                    return Ok(());
+                }
+                self.shrink(bytes);
+            }
+        }
+        Err(Error::QuotaExceeded)
+    }
+
+    /// Depois de tirar itens de `v`, cobrado como em
+    /// [`reserve`](Self::reserve): devolve a memória que sobra ([`compact`])
+    /// e o que ela custava.
+    pub(crate) fn release_spare<T>(&mut self, v: &mut Vec<T>, item: u64) {
+        let before = v.capacity();
+        compact(v);
+        self.shrink((before - v.capacity()) as u64 * item);
+    }
+
+    /// Desfaz um [`reserve`](Self::reserve) que não foi usado: `v` volta à
+    /// capacidade `capacity`, de antes dele.
+    pub(crate) fn unreserve<T>(&mut self, v: &mut Vec<T>, capacity: usize, item: u64) {
+        let before = v.capacity();
+        shrink_to(v, capacity);
+        self.shrink((before - v.capacity()) as u64 * item);
+    }
+}
+
+/// Capacidade abaixo da qual [`compact`] não encolhe um vetor com itens.
+const MIN_COMPACT: usize = 8;
+
+/// Devolve ao heap a memória que sobra em `v` depois de tirar itens: vazio,
+/// toda; com um quarto ocupado ou menos, deixa de duas a quatro vezes o
+/// ocupado. A folga fica sempre abaixo de quatro lugares por item.
+pub(crate) fn compact<T>(v: &mut Vec<T>) {
+    let (len, before) = (v.len(), v.capacity());
+    if len == 0 {
+        shrink_to(v, 0);
+    } else if before >= MIN_COMPACT && len <= before / 4 {
+        shrink_to(v, (2 * len).max(MIN_COMPACT / 2).next_power_of_two());
+    }
+}
+
+/// Troca o vetor por um de `capacity` lugares, se couber e for menor. Sem
+/// memória para ele, fica o de antes.
+fn shrink_to<T>(v: &mut Vec<T>, capacity: usize) {
+    if capacity >= v.capacity() || capacity < v.len() {
+        return;
+    }
+    let mut smaller = Vec::new();
+    if smaller.try_reserve_exact(capacity).is_ok() {
+        smaller.append(v);
+        *v = smaller;
     }
 }
 

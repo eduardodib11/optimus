@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::Level;
-use crate::kernels::tests::{Lcg, levels, scalar};
+use crate::kernels::tests::{Lcg, levels, scalar, weights_at};
 use crate::quant::f16_to_f32;
 
 /// Tolerância dos níveis SIMD contra o escalar (ADR 0084, item 2), relativa
@@ -262,4 +262,58 @@ fn tamanhos_diferentes_sao_recusados() {
     assert_eq!(k.mul_f16(&[0; 23], &x, &mut y), Err(ShapeError));
     assert_eq!(k.mul_bf16(&[], &[], &mut y), Err(ShapeError));
     assert_eq!(store_f16(&x, &mut [0; 7]), Err(ShapeError));
+}
+
+/// Blocos `Q8_0` com as escalas no lugar e inteiros ao acaso.
+#[test]
+fn soma_escalada_de_q8_0() {
+    let mut rng = Lcg(9);
+    for blocks in [1, 2, 4, 7] {
+        let x = weights_at(5, blocks, 34, 0, 1);
+        let y: Vec<f32> = rng.vec(32 * blocks);
+        let values: Vec<f64> = x
+            .chunks(34)
+            .flat_map(|b| {
+                let d = f64::from(f16_to_f32(u16::from_le_bytes([b[0], b[1]])));
+                b[2..].iter().map(move |&q| d * f64::from(q.cast_signed()))
+            })
+            .collect();
+        let exact: Vec<f64> = y
+            .iter()
+            .zip(&values)
+            .map(|(&y, &x)| f64::from(y) + 0.75 * x)
+            .collect();
+        compare_abs(&exact, &|k, out| k.axpy_q80(out, 0.75, &x).unwrap(), &y);
+    }
+    let k = Kernels::detect();
+    assert_eq!(k.axpy_q80(&mut [0.0; 33], 1.0, &[0; 34]), Err(ShapeError));
+    assert_eq!(k.axpy_q80(&mut [0.0; 32], 1.0, &[0; 33]), Err(ShapeError));
+    assert_eq!(k.axpy_q80(&mut [0.0; 64], 1.0, &[0; 34]), Err(ShapeError));
+}
+
+/// Como [`compare`], com o erro medido sobre as parcelas: a soma pode dar
+/// perto de zero.
+fn compare_abs(exact: &[f64], f: &dyn Fn(Kernels, &mut [f32]), y: &[f32]) {
+    let run = |k: Kernels| {
+        let mut out = y.to_vec();
+        f(k, &mut out);
+        out
+    };
+    let want = run(scalar());
+    for (i, (&w, &e)) in want.iter().zip(exact).enumerate() {
+        near(w, e, f64::from(y[i]).abs() + e.abs() + 1.0, 2.0e-7);
+    }
+    for k in levels() {
+        let got = run(k);
+        for (&g, &w) in got.iter().zip(&want) {
+            near(g, f64::from(w), f64::from(w).abs() + 1.0, TOLERANCE);
+        }
+        if k.level() == Level::Sse2 {
+            assert!(
+                got.iter()
+                    .zip(&want)
+                    .all(|(g, w)| g.to_bits() == w.to_bits())
+            );
+        }
+    }
 }
