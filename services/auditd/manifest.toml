@@ -1,0 +1,22 @@
+# `auditd` (T-836; ADR 0086): grava as decisões sobre os passos da IA num log
+# encadeado em `/data/audit`, com as épocas assinadas pelo `keyd`. `Audit@1` é
+# do `policyd`, do `ai-exec` e do `fetchd`; ninguém lê nem apaga por ele. Sem o
+# volume desbloqueado, todo registro é recusado, o que nega R2 e R3.
+[service]
+name = "auditd"
+binary = "auditd"
+priority = 140
+restart = "always"
+
+[capabilities]
+needs = [
+  "mem:quota:768KiB",
+  "kernel:debug",
+  "fs:dir:/data/audit:rw",
+  "svc:optimus.keyd.Keyring@1?",
+  "svc:optimus.time.Clock@1?",
+]
+provides = ["optimus.audit.Audit@1.0"]
+
+[limits]
+max_threads = 1
