@@ -101,6 +101,8 @@ struct Falso {
     /// Quantas chamadas já tinham saído a cada snapshot pedido. `None`: o
     /// `optfs` não consegue guardar o estado.
     retratos: Option<Vec<usize>>,
+    /// Quantas vezes o `retrato` acha o serviço de arquivos fora do ar.
+    retrato_fora: usize,
     /// O que cada geração do planejador e do leitor devolve.
     planos: VecDeque<(u16, String, Fim)>,
     leituras: VecDeque<(String, Fim)>,
@@ -138,6 +140,7 @@ impl Falso {
             respostas: BTreeMap::new(),
             chamadas: Vec::new(),
             retratos: Some(Vec::new()),
+            retrato_fora: 0,
             planos: VecDeque::new(),
             leituras: VecDeque::new(),
             sem_modelo: false,
@@ -275,6 +278,10 @@ impl Mundo for Falso {
     }
 
     fn retrato(&mut self) -> Result<(), Queda> {
+        if self.retrato_fora > 0 {
+            self.retrato_fora -= 1;
+            return Err(Queda::Ausente);
+        }
         let retratos = self.retratos.as_mut().ok_or(Queda::Ausente)?;
         retratos.push(self.chamadas.len());
         Ok(())
@@ -1216,4 +1223,13 @@ fn depois_de_um_forget_o_passo_em_arquivos_pede_outro_snapshot() {
         .responde("files.trash", vazia())
         .roda(comando(plano));
     assert_eq!(m.retratos.as_ref().map(Vec::len), Some(2), "{}", m.texto);
+}
+
+#[test]
+fn o_snapshot_espera_o_servico_de_arquivos_que_esta_voltando() {
+    let mut m = Falso::novo().responde("files.trash", vazia());
+    m.retrato_fora = 3;
+    let m = m.roda(comando("files.trash(\"a.txt\")"));
+    assert_eq!(m.retratos, Some(vec![0]), "{}", m.cartao());
+    assert_eq!(m.chamadas.len(), 1, "{:?}", m.chamadas);
 }
