@@ -44,6 +44,12 @@ impl<IO: BlockIo, S: Slots> CachedIo<IO, S> {
         &self.inner
     }
 
+    /// O dispositivo de baixo, para configurá-lo. Ler ou gravar por aqui
+    /// deixaria o cache velho.
+    pub fn inner_mut(&mut self) -> &mut IO {
+        &mut self.inner
+    }
+
     /// O dispositivo de baixo.
     pub fn into_inner(self) -> IO {
         self.inner
