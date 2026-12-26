@@ -66,7 +66,7 @@ pub enum NeedKind {
     Mem = 2,
     /// Dispositivo (`dev:`); as regras de `[match]` de um driver (T-401).
     Dev = 3,
-    /// Diretório (`fs:`), fora do M3.
+    /// Diretório (`fs:dir:`, ADR 0083): o caminho e `ro` ou `rw`.
     Fs = 4,
     /// Capability de origem do kernel (`kernel:`).
     Kernel = 5,
@@ -365,6 +365,10 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
     match prefix {
         "svc" => {
             let (name, major, minor) = version(rest)?;
+            // O endpoint das pastas vai pela `fs:dir:`, que diz qual delas.
+            if name == oman::DIRECTORY {
+                return err(format!("{service}: {item:?}: peça a pasta com `fs:dir:`"));
+            }
             Ok(Need {
                 kind: NeedKind::Svc,
                 optional,
@@ -395,16 +399,19 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
                 ..plain(NeedKind::Mem)
             })
         }
-        "dev" | "fs" => {
+        "dev" => {
             if rest.is_empty() {
                 return err(format!("{service}: alvo vazio em {item:?}"));
             }
-            let kind = if prefix == "dev" {
-                NeedKind::Dev
-            } else {
-                NeedKind::Fs
-            };
-            Ok(plain(kind))
+            Ok(plain(NeedKind::Dev))
+        }
+        "fs" => {
+            if oman::folder(rest).is_none() {
+                return err(format!(
+                    "{service}: pasta inválida (`fs:dir:/data/<pasta>:<ro|rw>`): {item:?}"
+                ));
+            }
+            Ok(plain(NeedKind::Fs))
         }
         "net" => {
             let policy = rest
@@ -490,12 +497,17 @@ pub fn check_graph(manifests: &[Manifest]) -> Result<(), Error> {
     }
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); manifests.len()];
     for (i, m) in manifests.iter().enumerate() {
-        for n in m.needs.iter().filter(|n| n.kind == NeedKind::Svc) {
+        for n in &m.needs {
+            let (name, major, minor) = match n.kind {
+                NeedKind::Svc => (n.name.as_str(), n.major, n.minor),
+                NeedKind::Fs => (oman::DIRECTORY, 1, 0),
+                _ => continue,
+            };
             let found: Vec<usize> = providers
-                .get(n.name.as_str())
+                .get(name)
                 .into_iter()
                 .flatten()
-                .filter(|(_, p)| p.major == n.major && p.minor >= n.minor)
+                .filter(|(_, p)| p.major == major && p.minor >= minor)
                 .map(|(j, _)| *j)
                 .collect();
             match (found.len(), n.optional) {
@@ -503,11 +515,11 @@ pub fn check_graph(manifests: &[Manifest]) -> Result<(), Error> {
                 (1 | 0, true) => {}
                 (0, false) => {
                     return err(format!(
-                        "{}: nenhum provedor de {}@{}.{}",
-                        m.name, n.name, n.major, n.minor
+                        "{}: nenhum provedor de {name}@{major}.{minor}",
+                        m.name
                     ));
                 }
-                _ => return err(format!("{}: provedor ambíguo de {}", m.name, n.name)),
+                _ => return err(format!("{}: provedor ambíguo de {name}", m.name)),
             }
         }
     }
@@ -832,5 +844,33 @@ ipc_rate = 10000
             m.needs[2].value,
             u64::from((Rights::READ | Rights::MAP).bits())
         );
+    }
+    #[test]
+    fn pasta_so_abaixo_de_data_e_com_modo() {
+        let m = |need: &str| {
+            parse(&format!(
+                "[service]\nname = \"a\"\nbinary = \"svc/a\"\npriority = 130\nrestart = \"never\"\n\
+                 [capabilities]\nneeds = [\"mem:quota:4MiB\", \"{need}\"]\nprovides = []\n\
+                 [limits]\nmax_threads = 2\n"
+            ))
+        };
+        assert!(m("fs:dir:/data/ai:rw").is_ok());
+        assert!(m("fs:dir:/data/casa/docs:ro?").is_ok());
+        for bad in [
+            "fs:dir:/data:rw",
+            "fs:dir:/data/:rw",
+            "fs:dir:/data/a/../b:ro",
+            "fs:dir:/data/./a:ro",
+            "fs:dir:/data//a:ro",
+            "fs:dir:/data/a/:ro",
+            "fs:dir:/etc:ro",
+            "fs:dir:data/a:ro",
+            "fs:dir:/data/a",
+            "fs:dir:/data/a:wx",
+            "fs:/data/a:ro",
+            "svc:optimus.fs.Directory@1",
+        ] {
+            assert!(m(bad).is_err(), "{bad}");
+        }
     }
 }

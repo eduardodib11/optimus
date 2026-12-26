@@ -1,0 +1,14 @@
+# Cliente do `Chat@1` (T-842). Só entra no cenário de IA; o nome é o que o
+# `ai-router` confere: só o `cockpit` passa.
+[service]
+name = "cockpit"
+binary = "chat-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug", "svc:optimus.ai.Chat@1"]
+provides = []
+
+[limits]
+max_threads = 1

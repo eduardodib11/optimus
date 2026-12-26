@@ -1,9 +1,15 @@
 //! `Directory` e `File` sobre o volume montado. Sem volume, toda chamada
 //! devolve `Locked`.
 //!
-//! O endpoint é um só: o badge do `Directory` é o que o `svcmgr` deu ao
-//! cliente, e o de um arquivo aberto tem [`FILE_TAG`], a geração e a vaga. Um
-//! não vale pelo outro, senão quem abriu um arquivo leria a pasta toda.
+//! O endpoint é um só: o badge do `Directory` é o que o `svcmgr` cunhou de
+//! uma necessidade `fs:dir:` (diz a pasta; ADR 0083, item 2), e o de um
+//! arquivo aberto tem [`FILE_TAG`], a geração e a vaga. Um não vale pelo
+//! outro, senão quem abriu um arquivo leria a pasta toda. Todo caminho parte
+//! da pasta do badge; o `OptFS` não tem link simbólico, e o `resolve` recusa
+//! `..` e caminho absoluto, então nada sai dela.
+
+use ostd::string::String;
+use ostd::vec::Vec;
 
 use optfs::{Fs, FsError as Fail, ObjKind, Tx, list_packed, resolve};
 use ostd::kabi::{Handle, Rights};
@@ -12,8 +18,12 @@ use ostd::vm::{Mapping, SELF};
 use crate::fs_servidor::{Contexto, Directory, File, FsError, Stat};
 use crate::mount::{Sha, Volume};
 
+/// Pastas de badges lembradas; a mais velha sai.
+const MAX_GRANTS: usize = 16;
 /// Marca o badge de um arquivo aberto.
 const FILE_TAG: u64 = 1 << 63;
+/// Onde o `svcmgr` põe, no badge, a posição da necessidade `fs:`.
+const FOLDER_SHIFT: u32 = 48;
 /// Arquivos abertos ao mesmo tempo. Quem morre sem `close` segura a vaga até
 /// o serviço reiniciar.
 const MAX_FILES: usize = 8;
@@ -23,6 +33,18 @@ const FILE_VA: u64 = 0x32_0000_0000;
 const FILE_STRIDE: u64 = 0x10_0000;
 /// Maior resposta de `list`.
 const LIST_BYTES: usize = 3072;
+
+/// A pasta de um badge, como o `svcmgr` respondeu.
+struct Grant {
+    badge: u64,
+    path: String,
+    write: bool,
+}
+
+/// O badge é de uma pasta (e não de um arquivo aberto nem sem pasta).
+pub const fn is_folder_badge(badge: u64) -> bool {
+    badge & FILE_TAG == 0 && badge >> FOLDER_SHIFT != 0
+}
 
 /// Um arquivo aberto.
 struct Open {
@@ -39,6 +61,7 @@ pub struct Server {
     ep: Handle,
     files: [Option<Open>; MAX_FILES],
     generation: u32,
+    grants: Vec<Grant>,
     list: [u8; LIST_BYTES],
 }
 
@@ -69,17 +92,44 @@ impl Server {
             ep,
             files: [const { None }; MAX_FILES],
             generation: 0,
+            grants: Vec::new(),
             list: [0; LIST_BYTES],
         }
     }
 
-    /// O volume, para uma chamada do `Directory`.
-    fn folder(&mut self, ctx: &Contexto) -> Result<&mut Volume, FsError> {
-        let v = self.volume.as_mut().ok_or(FsError::Locked)?;
-        if ctx.badge & FILE_TAG != 0 {
-            return Err(FsError::NotFound);
+    /// Se a pasta de `badge` já é conhecida.
+    pub fn knows(&self, badge: u64) -> bool {
+        self.grants.iter().any(|g| g.badge == badge)
+    }
+
+    /// Guarda a pasta que o `svcmgr` disse ser a de `badge`.
+    pub fn learn(&mut self, badge: u64, path: &str, write: bool) {
+        if self.grants.len() == MAX_GRANTS {
+            self.grants.remove(0);
         }
-        Ok(v)
+        self.grants.push(Grant {
+            badge,
+            path: String::from(path),
+            write,
+        });
+    }
+
+    /// O volume, o objeto da pasta do badge e se ela aceita escrita, para
+    /// uma chamada do `Directory`. Os caminhos do pedido partem desse objeto.
+    fn folder(&mut self, ctx: &Contexto) -> Result<(&mut Volume, u64, bool), FsError> {
+        let v = self.volume.as_mut().ok_or(FsError::Locked)?;
+        let grant = self
+            .grants
+            .iter()
+            .find(|g| g.badge == ctx.badge && is_folder_badge(g.badge))
+            .ok_or(FsError::NotFound)?;
+        let root = read_tx(v, |fs, tx| {
+            match resolve(fs, tx, optfs::ROOT_DIR, &grant.path)? {
+                (obj, ObjKind::Dir) => Ok(obj),
+                _ => Err(Fail::NotFound),
+            }
+        })?;
+        Ok((v, root, grant.write))
     }
 
     /// Vaga do arquivo do badge, se ele ainda vale.
@@ -98,9 +148,9 @@ impl Server {
 
 impl Directory for Server {
     fn stat(&mut self, ctx: &Contexto, path: &str) -> Result<Stat, FsError> {
-        let v = self.folder(ctx)?;
+        let (v, root, _) = self.folder(ctx)?;
         read_tx(v, |fs, tx| {
-            let (obj, kind) = resolve(fs, tx, optfs::ROOT_DIR, path)?;
+            let (obj, kind) = resolve(fs, tx, root, path)?;
             Ok(Stat {
                 is_dir: kind == ObjKind::Dir,
                 size: fs.stat(tx, obj)?.size,
@@ -109,20 +159,20 @@ impl Directory for Server {
     }
 
     fn list(&mut self, ctx: &Contexto, path: &str, start: u32) -> Result<&[u8], FsError> {
-        self.folder(ctx)?;
+        let (_, root, _) = self.folder(ctx)?;
         let (Some(v), out) = (self.volume.as_mut(), &mut self.list) else {
             return Err(FsError::Locked);
         };
         let n = read_tx(v, |fs, tx| {
-            let (obj, _) = resolve(fs, tx, optfs::ROOT_DIR, path)?;
+            let (obj, _) = resolve(fs, tx, root, path)?;
             list_packed(fs, tx, obj, start, out)
         })?;
         Ok(&self.list[..n])
     }
 
     fn open(&mut self, ctx: &Contexto, path: &str) -> Result<u64, FsError> {
-        let v = self.folder(ctx)?;
-        let obj = read_tx(v, |fs, tx| match resolve(fs, tx, optfs::ROOT_DIR, path)? {
+        let (v, root, _) = self.folder(ctx)?;
+        let obj = read_tx(v, |fs, tx| match resolve(fs, tx, root, path)? {
             (obj, ObjKind::File) => Ok(obj),
             _ => Err(Fail::IsDir),
         })?;

@@ -28,6 +28,7 @@ mod perfil;
 mod politica;
 mod senha_faixa;
 mod sintetico;
+mod telas;
 mod unsafe_budget;
 
 /// Alvo do kernel no lugar de `x86_64-optimus-kernel`: alvos próprios em JSON
@@ -130,6 +131,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
     ("ai-planner", "ai/planner/src/main.rs", USER_TARGET),
     ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
+    ("ai-router", "ai/router/src/main.rs", USER_TARGET),
+    ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -184,9 +187,15 @@ const HOST_TESTED: &[&str] = &[
     "oie-roteiro",
     "ai-exec",
     "ai-planner",
+    "ai-router",
+    "router-treino",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
+
+/// O `virtio-gpu` dos cenários: uma tela de 640x480, o tamanho que as capturas
+/// conferem. Os maiores ficam em [`telas`].
+const VGPU: &str = "virtio-gpu-pci,id=vgpu,disable-legacy=on,xres=640,yres=480";
 
 /// Textos que o smoke test exige na serial.
 const BOOT_MARKERS: &[&str] = &[
@@ -333,7 +342,15 @@ impl Bootfs {
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure => (&["fscli"], &[]),
             Self::Ai => (
-                &["oie-roteiro", "oie-teste", "ai-planner", "planner-teste"],
+                &[
+                    "oie-roteiro",
+                    "oie-teste",
+                    "ai-planner",
+                    "planner-teste",
+                    "ai-router",
+                    "chat-teste",
+                    "exec-teste",
+                ],
                 &[],
             ),
             Self::Drivers => (&[], &[]),
@@ -400,6 +417,9 @@ struct Options {
     window: Option<u64>,
     /// Que serviços vão no bootfs.
     bootfs: Bootfs,
+    /// O modo de vídeo que o convidado deve escolher (T-872): as capturas do
+    /// Cockpit conferem o quadro desse tamanho.
+    tela: (u16, u16),
     /// Entrada `netd.dns` do bootfs (T-730; ADR 0076): o servidor `DoT` e a
     /// política de queda. `None` não grava a entrada: o `netd` fica sem
     /// servidor e sem consulta em claro.
@@ -436,6 +456,7 @@ impl Default for Options {
             kill: None,
             window: None,
             bootfs: Bootfs::Default,
+            tela: (640, 480),
             dns: None,
             devices: Vec::new(),
             objects: Vec::new(),
@@ -630,7 +651,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
-        | "planner-teste" => &["-C", "relocation-model=static"],
+        | "planner-teste" | "ai-router" | "router-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -704,7 +725,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 61 MiB do `svcmgr`: perto de 20 MiB o
+/// de 125 MiB), de onde saem também os 99 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -755,6 +776,18 @@ const BOOTFS: &[(&str, &str)] = &[
     ("optfsd", "optfsd"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
+];
+
+/// Os manifestos do cenário de IA, em `ai/`.
+const MANIFESTOS_DE_IA: [&str; 8] = [
+    "oie-roteiro/teste.toml",
+    "oie-teste/teste.toml",
+    "planner/teste.toml",
+    "planner-teste/teste.toml",
+    "router/manifest.toml",
+    "router-teste/cockpit.toml",
+    "router-teste/intruso.toml",
+    "router-teste/exec.toml",
 ];
 
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
@@ -811,10 +844,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         });
         let dir = root().join("services/memcli");
         if bootfs == Bootfs::Ai {
-            inputs.push(root().join("ai/oie-roteiro/teste.toml"));
-            inputs.push(root().join("ai/oie-teste/teste.toml"));
-            inputs.push(root().join("ai/planner/teste.toml"));
-            inputs.push(root().join("ai/planner-teste/teste.toml"));
+            inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
@@ -2244,7 +2274,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     // O cursor do mouse sobre os dois clientes (T-745).
     let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
-    let mut cockpit_walk = CockpitWalk::default();
+    let mut cockpit_walk = CockpitWalk::new(opts.tela);
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
     // As confirmações do `policyd` (T-835).
@@ -2599,7 +2629,7 @@ fn check_display_frame(monitor: &Path, frame: &DisplayFrame) -> Result {
 /// terceiro, sem a capability, nem o endpoint recebe.
 fn displayd_composition(opts: &Options) -> Result {
     let plain = Options {
-        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        devices: vec![VGPU],
         bootfs: Bootfs::Display,
         // O `virtio-gpu` e os clientes sobem depois da partida: sem o
         // `drvcli`, nada mais segura o `svcmgr` até o quadro sair.
@@ -2737,11 +2767,16 @@ fn expected_strip(
 /// Os cenários do `displayd` no QEMU.
 fn displayd_scenarios(opts: &Options) -> Result {
     displayd_composition(opts)?;
-    trusted_strip(opts)?;
+    trusted_strip(opts, VGPU, &TRUSTED_MARKERS)?;
     senha_faixa::scenario(opts)?;
     politica::scenarios(opts)?;
-    cockpit_rest(opts).map(drop)
+    cockpit_rest(opts).map(drop)?;
+    telas::scenarios(opts)
 }
+
+/// Linhas da Faixa de Confiança em repouso.
+#[allow(clippy::cast_possible_truncation, reason = "a faixa tem poucas linhas")]
+const STRIP_ROWS: u16 = displayd::compositor::STRIP_HEIGHT as u16;
 
 /// Começo da linha que o `cockpit` registra depois do primeiro Repouso.
 const REST: &str = "cockpit: repouso ";
@@ -2832,8 +2867,10 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
 
 /// Onde a troca de modos está; `model` é o mesmo `Cockpit` do convidado,
 /// alimentado com as mesmas teclas, e diz o quadro esperado.
-#[derive(Default)]
 struct CockpitWalk {
+    /// O tamanho da tela. Só em 640x480 os passos vão até o fim; nos outros,
+    /// ficam os dois primeiros (a Tarefa da spec e a volta ao Repouso).
+    screen: (u16, u16),
     step: usize,
     model: cockpit::modo::Cockpit,
     /// Onde o mouse está, na tela, depois do primeiro clique.
@@ -2841,6 +2878,15 @@ struct CockpitWalk {
 }
 
 impl CockpitWalk {
+    fn new(screen: (u16, u16)) -> Self {
+        Self {
+            screen,
+            step: 0,
+            model: cockpit::modo::Cockpit::default(),
+            pointer: None,
+        }
+    }
+
     /// Captura o quadro do passo até conferir (o estado pode mudar entre a
     /// linha do registro e a captura, e aí a volta seguinte usa a linha
     /// nova) e digita as teclas do passo seguinte.
@@ -2864,7 +2910,8 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
-        if let Err(e) = check_cockpit_frame(monitor, &self.model, &state, self.pointer) {
+        if let Err(e) = check_cockpit_frame(monitor, self.screen, &self.model, &state, self.pointer)
+        {
             println!("xtask: cockpit: {e}");
             return;
         }
@@ -2874,7 +2921,12 @@ impl CockpitWalk {
         }
         println!("xtask: cockpit: {nome} conferido ({})", state.linha());
         self.step += 1;
-        let Some(keys) = COCKPIT_STEPS.get(self.step) else {
+        let steps = if self.screen == (640, 480) {
+            COCKPIT_STEPS.len()
+        } else {
+            2
+        };
+        let Some(keys) = COCKPIT_STEPS[..steps].get(self.step) else {
             *shot = Some(Ok(()));
             return;
         };
@@ -2900,7 +2952,8 @@ impl CockpitWalk {
 
     /// Desenha o modelo e guarda a rolagem, como o `cockpit` a cada quadro.
     fn settle(&mut self, state: &cockpit::estado::Estado) -> Result<cockpit::rolagem::Mapa> {
-        let mut screen = host_screen(640, 452)?;
+        let (width, height) = self.screen;
+        let mut screen = host_screen(width, height - STRIP_ROWS)?;
         screen
             .desenhar_modo(&self.model, state)
             .ok_or("cockpit: não desenhou no host")?;
@@ -2918,9 +2971,11 @@ impl CockpitWalk {
             .ok_or("cockpit: a spec de teste não tem o item")?;
         let (x, y) = (i32::midpoint(r.x0, r.x1), i32::midpoint(r.y0, r.y1));
         // O `displayd` parte o ponteiro do meio da tela.
-        let (mut px, mut py) = self.pointer.unwrap_or((320, 240));
-        while (px, py) != (x, y + 28) {
-            let (dx, dy) = ((x - px).clamp(-100, 100), (y + 28 - py).clamp(-100, 100));
+        let middle = (i32::from(self.screen.0 / 2), i32::from(self.screen.1 / 2));
+        let (mut px, mut py) = self.pointer.unwrap_or(middle);
+        let top = i32::from(STRIP_ROWS);
+        while (px, py) != (x, y + top) {
+            let (dx, dy) = ((x - px).clamp(-100, 100), (y + top - py).clamp(-100, 100));
             monitor_command(monitor, &format!("mouse_move {dx} {dy}"));
             (px, py) = (px + dx, py + dy);
             thread::sleep(Duration::from_millis(200));
@@ -2948,12 +3003,15 @@ fn host_screen(w: u16, h: u16) -> Result<cockpit::repouso::Tela> {
 /// `cockpit` desenha no host para o mesmo modo e retrato.
 fn check_cockpit_frame(
     monitor: &Path,
+    size: (u16, u16),
     model: &cockpit::modo::Cockpit,
     state: &cockpit::estado::Estado,
     pointer: Option<(i32, i32)>,
 ) -> Result {
-    const STRIP: usize = 28;
-    let mut screen = host_screen(640, 452)?;
+    let strip = usize::from(STRIP_ROWS);
+    let (width, height) = (usize::from(size.0), usize::from(size.1));
+    let rows = height - strip;
+    let mut screen = host_screen(size.0, size.1 - STRIP_ROWS)?;
     let mut frame = screen
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
@@ -2967,7 +3025,7 @@ fn check_cockpit_frame(
             .ok_or("cockpit: não desenhou o mini-HUD no host")?;
         let (w, h) = (usize::from(w), usize::from(h));
         for (y, line) in mini.chunks(w).enumerate() {
-            let at = (452 - h + y) * 640 + 640 - w;
+            let at = (rows - h + y) * width + width - w;
             frame[at..at + w].copy_from_slice(line);
         }
     }
@@ -2976,12 +3034,15 @@ fn check_cockpit_frame(
         use displayd::cursor::{PIXELS, WIDTH};
         for (i, p) in PIXELS.iter().enumerate() {
             let i = i32::try_from(i).map_err(|e| e.to_string())?;
-            let width = i32::try_from(WIDTH).map_err(|e| e.to_string())?;
-            let (x, y) = (px + i % width, py + i / width - 28);
+            let arrow = i32::try_from(WIDTH).map_err(|e| e.to_string())?;
+            let top = i32::from(STRIP_ROWS);
+            let (x, y) = (px + i % arrow, py + i / arrow - top);
             if p[3] != 0
-                && let (Ok(x @ 0..640), Ok(y @ 0..452)) = (usize::try_from(x), usize::try_from(y))
+                && let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y))
+                && x < width
+                && y < rows
             {
-                frame[y * 640 + x] = u32::from_le_bytes(*p);
+                frame[y * width + x] = u32::from_le_bytes(*p);
             }
         }
     }
@@ -2999,12 +3060,13 @@ fn check_cockpit_frame(
         monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
         thread::sleep(Duration::from_millis(300));
         let Ok(bytes) = fs::read(&shot) else { continue };
-        let Some((640, 480, pixels)) = parse_ppm(&bytes) else {
-            last = "captura que não é de 640x480".into();
+        let Some((w, h, pixels)) = parse_ppm(&bytes).filter(|&(w, h, _)| (w, h) == (width, height))
+        else {
+            last = format!("captura que não é de {width}x{height}");
             continue;
         };
-        let pairs = pixels[640 * STRIP * 3..].chunks(3).zip(expected.chunks(3));
-        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, 640, 480, None)?;
+        let pairs = pixels[w * strip * 3..].chunks(3).zip(expected.chunks(3));
+        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, w, h, None)?;
         if wrong == 0 {
             return Ok(());
         }
@@ -3017,7 +3079,7 @@ fn check_cockpit_frame(
 /// modo pelo teclado, sem rede.
 fn cockpit_rest(opts: &Options) -> Result<String> {
     let plain = Options {
-        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        devices: vec![VGPU],
         bootfs: Bootfs::Cockpit,
         window: Some(90_000),
         ..opts.clone()
@@ -3048,12 +3110,19 @@ fn cockpit_rest(opts: &Options) -> Result<String> {
     boot_scenario(&plain, &sc)
 }
 
+const TRUSTED_MARKERS: [&str; 4] = [
+    "cobre: sem capability: Trusted negada",
+    COVERED,
+    ASKED,
+    CONFIRMED,
+];
+
 /// T-714: um pedinte abre uma confirmação enquanto um app cobre a tela toda; o
 /// app não recebe o contrato da faixa nem chega aos pixels dela, e o Enter
 /// dado depois da captura confirma o pedido.
-fn trusted_strip(opts: &Options) -> Result {
+fn trusted_strip(opts: &Options, device: &'static str, markers: &'static [&'static str]) -> Result {
     let plain = Options {
-        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        devices: vec![device],
         bootfs: Bootfs::Trusted,
         window: Some(40_000),
         ..opts.clone()
@@ -3061,12 +3130,7 @@ fn trusted_strip(opts: &Options) -> Result {
     build_test(&plain)?;
     let sc = Scenario {
         name: "displayd: Faixa de Confiança",
-        markers: &[
-            "cobre: sem capability: Trusted negada",
-            COVERED,
-            ASKED,
-            CONFIRMED,
-        ],
+        markers,
         forbidden: &[
             "okernel: FALTA",
             "PÂNICO",
@@ -3141,8 +3205,12 @@ fn check_orphan_release(serial: &str) -> Result {
     Ok(())
 }
 
+/// Teto da pior volta de `Chat@1.perguntar` em KVM (T-842; ADR 0081, item 4).
+const ROUTER_LIMIT_US: u64 = 20_000;
+
 /// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
-/// dublê do `oie`.
+/// dublê do `oie`. T-842: o `ai-router` entrega os pedidos do `cockpit` ao
+/// dublê do `ai-exec`, nega outro nome e responde dentro do prazo.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3151,10 +3219,12 @@ fn ai(opts: &Options) -> Result {
     };
     build_test(&plain)?;
     let sc = Scenario {
-        name: "IA: Infer@1 no dublê",
+        name: "IA: Infer@1 no dublê e Chat@1 no ai-router",
         markers: &[
             "oie-teste: Infer@1 ok",
             "planner-teste: Planner@1 ok",
+            "chat-teste: Chat@1 ok",
+            "chat-teste: negado",
             "memd: encerrado",
             "okernel: root terminou",
         ],
@@ -3163,13 +3233,34 @@ fn ai(opts: &Options) -> Result {
             "PÂNICO",
             "oie-teste: falhou",
             "planner-teste: falhou",
+            "chat-teste: falhou",
         ],
         rounds: None,
         hello: false,
         key: None,
         ..SCENARIOS[0]
     };
-    boot_scenario(&plain, &sc).map(drop)
+    check_router_time(&boot_scenario(&plain, &sc)?)
+}
+
+fn check_router_time(serial: &str) -> Result {
+    let us: u64 = serial
+        .lines()
+        .find_map(|l| l.split_once("chat-teste: pior volta "))
+        .and_then(|(_, r)| r.split_whitespace().next()?.parse().ok())
+        .ok_or("faltou o tempo do chat-teste na serial")?;
+    // Sob TCG o tempo não diz nada sobre a máquina: só se mostra.
+    let kvm = kvm_usable();
+    println!(
+        "xtask: ai-router, pior volta {us} us ({})",
+        if kvm { "KVM" } else { "TCG" }
+    );
+    if kvm && us >= ROUTER_LIMIT_US {
+        return Err(format!(
+            "o ai-router levou {us} us (teto {ROUTER_LIMIT_US})"
+        ));
+    }
+    Ok(())
 }
 
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
@@ -3182,7 +3273,7 @@ fn caos_display(opts: &Options) -> Result {
         .and_then(|v| v.parse().ok())
         .unwrap_or(10_000);
     let plain = Options {
-        devices: vec!["virtio-gpu-pci,id=vgpu,disable-legacy=on"],
+        devices: vec![VGPU],
         bootfs: Bootfs::DisplayCaos,
         window: Some(20_000),
         kill: Some(format!("displayd {delay}")),
@@ -3588,7 +3679,7 @@ fn crash(opts: &Options) -> Result {
             "virtconsole,chardev=vcon",
             "virtio-keyboard-pci,disable-legacy=on",
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
-            "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+            VGPU,
         ],
         bootfs: Bootfs::Drivers,
         ..opts.clone()
@@ -3758,7 +3849,7 @@ fn caos_storaged(opts: &Options, caos: &Caos) -> Result {
                 "virtconsole,chardev=vcon",
                 "virtio-keyboard-pci,disable-legacy=on",
                 "virtio-net-pci,netdev=vn0,disable-legacy=on",
-                "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+                VGPU,
             ],
             bootfs: Bootfs::Drivers,
             kill: Some(format!("{} {delay} escrita", caos.alvo)),
@@ -3841,7 +3932,7 @@ fn persist(opts: &Options) -> Result {
             "virtconsole,chardev=vcon",
             "virtio-keyboard-pci,disable-legacy=on",
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
-            "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+            VGPU,
         ],
         bootfs: Bootfs::Drivers,
         window: Some(300_000),
@@ -4126,7 +4217,7 @@ fn net_options(opts: &Options) -> Options {
             "virtconsole,chardev=vcon",
             "virtio-keyboard-pci,disable-legacy=on",
             "virtio-net-pci,netdev=vn0,disable-legacy=on",
-            "virtio-gpu-pci,id=vgpu,disable-legacy=on",
+            VGPU,
         ],
         // O `netcli` e as provas do `netd` com o eco do host levam alguns
         // segundos a mais sob TCG.
@@ -4231,7 +4322,7 @@ fn virtio_iommu(opts: &Options) -> Result {
             "virtconsole,chardev=vcon",
             "virtio-keyboard-pci,disable-legacy=on,iommu_platform=on",
             "virtio-net-pci,netdev=vn0,disable-legacy=on,iommu_platform=on",
-            "virtio-gpu-pci,id=vgpu,disable-legacy=on,iommu_platform=on",
+            "virtio-gpu-pci,id=vgpu,disable-legacy=on,xres=640,yres=480,iommu_platform=on",
         ],
         bootfs: Bootfs::Drivers,
         // O `netcli` e as provas do `netd` com o eco do host levam alguns
@@ -4311,6 +4402,7 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "display" {
         cockpit_rest(opts).map(drop)?;
+        telas::scenarios(opts)?;
     }
     if matches!(opts.suite.as_str(), "pressure" | "all") {
         memory_pressure(opts)?;

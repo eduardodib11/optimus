@@ -1,0 +1,12 @@
+[package]
+name = "router-treino"
+description = "Treina o classificador do ai-router a partir de data/router/treino.tsv e grava data/router/modelo.bin (T-842)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ai-router = { path = "../../ai/router" }
+
+[lints]
+workspace = true

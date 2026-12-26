@@ -3,7 +3,8 @@
 # cliente chega; o `virtio-gpu` só existe depois do casamento do dispositivo,
 # então a necessidade é opcional. A cota cobre a fonte da Faixa de Confiança e
 # dois segmentos de heap de 2 MiB (T-714): cada classe de tamanho dos glifos
-# toma 64 KiB.
+# toma 64 KiB. Em 1920x1080 as tiras da faixa já enchem os dois, e a cota tem
+# folga para um terceiro (T-872).
 [service]
 name = "displayd"
 binary = "displayd"
@@ -11,7 +12,7 @@ priority = 125
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.display.DisplayDevice@1?", "svc:optimus.input.Sink@1?"]
+needs = ["mem:quota:8MiB", "kernel:debug", "svc:optimus.display.DisplayDevice@1?", "svc:optimus.input.Sink@1?"]
 provides = ["optimus.display.Surface@1.1", "optimus.display.Trusted@1.0"]
 
 [limits]

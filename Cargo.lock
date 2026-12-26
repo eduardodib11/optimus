@@ -17,6 +17,8 @@ name = "ai-exec"
 version = "0.1.0"
 dependencies = [
  "catalogo",
+ "oai",
+ "ohud",
  "oidl-rt",
  "ojson",
  "ops",
@@ -30,6 +32,18 @@ dependencies = [
  "catalogo",
  "oai",
  "ogbnf",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "ai-router"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
  "ops",
  "optcrypt",
  "ostd",
@@ -317,6 +331,7 @@ version = "0.1.0"
 dependencies = [
  "kabi",
  "odev",
+ "oman",
  "onet",
  "optcrypt",
  "toml",
@@ -731,6 +746,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "router-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "router-treino"
+version = "0.1.0"
+dependencies = [
+ "ai-router",
+]
+
+[[package]]
 name = "rtcd"
 version = "0.1.0"
 dependencies = [
@@ -962,6 +994,7 @@ version = "0.1.0"
 name = "virtio-gpu"
 version = "0.1.0"
 dependencies = [
+ "gpu-hal",
  "oidl-rt",
  "optcrypt",
  "ostd",

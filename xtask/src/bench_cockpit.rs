@@ -22,8 +22,11 @@ use displayd::faixa::Strip;
 use super::bench::{GATE_PCT, Meta, meta, metrics_comment, parse_metrics};
 use super::{HUD_SPEC, Options, Result, cockpit_rest, kvm_usable, root};
 
-/// Orçamento do perfil Lite para o compositor mais o Cockpit.
-const TETO: u64 = 24 << 20;
+/// Teto das cotas do compositor mais o Cockpit: o orçamento de 1920x1080
+/// (ADR 0091, item 12), porque as cotas dos manifestos são as da maior tela.
+/// Os 24 MiB do Lite valem até 1280x720 e sobre o uso, que o kernel não
+/// publica por processo.
+const TETO: u64 = 48 << 20;
 const RELATORIO: &str = "docs/bench/cockpit.md";
 const COCKPIT: &str = include_str!("../../services/cockpit/manifest.toml");
 const DISPLAYD: &str = include_str!("../../services/displayd/manifest.toml");
