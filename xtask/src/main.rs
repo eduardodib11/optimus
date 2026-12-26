@@ -472,6 +472,8 @@ struct Options {
     /// O modo de vídeo que o convidado deve escolher (T-872): as capturas do
     /// Cockpit conferem o quadro desse tamanho.
     tela: (u16, u16),
+    /// A hora em que o RTC do QEMU começa (`-rtc base=`); `None`: a do host.
+    rtc: Option<&'static str>,
     /// Entrada `netd.dns` do bootfs (T-730; ADR 0076): o servidor `DoT` e a
     /// política de queda. `None` não grava a entrada: o `netd` fica sem
     /// servidor e sem consulta em claro.
@@ -509,6 +511,7 @@ impl Default for Options {
             window: None,
             bootfs: Bootfs::Default,
             tela: (640, 480),
+            rtc: None,
             dns: None,
             devices: Vec::new(),
             objects: Vec::new(),
@@ -671,10 +674,14 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         opts.profile,
         mode(opts)
     );
+    let image = image_unix()?;
     for (package, _, target) in CRATES {
         let mut cmd = cargo();
         cmd.args(["build", "--package", package, "--target", target]);
         cmd.envs(env.iter().copied());
+        if *package == "timed" {
+            cmd.env("OPTIMUS_IMAGE_UNIX", &image);
+        }
         if opts.release {
             cmd.arg("--release");
         }
@@ -687,6 +694,25 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         status(&mut cmd)?;
     }
     Ok(())
+}
+
+/// A data da imagem, em s Unix, para o piso do `timed` (ADR 0095, item 1): a
+/// do commit, ou a de `SOURCE_DATE_EPOCH`, para o build ser reproduzível.
+fn image_unix() -> Result<String> {
+    let text = if let Ok(v) = env::var("SOURCE_DATE_EPOCH") {
+        v
+    } else {
+        let out = Command::new("git")
+            .args(["log", "-1", "--format=%ct"])
+            .current_dir(root())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    text.trim()
+        .parse::<u64>()
+        .map(|s| s.to_string())
+        .map_err(|_| "sem a data da imagem (git log ou SOURCE_DATE_EPOCH)".to_string())
 }
 
 /// Flags de `rustc` só para a crate final, no lugar do que o alvo próprio
@@ -1299,6 +1325,9 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
         }
         cmd.args(["-netdev", &netdev]);
     }
+    if let Some(base) = opts.rtc {
+        cmd.args(["-rtc", &format!("base={base}")]);
+    }
     for object in &opts.objects {
         cmd.args(["-object", object]);
     }
@@ -1744,14 +1773,15 @@ macro_rules! m4_markers {
             // T-654: o `tlsd` faz o handshake TLS 1.3 híbrido com o `tlshost`
             // (modo `pin`) e entrega a resposta HTTP pelos anéis; recusa o
             // servidor só TLS 1.2 e o sem o grupo híbrido; aplica o
-            // `NetAccess` do cliente (destino fora da lista negado) e falha
-            // fechado sem hora sincronizada.
+            // `NetAccess` do cliente (destino fora da lista negado). Sem `pin`
+            // a cadeia vale pela hora do RTC (ADR 0095) e a CA de teste é
+            // recusada.
             "tlsd: pronto",
             "netcli: tls: GET ao servidor do host",
             "netcli: tls: servidor só TLS 1.2 recusado",
             "netcli: tls: servidor sem grupo híbrido recusado",
             "netcli: tls: destino fora da lista negado",
-            "netcli: tls: sem hora confiável, ClockUnsynced",
+            "netcli: tls: cadeia conferida, certificado recusado",
     "netcli: dot: nome resolvido pelo servidor DoT do host",
     "netcli: dot: nome inexistente deu NXDOMAIN",
     "netcli: dot: resposta com ID errado recusada",
@@ -2770,6 +2800,35 @@ fn displayd_composition(opts: &Options) -> Result {
             "surfcli: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-886 (ADR 0095): com o RTC no ano 2000, abaixo do piso da imagem, o
+/// `timed` não dá a hora e a cadeia sem `pin` falha fechada. O modo `pin`,
+/// que não usa o relógio, segue.
+fn old_rtc(net: &Options) -> Result {
+    let plain = Options {
+        rtc: Some("2000-01-01T00:00:00"),
+        ..net.clone()
+    };
+    let sc = Scenario {
+        name: "tls: RTC no ano 2000",
+        markers: &[
+            "timed: RTC antes da imagem: ",
+            "netcli: tls: GET ao servidor do host",
+            "netcli: tls: sem hora confiável, ClockUnsynced",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "timed: hora do RTC em ",
+            "netcli: tls: falhou",
+            "netcli: tls: sem serviço",
+            "tlsd: falhou",
         ],
         key: None,
         ..VIRTIO_SCENARIO
@@ -4477,6 +4536,7 @@ fn test(opts: &Options) -> Result {
         smoke(&plain, &[VIRTIO_SCENARIO])?;
         scan.finish()?;
         virtio_console_out()?;
+        old_rtc(&plain)?;
         keyd_entropy(opts)?;
         virtio_iommu(opts)?;
         displayd_scenarios(opts)?;
