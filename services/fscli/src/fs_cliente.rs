@@ -410,6 +410,33 @@ impl DirectoryCliente {
             ))
         }
     }
+
+    /// Método `drop_ai_snapshots` (ordinal 10).
+    pub fn drop_ai_snapshots(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_directory_10(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xA17CD8BB0002000A,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_directory_10(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_directory_10(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
 }
 
 fn codifica_directory_0(saida: &mut [u8], path: &&str) -> Result<usize, Error> {
@@ -627,6 +654,25 @@ fn decodifica_ok_directory_9(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_directory_9(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_directory_10(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_directory_10(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_directory_10(corpo: &[u8]) -> Result<FsError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

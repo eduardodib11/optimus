@@ -16,6 +16,7 @@ dependencies = [
 name = "ai-exec"
 version = "0.1.0"
 dependencies = [
+ "ai-memory",
  "catalogo",
  "oai",
  "ohud",
@@ -33,9 +34,13 @@ name = "ai-memory"
 version = "0.1.0"
 dependencies = [
  "oai",
+ "oidl-rt",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "ostd",
+ "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -398,6 +403,18 @@ dependencies = [
  "olz4",
  "optcrypt",
  "ostd",
+]
+
+[[package]]
+name = "memoria-teste"
+version = "0.1.0"
+dependencies = [
+ "ai-memory",
+ "oai",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]

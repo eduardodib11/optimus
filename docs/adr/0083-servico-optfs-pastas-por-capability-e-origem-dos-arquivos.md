@@ -76,6 +76,10 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - A biblioteca não tem como tirar etiqueta: o `files.trust` (R3) fica para a T-845, que também decide com que etiquetas o arquivo confiado fica. Voltar a um snapshot traz o conteúdo e as etiquetas daquele instante.
 - Não há cópia no `optfs`: somar as etiquetas da fonte é de quem copia, que as lê por `origin`.
 
+## Notas de implementação (T-848, 2026-12-26)
+
+- `optimus.fs` passa a 1.2: `Directory` ganha `drop_ai_snapshots`, que só a pasta `/data/ai` com escrita pode chamar e que apaga todos os snapshots de nome começado por `ia-` (`optfs::AI_SNAPSHOT`, ADR 0087, item 10). A T-845 tem de usar esse prefixo nos snapshots automáticos da IA.
+
 ## Notas de implementação (T-845, 2026-12-26)
 
 - A pasta do usuário é `/data/user`, criada no primeiro uso com origem `System`. Os caminhos de `Files@1` são relativos a ela.
