@@ -1,0 +1,158 @@
+conversa	oi
+conversa	olá, tudo bem?
+conversa	bom dia
+conversa	boa tarde
+conversa	boa noite
+conversa	e aí, como vai?
+conversa	obrigado
+conversa	muito obrigado pela ajuda
+conversa	valeu
+conversa	quem é você?
+conversa	qual é o seu nome?
+conversa	o que você consegue fazer?
+conversa	me conte uma piada
+conversa	conte uma história curta
+conversa	o que é um microkernel?
+conversa	explique o que é inteligência artificial
+conversa	como funciona a fotossíntese?
+conversa	por que o céu é azul?
+conversa	qual é a capital da França?
+conversa	quem descobriu o Brasil?
+conversa	o que você acha de programação?
+conversa	me explique recursão
+conversa	qual a diferença entre TCP e UDP?
+conversa	como se faz um bolo de cenoura?
+conversa	estou cansado hoje
+conversa	preciso conversar um pouco
+conversa	você gosta de música?
+conversa	o que significa a palavra resiliência?
+conversa	traduza cachorro para o inglês
+conversa	me dê uma dica de estudo
+conversa	quantos planetas existem no sistema solar?
+conversa	quem escreveu Dom Casmurro?
+conversa	o que é o teorema de Pitágoras?
+conversa	como posso dormir melhor?
+conversa	você é uma pessoa?
+conversa	tchau, até amanhã
+conversa	o que é Rust?
+conversa	explique a teoria da relatividade de forma simples
+conversa	qual é o maior animal do mundo?
+conversa	me recomende um livro
+conversa	que legal, gostei da resposta
+conversa	pode repetir mais devagar?
+conversa	o que você quer dizer com isso?
+conversa	hello
+conversa	hi there
+conversa	good morning
+conversa	good evening
+conversa	how are you doing?
+conversa	thank you so much
+conversa	thanks
+conversa	who are you?
+conversa	what is your name?
+conversa	what can you do?
+conversa	tell me a joke
+conversa	tell me a short story
+conversa	what is a microkernel?
+conversa	explain artificial intelligence
+conversa	how does photosynthesis work?
+conversa	why is the sky blue?
+conversa	what is the capital of Italy?
+conversa	who wrote Romeo and Juliet?
+conversa	what do you think about programming?
+conversa	explain recursion to me
+conversa	what is the difference between TCP and UDP?
+conversa	how do I bake a chocolate cake?
+conversa	I am tired today
+conversa	can we chat for a while?
+conversa	do you like music?
+conversa	what does the word resilience mean?
+conversa	translate dog into Portuguese
+conversa	give me a study tip
+conversa	how many planets are in the solar system?
+conversa	what is the Pythagorean theorem?
+conversa	how can I sleep better?
+conversa	are you a person?
+conversa	goodbye, see you tomorrow
+conversa	what is Rust?
+conversa	explain relativity in simple words
+conversa	what is the largest animal?
+conversa	recommend me a book
+conversa	that is cool, nice answer
+conversa	could you say that again?
+conversa	what do you mean by that?
+planejar	organize meus arquivos por data
+planejar	resuma o relatório de vendas
+planejar	resuma o arquivo contrato.txt e me diga o prazo
+planejar	crie uma nota com a lista de compras
+planejar	escreva um arquivo com as tarefas de hoje
+planejar	apague todos os rascunhos velhos
+planejar	mova as fotos para a pasta viagem
+planejar	renomeie o documento de orçamento
+planejar	faça um backup da minha pasta de documentos
+planejar	procure nos meus documentos o valor do aluguel
+planejar	encontre o contrato e me mostre as datas importantes
+planejar	baixe a página https://exemplo.com e resuma
+planejar	busque na internet as notícias de hoje
+planejar	pesquise o preço do aço na web
+planejar	compare os dois orçamentos e diga o menor
+planejar	lembre que minha reunião é na sexta
+planejar	esqueça o que eu disse sobre o projeto
+planejar	some os valores das notas fiscais
+planejar	monte uma tabela com os clientes do arquivo
+planejar	extraia os telefones desta lista
+planejar	verifique se há arquivos duplicados e apague
+planejar	prepare um resumo dos arquivos desta semana
+planejar	abra o relatório mais recente e destaque os pontos urgentes
+planejar	mude o cockpit para o modo tarefa
+planejar	se o disco estiver cheio, limpe a lixeira
+planejar	crie uma pasta para o projeto novo e mova os arquivos
+planejar	atualize o arquivo de anotações com a reunião
+planejar	quais arquivos mudaram desde ontem?
+planejar	junte os textos das atas num só documento
+planejar	gere um relatório do estado do sistema e salve num arquivo
+planejar	corrija os erros de ortografia do meu texto e salve
+planejar	liste os arquivos grandes e sugira o que apagar
+planejar	pegue as datas do contrato e anote na memória
+planejar	converta a planilha em uma tabela
+planejar	restaure o que apaguei ontem
+planejar	confie no arquivo que baixei
+planejar	verifique a memória e feche o que estiver pesando
+planejar	procure o e-mail da Maria nos meus arquivos
+planejar	organize the files by date
+planejar	summarize the sales report
+planejar	summarize contract.txt and tell me the deadline
+planejar	create a note with my shopping list
+planejar	write a file with today's tasks
+planejar	delete all old drafts
+planejar	move the photos into the trip folder
+planejar	rename the budget document
+planejar	back up my documents folder
+planejar	search my documents for the rent amount
+planejar	find the contract and show me the important dates
+planejar	download https://example.com and summarize it
+planejar	search the web for today's news
+planejar	look up the price of steel online
+planejar	compare the two quotes and tell me the cheaper
+planejar	remember that my meeting is on Friday
+planejar	forget what I said about the project
+planejar	add up the invoice totals
+planejar	build a table with the clients from that file
+planejar	extract the phone numbers from this list
+planejar	check for duplicate files and delete them
+planejar	prepare a summary of this week's files
+planejar	open the latest report and highlight urgent points
+planejar	switch the cockpit to task mode
+planejar	if the disk is full, empty the trash
+planejar	create a folder for the new project and move the files
+planejar	update my notes file with the meeting
+planejar	which files changed since yesterday?
+planejar	merge the meeting minutes into one document
+planejar	generate a system status report and save it
+planejar	fix the spelling in my text and save it
+planejar	list large files and suggest what to delete
+planejar	take the dates from the contract and save them to memory
+planejar	turn the spreadsheet into a table
+planejar	restore what I deleted yesterday
+planejar	trust the file I downloaded
+planejar	find Maria's email in my files

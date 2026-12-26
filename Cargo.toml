@@ -95,6 +95,9 @@ members = [
     "lib/ogbnf",
     "ai/planner",
     "ai/planner-teste",
+    "ai/router",
+    "ai/router-teste",
+    "tools/router-treino",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
 # são compiladas por `cargo xtask build`.
@@ -407,6 +410,14 @@ debug = 0
 # Só no bootfs do cenário de IA (T-829).
 [profile.dev.package.oai]
 debug = 0
+
+[profile.dev.package.ai-router]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.router-teste]
+debug = 0
+opt-level = 2
 
 [profile.dev.package.oie-roteiro]
 debug = 0
