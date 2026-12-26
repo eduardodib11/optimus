@@ -4,6 +4,7 @@
 use core::arch::asm;
 
 use crate::float::{Halves, Lanes};
+use crate::quant::{Q8_0_BYTES, Q8_0_LEN};
 use crate::scalar::float::exp_consts::{HIGH, LN2_HIGH, LN2_LOW, LOG2_E, LOW, POLY};
 
 const fn all(x: f32) -> [u32; 4] {
@@ -161,6 +162,87 @@ macro_rules! kernel {
             sum
         }
     };
+}
+
+/// Soma em oito `f32` de `[{y} + $y]` os oito `i8` de `[{x} + $x]` vezes a
+/// escala, que está nas quatro posições de `xmm0`. Destrói `xmm1` a `xmm3`.
+macro_rules! axpy8_q80 {
+    ($x:literal, $y:literal) => {
+        concat!(
+            "movq xmm1, qword ptr [{x} + ",
+            $x,
+            "]\n",
+            // Cada byte vai para o alto de 16 bits e cada 16 para o alto de
+            // 32; o deslocamento com sinal os traz de volta.
+            "punpcklbw xmm1, xmm1\n",
+            "psraw xmm1, 8\n",
+            "movdqa xmm2, xmm1\n",
+            "punpcklwd xmm1, xmm1\n",
+            "punpckhwd xmm2, xmm2\n",
+            "psrad xmm1, 16\n",
+            "psrad xmm2, 16\n",
+            "cvtdq2ps xmm1, xmm1\n",
+            "cvtdq2ps xmm2, xmm2\n",
+            "mulps xmm1, xmm0\n",
+            "mulps xmm2, xmm0\n",
+            "movups xmm3, [{y} + ",
+            $y,
+            "]\n",
+            "addps xmm3, xmm1\n",
+            "movups [{y} + ",
+            $y,
+            "], xmm3\n",
+            "movups xmm3, [{y} + ",
+            $y,
+            " + 16]\n",
+            "addps xmm3, xmm2\n",
+            "movups [{y} + ",
+            $y,
+            " + 16], xmm3\n",
+        )
+    };
+}
+
+/// `y += a * x`, com `x` em blocos `Q8_0`: 32 valores por volta.
+pub fn axpy_q80(y: &mut [[f32; Q8_0_LEN]], a: f32, x: &[[u8; Q8_0_BYTES]]) {
+    let n = y.len().min(x.len());
+    if n == 0 {
+        return;
+    }
+    // SAFETY: SSE2 existe em toda CPU x86-64. O bloco dá `n` voltas e cada
+    // uma lê um bloco de `x` (34 bytes) e lê e grava um de `y` (32 `f32`);
+    // `n` é o menor dos tamanhos. Lê também `a` e `TABLE`, alinhada a 16. Os
+    // registradores que escreve vão declarados.
+    unsafe {
+        asm!(
+            "movss xmm15, dword ptr [{a}]",
+            "2:",
+            // A escala em `F16` para `f32`, como `load_f16!` faz com quatro.
+            "movzx eax, word ptr [{x}]",
+            "movd xmm2, eax",
+            load_f16!("xmm0", "xmm2"),
+            "mulss xmm0, xmm15",
+            "shufps xmm0, xmm0, 0",
+            "prefetcht0 [{x} + 2048]",
+            axpy8_q80!("2", "0"),
+            axpy8_q80!("10", "32"),
+            axpy8_q80!("18", "64"),
+            axpy8_q80!("26", "96"),
+            "add {x}, 34",
+            "sub {y}, -128",
+            "dec {n}",
+            "jnz 2b",
+            x = inout(reg) x.as_ptr() => _,
+            y = inout(reg) y.as_mut_ptr() => _,
+            n = inout(reg) n => _,
+            a = in(reg) &raw const a,
+            t = in(reg) &raw const TABLE,
+            out("rax") _,
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _,
+            out("xmm5") _, out("xmm15") _,
+            options(nostack),
+        );
+    }
 }
 
 /// Produto escalar com `$load` pondo os valores de `x` em `f32`.

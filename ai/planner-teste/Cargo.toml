@@ -1,0 +1,21 @@
+[package]
+name = "planner-teste"
+description = "planner-teste: faz o papel do ai-exec diante de optimus.ai.Planner@1 no cenário de IA (T-843)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "planner-teste"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true
