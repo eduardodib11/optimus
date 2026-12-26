@@ -2838,6 +2838,26 @@ fn hud_fontes(uso: u8) -> Vec<cockpit::fontes::Fonte> {
         .collect()
 }
 
+/// O que o `statd` disse por último sobre a saúde, que a Cabine mostra nos
+/// avisos (T-876).
+fn last_health(raw: &[u8]) -> cockpit::fabrica::Saude {
+    let text = String::from_utf8_lossy(raw);
+    let campo = |l: &str, nome: &str| -> Option<u32> {
+        l.split_whitespace()
+            .find_map(|c| c.strip_prefix(nome)?.parse().ok())
+    };
+    text.lines()
+        .rev()
+        .find_map(|l| {
+            let l = l.split_once("statd: cpu=")?.1;
+            Some(cockpit::fabrica::Saude {
+                faltas_dma: campo(l, "f=")?,
+                reiniciados: campo(l, "re=")?,
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// A memória em uso na última resposta do `fluxo` do `hudcli`.
 fn last_feed(raw: &[u8]) -> Option<u8> {
     String::from_utf8_lossy(raw)
@@ -2921,6 +2941,7 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
+        self.model.saude = last_health(raw);
         if let Err(e) = check_cockpit_frame(monitor, self.screen, &self.model, &state, self.pointer)
         {
             println!("xtask: cockpit: {e}");
