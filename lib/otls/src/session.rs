@@ -69,6 +69,9 @@ pub mod code {
     pub const NO_COMMON: u8 = 6;
     /// Qualquer outro motivo (nada de detalhe sobre falhas de cifra).
     pub const OTHER: u8 = 7;
+    /// O nome não resolveu, só para endereço interno (*DNS rebinding*) ou o
+    /// DNS seguro está indisponível (conexão por nome, T-852).
+    pub const NAME: u8 = 8;
 }
 
 /// Tempo para o handshake, da abertura ao `Finished`.
@@ -371,6 +374,12 @@ impl Session {
                     }
                     Err(e) => self.fail(e, net),
                 }
+                true
+            }
+            // Os argumentos 5 a 7 do `netd` são do nome (`socket.oidl`).
+            Ok(Some((EVENT, 2))) if b[0] == net_event::ERROR && matches!(b[1], 5..=7) => {
+                self.why = "o nome não resolveu";
+                self.finish(Some(code::NAME));
                 true
             }
             Ok(Some(_)) | Err(_) => {
