@@ -32,8 +32,8 @@ const SEM_ENLACE: u8 = 1;
 const FOLGA_NS: u64 = 5_000_000_000;
 
 /// Na imagem de teste, o certificado do `tlshost` do `xtask` é fixado nos
-/// nomes `*.optimus.test`: o relógio dela não é sincronizado e as raízes do
-/// sistema não o conhecem. A imagem de sempre não fixa nada.
+/// nomes `*.optimus.test`: as raízes do sistema não o conhecem. A imagem de
+/// sempre não fixa nada.
 const PIN_DE_TESTE: Option<&str> = match option_env!("OPTIMUS_KTEST_DEBUG") {
     Some(_) => Some("d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029"),
     None => None,

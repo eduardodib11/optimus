@@ -78,3 +78,14 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - **Sem `auditd`, nada R2 ou R3 passa.** Ele chega na T-836. Até lá, na imagem normal, todo pedido R2 ou R3 recebe `NoAudit` (item 10). Só na imagem de teste (`OPTIMUS_KTEST_DEBUG`) a serial faz as vezes do registro.
 - Para os serviços de ferramenta: o hash sai de `policyd::args_hash` sobre o corpo copiado da mensagem, e a ação usa essa mesma cópia. `caller` é o badge que chegou na mensagem. O resgate leva um prazo, e sem resposta a ação não acontece. `services/polcli/src/ferramenta.rs` mostra o caminho inteiro.
 - O aceite roda em `cargo xtask test policyd` (e em `virtio` e `all`): o pedinte hostil com a Faixa, sem ela e sem o `policyd`, com a conta de quantas vezes a ferramenta executou.
+
+## Notas de implementação (T-836, `auditd`, 2026-12-26)
+
+- A cadeia, as épocas e a conferência estão em `services/auditd/src/lib.rs`, testadas no host; o formato do item, em `format.rs`. Um segmento (`/data/audit/eNNNNNNNNNNNN`) é uma época, e o selo dela é o último item. Todo item leva o hash do anterior, inclusive de um segmento para o outro.
+- Contrato em `idl/optimus/audit.oidl`: só `append`. Quem gravou é o badge da mensagem, com o nome que o `svcmgr` dá; o registro leva ainda a hora (boot e UTC) da decisão. Nenhum método lê, apaga ou altera.
+- A assinatura é `sign_audit` e `audit_key` do `Keyring@1.2`, atendidos só a quem o `svcmgr` chama de `auditd`. A chave Ed25519 sai da K_mestra do volume por HKDF (`optcrypt::keyring::audit_key`), e o `keyd` monta ele mesmo o que assina.
+- Na abertura o `auditd` confere o log inteiro. Um item pela metade no fim (queda na escrita) é descartado; um fim adulterado fica no disco, e os registros seguem num segmento novo. Nos dois casos, e em qualquer outro defeito, o próprio log ganha um registro `audit.fault` e a serial, um `ALERTA`. O `auditd` não para de gravar por causa de um defeito antigo.
+- **O que a conferência não pega:** o fim do log apagado sem nada depois (anti-rollback espera o TPM, M10) e, na época ainda aberta, quem reescreve registros e refaz os hashes.
+- Sem o volume desbloqueado o `append` falha, e o `policyd` nega R2 e R3. Depois de um reinício do `keyd`, as épocas não fecham até o próximo boot (ele perde a chave-mestra); os registros continuam.
+- No `policyd`, só o que não autoriza nada (R0, R1, negativas e uso indevido) espera na fila de 64 (`journal.rs`); o que passar disso é contado e anotado como `audit.lost`. Só a imagem de teste sem o `auditd` usa a serial no lugar dele.
+- Falta: o `ai-exec` e o `fetchd` gravarem (quando chegarem à imagem) e uma ferramenta para o usuário ler e conferir o log. A conferência no boot cresce com o log.

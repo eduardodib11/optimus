@@ -1,0 +1,22 @@
+// Registro de auditoria (ADR 0086, itens 9 e 10), servido pelo `auditd`. Quem
+// grava é o `policyd`, o `ai-exec` e o `fetchd`; ninguém lê, apaga nem altera.
+//
+// `append` só volta com o registro no disco, e devolve o número dele. Quem
+// gravou é o badge da mensagem; `caller` é o badge de quem pediu o passo. `at`
+// é o instante da decisão, em ns desde o boot (um registro que esperou na fila
+// leva o dele); zero ou no futuro vale agora.
+// `reason` é o `Denial` do `policy.oidl` numa negativa, e zero nos demais.
+// `labels` são os de `policy.Origin`; `hash`, o BLAKE3 dos argumentos;
+// `summary`, até 160 caracteres, sem o conteúdo de arquivos nem de páginas.
+//
+// `Unavailable`: o volume está trancado, o `optfs` não respondeu ou o disco
+// falhou. O registro pode ou não ter ficado.
+package optimus.audit @1.0;
+
+enum Verdict : u8 { Free, Asked, Granted, Denied, Misused }
+
+enum AuditError : u8 { Unavailable }
+
+interface Audit {
+    append(at: u64, caller: u64, request: u64, tool: string<63>, verdict: Verdict, reason: u8, labels: u8, hash: vec<u8, 32>, summary: string<640>) -> result<u64, AuditError>;
+}

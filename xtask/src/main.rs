@@ -128,6 +128,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-memory", "ai/memory/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
+    ("auditd", "services/auditd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -192,6 +193,7 @@ const HOST_TESTED: &[&str] = &[
     "opl",
     "ogbnf",
     "policyd",
+    "auditd",
     "gpu-hal",
     "displayd",
     "cockpit",
@@ -245,6 +247,7 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: policyd em Running",
+    "svcmgr: auditd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
@@ -252,7 +255,7 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: statd em Running",
     "svcmgr: ai-router em Running",
     "svcmgr: ai-exec em Running",
-    "svcmgr: 18 serviços em Running",
+    "svcmgr: 19 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -358,6 +361,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// O `auditd` sobre o `optfs` e o `keyd` de verdade (T-836), com o
+    /// `audcli` a gravar.
+    Audit,
     /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
     /// usam, com rede, disco e a Faixa.
     Web,
@@ -412,6 +418,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Drivers => (&[], &[]),
+            Self::Audit => (&["audcli"], &["auditd/teste.toml"]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
                 &[
@@ -480,6 +487,8 @@ struct Options {
     /// O modo de vídeo que o convidado deve escolher (T-872): as capturas do
     /// Cockpit conferem o quadro desse tamanho.
     tela: (u16, u16),
+    /// A hora em que o RTC do QEMU começa (`-rtc base=`); `None`: a do host.
+    rtc: Option<&'static str>,
     /// Entrada `netd.dns` do bootfs (T-730; ADR 0076): o servidor `DoT` e a
     /// política de queda. `None` não grava a entrada: o `netd` fica sem
     /// servidor e sem consulta em claro.
@@ -517,6 +526,7 @@ impl Default for Options {
             window: None,
             bootfs: Bootfs::Default,
             tela: (640, 480),
+            rtc: None,
             dns: None,
             devices: Vec::new(),
             objects: Vec::new(),
@@ -578,7 +588,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "audit" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -679,10 +689,14 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         opts.profile,
         mode(opts)
     );
+    let image = image_unix()?;
     for (package, _, target) in CRATES {
         let mut cmd = cargo();
         cmd.args(["build", "--package", package, "--target", target]);
         cmd.envs(env.iter().copied());
+        if *package == "timed" {
+            cmd.env("OPTIMUS_IMAGE_UNIX", &image);
+        }
         if opts.release {
             cmd.arg("--release");
         }
@@ -695,6 +709,25 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         status(&mut cmd)?;
     }
     Ok(())
+}
+
+/// A data da imagem, em s Unix, para o piso do `timed` (ADR 0095, item 1): a
+/// do commit, ou a de `SOURCE_DATE_EPOCH`, para o build ser reproduzível.
+fn image_unix() -> Result<String> {
+    let text = if let Ok(v) = env::var("SOURCE_DATE_EPOCH") {
+        v
+    } else {
+        let out = Command::new("git")
+            .args(["log", "-1", "--format=%ct"])
+            .current_dir(root())
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    text.trim()
+        .parse::<u64>()
+        .map(|s| s.to_string())
+        .map_err(|_| "sem a data da imagem (git log ou SOURCE_DATE_EPOCH)".to_string())
 }
 
 /// Flags de `rustc` só para a crate final, no lugar do que o alvo próprio
@@ -710,8 +743,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
-        | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
+        | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
             &["-C", "relocation-model=static"]
         }
@@ -831,6 +864,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("drvcli", "drvcli"),
     ("displayd", "displayd"),
     ("policyd", "policyd"),
+    ("auditd", "auditd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -980,6 +1014,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::NoPolicy {
         inputs.retain(|p| !p.ends_with("policyd/manifest.toml"));
     }
+    // Sem `optfs` (drivers) ou sem volume (o pedinte do `policyd`, que usa a
+    // serial no lugar dele) o `auditd` não tem onde gravar (T-836).
+    if matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::NoPolicy) {
+        inputs.retain(|p| !p.ends_with("auditd/manifest.toml"));
+    }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
@@ -993,6 +1032,12 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.push(root().join("services/fscli/pressao.toml"));
+    }
+    if bootfs == Bootfs::Audit {
+        // Só o volume, o `auditd` e o cliente dele (T-836).
+        so_os_servicos(&mut inputs, &[SERVICOS_ARQUIVOS, &["auditd"]].concat());
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/auditd/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -1309,6 +1354,9 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
             netdev.push_str(f);
         }
         cmd.args(["-netdev", &netdev]);
+    }
+    if let Some(base) = opts.rtc {
+        cmd.args(["-rtc", &format!("base={base}")]);
     }
     for object in &opts.objects {
         cmd.args(["-object", object]);
@@ -1755,14 +1803,15 @@ macro_rules! m4_markers {
             // T-654: o `tlsd` faz o handshake TLS 1.3 híbrido com o `tlshost`
             // (modo `pin`) e entrega a resposta HTTP pelos anéis; recusa o
             // servidor só TLS 1.2 e o sem o grupo híbrido; aplica o
-            // `NetAccess` do cliente (destino fora da lista negado) e falha
-            // fechado sem hora sincronizada.
+            // `NetAccess` do cliente (destino fora da lista negado). Sem `pin`
+            // a cadeia vale pela hora do RTC (ADR 0095) e a CA de teste é
+            // recusada.
             "tlsd: pronto",
             "netcli: tls: GET ao servidor do host",
             "netcli: tls: servidor só TLS 1.2 recusado",
             "netcli: tls: servidor sem grupo híbrido recusado",
             "netcli: tls: destino fora da lista negado",
-            "netcli: tls: sem hora confiável, ClockUnsynced",
+            "netcli: tls: cadeia conferida, certificado recusado",
     "netcli: dot: nome resolvido pelo servidor DoT do host",
     "netcli: dot: nome inexistente deu NXDOMAIN",
     "netcli: dot: resposta com ID errado recusada",
@@ -2442,7 +2491,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::FilesChaos
             | Bootfs::Ai
             | Bootfs::Oie
-            | Bootfs::AiExec => {}
+            | Bootfs::AiExec
+            | Bootfs::Audit => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -2783,6 +2833,35 @@ fn displayd_composition(opts: &Options) -> Result {
             "surfcli: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
+        ],
+        key: None,
+        ..VIRTIO_SCENARIO
+    };
+    boot_scenario(&plain, &sc).map(drop)
+}
+
+/// T-886 (ADR 0095): com o RTC no ano 2000, abaixo do piso da imagem, o
+/// `timed` não dá a hora e a cadeia sem `pin` falha fechada. O modo `pin`,
+/// que não usa o relógio, segue.
+fn old_rtc(net: &Options) -> Result {
+    let plain = Options {
+        rtc: Some("2000-01-01T00:00:00"),
+        ..net.clone()
+    };
+    let sc = Scenario {
+        name: "tls: RTC no ano 2000",
+        markers: &[
+            "timed: RTC antes da imagem: ",
+            "netcli: tls: GET ao servidor do host",
+            "netcli: tls: sem hora confiável, ClockUnsynced",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "timed: hora do RTC em ",
+            "netcli: tls: falhou",
+            "netcli: tls: sem serviço",
+            "tlsd: falhou",
         ],
         key: None,
         ..VIRTIO_SCENARIO
@@ -4501,6 +4580,7 @@ fn test(opts: &Options) -> Result {
         smoke(&plain, &[VIRTIO_SCENARIO])?;
         scan.finish()?;
         virtio_console_out()?;
+        old_rtc(&plain)?;
         keyd_entropy(opts)?;
         virtio_iommu(opts)?;
         displayd_scenarios(opts)?;
@@ -4547,6 +4627,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "persist" | "all") {
         fs_suite::persist(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "audit" | "all") {
+        fs_suite::audit(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-storaged" | "all") {
         caos_storaged(opts, &CAOS_STORAGED)?;
@@ -5564,6 +5647,7 @@ fn check_unsafe() -> Result {
             "tools/mkroots/src/main.rs",
             // As decisões do `policyd` (TCB) ficam na biblioteca dele.
             "services/policyd/src/lib.rs",
+            "services/auditd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)
@@ -5707,6 +5791,7 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: policyd em Running\r\n\
+                  info  [7376636d] svcmgr: auditd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
@@ -5714,7 +5799,7 @@ mod tests {
                   info  [7376636d] svcmgr: statd em Running\r\n\
                   info  [7376636d] svcmgr: ai-router em Running\r\n\
                   info  [7376636d] svcmgr: ai-exec em Running\r\n\
-                  info  [7376636d] svcmgr: 18 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 19 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
