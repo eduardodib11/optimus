@@ -23,7 +23,6 @@ mod entropy_cliente;
 mod input_cliente;
 mod keyd_cliente;
 mod optfs_step;
-mod persist_step;
 mod socket_cliente;
 mod storage_cliente;
 
@@ -445,14 +444,6 @@ fn storage_steps(s: &mut Session, ep: Handle, quota: Handle) -> Option<()> {
         }
         return None;
     }
-    // Volume cifrado entre dois boots (T-540): a partição `cifra` troca todo
-    // o resto, e o `keyd` pede as senhas no console.
-    if let Ok(Ok(cifra)) = storage.open(&mut s.buffer, "cifra") {
-        if cifrado_steps(s, quota, cifra).is_none() {
-            ostd::debug::print("drvcli: optfs cifrado: erro");
-        }
-        return None;
-    }
     let buf = &mut s.buffer;
     // Disco do teste de queda (T-533): a partição `crash` troca todo o resto.
     if let Ok(Ok(crash)) = storage.open(buf, "crash") {
@@ -498,21 +489,6 @@ fn storage_steps(s: &mut Session, ep: Handle, quota: Handle) -> Option<()> {
         return None;
     }
     Some(())
-}
-
-/// O volume cifrado na partição `cifra` (T-540). Toda falha volta `None`, e o
-/// chamador a registra: nenhum passo termina em silêncio.
-fn cifrado_steps(s: &mut Session, quota: Handle, cifra: Handle) -> Option<()> {
-    let info = BlockStoreCliente::new(cifra)
-        .info(&mut s.buffer)
-        .ok()?
-        .ok()?;
-    let mut q = open_fila(&mut s.buffer, quota, cifra)?;
-    let Some(ep) = connect(s, b"optimus.keyd.Keyring") else {
-        ostd::debug::print("drvcli: optfs cifrado: sem keyd");
-        return None;
-    };
-    persist_step::run(&mut q, info.blocks, &KeyringCliente::new(ep), &mut s.buffer)
 }
 
 fn storage(s: &mut Session, quota: Handle) {

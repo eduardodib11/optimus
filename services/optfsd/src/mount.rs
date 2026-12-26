@@ -12,10 +12,14 @@ use ostd::vec::Vec;
 
 use memd::cache::LazySlots;
 use obcache::BlockCache;
-use optcrypt::keyring::{SLOT_LEN, to_hex};
+use optcrypt::block::Algo;
+use optcrypt::keyring::{SLOT_LEN, Slot, to_hex};
 use optcrypt::secret::Secret;
-use optfs::{Allocator, CachedIo, Fs, VolumeKeys, mount_volume, read_headers};
-use optfs_format::{BLOCK_SIZE, Sha256, VolumeHeader};
+use optfs::{
+    BlockIo, CachedIo, MAX_WRITE_BLOCKS, Store, VolumeError, VolumeKeys, format_volume, is_blank,
+    mount_volume, read_headers,
+};
+use optfs_format::{BLOCK_SIZE, HeaderAead, KEYSLOT_LEN, MAX_KEYSLOTS, Sha256, VolumeHeader};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, Rights};
 use ostd::svc::{Session, SvcError};
@@ -54,14 +58,8 @@ impl Sha256 for Sha {
 /// O disco com o cache.
 pub type Io = CachedIo<Disk, LazySlots>;
 
-/// Volume aberto para leitura.
-pub struct Volume {
-    pub io: Io,
-    pub cipher: optfs::VolumeCipher,
-    pub alloc: Allocator,
-    pub fs: Fs,
-    pub txg: u64,
-}
+/// Volume aberto.
+pub type Volume = Store<Io, Sha>;
 
 /// As chaves de um volume, a chave de nomes e o UUID do cabeçalho que abriu.
 /// Vai numa caixa: o `join` copia o resultado da thread sem apagar a origem, e
@@ -70,13 +68,16 @@ pub struct Volume {
 struct Unlocked {
     keys: VolumeKeys,
     name: Secret<32>,
-    uuid: [u8; 16],
+    /// O cabeçalho que abriu; num volume novo, o que falta gravar.
+    header: VolumeHeader,
 }
 
 /// Volume à espera da senha.
 pub struct Pending {
     disk: Disk,
     asking: JoinHandle<Option<Box<Unlocked>>>,
+    /// A partição está em branco: criar o volume antes de montar.
+    create: bool,
 }
 
 fn hash(text: &[u8]) -> u32 {
@@ -145,8 +146,41 @@ fn unlock(
         data: Secret::take(&mut ds),
     };
     into.name = Secret::take(&mut name);
-    into.uuid = header.uuid;
+    into.header = *header;
     Ok(())
+}
+
+/// Pede a senha nova ao `keyd` e devolve o cabeçalho do volume a criar, com os
+/// keyslots de senha e de recuperação. `None`: sem console para a chave de
+/// recuperação, cancelado ou sem entropia.
+fn new_header(
+    buf: &mut ipc::Buffer,
+    keyring: &KeyringCliente,
+    uuid: [u8; 16],
+) -> Option<VolumeHeader> {
+    let mut uuid_hex = [0u8; 32];
+    let uuid_hex = hex(&uuid, &mut uuid_hex)?;
+    let Ok(Ok(slots)) = keyring.create_volume(buf, uuid_hex) else {
+        return None;
+    };
+    let mut keyslots = [[0; KEYSLOT_LEN]; MAX_KEYSLOTS];
+    for (to, from) in keyslots
+        .iter_mut()
+        .zip(slots.as_slice().chunks_exact(SLOT_LEN))
+    {
+        to.copy_from_slice(from);
+    }
+    let used = u8::try_from(slots.as_slice().len() / SLOT_LEN).ok()?;
+    let aead = match Slot::from_bytes(&keyslots[0]).ok()?.algo {
+        Algo::ChaCha20Poly1305 => HeaderAead::ChaCha20Poly1305,
+        Algo::Aes256Gcm => HeaderAead::Aes256Gcm,
+    };
+    Some(VolumeHeader {
+        aead,
+        uuid,
+        keyslots,
+        used,
+    })
 }
 
 /// O corpo da thread da senha: tenta os cabeçalhos em ordem. As respostas do
@@ -156,12 +190,14 @@ fn ask(
     quota: Handle,
     keyd: Handle,
     headers: &[VolumeHeader],
+    create: Option<[u8; 16]>,
     mut into: Box<Unlocked>,
 ) -> Option<Box<Unlocked>> {
     let mut buf = ipc::Buffer::new(quota, SELF, thread::SELF, ASK_VA).ok()?;
     let keyring = KeyringCliente::new(keyd);
     let mut opened = false;
-    for header in headers {
+    let new = create.and_then(|uuid| new_header(&mut buf, &keyring, uuid));
+    for header in headers.iter().chain(&new) {
         match unlock(&mut buf, &keyring, header, &mut into) {
             Ok(()) => opened = true,
             Err(true) => continue,
@@ -199,9 +235,10 @@ fn refuse<T>(why: &str) -> Option<T> {
     refuse_fmt(format_args!("{why}"))
 }
 
-/// Abre a partição, lê o cabeçalho e parte a thread que pede a chave.
-/// `None`: sem disco, sem cabeçalho (partição em branco) ou sem o `keyd`; o
-/// serviço segue trancado, e o motivo vai para o log.
+/// Abre a partição, lê o cabeçalho e parte a thread que pede a chave; numa
+/// partição em branco, a que pede a senha nova. `None`: sem disco, com outra
+/// coisa na partição ou sem o `keyd`; o serviço segue trancado, e o motivo vai
+/// para o log.
 pub fn start(s: &mut Session, quota: Handle, ep: Handle, priority: u8) -> Option<Pending> {
     let Some(storage) = connect(s, b"optimus.storage.Storage@1") else {
         return refuse("sem o storaged");
@@ -213,8 +250,12 @@ pub fn start(s: &mut Session, quota: Handle, ep: Handle, priority: u8) -> Option
     let Some(mut disk) = Disk::open(&mut s.buffer, quota, part) else {
         return refuse("a fila da partição não abriu");
     };
-    if let Some(asking) = asking(s, quota, ep, priority, &mut disk) {
-        return Some(Pending { disk, asking });
+    if let Some((asking, create)) = asking(s, quota, ep, priority, &mut disk) {
+        return Some(Pending {
+            disk,
+            asking,
+            create,
+        });
     }
     disk.release(&mut s.buffer);
     None
@@ -226,10 +267,24 @@ fn asking(
     ep: Handle,
     priority: u8,
     disk: &mut Disk,
-) -> Option<JoinHandle<Option<Box<Unlocked>>>> {
-    let headers: Vec<VolumeHeader> = match read_headers(disk) {
-        Ok(h) => h,
-        Err(e) => return refuse_fmt(format_args!("sem volume na partição ({e:?})")),
+) -> Option<(JoinHandle<Option<Box<Unlocked>>>, bool)> {
+    let (headers, create): (Vec<VolumeHeader>, _) = match read_headers(disk) {
+        Ok(h) => (h, None),
+        Err(e) => {
+            if !matches!(is_blank(disk, &Sha), Ok(true)) {
+                return refuse_fmt(format_args!("sem volume na partição ({e:?})"));
+            }
+            // Antes de pedir a senha: a criação recusaria depois.
+            if disk.blocks() > MAX_WRITE_BLOCKS {
+                return refuse("partição em branco maior que 16 GiB: sem volume");
+            }
+            let mut uuid = [0; 16];
+            if ostd::rand::secure_fill(&mut uuid).is_err() {
+                return refuse("sem entropia para criar o volume");
+            }
+            ostd::debug::print("optfs: partição em branco: criando o volume");
+            (Vec::new(), Some(uuid))
+        }
     };
     let Some(keyd) = connect(s, b"optimus.keyd.Keyring@1") else {
         return refuse("sem o keyd");
@@ -244,18 +299,46 @@ fn asking(
             data: Secret::zeroed(),
         },
         name: Secret::zeroed(),
-        uuid: [0; 16],
+        header: VolumeHeader {
+            aead: HeaderAead::ChaCha20Poly1305,
+            uuid: [0; 16],
+            keyslots: [[0; KEYSLOT_LEN]; MAX_KEYSLOTS],
+            used: 0,
+        },
     });
     let spawned = thread::Builder::new().priority(priority).spawn(move || {
-        let found = ask(quota, keyd, &headers, into);
+        let found = ask(quota, keyd, &headers, create, into);
         // O laço recebe, junta esta thread e monta.
         let _ = ipc::send(wake, &Message::new(0, &[]), 0);
         found
     });
     match spawned {
-        Ok(h) => Some(h),
+        Ok(h) => Some((h, create.is_some())),
         Err(e) => refuse_fmt(format_args!("a thread da senha não partiu ({e:?})")),
     }
+}
+
+/// Cria o volume na partição em branco.
+fn make(
+    disk: &mut Disk,
+    header: &VolumeHeader,
+    keys: VolumeKeys,
+    name: [u8; 32],
+) -> Result<(), &'static str> {
+    let mut salt = [0; 32];
+    ostd::rand::secure_fill(&mut salt).map_err(|_| "sem entropia")?;
+    format_volume(disk, &Sha, header, keys, name, u64::from(DATASET), &salt).map_err(
+        |e| match e {
+            VolumeError::Io(_) => "o disco falhou",
+            _ => "volume sem suporte",
+        },
+    )?;
+    let aead = match header.aead {
+        HeaderAead::ChaCha20Poly1305 => "ChaCha20-Poly1305",
+        HeaderAead::Aes256Gcm => "AES-256-GCM",
+    };
+    ostd::debug::print_fmt(format_args!("optfs: volume criado ({aead})"));
+    Ok(())
 }
 
 impl Pending {
@@ -267,19 +350,33 @@ impl Pending {
     /// Monta o volume com o que a thread da senha trouxe. `None`: sem a chave
     /// ou com o volume adulterado; o serviço segue trancado.
     pub fn finish(self, s: &mut Session, quota: Handle) -> Option<Volume> {
-        let Pending { mut disk, asking } = self;
+        let Pending {
+            mut disk,
+            asking,
+            create,
+        } = self;
         let Some(mut found) = asking.join().ok().flatten() else {
             disk.release(&mut s.buffer);
             return refuse("sem a chave");
         };
-        // Toma as chaves de dentro da caixa, que fica zerada.
+        // Cópias das chaves da caixa, que é zerada quando cai, no fim daqui.
         let k = &mut found.keys;
-        let keys = VolumeKeys {
-            header: Secret::take(k.header.expose_mut()),
-            meta: Secret::take(k.meta.expose_mut()),
-            data: Secret::take(k.data.expose_mut()),
+        let keys = || VolumeKeys {
+            header: Secret::take(&mut k.header.expose().clone()),
+            meta: Secret::take(&mut k.meta.expose().clone()),
+            data: Secret::take(&mut k.data.expose().clone()),
         };
-        let v = match mount_volume(&mut disk, &Sha, found.uuid, u64::from(DATASET), keys) {
+        if create && let Err(e) = make(&mut disk, &found.header, keys(), *found.name.expose()) {
+            disk.release(&mut s.buffer);
+            return refuse_fmt(format_args!("o volume não foi criado ({e})"));
+        }
+        let v = match mount_volume(
+            &mut disk,
+            &Sha,
+            found.header.uuid,
+            u64::from(DATASET),
+            keys(),
+        ) {
             Ok(v) => v,
             Err(e) => {
                 disk.release(&mut s.buffer);
@@ -296,14 +393,11 @@ impl Pending {
                 v.sb.txg
             ));
         }
-        Some(Volume {
-            io: CachedIo::with_cache(disk, cache),
-            cipher: v.cipher,
-            // Só leitura: o mapa de blocos livres, um bit por bloco do volume,
-            // não cabe na cota de um volume grande e fica para a escrita.
-            alloc: Allocator::new(0),
-            fs: Fs::from_root(v.sb.root, *found.name.expose()),
-            txg: v.sb.txg,
-        })
+        Some(Store::new(
+            CachedIo::with_cache(disk, cache),
+            Sha,
+            v,
+            *found.name.expose(),
+        ))
     }
 }
