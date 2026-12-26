@@ -9,6 +9,8 @@ publish = false
 [dependencies]
 displayd = { path = "../services/displayd" }
 cockpit = { path = "../services/cockpit" }
+ai-exec = { path = "../ai/exec" }
+oai = { path = "../lib/oai" }
 ohud = { path = "../lib/ohud" }
 holo = { path = "../lib/holo" }
 forge = { path = "../lib/forge", features = ["contagem"] }

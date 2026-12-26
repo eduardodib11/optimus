@@ -72,6 +72,16 @@ fn push_bytes(arena: &mut Vec<u8>, text: &str) -> Option<(u32, u16)> {
     (len > 0).then_some((u32::try_from(start).ok()?, len))
 }
 
+/// Teto dos bytes que os tokens comuns e os merges ocupam na `arena`: cada
+/// caractere vira um byte, e o espaço que separa um merge, nenhum.
+fn arena_bytes(vocab: &Vocab<'_>) -> usize {
+    let tokens = vocab.tokens.iter().zip(vocab.token_types);
+    let normal = tokens.filter(|&(_, &kind)| kind == NORMAL).map(|(t, _)| t);
+    let normal: usize = normal.map(|t| t.chars().count()).sum();
+    let merges = vocab.merges.iter().map(|t| t.chars().count());
+    normal + merges.map(|n| n.saturating_sub(1)).sum::<usize>()
+}
+
 fn u16_at(b: &[u8], at: usize) -> u16 {
     let b = b.get(at..at + 2).and_then(|b| b.try_into().ok());
     u16::from_le_bytes(b.unwrap_or_default())
@@ -110,9 +120,11 @@ impl<'a> Index<'a> {
         if vocab.tokens.len() > MAX_ITEMS || vocab.merges.len() > MAX_ITEMS {
             return Err(Error::TooLarge);
         }
-        let mut arena = Vec::new();
+        // Do tamanho certo desde o começo: um vetor que dobra ocuparia três
+        // vezes isso ao crescer, e o vocabulário tem uns 100 mil itens.
+        let mut arena = Vec::with_capacity(arena_bytes(vocab));
         let mut spans = Vec::with_capacity(vocab.tokens.len() * SPAN);
-        let mut sorted: Vec<u32> = Vec::new();
+        let mut sorted: Vec<u32> = Vec::with_capacity(vocab.tokens.len());
         let mut controls = Vec::new();
         for ((id, &text), &kind) in (0u32..).zip(vocab.tokens).zip(vocab.token_types) {
             let mut at = (0u32, 0u16);
@@ -262,6 +274,15 @@ impl<'a> Index<'a> {
             merges: merges.into(),
             controls,
         })
+    }
+
+    /// Bytes ocupados e reservados na `arena`.
+    #[cfg(test)]
+    pub(crate) fn arena_room(&self) -> (usize, usize) {
+        match &self.arena {
+            Cow::Owned(a) => (a.len(), a.capacity()),
+            Cow::Borrowed(a) => (a.len(), a.len()),
+        }
     }
 
     pub(crate) fn len(&self) -> usize {

@@ -1,14 +1,16 @@
 //! Os modos do Cockpit (ADR 0041, item 3; SDD 11.3) e o que troca de um para
-//! o outro. Tudo é local: teclas do usuário e o estado lido da máquina. Sem
-//! IA (M8), a Conversa só guarda o que foi digitado.
+//! o outro. A troca de modos é local: teclas do usuário e o estado lido da
+//! máquina. A Conversa fala com o `ai-router` (`conversa`, T-846).
 //!
 //! - digitar no Repouso abre a Conversa; F1 ou Esc voltam ao Repouso;
+//! - com um pedido em curso, Esc na Conversa ou na Tarefa o cancela;
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
 //! - o Alerta também abre sozinho quando a segurança piora;
 //! - na Tarefa, o teclado edita os formulários da spec (`formulario`), e a
 //!   spec rola e aceita cliques (`rolagem`).
 
+use crate::conversa::Conversa;
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
 use crate::paineis;
@@ -29,10 +31,8 @@ const PAGE_DOWN: u16 = 0x151;
 const PAGINA: i32 = 200;
 /// Quadros da animação do Boot.
 pub const PASSOS_BOOT: u8 = 3;
-/// Linhas da Conversa que ficam na tela.
-pub const MAX_LINHAS: usize = 8;
-/// Caracteres de uma linha digitada.
-pub const MAX_DIGITADO: usize = 48;
+/// Caracteres de um pedido digitado.
+pub const MAX_DIGITADO: usize = 240;
 /// Specs vivas (ADR 0077, item 9).
 pub const MAX_SPECS: usize = 8;
 
@@ -87,8 +87,8 @@ impl Modo {
 pub struct Cockpit {
     /// O modo na tela.
     pub modo: Modo,
-    /// As últimas linhas enviadas na Conversa.
-    pub linhas: Vec<String>,
+    /// As falas com o assistente e o pedido em curso.
+    pub conversa: Conversa,
     /// A linha sendo digitada.
     pub digitado: String,
     /// O mini-HUD do Foco está recolhido.
@@ -133,9 +133,17 @@ impl Cockpit {
         if !na_tela {
             self.rolagem = 0;
         }
+        // O `ai-exec` caiu no meio do pedido: o aviso dele é o único sinal.
+        if spec.id == "ai-exec" {
+            self.conversa.falhou("O assistente parou e voltou.");
+        }
+        // O cartão do pedido em curso chama a Tarefa.
+        let do_pedido = self.conversa.ocupada()
+            && self.modo == Modo::Conversa
+            && (spec.id.starts_with("tarefa-") || spec.id.starts_with("pergunta-"));
         self.specs.push(spec);
         self.esquecer();
-        if matches!(self.modo, Modo::Boot | Modo::Repouso) {
+        if do_pedido || matches!(self.modo, Modo::Boot | Modo::Repouso) {
             self.modo = Modo::Tarefa;
         }
     }
@@ -196,6 +204,10 @@ impl Cockpit {
             return true;
         }
         if codigo == teclas::ESC {
+            if self.conversa.ocupada() && matches!(self.modo, Modo::Conversa | Modo::Tarefa) {
+                self.conversa.parar();
+                return true;
+            }
             self.modo = Modo::Repouso;
             self.digitado.clear();
             return true;
@@ -214,13 +226,11 @@ impl Cockpit {
             return false;
         }
         if teclas::ENTERS.contains(&codigo) {
-            if self.digitado.trim().is_empty() {
+            // Com um pedido em curso, o digitado espera.
+            if self.digitado.trim().is_empty() || self.conversa.ocupada() {
                 return false;
             }
-            if self.linhas.len() == MAX_LINHAS {
-                self.linhas.remove(0);
-            }
-            self.linhas.push(core::mem::take(&mut self.digitado));
+            self.conversa.dizer(core::mem::take(&mut self.digitado));
         } else if codigo == teclas::BACKSPACE {
             return self.digitado.pop().is_some();
         } else {
@@ -342,25 +352,49 @@ mod tests {
         c.tecla(teclas::BACKSPACE, true);
         c.tecla(0x17, true);
         c.tecla(0x1c, true);
-        assert_eq!(c.linhas, ["Oi"]);
+        assert_eq!(c.conversa.falas[0].texto, "Oi");
         assert!(c.digitado.is_empty());
         assert!(!c.tecla(0x1c, true), "linha vazia não entra");
     }
 
     #[test]
-    fn conversa_tem_limite_e_resgate_nao_digita() {
+    fn digitado_tem_limite_e_resgate_nao_digita() {
         let mut c = ligado();
-        for _ in 0..MAX_LINHAS + 2 {
-            for _ in 0..MAX_DIGITADO + 5 {
-                c.tecla(0x1e, true);
-            }
-            assert_eq!(c.digitado.len(), MAX_DIGITADO);
-            c.tecla(0x1c, true);
+        for _ in 0..MAX_DIGITADO + 5 {
+            c.tecla(0x1e, true);
         }
-        assert_eq!(c.linhas.len(), MAX_LINHAS);
+        assert_eq!(c.digitado.len(), MAX_DIGITADO);
         c.tecla(F1 + 5, true);
         assert!(!c.tecla(0x1e, true));
         assert_eq!(c.modo, Modo::Resgate);
+    }
+
+    #[test]
+    fn esc_cancela_o_pedido_e_o_cartao_chama_a_tarefa() {
+        let spec = |id: &str| {
+            let json = alloc::format!(
+                r#"{{"hud":1,"id":"{id}","titulo":"t","layout":"coluna","paineis":[{{"tipo":"text","texto":"a"}}]}}"#
+            );
+            ohud::validate(json.as_bytes()).unwrap()
+        };
+        let mut c = ligado();
+        c.tecla(0x1e, true);
+        c.tecla(0x1c, true);
+        assert_eq!(c.conversa.tirar_envio().as_deref(), Some("a"));
+        // Outro pedido espera no campo.
+        c.tecla(0x1e, true);
+        assert!(!c.tecla(0x1c, true));
+        assert_eq!(c.digitado, "a");
+        c.mostrar(spec("tarefa-1"));
+        assert_eq!(c.modo, Modo::Tarefa);
+        c.conversa.enviado(1);
+        c.tecla(teclas::ESC, true);
+        assert_eq!(c.modo, Modo::Tarefa, "Esc cancela sem sair");
+        assert_eq!(c.conversa.tirar_cancelamento(), Some(1));
+        c.mostrar(spec("ai-exec"));
+        assert!(!c.conversa.ocupada());
+        c.tecla(teclas::ESC, true);
+        assert_eq!(c.modo, Modo::Repouso);
     }
 
     #[test]

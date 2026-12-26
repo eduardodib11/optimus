@@ -7,7 +7,8 @@
 //! `sys_info` e ao IPC, e os testes rodam no host.
 //!
 //! - Hora inicial: `wall_unix_ns` do RTC lido pelo `optboot` no instante
-//!   `wall_tsc_ns`, sem correção.
+//!   `wall_tsc_ns`, sem correção. Abaixo do piso ([`floor_ns`], ADR 0095)
+//!   ela não vale.
 //! - `Slew`: taxa de ±[`MAX_PPM`] até consumir a diferença; `now()` nunca
 //!   regride.
 //! - `Step`: para frente sempre; para trás só acima de 1 s (o chamador
@@ -29,7 +30,18 @@ pub const STEP_BACK_MIN_NS: i128 = 1_000_000_000;
 /// Fim (exclusivo) da faixa aceita: 2200-01-01T00:00:00Z.
 pub const MAX_UNIX_NS: i64 = 7_258_118_400 * 1_000_000_000;
 
+/// Folga do piso (ADR 0095, item 1): cobre um RTC em hora local.
+pub const FLOOR_SLACK_NS: i64 = 86_400 * 1_000_000_000;
+
 const NS_PER_PPM: i128 = 1_000_000;
+
+/// Menor hora de boot aceita numa imagem do commit de `image_unix_s`.
+#[must_use]
+pub const fn floor_ns(image_unix_s: i64) -> i64 {
+    image_unix_s
+        .saturating_mul(1_000_000_000)
+        .saturating_sub(FLOOR_SLACK_NS)
+}
 
 /// `optimus.time.WallTime`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +114,14 @@ impl Clock {
             synced: false,
             last_sync: wall_tsc_ns,
         }
+    }
+
+    /// [`Clock::from_boot`] com a hora do RTC conferida contra a data da
+    /// imagem (ADR 0095): abaixo do piso, ou sem a data, ela não vale.
+    #[must_use]
+    pub fn from_image_boot(wall_unix_ns: i64, wall_tsc_ns: u64, image_unix_s: Option<i64>) -> Self {
+        let valid = image_unix_s.is_some_and(|s| wall_unix_ns >= floor_ns(s));
+        Self::from_boot(wall_unix_ns, wall_tsc_ns, valid)
     }
 
     fn wall_at(&self, mono: u64) -> i128 {

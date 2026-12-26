@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod hud;
 mod hud_servidor;
+mod ia;
 // Stubs do `oidlc` que já existem no cliente do contrato.
 #[path = "../../surfcli/src/surface_cliente.rs"]
 mod surface_cliente;
@@ -360,6 +361,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let boot = ostd::time::boot_wall().ok().flatten();
     let mut cockpit = Cockpit::default();
     let mut hud = hud::Servidor::new(s, quota)?;
+    let mut assistente = ia::Assistente::novo(quota);
     let tamanho = (largura, altura, Role::Shell);
     for passo in 1..=PASSOS_BOOT {
         cockpit.passo = passo;
@@ -376,6 +378,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     loop {
         let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa) || mudou_hud;
         mudou |= hud.ler_fluxos(s, &mut cockpit);
+        mudou |= assistente.ler(&mut cockpit.conversa);
         if now_ns() >= proxima {
             let e = ler(s, &mut statd, boot);
             let saude = statd.linha.as_ref().map(Saude::ler).unwrap_or_default();
@@ -383,16 +386,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             mudou |= assimilar(&mut cockpit, &mut estado, e, saude, cabine);
             proxima = now_ns().saturating_add(PERIODO_NS);
         }
-        // Sem o `ai-exec` (M8), o pedido fica por aqui. Os valores não vão
-        // para o registro.
-        if let Some(p) = cockpit.pedido.take() {
-            ostd::debug::print_fmt(format_args!(
-                "cockpit: formulario {} {} pronto ({} valores)",
-                p.spec,
-                p.formulario,
-                p.valores.len()
-            ));
-        }
+        mudou |= assistente.atender(s, &mut cockpit);
         if let Some(e) = estado.filter(|_| mudou) {
             let inicio = now_ns();
             let pixels = tela.desenhar_modo(&cockpit, &e)?;

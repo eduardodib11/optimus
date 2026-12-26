@@ -32,8 +32,12 @@ const FERRAMENTA: u64 = 20_000 * MS;
 const BUSCA: u64 = 45_000 * MS;
 /// O planejador pode esperar o `oie` subir e só volta com o contexto entregue.
 const TRABALHO: u64 = 30_000 * MS;
-/// `cancelar` e a sonda de um modelo.
-const RECADO: u64 = 200 * MS;
+/// A sonda de um modelo.
+const SONDA_PRAZO: u64 = 200 * MS;
+/// `cancelar`: o modelo só atende depois do passo em que está, e abrir a
+/// geração passa de 200 ms na emulação; um `cancelar` perdido deixa o modelo
+/// ocupado até acabar sozinho.
+const CANCELA: u64 = 2_000 * MS;
 const TELA: u64 = 2_000 * MS;
 /// Quanto esperar um modelo largar o pedido anterior.
 const OCUPADO: u64 = 2_000 * MS;
@@ -48,6 +52,8 @@ const PLANEJADOR_VA: u64 = 0x31_0000_0000;
 const LEITOR_VA: u64 = 0x32_0000_0000;
 const ENVIO_VA: u64 = 0x33_0000_0000;
 
+/// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
+const RETRATO: u64 = 10;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
 const HUD_MOSTRAR: u64 = 0x6AFB_3683_0000_0002;
 const HUD_FECHAR: u64 = 0x6AFB_3683_0000_0003;
@@ -236,11 +242,11 @@ impl Servicos {
     }
 
     /// `cancelar`; o pedido zero não existe e só mostra que o modelo vive.
-    fn recado(&mut self, de: Modelo, numero: u32) -> Result<(), Error> {
+    fn recado(&mut self, de: Modelo, numero: u32, espera: u64) -> Result<(), Error> {
         let Some(ep) = self.linha(de).as_ref().map(|l| l.ep) else {
             return Ok(());
         };
-        let prazo = ate(RECADO);
+        let prazo = ate(espera);
         let buf = &mut self.s.buffer;
         match de {
             Modelo::Planejador => PlannerCliente { ep, prazo }.cancelar(buf, numero),
@@ -340,6 +346,20 @@ impl Mundo for Servicos {
         bilhete(r)
     }
 
+    fn retrato(&mut self) -> Result<(), Queda> {
+        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
+        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
+        let mut resposta = [0u8; 8];
+        let buf = &mut self.s.buffer;
+        let rotulo = f.rotulo & !0xFFFF | RETRATO;
+        let r = ipc::call_corpo(ep, buf, rotulo, &[], &mut resposta, ate(FERRAMENTA));
+        apaga(&[ep]);
+        match r.map_err(|_| Queda::SemResposta)?.0 {
+            0 => Ok(()),
+            _ => Err(Queda::SemResposta),
+        }
+    }
+
     fn chama(
         &mut self,
         f: &'static Ferramenta,
@@ -417,7 +437,7 @@ impl Mundo for Servicos {
             l.sonda = ate(SONDA);
         }
         // Só um modelo ocupado não responde no prazo.
-        match self.recado(de, 0) {
+        match self.recado(de, 0, SONDA_PRAZO) {
             Ok(()) | Err(Error::TimedOut) => Evento::Nada,
             Err(_) => match self.registro(de) {
                 Evento::Nada => Evento::Caiu,
@@ -427,7 +447,7 @@ impl Mundo for Servicos {
     }
 
     fn interrompe(&mut self, de: Modelo, numero: u32) {
-        let _ = self.recado(de, numero);
+        let _ = self.recado(de, numero, CANCELA);
     }
 
     fn larga(&mut self, de: Modelo) {

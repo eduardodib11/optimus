@@ -1,5 +1,6 @@
 //! O pedinte aqui é hostil: cada teste diz como ele tenta passar.
 
+use super::journal::MAX_QUEUE;
 use super::*;
 use catalogo::{FERRAMENTAS, Papel, Risco};
 use oidl_rt::Writer;
@@ -51,10 +52,12 @@ fn path(text: &str) -> Vec<u8> {
     out[..n].to_vec()
 }
 
-fn two(a: &str, b: &str) -> Vec<u8> {
+fn two(labels: u8, a: &str, b: &str) -> Vec<u8> {
     let mut out = [0u8; 3584];
-    let mut w = Writer::new(&mut out, 24).unwrap();
+    let mut w = Writer::new(&mut out, 28).unwrap();
     w.u64(0).unwrap();
+    // A origem do nome novo (`files.move`).
+    w.u8(labels).unwrap();
     w.string(a, 1024).unwrap();
     w.string(b, 1024).unwrap();
     let n = w.finish();
@@ -682,7 +685,7 @@ fn resumo_de_cada_ferramenta() {
         "Mover para a lixeira: \"notas/a.txt\". Origem: externa. Risco R2."
     );
     assert_eq!(
-        show("files.move", &two("a", "b"), &[EXTERNAL, LOCAL]),
+        show("files.move", &two(LOCAL, "a", "b"), &[EXTERNAL, LOCAL]),
         "Mover \"a\" para \"b\". Origem: externa, local. Risco R2."
     );
     assert_eq!(
@@ -727,7 +730,7 @@ fn argumento_longo_mostra_comeco_fim_e_tamanho() {
 #[test]
 fn o_argumento_curto_cede_o_espaco_ao_longo() {
     let long = "y".repeat(1024);
-    let text = summary("files.move", &two("a", &long), &[EXTERNAL, USER]).unwrap();
+    let text = summary("files.move", &two(USER, "a", &long), &[EXTERNAL, USER]).unwrap();
     assert!(text.starts_with("Mover \"a\" para \"yyyy"), "{text}");
     assert_eq!(text.chars().count(), MAX_SUMMARY, "{text}");
 }
@@ -836,7 +839,7 @@ fn bytes_quaisquer_nao_derrubam_o_policyd() {
         let f = &FERRAMENTAS[next() as usize % FERRAMENTAS.len()];
         let mut body = match next() % 3 {
             0 => path("a.txt"),
-            1 => two("a", "b"),
+            1 => two(USER, "a", "b"),
             _ => write(8, "a", "b"),
         };
         for _ in 0..next() % 4 {
@@ -854,4 +857,119 @@ fn bytes_quaisquer_nao_derrubam_o_policyd() {
         }
     }
     assert!(accepted > 500, "{accepted}");
+}
+
+/// O `auditd` de mentira: anota o que gravou.
+#[derive(Default)]
+struct Disk {
+    down: bool,
+    got: Vec<(String, Verdict, u64)>,
+}
+
+impl journal::Sink for Disk {
+    fn append(&mut self, r: &Record<'_>, at: u64) -> bool {
+        if !self.down {
+            self.got.push((r.tool.to_owned(), r.verdict, at));
+        }
+        !self.down
+    }
+}
+
+fn record(tool: &'static str, verdict: Verdict) -> Record<'static> {
+    Record {
+        caller: EXEC,
+        request: 1,
+        tool,
+        verdict,
+        labels: Labels::NONE,
+        hash: [0; 32],
+        summary: "",
+    }
+}
+
+#[test]
+fn sem_auditd_o_que_nao_autoriza_espera_na_fila() {
+    let mut journal = journal::Journal::new();
+    let mut disk = Disk {
+        down: true,
+        ..Disk::default()
+    };
+    for (at, verdict) in [
+        (1, Verdict::Free),
+        (2, Verdict::Granted),
+        (3, Verdict::Asked),
+        (4, Verdict::Denied(Denial::Rule)),
+        (5, Verdict::Misused),
+    ] {
+        assert!(!journal.record(&record("files.list", verdict), at, &mut disk));
+    }
+    journal.flush(6, MAX_QUEUE, &mut disk);
+    assert!(journal.pending(), "sem gravar, nada sai da fila");
+    disk.down = false;
+    journal.flush(9, MAX_QUEUE, &mut disk);
+    let got: Vec<_> = disk.got.iter().map(|g| (g.1, g.2)).collect();
+    // Na ordem e com a hora da decisão; o que autorizaria não é gravado.
+    assert_eq!(
+        got,
+        [
+            (Verdict::Free, 1),
+            (Verdict::Denied(Denial::Rule), 4),
+            (Verdict::Misused, 5),
+        ]
+    );
+    assert!(!journal.pending());
+}
+
+#[test]
+fn fila_cheia_conta_o_que_perdeu() {
+    let mut journal = journal::Journal::new();
+    let mut disk = Disk {
+        down: true,
+        ..Disk::default()
+    };
+    for at in 0..MAX_QUEUE as u64 + 3 {
+        journal.record(&record("files.list", Verdict::Free), at, &mut disk);
+    }
+    disk.down = false;
+    // Aos poucos: cada volta grava até quatro.
+    for _ in 0..16 {
+        journal.flush(100, 4, &mut disk);
+    }
+    assert_eq!(disk.got.len(), MAX_QUEUE);
+    assert!(journal.pending());
+    journal.flush(100, 4, &mut disk);
+    let last = disk.got.last().unwrap();
+    assert_eq!(
+        (last.0.as_str(), disk.got.len()),
+        ("audit.lost", MAX_QUEUE + 1)
+    );
+    assert!(!journal.pending());
+}
+
+/// O registro com o `auditd` fora do ar.
+struct Down<'a>(&'a mut journal::Journal);
+
+impl Audit for Down<'_> {
+    fn record(&mut self, r: &Record<'_>) -> bool {
+        let mut disk = Disk {
+            down: true,
+            ..Disk::default()
+        };
+        self.0.record(r, 1, &mut disk)
+    }
+}
+
+#[test]
+fn passo_r2_sem_registro_confirmado_e_negado() {
+    let mut journal = journal::Journal::new();
+    let mut core = Core::new(factory());
+    let args = two(USER, "a.txt", "b.txt");
+    let denied = core.authorize(
+        T,
+        &step("files.move", &args, &[USER, USER]),
+        77,
+        &mut Down(&mut journal),
+    );
+    assert_eq!(denied, Err(Denial::NoAudit));
+    assert!(!journal.pending(), "o \"autorizado\" não fica para depois");
 }
