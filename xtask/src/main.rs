@@ -2860,6 +2860,26 @@ fn hud_fontes(uso: u8) -> Vec<cockpit::fontes::Fonte> {
         .collect()
 }
 
+/// O que o `statd` disse por último sobre a saúde, que a Cabine mostra nos
+/// avisos (T-876).
+fn last_health(raw: &[u8]) -> cockpit::fabrica::Saude {
+    let text = String::from_utf8_lossy(raw);
+    let campo = |l: &str, nome: &str| -> Option<u32> {
+        l.split_whitespace()
+            .find_map(|c| c.strip_prefix(nome)?.parse().ok())
+    };
+    text.lines()
+        .rev()
+        .find_map(|l| {
+            let l = l.split_once("statd: cpu=")?.1;
+            Some(cockpit::fabrica::Saude {
+                faltas_dma: campo(l, "f=")?,
+                reiniciados: campo(l, "re=")?,
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// A memória em uso na última resposta do `fluxo` do `hudcli`.
 fn last_feed(raw: &[u8]) -> Option<u8> {
     String::from_utf8_lossy(raw)
@@ -2943,6 +2963,7 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
+        self.model.saude = last_health(raw);
         if let Err(e) = check_cockpit_frame(monitor, self.screen, &self.model, &state, self.pointer)
         {
             println!("xtask: cockpit: {e}");
@@ -3049,6 +3070,7 @@ fn check_cockpit_frame(
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
         .to_vec();
+    let grafico = screen.mapa.grafico;
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
@@ -3086,6 +3108,14 @@ fn check_cockpit_frame(
             [r, g, b]
         })
         .collect();
+    // O gráfico de fábrica depende de quando cada leitura chegou: fica fora
+    // da comparação (T-876).
+    let ignorado = |i: usize| {
+        let (Ok(x), Ok(y)) = (i32::try_from(i % width), i32::try_from(i / width)) else {
+            return false;
+        };
+        grafico.is_some_and(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
+    };
     let shot = root().join("target/cockpit.ppm");
     let mut last = String::from("sem captura");
     for _ in 0..2 {
@@ -3099,7 +3129,11 @@ fn check_cockpit_frame(
             continue;
         };
         let pairs = pixels[w * strip * 3..].chunks(3).zip(expected.chunks(3));
-        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, w, h, None)?;
+        let wrong = pairs
+            .enumerate()
+            .filter(|&(i, (a, b))| a != b && !ignorado(i))
+            .count()
+            + wrong_in_strip(pixels, w, h, None)?;
         if wrong == 0 {
             return Ok(());
         }

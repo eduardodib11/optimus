@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+mod cabine;
 pub mod cartao;
 pub mod estado;
 pub mod fabrica;
