@@ -50,3 +50,13 @@ O DoH e o DNSSEC foram adiados do M6 e do M7. O DNS seguro por DoT já é o padr
 2. Confirmação na primeira visita a cada domínio e sempre que a URL levar dado pessoal.
 3. DoH e DNSSEC no M8, sem bloquear o fechamento.
 4. Escolha do servidor de DNS no primeiro boot fica para o M10.
+
+## Notas de implementação (T-852, 2026-12-26)
+
+- **Onde está.** `ai/fetchd`; o cliente de teste é o `ai/fetch-teste` e o cenário, `cargo xtask test web`.
+- **Ainda fora da imagem de sempre.** A cota dele (6 MiB) não cabe junto dos outros serviços com o heap do kernel no teto; entra com o `ai-exec` (T-846).
+- **Sem hora sincronizada não há página real.** O `tlsd` só confere cadeia com o relógio sincronizado, e nada o sincroniza hoje: fora do teste, toda busca devolve `Tls`. Falta uma fonte de hora (decisão em aberto, precisa de ADR).
+- **Nome, não IP.** O `Tls.open` com `ip` zero conecta por nome (`connect_name`), e o `netd` resolve pelo DNS seguro e barra o endereço interno. Logo depois do boot o enlace ainda está subindo: o `fetchd` espera por ele dentro dos 30 s.
+- **Arquivos.** `/data/casa/web/pagina-*.txt`, texto de até 128 KiB, os 16 mais novos. A resposta traz o caminho relativo a `/data/casa`. O erro `Storage` diz que a página chegou e não foi gravada.
+- **Registro.** O `fetchd` não grava a URL no log. A gravação das ações no `auditd` é a T-885.
+

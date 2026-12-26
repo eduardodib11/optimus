@@ -287,7 +287,8 @@ fn pedido_get_e_post() {
     assert_eq!(
         core::str::from_utf8(&out[..n]).unwrap(),
         "GET /a?b=1 HTTP/1.1\r\nHost: exemplo.com.br\r\nUser-Agent: Optimus\r\n\
-         Accept: text/html\r\nConnection: close\r\n\r\n"
+         Accept: text/html\r\nAccept-Encoding: identity\r\n\
+         Connection: close\r\n\r\n"
     );
     let post = Request {
         method: Method::Post,

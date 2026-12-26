@@ -538,13 +538,13 @@ fn listen_aceita_e_ecoa() {
 #[test]
 fn taxa_de_conexoes_contem_so_quem_passa() {
     let mut n = Net::new();
-    n.allow("connect=tcp:*:*;rate=2;conns=8");
+    n.allow("connect=tcp:10.0.2.2:*;rate=2;conns=8");
     // Outro serviço, com a mesma política, não gasta as fichas do primeiro.
     let outro = (1 << 32) | 9;
     n.t.set_policy(
         &mut n.a,
         outro,
-        Policy::parse("connect=tcp:*:*;rate=2").unwrap(),
+        Policy::parse("connect=tcp:10.0.2.2:*;rate=2").unwrap(),
         n.now,
     );
     let mut log = Log::default();

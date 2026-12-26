@@ -996,7 +996,8 @@
           "Status",
           "TooLarge",
           "BadType",
-          "Timeout"
+          "Timeout",
+          "Storage"
         ]
       }
     }

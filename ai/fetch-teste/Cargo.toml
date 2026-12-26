@@ -1,0 +1,22 @@
+[package]
+name = "fetch-teste"
+description = "fetch-teste: cliente de teste do web.fetch, como o ai-exec usará (T-852)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fetch-teste"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+fetchd = { path = "../fetchd" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

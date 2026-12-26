@@ -1,0 +1,32 @@
+[package]
+name = "fetchd"
+description = "fetchd: a rede da IA; serve optimus.web.Web@1 buscando páginas por HTTPS (ADR 0090; T-852)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "fetchd"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+ohttp = { path = "../../lib/ohttp" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[dev-dependencies]
+# O `policyd` de verdade confere o hash que o `fetchd` resgata, e a `opl` diz
+# que domínio o usuário confirmou.
+opl = { path = "../opl" }
+policyd = { path = "../../services/policyd" }
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+# Cliente de teste do `web.fetch` (T-852): pede a autorização ao `policyd` e
+# busca, como o `ai-exec`. Só entra no bootfs do cenário `web` do `xtask`.
+[service]
+name = "fetch-teste"
+binary = "fetch-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = [
+  "mem:quota:3MiB",
+  "kernel:debug",
+  "svc:optimus.policy.Policy@1?",
+  "svc:optimus.web.Web@1",
+  "fs:dir:/data/casa:ro",
+]
+provides = []
+
+[limits]
+max_threads = 1

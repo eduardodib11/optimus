@@ -387,10 +387,20 @@ impl<'a> Tls<'a> {
         let ntx = Producer::open(ntx_obj, base + VA_NET_TX, RING_BYTES, ntx_sig, WAKE_BIT)
             .map_err(|_| TlsError::Busy)?;
         // A política `NetAccess` do cliente vale aqui: o `netd` confere o
-        // destino pelo badge do endpoint dele.
-        cli.connect(buf, sock, ip, port)
-            .map_err(io)?
-            .map_err(wire)?;
+        // destino pelo badge do endpoint dele. Sem endereço, o nome é o
+        // destino: o `netd` o resolve e barra o *DNS rebinding* (T-852).
+        if ip == 0 {
+            let ServerName::Dns(host) = server else {
+                return Err(TlsError::BadRequest);
+            };
+            cli.connect_name(buf, sock, host, port)
+                .map_err(io)?
+                .map_err(wire)?;
+        } else {
+            cli.connect(buf, sock, ip, port)
+                .map_err(io)?
+                .map_err(wire)?;
+        }
         // Os anéis com o cliente.
         let arx = Producer::open(rx, base + VA_APP_RX, RING_BYTES, wake, WAKE_BIT)
             .map_err(|_| TlsError::BadRequest)?;
