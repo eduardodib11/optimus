@@ -401,3 +401,27 @@ fn vm_map_so_aceita_lazy_com_consentimento() {
     };
     vm_map(&a, &eager, U + 16 * P, 0, P, LAZY).unwrap();
 }
+
+/// T-882: mapear e desmapear um `LAZY` sem página comprometida não cobra as
+/// tabelas de novo a cada volta: toda tabela cobrada é uma tabela viva.
+#[test]
+fn mapear_e_desmapear_em_laco_nao_cobra_tabelas_de_novo() {
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 20);
+    let mo = Arc::new(MemoryObject::new_lazy(&quota, 2 * P, p).unwrap());
+    let a = space(&quota, p);
+    let base = a.lock().charged();
+    let mut first = 0;
+    for i in 0..10 {
+        mo.map_into(&a, U, 0, 2 * P, RW, RW).unwrap();
+        // Outra região na mesma PT: as tabelas já são dela.
+        mo.map_into(&a, U + 4 * P, 0, P, RW, RW).unwrap();
+        unmap_from(&a, U, 8 * P).unwrap();
+        if i == 0 {
+            first = a.lock().charged();
+        }
+    }
+    let mut s = a.lock();
+    assert_eq!(s.charged(), first);
+    assert_eq!(s.charged(), base + (s.live_tables() - 1) * P);
+}

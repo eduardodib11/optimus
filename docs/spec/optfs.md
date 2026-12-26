@@ -39,6 +39,15 @@ Fonte: ADR 0052. Este arquivo e `lib/optfs-format` precisam concordar; divergir 
 | 32 | 4032 | 126 sais de 32 bytes; o sal `i` é o da época `índice × 126 + i + 1` |
 | 4064 | 32 | HMAC-SHA-256 com K_cab dos bytes 0..4064 |
 
+## Criação e escrita (T-815)
+
+- **Partição em branco:** sem cabeçalho que decodifique, sem superbloco de txg 3 em diante e, ou com a tabela de épocas só com a época 1 (criação interrompida), ou sem tabela e com zeros nos blocos 0–3, 16, 32 e no último (onde outros sistemas de arquivos põem o superbloco). Só nela o `optfs` cria um volume.
+- **Ordem da criação:** tabela de épocas, superbloco do txg 1 (sem raiz), árvore vazia e superbloco do txg 2, e por último o cabeçalho. Uma queda no meio deixa a partição criável, mesmo com o cabeçalho pela metade. Não se cria volume maior do que se grava (16 GiB).
+- **Escrita:** um commit por mudança. A primeira da montagem marca os blocos alcançados pelo superbloco em vigor, pelos snapshots e pelo de reserva, e cria a época. Commit que falha no meio deixa o volume só leitura até a próxima montagem.
+- **Volume cheio:** 64 blocos (no máximo 1/16 do volume) ficam guardados. Abaixo disso só passa a mudança que não toma mais blocos do que solta, para sempre ser possível apagar.
+- **Conteúdo embutido:** arquivo de até 1023 bytes fica no item de extent (1 byte de tipo mais os dados); a partir daí, em blocos.
+- **Lixeira:** `.lixeira/<caminho antigo>` dentro da pasta do usuário; um homônimo mais antigo vira `nome~N` (o nome é encurtado para caber em 255 bytes). Limite conhecido: apagar uma pasta cujo caminho já existe na lixeira (porque algo de dentro dela foi apagado antes) põe o conteúdo antigo em `pasta~N`, e é de lá que ele se restaura.
+
 ## Ponteiro de bloco (72 bytes)
 
 | Deslocamento | Tam. | Campo |

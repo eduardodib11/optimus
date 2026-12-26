@@ -15,6 +15,9 @@ pub struct Allocator {
     blocks: u64,
     pending: Vec<(u64, u64)>,
     hint: u64,
+    /// Desde [`Allocator::begin`]: o que foi alocado, o tamanho de `pending` e
+    /// quantos do alocado já voltaram.
+    journal: Option<(Vec<u64>, usize, usize)>,
 }
 
 impl Allocator {
@@ -28,6 +31,7 @@ impl Allocator {
             blocks,
             pending: Vec::new(),
             hint: FIRST_ALLOC,
+            journal: None,
         };
         for b in 0..FIRST_ALLOC.min(blocks) {
             a.set(b, true);
@@ -74,10 +78,29 @@ impl Allocator {
                 if self.hint >= self.blocks {
                     self.hint = FIRST_ALLOC;
                 }
+                if let Some((new, ..)) = &mut self.journal {
+                    new.push(b);
+                }
                 return Ok(b);
             }
         }
         Err(IoError::Full)
+    }
+
+    /// Passa a anotar o que muda, para uma operação que pode falhar no meio.
+    pub fn begin(&mut self) {
+        self.journal = Some((Vec::new(), self.pending.len(), 0));
+    }
+
+    /// Desfaz o alocado e o liberado desde [`Allocator::begin`]. Só vale se
+    /// nada daquilo foi ao disco.
+    pub fn rollback(&mut self) {
+        if let Some((new, pending, _)) = self.journal.take() {
+            self.pending.truncate(pending);
+            for b in new {
+                self.set(b, false);
+            }
+        }
     }
 
     /// Libera `b` no txg `txg`: o bloco continua em uso até o txg
@@ -101,11 +124,25 @@ impl Allocator {
     /// Libera já um bloco que nasceu no txg corrente e nunca foi gravado.
     pub fn free_now(&mut self, b: u64) {
         self.set(b, false);
+        if let Some((.., back)) = &mut self.journal {
+            *back += 1;
+        }
+    }
+
+    /// Blocos tomados e blocos liberados desde [`Allocator::begin`].
+    #[must_use]
+    pub fn balance(&self) -> (usize, usize) {
+        self.journal
+            .as_ref()
+            .map_or((0, 0), |(new, pending, back)| {
+                (new.len() - back, self.pending.len() - pending)
+            })
     }
 
     /// O txg `txg` foi confirmado: o que foi liberado em `txg - 1` ou
     /// antes volta a ser alocável.
     pub fn confirmed(&mut self, txg: u64) {
+        self.journal = None;
         let mut keep = Vec::new();
         for (t, b) in core::mem::take(&mut self.pending) {
             if t < txg {
@@ -120,6 +157,8 @@ impl Allocator {
     /// Blocos livres agora (sem contar os pendentes).
     #[must_use]
     pub fn free_blocks(&self) -> u64 {
-        (0..self.blocks).filter(|b| !self.is_used(*b)).count() as u64
+        // Nenhum bit além de `blocks` é marcado.
+        let used: u64 = self.used.iter().map(|w| u64::from(w.count_ones())).sum();
+        self.blocks.saturating_sub(used)
     }
 }

@@ -203,6 +203,20 @@ pub enum Kind {
         /// Altura em pixels.
         height: u16,
     },
+    /// Gráfico de barras num nó só, por mais barras que sejam (cada nó a
+    /// mais custa memória e conta para [`MAX_NODES`]). As barras se apoiam
+    /// na base do retângulo, da esquerda para a direita, e encolhem juntas
+    /// se não couberem na largura.
+    Bars {
+        /// Altura de cada barra em px.
+        heights: Vec<i32>,
+        /// Largura de cada barra em px.
+        width: i32,
+        /// Vão entre barras em px.
+        gap: i32,
+        /// Cor.
+        color: Color,
+    },
     /// Gráfico de linha ou de área que ocupa o retângulo do nó; o tamanho
     /// vem do estilo (não há conteúdo a medir).
     Plot {
@@ -269,7 +283,8 @@ impl Tree {
     /// Acrescenta um filho ao fim de `parent`.
     ///
     /// # Errors
-    /// [`Error`] se o pai não existe ou é folha (texto ou gráfico), ou se passa dos limites.
+    /// [`Error`] se o pai não existe ou é folha (texto, imagem ou gráfico),
+    /// ou se passa dos limites.
     pub fn add(&mut self, parent: NodeId, kind: Kind, style: Style) -> Result<NodeId, Error> {
         let p = self.nodes.get(parent.0 as usize).ok_or(Error::BadNode)?;
         if !matches!(p.kind, Kind::Box) {

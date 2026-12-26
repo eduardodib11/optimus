@@ -480,7 +480,14 @@ fn serve(ep: Handle, quota: Handle, svc: &mut Keyd<'_>) -> Error {
         let Ok(resp) = resp else {
             return Error::InvalidArgument;
         };
-        rec = match ipc::reply_recv(ep, reply, &resp, 0) {
+        let next = match ipc::reply_recv(ep, reply, &resp, 0) {
+            // Quem chamou morreu enquanto a resposta ia (T-870): isso não
+            // encerra o `keyd`. Se quem caiu foi o endpoint, o `recv` falha
+            // e o laço sai.
+            Err(Error::PeerClosed) => ipc::recv(ep, reply, 0),
+            other => other,
+        };
+        rec = match next {
             Ok(r) => r,
             Err(e) => return e,
         };

@@ -584,3 +584,99 @@ fn grafico_de_linha_e_de_area() {
     assert_eq!(grafico(&[500], 0, false), linha);
     assert!(grafico(&[], 0, true).iter().all(|&p| p == PRETO));
 }
+
+#[test]
+fn barras_num_no_so_e_encolhem_para_caber() {
+    const PRETO: u32 = 0xff00_0000;
+    const BRANCO: u32 = 0xffff_ffff;
+    let desenho = |largura: i32| {
+        let mut t = Tree::new(Style {
+            align: Align::Start,
+            ..Style::default()
+        });
+        let kind = Kind::Bars {
+            heights: vec![10, 4],
+            width: 3,
+            gap: 2,
+            color: Color::rgb(255, 255, 255),
+        };
+        t.add(t.root(), kind, boxed(largura, 10)).unwrap();
+        layout(&mut t, &Fixed, 24, 12);
+        assert_eq!(t.len(), 2);
+        let mut face = Face::new(ofont::Font::parse(INTER).unwrap(), 1 << 20);
+        let mut pixels = vec![0u32; 24 * 12];
+        let mut alvo = Target {
+            pixels: &mut pixels,
+            width: 24,
+            height: 12,
+            stride: 24,
+        };
+        let mut c = Canvas::new(&mut alvo);
+        c.clear(Color::rgb(0, 0, 0));
+        paint(&t, &mut c, &mut face);
+        pixels
+    };
+    let linha = |p: &[u32], y: usize| p[y * 24..y * 24 + 10].to_vec();
+    let cheio = desenho(20);
+    // Duas barras de 3 px com 2 de vão, apoiadas embaixo.
+    let (p, b) = (PRETO, BRANCO);
+    assert_eq!(linha(&cheio, 0), [b, b, b, p, p, p, p, p, p, p]);
+    assert_eq!(linha(&cheio, 9), [b, b, b, p, p, b, b, b, p, p]);
+    // Em 6 px cada uma fica com 2, e nada passa do nó.
+    let justo = desenho(6);
+    assert_eq!(linha(&justo, 9), [b, b, p, p, b, b, p, p, p, p]);
+}
+
+#[test]
+fn borda_por_partes_igual_ao_traco_inteiro() {
+    const L: i32 = 64;
+    let cor = Color::rgba(200, 120, 40, 180);
+    for (w, h, radius, width) in [
+        (60, 60, 0, 1),
+        (60, 40, 8, 1),
+        (50, 60, 6, 3),
+        (20, 9, 4, 2),
+        (7, 60, 12, 1),
+    ] {
+        let tela = |f: &dyn Fn(&mut Canvas<'_, '_>)| {
+            let mut pixels = vec![0u32; (L * L) as usize];
+            let mut alvo = Target {
+                pixels: &mut pixels,
+                width: L,
+                height: L,
+                stride: L as usize,
+            };
+            let mut c = Canvas::new(&mut alvo);
+            c.clear(Color::rgb(0, 0, 0));
+            f(&mut c);
+            pixels
+        };
+        let mut t = Tree::new(Style {
+            align: Align::Start,
+            ..Style::default()
+        });
+        let estilo = Style {
+            radius,
+            border: Some(Border { width, color: cor }),
+            ..boxed(w, h)
+        };
+        t.add(t.root(), Kind::Box, estilo).unwrap();
+        layout(&mut t, &Fixed, L, L);
+        let partes = tela(&|c| {
+            let mut face = Face::new(ofont::Font::parse(INTER).unwrap(), 1 << 20);
+            paint(&t, c, &mut face);
+        });
+        let meia = forge::from_px(width) / 2;
+        let inteiro = tela(&|c| {
+            let caminho = forge::Path::rounded_rect(
+                meia,
+                meia,
+                forge::from_px(w) - 2 * meia,
+                forge::from_px(h) - 2 * meia,
+                forge::from_px(radius),
+            );
+            c.stroke_path(&caminho, forge::from_px(width), &forge::Paint::Solid(cor));
+        });
+        assert!(partes == inteiro, "{w}x{h} raio {radius} borda {width}");
+    }
+}

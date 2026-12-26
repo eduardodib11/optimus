@@ -101,6 +101,17 @@ impl Tree {
                     width: *width,
                     height: *height,
                 },
+                Kind::Bars {
+                    heights,
+                    width,
+                    gap,
+                    color,
+                } => Kind::Bars {
+                    heights: heights.iter().map(|&h| scale.px(h)).collect(),
+                    width: scale.px(*width),
+                    gap: scale.px(*gap),
+                    color: *color,
+                },
                 Kind::Plot {
                     points,
                     base,
