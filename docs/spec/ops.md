@@ -99,6 +99,17 @@ Os argumentos posicionais vêm antes dos nomeados, e cada parâmetro é dado exa
 | `Tabela` | `colunas: lista<texto>`, `linhas: lista<lista<texto>>` |
 | `Resposta` | `resposta: texto`, `encontrada: logico` |
 
+## Ferramentas do sistema
+
+A ponte entre os tipos do OIDL e os do plano é `ai/exec/src/ponte.rs` (T-841):
+
+- Inteiro vira `numero`; `string` e nome de enumeração, `texto`; `vec`, `lista`; `struct`, `registro`. Um inteiro acima de 2⁶³ é erro da ferramenta.
+- `Timestamp` vira dois campos: `x`, a `data` em UTC, e `x_time`, um `texto` como `14:05 UTC`.
+- O plano não vê `auth` nem as etiquetas a gravar, que o `ai-exec` preenche, nem a paginação (`cursor`, `offset`, `next`): o `ai-exec` percorre as páginas até 256 itens ou 256 KiB de texto.
+- O campo `origin` de um retorno não aparece: vira a etiqueta do registro. Zero ou um valor desconhecido é `EXTERNAL`.
+
+Antes do primeiro passo, o `ai-exec` recusa também o que só o catálogo sabe: texto maior que o do contrato, nome de enumeração que não existe, número fora da faixa e `today()` sem relógio.
+
 ## Origem
 
 Cada valor leva um conjunto de etiquetas (`USER`, `SYSTEM`, `LOCAL`, `EXTERNAL`, `AI`), e cada passo sai com as de cada argumento e as do **contexto**, que é a origem do que decidiu que ele acontece (ADR 0085, itens 4 a 6). Não há sintaxe para isso: o plano não escolhe nem apaga etiqueta.
@@ -118,7 +129,7 @@ Cada valor leva um conjunto de etiquetas (`USER`, `SYSTEM`, `LOCAL`, `EXTERNAL`,
 
 Um retorno `stored` traz as etiquetas gravadas no arquivo ou na memória. Se alguma parte dele vier sem etiqueta, inclusive a própria lista, o valor inteiro é `EXTERNAL`. O mesmo vale para a falha de uma ferramenta dessas ou de uma com efeito, se quem a executa não disser a origem da causa: um arquivo que não se lê falha pelo conteúdo dele, e um que não se cria, pelo que já está na pasta.
 
-**Efeito que passa pelo disco.** Um passo com efeito (classe acima de R0) que leva `EXTERNAL` muda o que as ferramentas leem depois, e um arquivo que sumiu não deixa nada com etiqueta. Por isso, daí em diante o retorno de toda ferramenta do catálogo é `EXTERNAL`. Vale também quando o passo não aconteceu: basta estar num `if` ou `for` que dado externo decidiu. Ficam de fora `calc.eval`, `ask_user` e `reader.extract`, que só dependem dos argumentos.
+**Efeito que passa pelo disco.** Um passo com efeito (classe acima de R0) que leva `EXTERNAL` muda o que as ferramentas leem depois, e um arquivo que sumiu não deixa nada com etiqueta. Por isso, daí em diante o retorno de toda ferramenta do catálogo é `EXTERNAL`. Vale também quando o passo não aconteceu: basta estar num `if` ou `for` que dado externo decidiu. Ficam de fora `calc.eval`, `ask_user` e `reader.extract`, que só dependem dos argumentos. Num replanejamento, a marca passa para o plano seguinte (`Stopped::world` e `Env::world`).
 
 O **contexto** começa com as etiquetas do que está escrito no plano. Dentro de um `if`, soma as da condição e as das condições dos ramos anteriores, também no `else`; dentro de um `for`, as da lista inteira. No fim do bloco volta ao que era. Se o planejador leu algo `EXTERNAL`, todo passo é `EXTERNAL`.
 
@@ -131,7 +142,7 @@ O **contexto** começa com as etiquetas do que está escrito no plano. Dentro de
 
 ## Exemplos aceitos
 
-Os exemplos usam o catálogo ilustrativo dos testes (`ai/ops/src/tests.rs`). As assinaturas de verdade são as dos `@tool` em `idl/optimus` (`ai/catalogo`, T-832), e a ponte entre os tipos delas e os do plano entra com o `ai-exec` (T-841).
+Os exemplos usam o catálogo ilustrativo dos testes (`ai/ops/src/tests.rs`). As assinaturas de verdade são as dos `@tool` em `idl/optimus` (`ai/catalogo`, T-832), e a seção Ferramentas do sistema diz como o plano as vê.
 
 ```ops
 plan "apagar rascunhos velhos" {

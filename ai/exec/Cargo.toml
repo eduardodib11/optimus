@@ -1,0 +1,23 @@
+[package]
+name = "ai-exec"
+description = "ai-exec: conduz os pedidos do usuário, executa os planos OPS e mostra o resultado (ADR 0081, 0085 e 0086; T-841)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+catalogo = { path = "../catalogo" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+ojson = { path = "../../lib/ojson" }
+ops = { path = "../ops" }
+
+[dev-dependencies]
+# O corpo e as etiquetas que saem daqui têm de passar no `policyd` de verdade.
+policyd = { path = "../../services/policyd" }
+
+[lints]
+workspace = true

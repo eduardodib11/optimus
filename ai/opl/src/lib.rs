@@ -99,6 +99,12 @@ impl Labels {
         if bits < 32 { Some(Self(bits)) } else { None }
     }
 
+    /// O byte `Origin` do OIDL.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
     /// União dos dois conjuntos.
     #[must_use]
     pub const fn union(self, other: Self) -> Self {

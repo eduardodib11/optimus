@@ -355,7 +355,8 @@ fn pure_call(call: &Call, pos: Pos) -> Result<Type, Error> {
 }
 
 /// Os dias de `AAAA-MM-DD` desde 1970-01-01, se a data existe.
-pub(crate) fn parse_date(s: &str) -> Option<i32> {
+#[must_use]
+pub fn parse_date(s: &str) -> Option<i32> {
     let b = s.as_bytes();
     let digits = |from: usize, to: usize| {
         b[from..to].iter().try_fold(0i32, |n, c| {

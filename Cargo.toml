@@ -90,6 +90,7 @@ members = [
     "lib/oai",
     "ai/oie-roteiro",
     "ai/oie-teste",
+    "ai/exec",
     "lib/ogbnf",
     "ai/planner",
     "ai/planner-teste",

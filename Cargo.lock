@@ -13,6 +13,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-exec"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oidl-rt",
+ "ojson",
+ "ops",
+ "policyd",
+]
+
+[[package]]
 name = "ai-planner"
 version = "0.1.0"
 dependencies = [
