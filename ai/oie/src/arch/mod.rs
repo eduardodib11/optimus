@@ -22,6 +22,9 @@
 //! (`docs/bench/2026-12-24-oie-kernels.md`). O endereço pode passar do fim da
 //! matriz; `prefetcht0` não falta nem muda nada além do cache.
 //!
+//! A equipe de threads de [`pool`] também tem `unsafe`, com as invariantes na
+//! documentação do módulo.
+//!
 //! Os pesos vêm de um arquivo e podem ter qualquer valor: as somas inteiras
 //! cabem nos registradores com qualquer byte de peso, porque a ativação fica
 //! entre -127 e 127 (veja [`crate::quant::Q8K`]).
@@ -62,6 +65,7 @@ macro_rules! unpack_scales {
 // Depois da macro, que os dois módulos usam.
 pub mod avx2;
 mod cpu;
+pub mod pool;
 pub mod probe;
 pub mod sse2;
 

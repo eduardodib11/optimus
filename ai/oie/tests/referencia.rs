@@ -259,6 +259,12 @@ fn prefixo_reaproveitado_nao_muda_o_resultado() {
             let got = decoder.predict(&mut session, t).unwrap();
             assert_eq!(got, want[at], "{kind:?} posição {at}");
         }
+        // A sessão também aproveita o que ela mesma calculou (T-827).
+        assert_eq!(session.rewind(&prompt[..31]), 30);
+        for (at, &t) in prompt.iter().enumerate().skip(30) {
+            let got = decoder.predict(&mut session, t).unwrap();
+            assert_eq!(got, want[at], "{kind:?} de novo, posição {at}");
+        }
     }
 }
 

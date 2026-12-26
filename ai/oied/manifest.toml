@@ -1,0 +1,17 @@
+# Manifesto do `oie` (T-827; ADR 0081 e ADR 0084): serve
+# `optimus.ai.Infer@1` com os pesos que o `modeld` entrega. Os caches KV saem
+# das páginas grandes: com as 228 MiB do `modeld`, sobram 62 dos 290 MiB da
+# máquina de 512 MiB, o bastante para o contexto de 4096 tokens do planejador
+# em 8 bits no modelo Lite (59 MiB). Uma thread de cálculo por CPU, até 4.
+[service]
+name = "oie"
+binary = "oied"
+priority = 100
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:24MiB", "mem:pages:62MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
+provides = ["optimus.ai.Infer@1.0"]
+
+[limits]
+max_threads = 4

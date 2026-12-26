@@ -91,6 +91,7 @@ members = [
     "tools/mkroots",
     "lib/oai",
     "ai/oie-roteiro",
+    "ai/oied",
     "ai/oie-teste",
     "ai/exec",
     "lib/ogbnf",
@@ -133,6 +134,7 @@ debug = 0
 # depuração o bootfs cresce 2 MiB e o boot de 96 MiB não tem memória.
 [profile.dev.package.oie]
 debug = 0
+opt-level = 2
 
 # Idem para as bibliotecas de usuário: cada binário do bootfs leva a
 # informação de depuração delas e a cota do `root` paga a cópia (T-337).
@@ -416,6 +418,23 @@ debug = 0
 [profile.dev.package.modeld]
 debug = 0
 opt-level = 2
+
+# O `oie` (T-827) entra no bootfs; o tokenizador, a gramática e a escolha do
+# token em ponto flutuante por software pedem otimização.
+[profile.dev.package.oied]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.otoken]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.ogbnf]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.ogguf]
+debug = 0
 
 # Só no bootfs do cenário de IA (T-829).
 [profile.dev.package.oai]
