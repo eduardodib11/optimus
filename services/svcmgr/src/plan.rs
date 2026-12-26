@@ -130,18 +130,29 @@ fn stop_order(manifests: &[Oman], drivers: &[u32]) -> Vec<u32> {
         }
         i += 1;
     }
-    left.sort_by_key(|&(id, _)| id);
-    let mut order = Vec::with_capacity(left.len());
-    while !left.is_empty() {
-        // O último por nome que ninguém do resto usa. Num ciclo (só possível
-        // por necessidade opcional), o último por nome.
-        let next = left
-            .iter()
-            .rposition(|&(id, p)| !left.iter().any(|&(o, c)| o != id && uses(c, p)))
-            .unwrap_or(left.len() - 1);
-        order.push(left.remove(next).0);
-    }
-    order
+    // Quem usa cada um, direta ou indiretamente, contando ele mesmo: um
+    // consumidor tem sempre menos que o provedor dele. Só num ciclo (possível
+    // por necessidade opcional, como `cockpit`, `ai-router` e `ai-exec`)
+    // empatam, e quem lhes provê algo continua depois deles.
+    let mut order: Vec<(usize, u32)> = left
+        .iter()
+        .map(|&first| {
+            let mut users = alloc::vec![first];
+            let mut i = 0;
+            while let Some(&(_, provider)) = users.get(i) {
+                for &(id, m) in &left {
+                    if !users.iter().any(|&(u, _)| u == id) && uses(m, provider) {
+                        users.push((id, m));
+                    }
+                }
+                i += 1;
+            }
+            (users.len(), first.0)
+        })
+        .collect();
+    // No empate, o último por nome.
+    order.sort_by_key(|&(users, id)| (users, core::cmp::Reverse(id)));
+    order.into_iter().map(|(_, id)| id).collect()
 }
 
 #[cfg(test)]
