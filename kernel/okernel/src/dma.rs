@@ -118,7 +118,8 @@ impl core::fmt::Debug for DmaDomain {
     }
 }
 
-/// Custo de um registro de mapeamento ou de dispositivo.
+/// Custo de um lugar na lista de mapeamentos ou na de dispositivos (com a
+/// entrada em `ATTACHED`): elas são cobradas pela capacidade (T-881).
 const RECORD: u64 = size_of::<Map>() as u64;
 
 impl DmaDomain {
@@ -204,7 +205,6 @@ impl DmaDomain {
         {
             return Err(Error::InvalidArgument);
         }
-        s.maps.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
         let base = frame(0)?;
         let address = if s.hw.is_some() {
             iova
@@ -216,21 +216,24 @@ impl DmaDomain {
             }
             base.0
         };
-        s.charge.grow(RECORD)?;
-        if let Some((unit, id)) = s.hw {
-            let State { charge, .. } = &mut *s;
+        let State {
+            charge, maps, hw, ..
+        } = &mut *s;
+        let room = maps.capacity();
+        charge.reserve(maps, 1, RECORD)?;
+        if let Some((unit, id)) = *hw {
             let mut table = || charge.grow(PAGE_SIZE);
             for i in 0..pages {
                 let done =
                     frame(i).and_then(|f| unit.map(id, iova + i * PAGE_SIZE, f, write, &mut table));
                 if let Err(e) = done {
                     unit.unmap(id, iova, i);
-                    charge.shrink(RECORD);
+                    charge.unreserve(maps, room, RECORD);
                     return Err(e);
                 }
             }
         }
-        s.maps.push(Map {
+        maps.push(Map {
             iova,
             pages,
             _object: Arc::clone(object),
@@ -255,8 +258,10 @@ impl DmaDomain {
             if let Some((unit, id)) = s.hw {
                 unit.unmap(id, iova, len / PAGE_SIZE);
             }
-            s.charge.shrink(RECORD);
-            s.maps.swap_remove(i)
+            let State { charge, maps, .. } = &mut *s;
+            let removed = maps.swap_remove(i);
+            charge.release_spare(maps, RECORD);
+            removed
         };
         // O objeto pode morrer aqui, fora da trava do domínio.
         drop(removed);
@@ -290,15 +295,21 @@ impl DmaDomain {
 
     fn attach_hw(&self, bdf: u16) -> Result<(), Error> {
         let mut s = self.state.lock();
-        s.devices.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-        s.charge.grow(RECORD)?;
-        if let Some((unit, id)) = s.hw
+        let State {
+            charge,
+            devices,
+            hw,
+            ..
+        } = &mut *s;
+        let room = devices.capacity();
+        charge.reserve(devices, 1, RECORD)?;
+        if let Some((unit, id)) = *hw
             && let Err(e) = unit.attach(id, bdf)
         {
-            s.charge.shrink(RECORD);
+            charge.unreserve(devices, room, RECORD);
             return Err(e);
         }
-        s.devices.push(bdf);
+        devices.push(bdf);
         Ok(())
     }
 
@@ -326,8 +337,11 @@ impl DmaDomain {
             if let Some((unit, id)) = s.hw {
                 unit.detach(id, bdf);
             }
-            s.devices.swap_remove(i);
-            s.charge.shrink(RECORD);
+            let State {
+                charge, devices, ..
+            } = &mut *s;
+            devices.swap_remove(i);
+            charge.release_spare(devices, RECORD);
         }
         self.release(bdf);
         Ok(())

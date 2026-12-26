@@ -1,6 +1,7 @@
-//! Cenários de arquivos (T-814): o `fscli` conversa com o `optfs`, primeiro
-//! com a `data` em branco (volume trancado) e depois com um volume cifrado que
-//! o próprio `xtask` grava nela.
+//! Cenários de arquivos (T-814, T-815): o `fscli` conversa com o `optfs`,
+//! primeiro com a `data` ocupada por algo que não é um volume (trancado) e
+//! depois com um volume cifrado que o próprio `xtask` grava nela. A suíte
+//! `persist` parte da `data` em branco: o `optfs` cria o volume.
 
 #![allow(clippy::cast_possible_truncation)]
 
@@ -16,8 +17,8 @@ use optfs_format::{
 };
 
 use crate::{
-    Bootfs, CONSOLE_MODE, DISK_FS, DISK_MODE, DISK_PARTS, HostSha, Options, Result, SCENARIOS,
-    Scenario, TEST_PASSWORD, boot_scenario, build_test,
+    Bootfs, CONSOLE_MODE, DISK_FS, DISK_JUNK, DISK_KEEP, DISK_MODE, DISK_PARTS, HostSha, Options,
+    Result, SCENARIOS, Scenario, TEST_PASSWORD, boot_scenario, build_test, root,
 };
 
 const BLOCK: usize = 4096;
@@ -92,12 +93,22 @@ fn password_slot(master: &Secret<32>) -> Result<Slot> {
     .map_err(erro)
 }
 
-/// Grava o volume de teste na `data` do disco `image`.
-pub fn seed_disk(image: &mut [u8]) -> Result {
+/// Os bytes da partição `data` no disco.
+fn data_part(image: &mut [u8]) -> &mut [u8] {
     let (_, first, last) = DISK_PARTS[2];
     let from = first as usize * 512;
     let blocks = (last + 1 - first) as usize / (BLOCK / 512);
-    seed(&mut image[from..from + blocks * BLOCK])
+    &mut image[from..from + blocks * BLOCK]
+}
+
+/// Grava o volume de teste na `data` do disco `image`.
+pub fn seed_disk(image: &mut [u8]) -> Result {
+    seed(data_part(image))
+}
+
+/// Põe na `data` algo que não é um volume: o `optfs` não pode apagá-lo.
+pub fn junk_disk(image: &mut [u8]) {
+    data_part(image)[..BLOCK].fill(0xA5);
 }
 
 /// Grava na partição um volume com `casa/docs/nota.txt` e `casa/grande.bin`,
@@ -196,6 +207,7 @@ pub fn run(opts: &Options) -> Result {
         ..opts.clone()
     };
     build_test(&plain)?;
+    DISK_MODE.store(DISK_JUNK, Ordering::SeqCst);
     let locked = Scenario {
         name: "optfs: volume trancado",
         markers: &[
@@ -216,6 +228,7 @@ pub fn run(opts: &Options) -> Result {
         markers: &[
             "optfs: volume montado (txg 2)",
             "fscli: lido: ok",
+            "fscli: escrito: ok",
             "optfs: encerrado",
             "okernel: root terminou",
         ],
@@ -259,4 +272,109 @@ pub fn run(opts: &Options) -> Result {
     DISK_MODE.store(0, Ordering::SeqCst);
     CONSOLE_MODE.store(0, Ordering::SeqCst);
     r.map(drop)
+}
+
+/// Texto que o `fscli` grava: não pode aparecer em claro no disco.
+const PERSIST_SECRET: &[u8] = b"segredo-do-usuario-optfs-cifrado-T815";
+
+/// Troca um byte do HMAC das duas cópias do cabeçalho: os keyslots abrem, e a
+/// montagem tem de recusar.
+fn tamper_header(image: &mut [u8]) {
+    let part = data_part(image);
+    let last = part.len() - BLOCK;
+    for at in [0, last] {
+        part[at + BLOCK - 1] ^= 0xFF;
+    }
+}
+
+/// Aceite da T-815 (e da T-540): o volume cifrado atravessa reinícios, com o
+/// `optfs` servindo o `fscli`. O primeiro boot cria o volume numa partição em
+/// branco e grava; o segundo relê e grava numa época nova; o terceiro lê as
+/// duas; o quarto, com o cabeçalho adulterado, recusa montar. Depois de cada
+/// boot o `xtask` confere que o texto do usuário não está em claro no disco.
+pub fn persist(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Files,
+        devices: vec![
+            "virtio-blk-pci,drive=vd0,disable-legacy=on",
+            "virtio-rng-pci,disable-legacy=on",
+            "virtio-serial-pci,disable-legacy=on",
+            "virtconsole,chardev=vcon",
+        ],
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let disk = root().join("target/disk.img");
+    let no_plaintext = |when: &str| -> Result {
+        let bytes = std::fs::read(&disk).map_err(|e| format!("lendo {}: {e}", disk.display()))?;
+        if bytes
+            .windows(PERSIST_SECRET.len())
+            .any(|w| w == PERSIST_SECRET)
+        {
+            return Err(format!(
+                "o texto do usuário está em claro no disco ({when})"
+            ));
+        }
+        Ok(())
+    };
+    let boot = |name, markers: &'static [&'static str]| {
+        let sc = Scenario {
+            name,
+            markers,
+            forbidden: &["okernel: FALTA", "PÂNICO", "fscli: falhou"],
+            rounds: None,
+            hello: false,
+            key: None,
+            ..SCENARIOS[0]
+        };
+        boot_scenario(&plain, &sc).map(drop)
+    };
+    let run = || -> Result {
+        // T-734: a CPU do QEMU tem AES-NI, então o volume nasce AES.
+        DISK_MODE.store(0, Ordering::SeqCst);
+        CONSOLE_MODE.store(5, Ordering::SeqCst);
+        boot(
+            "persist: cria o volume e grava",
+            &[
+                "optfs: partição em branco: criando o volume",
+                "optfs: volume criado (AES-256-GCM)",
+                "fscli: gravado",
+                "okernel: root terminou",
+            ],
+        )?;
+        no_plaintext("depois do primeiro boot")?;
+        DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
+        CONSOLE_MODE.store(3, Ordering::SeqCst);
+        boot(
+            "persist: reinicia, relê e grava em outra época",
+            &[
+                "optfs: volume montado",
+                "fscli: relido igual",
+                "okernel: root terminou",
+            ],
+        )?;
+        no_plaintext("depois do segundo boot")?;
+        boot(
+            "persist: lê as duas épocas",
+            &["fscli: duas épocas lidas", "okernel: root terminou"],
+        )?;
+        let mut bytes = std::fs::read(&disk).map_err(|e| e.to_string())?;
+        tamper_header(&mut bytes);
+        std::fs::write(&disk, bytes).map_err(|e| e.to_string())?;
+        boot(
+            "persist: cabeçalho adulterado não monta",
+            &[
+                "optfs: o volume não monta (Header)",
+                "fscli: trancado: Locked",
+                "okernel: root terminou",
+            ],
+        )?;
+        println!("xtask: persist: criou, remontou em outra época e recusou o cabeçalho adulterado");
+        Ok(())
+    };
+    let r = run();
+    DISK_MODE.store(0, Ordering::SeqCst);
+    CONSOLE_MODE.store(0, Ordering::SeqCst);
+    r
 }

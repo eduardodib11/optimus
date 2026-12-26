@@ -869,6 +869,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     // Só nos cenários de drivers o `drvcli` pede o vídeo; na imagem de
     // sempre a tela é do `displayd`.
     if bootfs == Bootfs::Drivers {
+        // O `drvcli` usa a `data` como disco cru: o `optfs`, que criaria um
+        // volume nela em branco (T-815), fica de fora.
+        inputs.retain(|p| !p.ends_with("optfsd/manifest.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/drvcli/video.toml"));
         // Nestes cenários a senha é digitada no console (T-818).
@@ -1088,12 +1091,12 @@ const DISK_PARTS: &[(&str, u64, u64)] = &[
 
 /// CRC32 (IEEE) da GPT.
 /// Como `qemu` prepara o disco de teste: zerado (padrão), zerado com a
-/// partição `crash` ou o da rodada anterior (T-533).
+/// partição `crash` (T-533), o da rodada anterior ou um dos abaixo.
 static DISK_MODE: AtomicU8 = AtomicU8::new(0);
 const DISK_CRASH: u8 = 1;
 const DISK_KEEP: u8 = 2;
-/// Disco zerado com a partição `cifra` (T-540).
-const DISK_PERSIST: u8 = 3;
+/// Disco com a `data` ocupada por algo que não é um volume (T-815).
+const DISK_JUNK: u8 = 3;
 /// Disco zerado com a partição `caos` (T-541).
 const DISK_CAOS: u8 = 4;
 /// Disco com um volume cifrado gravado na `data` (T-814).
@@ -1195,13 +1198,14 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
         if DISK_MODE.load(Ordering::SeqCst) != DISK_KEEP {
             let renamed = match DISK_MODE.load(Ordering::SeqCst) {
                 DISK_CRASH => Some("crash"),
-                DISK_PERSIST => Some("cifra"),
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
             let mut image = gpt_disk(renamed)?;
-            if DISK_MODE.load(Ordering::SeqCst) == DISK_FS {
-                fs_suite::seed_disk(&mut image)?;
+            match DISK_MODE.load(Ordering::SeqCst) {
+                DISK_FS => fs_suite::seed_disk(&mut image)?,
+                DISK_JUNK => fs_suite::junk_disk(&mut image),
+                _ => {}
             }
             fs::write(&disk, image).map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
@@ -1339,16 +1343,12 @@ struct Scenario {
 /// As três últimas linhas são do `unlock` que o `drvcli` abandona antes da
 /// resposta (T-870).
 const CONSOLE_INPUT: &str = "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nerrada\nsenha-de-teste\nx1\nx2\nx3\ny1\ny2\ny3\n";
-/// Entrada do console no cenário de volume cifrado (T-540): a primeira
-/// linha é do `drvcli`; o boot de criação digita a senha nova duas vezes e
-/// uma de desbloqueio, e o boot seguinte só a de desbloqueio.
-const PERSIST_FIRST_INPUT: &str =
-    "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
-const PERSIST_NEXT_INPUT: &str = "optimus-entrada\nsenha-de-teste\n";
 /// Entrada do console no cenário de arquivos (T-814): só o `keyd` lê.
 const FS_INPUT: &str = "senha-de-teste\n";
-/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 1 e 2 = as
-/// do cenário cifrado.
+/// Ao criar o volume (T-815): a senha nova duas vezes e uma para abrir.
+const FS_CREATE_INPUT: &str = "senha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
+/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 3 a 5 = as
+/// dos cenários de arquivos.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
 /// Senha de teste: não pode aparecer na serial nem ser repetida no console.
 const TEST_PASSWORD: &str = "senha-de-teste";
@@ -1382,11 +1382,10 @@ impl ConsoleFeed {
                 std::os::unix::net::UnixStream::connect(root().join("target/vcon.sock"))
             && c.write_all(
                 match CONSOLE_MODE.load(Ordering::SeqCst) {
-                    1 => PERSIST_FIRST_INPUT,
-                    2 => PERSIST_NEXT_INPUT,
                     3 => FS_INPUT,
                     // Ninguém digita a senha (T-814).
                     4 => "",
+                    5 => FS_CREATE_INPUT,
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),
@@ -4008,115 +4007,6 @@ fn caos_storaged(opts: &Options, caos: &Caos) -> Result {
     Ok(())
 }
 
-/// Texto que o cenário cifrado grava (`persist_step::SEGREDO`): não pode
-/// aparecer em claro no disco.
-const PERSIST_SECRET: &[u8] = b"segredo-do-usuario-optfs-cifrado-T540";
-
-/// Aceite da T-540: o volume cifrado atravessa reinícios. O primeiro boot
-/// cria o volume pelo `keyd` e grava; o segundo desbloqueia o mesmo
-/// cabeçalho, relê o conteúdo e grava numa época nova; um terceiro, com o
-/// cabeçalho adulterado, recusa montar. Depois de cada boot o xtask confere
-/// que o texto do usuário não está em claro no disco.
-fn persist(opts: &Options) -> Result {
-    let plain = Options {
-        devices: vec![
-            "virtio-blk-pci,drive=vd0,disable-legacy=on",
-            "virtio-rng-pci,disable-legacy=on",
-            "virtio-serial-pci,disable-legacy=on",
-            "virtconsole,chardev=vcon",
-            "virtio-keyboard-pci,disable-legacy=on",
-            "virtio-net-pci,netdev=vn0,disable-legacy=on",
-            VGPU,
-        ],
-        bootfs: Bootfs::Drivers,
-        window: Some(300_000),
-        ..opts.clone()
-    };
-    build_test(&plain)?;
-    let scenario = |name: &'static str, markers: &'static [&'static str]| Scenario {
-        name,
-        markers,
-        forbidden: &[
-            "drvcli: optfs cifrado: erro",
-            "drvcli: optfs cifrado: sem keyd",
-            "okernel: FALTA",
-            "PÂNICO",
-        ],
-        key: None,
-        ..VIRTIO_SCENARIO
-    };
-    let disk = root().join("target/disk.img");
-    let no_plaintext = |when: &str| -> Result {
-        let bytes = fs::read(&disk).map_err(|e| format!("lendo {}: {e}", disk.display()))?;
-        if bytes
-            .windows(PERSIST_SECRET.len())
-            .any(|w| w == PERSIST_SECRET)
-        {
-            return Err(format!(
-                "o texto do usuário está em claro no disco ({when})"
-            ));
-        }
-        Ok(())
-    };
-    DISK_MODE.store(DISK_PERSIST, Ordering::SeqCst);
-    CONSOLE_MODE.store(1, Ordering::SeqCst);
-    let run = || -> Result {
-        boot_scenario(
-            &plain,
-            &scenario(
-                "volume cifrado: criação e gravação",
-                // T-734: a CPU do QEMU tem AES-NI, então o volume nasce AES.
-                &[
-                    "drvcli: optfs cifrado: volume AES-256-GCM",
-                    "drvcli: optfs cifrado: gravado",
-                ],
-            ),
-        )?;
-        DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
-        CONSOLE_MODE.store(2, Ordering::SeqCst);
-        no_plaintext("depois do primeiro boot")?;
-        boot_scenario(
-            &plain,
-            &scenario(
-                "volume cifrado: reinício e leitura",
-                &[
-                    "drvcli: optfs cifrado: volume AES-256-GCM",
-                    "drvcli: optfs cifrado: relido igual",
-                    "drvcli: optfs cifrado: duas épocas lidas",
-                ],
-            ),
-        )?;
-        no_plaintext("depois do segundo boot")?;
-        // Adultera o cabeçalho (o sal da época 1): o MAC não confere.
-        let mut bytes = fs::read(&disk).map_err(|e| e.to_string())?;
-        let hdr = 18432 * 512;
-        bytes[hdr + 24 + 202 + 4 + 4] ^= 0xFF;
-        fs::write(&disk, bytes).map_err(|e| e.to_string())?;
-        let sc = Scenario {
-            forbidden: &[
-                "okernel: FALTA",
-                "PÂNICO",
-                "drvcli: optfs cifrado: gravado",
-                "drvcli: optfs cifrado: relido igual",
-            ],
-            // A recusa do MAC, e não um erro qualquer (T-751).
-            ..scenario(
-                "volume cifrado: cabeçalho adulterado não monta",
-                &["drvcli: optfs cifrado: cabeçalho recusado"],
-            )
-        };
-        boot_scenario(&plain, &sc)?;
-        println!(
-            "xtask: volume cifrado: gravou, remontou em outra época e recusou o cabeçalho adulterado"
-        );
-        Ok(())
-    };
-    let r = run();
-    DISK_MODE.store(0, Ordering::SeqCst);
-    CONSOLE_MODE.store(0, Ordering::SeqCst);
-    r
-}
-
 /// T-671: o `svcmgr` mata o `netd` com uma conexão TCP em curso do `netcli`
 /// (eco de caos do host); o cliente vê a queda, o `svcmgr` reinicia o `netd`
 /// (`restart = "always"`), o `netd` novo religa o `virtio-net` e uma conexão
@@ -4525,7 +4415,7 @@ fn test(opts: &Options) -> Result {
         crash(opts)?;
     }
     if matches!(opts.suite.as_str(), "persist" | "all") {
-        persist(opts)?;
+        fs_suite::persist(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-storaged" | "all") {
         caos_storaged(opts, &CAOS_STORAGED)?;
@@ -4803,7 +4693,10 @@ impl HostScan {
         for (i, port) in SCAN_PORTS.iter().enumerate().take(last) {
             let mut c = TcpStream::connect_timeout(&host(i), Duration::from_secs(3))
                 .map_err(|e| format!("redirecionamento da porta {port}: {e}"))?;
-            c.set_read_timeout(Some(Duration::from_secs(5)))
+            // O `netd` manda no máximo um RST a cada 5 ms. Quando ele cala um,
+            // o QEMU só repete o SYN perto de 6 s depois: com um prazo menor, a
+            // porta fechada pareceria aberta.
+            c.set_read_timeout(Some(Duration::from_secs(15)))
                 .map_err(|e| e.to_string())?;
             let mut b = [0u8; 16];
             match c.read(&mut b) {

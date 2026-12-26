@@ -11,6 +11,7 @@
 
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
+use crate::paineis;
 use alloc::string::String;
 use alloc::vec::Vec;
 use ohud::Spec;
@@ -115,7 +116,8 @@ pub struct Cockpit {
 impl Cockpit {
     /// Uma spec nova: substitui a de mesmo `id` (ou a mais antiga, se já há
     /// [`MAX_SPECS`]). No Boot ou no Repouso, abre o modo Tarefa.
-    pub fn mostrar(&mut self, spec: Spec) {
+    pub fn mostrar(&mut self, mut spec: Spec) {
+        paineis::aparar(&mut spec);
         let na_tela = self.specs.last().is_some_and(|s| s.id == spec.id);
         self.specs.retain(|s| s.id != spec.id);
         if self.specs.len() == MAX_SPECS {

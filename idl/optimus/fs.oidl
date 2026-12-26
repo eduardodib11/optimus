@@ -16,14 +16,19 @@
 // `open` devolve um endpoint `File` de um arquivo. O cliente entrega uma
 // região sua por `attach` e cada `read` copia os bytes para o começo dela.
 //
+// Toda mudança é confirmada antes da resposta: ou vale inteira, ou não
+// aconteceu (um `rename` interrompido deixa o nome velho ou o novo). Por isso
+// `sync` não tem o que fazer. `rename` e `create` não sobrescrevem; `remove`
+// apaga de vez um arquivo ou uma pasta vazia. `write` grava os `len` primeiros
+// bytes da região do `attach`, e `truncate` corta ou estende com zeros. Numa
+// pasta `ro` toda mudança é `ReadOnly`; a pasta `rw` que não existe é criada
+// no primeiro uso.
+//
 // `list` devolve as entradas a partir da posição `start` que couberem na
 // resposta; resposta vazia quer dizer que a pasta acabou. O `oidlc` ainda não
 // devolve texto nem `vec` de `struct`, então cada entrada vai em bytes: tipo
 // (1 byte: 0 arquivo, 1 pasta), tamanho (`u64` little-endian), tamanho do
 // nome (1 byte) e o nome em UTF-8.
-//
-// A escrita (`create`, `mkdir`, `rename`, `remove`, `write`, `sync`,
-// `truncate`) entra na T-815.
 package optimus.fs @1.0;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
@@ -85,8 +90,11 @@ enum FsError : u8 {
     TooMany,
     // Falha de disco ou de integridade.
     Io,
-    // A pasta é `ro`.
-    ReadOnly
+    // A pasta é `ro`, ou esta montagem não grava.
+    ReadOnly,
+    NotEmpty,
+    Exists,
+    NoSpace
 }
 
 struct Stat { is_dir: bool, size: u64 }
@@ -95,10 +103,17 @@ interface Directory {
     stat(path: string<1024>) -> result<Stat, FsError>;
     list(path: string<1024>, start: u32) -> result<vec<u8, 3072>, FsError>;
     open(path: string<1024>) -> result<handle<Endpoint>, FsError>;
+    create(path: string<1024>) -> result<(), FsError>;
+    mkdir(path: string<1024>) -> result<(), FsError>;
+    rename(from: string<1024>, to: string<1024>) -> result<(), FsError>;
+    remove(path: string<1024>) -> result<(), FsError>;
 }
 
 interface File {
     attach(region: handle<MemoryObject>, len: u32) -> result<(), FsError>;
     read(offset: u64, len: u32) -> result<u32, FsError>;
     close() -> result<(), FsError>;
+    write(offset: u64, len: u32) -> result<(), FsError>;
+    truncate(size: u64) -> result<(), FsError>;
+    sync() -> result<(), FsError>;
 }

@@ -91,10 +91,16 @@ impl FsError {
     pub const Io: FsError = FsError(6);
     /// Variante `ReadOnly`.
     pub const ReadOnly: FsError = FsError(7);
+    /// Variante `NotEmpty`.
+    pub const NotEmpty: FsError = FsError(8);
+    /// Variante `Exists`.
+    pub const Exists: FsError = FsError(9);
+    /// Variante `NoSpace`.
+    pub const NoSpace: FsError = FsError(10);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<FsError> {
         match v {
-            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => Some(FsError(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => Some(FsError(v)),
             _ => None,
         }
     }
@@ -128,6 +134,14 @@ pub trait Directory {
     fn list(&mut self, ctx: &Contexto, path: &str, start: u32) -> Result<&[u8], FsError>;
     /// Método `open` (ordinal 2).
     fn open(&mut self, ctx: &Contexto, path: &str) -> Result<u64, FsError>;
+    /// Método `create` (ordinal 3).
+    fn create(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError>;
+    /// Método `mkdir` (ordinal 4).
+    fn mkdir(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError>;
+    /// Método `rename` (ordinal 5).
+    fn rename(&mut self, ctx: &Contexto, from: &str, to: &str) -> Result<(), FsError>;
+    /// Método `remove` (ordinal 6).
+    fn remove(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError>;
 }
 
 fn pedido_directory_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
@@ -197,6 +211,86 @@ fn resp_ok_directory_2(saida: &mut [u8]) -> Result<usize, Error> {
 }
 
 fn resp_err_directory_2(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_directory_3<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
+    let _ = caps;
+    Ok((r.string(1024)?,))
+}
+
+fn resp_ok_directory_3(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_directory_3(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_directory_4<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
+    let _ = caps;
+    Ok((r.string(1024)?,))
+}
+
+fn resp_ok_directory_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_directory_4(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_directory_5<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str, &'a str), Error> {
+    let _ = caps;
+    Ok((r.string(1024)?, r.string(1024)?))
+}
+
+fn resp_ok_directory_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_directory_5(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_directory_6<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
+    let _ = caps;
+    Ok((r.string(1024)?,))
+}
+
+fn resp_ok_directory_6(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_directory_6(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -331,6 +425,146 @@ pub fn despacha_directory<S: Directory>(
                 },
             }
         }
+        3 => {
+            if e.corpo.len() as u64 > 1032 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_path,) = match pedido_directory_3(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.create(&ctx, p_path) {
+                Ok(()) => match resp_ok_directory_3(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_directory_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if e.corpo.len() as u64 > 1032 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_path,) = match pedido_directory_4(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.mkdir(&ctx, p_path) {
+                Ok(()) => match resp_ok_directory_4(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_directory_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if e.corpo.len() as u64 > 2064 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 16) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_from, p_to) = match pedido_directory_5(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.rename(&ctx, p_from, p_to) {
+                Ok(()) => match resp_ok_directory_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_directory_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        6 => {
+            if e.corpo.len() as u64 > 1032 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_path,) = match pedido_directory_6(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.remove(&ctx, p_path) {
+                Ok(()) => match resp_ok_directory_6(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_directory_6(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
         _ => protocolo(2),
     }
 }
@@ -363,6 +597,12 @@ pub trait File {
     fn read(&mut self, ctx: &Contexto, offset: u64, len: u32) -> Result<u32, FsError>;
     /// Método `close` (ordinal 2).
     fn close(&mut self, ctx: &Contexto) -> Result<(), FsError>;
+    /// Método `write` (ordinal 3).
+    fn write(&mut self, ctx: &Contexto, offset: u64, len: u32) -> Result<(), FsError>;
+    /// Método `truncate` (ordinal 4).
+    fn truncate(&mut self, ctx: &Contexto, size: u64) -> Result<(), FsError>;
+    /// Método `sync` (ordinal 5).
+    fn sync(&mut self, ctx: &Contexto) -> Result<(), FsError>;
 }
 
 fn pedido_file_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u32), Error> {
@@ -424,6 +664,61 @@ fn resp_ok_file_2(saida: &mut [u8]) -> Result<usize, Error> {
 }
 
 fn resp_err_file_2(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_file_3<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u32), Error> {
+    let _ = caps;
+    Ok((r.u64()?, r.u32()?))
+}
+
+fn resp_ok_file_3(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_file_3(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_file_4<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64,), Error> {
+    let _ = caps;
+    Ok((r.u64()?,))
+}
+
+fn resp_ok_file_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_file_4(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_file_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_file_5(saida: &mut [u8], v: &FsError) -> Result<usize, Error> {
     let mut escritor = Writer::new(saida, 1)?;
     {
         let w = &mut escritor;
@@ -532,6 +827,100 @@ pub fn despacha_file<S: File>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_file_2(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        3 => {
+            if e.corpo.len() as u64 > 16 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 16) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_offset, p_len) = match pedido_file_3(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.write(&ctx, p_offset, p_len) {
+                Ok(()) => match resp_ok_file_3(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_file_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_size,) = match pedido_file_4(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.truncate(&ctx, p_size) {
+                Ok(()) => match resp_ok_file_4(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_file_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.sync(&ctx) {
+                Ok(()) => match resp_ok_file_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_file_5(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

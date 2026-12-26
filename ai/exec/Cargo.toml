@@ -15,6 +15,7 @@ oai = { path = "../../lib/oai" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 ojson = { path = "../../lib/ojson" }
 ops = { path = "../ops" }
+optcrypt = { path = "../../lib/optcrypt" }
 
 [dev-dependencies]
 # O corpo e as etiquetas que saem daqui têm de passar no `policyd` de verdade,

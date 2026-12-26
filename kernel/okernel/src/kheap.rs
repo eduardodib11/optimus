@@ -21,8 +21,10 @@
 //! O limite vem de `kheap=<MiB>` na linha de comando (padrão
 //! [`DEFAULT_LIMIT_MIB`]). Acima dele, `alloc` devolve nulo; as coleções da
 //! `alloc` transformam isso em pânico, então o código que pode esbarrar no
-//! limite usa as APIs falíveis (`try_reserve`, [`try_alloc`]). Tratadores de
-//! interrupção não alocam: a trava do heap não desliga interrupções.
+//! limite usa as APIs falíveis (`try_reserve`, [`try_alloc`]). A trava do
+//! heap não desliga interrupções, e não precisa: elas só chegam no anel 3 ou
+//! na espera ociosa (ADR 0031), sem trava na mão. Um tratador pode mexer nas
+//! filas, que alocam por essas APIs e devolvem o que sobra.
 //!
 //! Objetos de até 2048 bytes passam pelo cache de objetos da CPU (T-328,
 //! `okernel::mm::cache`): sem trava, uma pilha por classe do slab, e a

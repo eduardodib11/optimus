@@ -1,6 +1,9 @@
-//! `fscli` (T-814): o serviço de teste do `optfs`. Com o volume trancado,
-//! toda chamada tem de devolver `Locked`; montado, lista e lê a pasta
-//! `/data/casa` do volume que o `xtask` gravou, e nada fora dela (T-816).
+//! `fscli` (T-814 a T-816): o serviço de teste do `optfs`. Com o volume
+//! trancado, toda chamada tem de devolver `Locked`; montado, lista e lê a
+//! pasta `/data/casa` (`ro`) do volume que o `xtask` gravou, nada fora dela, e
+//! grava em `/data/escrita` (`rw`, que o `optfs` cria). Num volume vazio,
+//! recém-criado pelo `optfs`, grava; nos boots seguintes relê (a suíte
+//! `persist`).
 
 #![no_std]
 #![no_main]
@@ -8,6 +11,7 @@
 #![allow(dead_code, clippy::cast_possible_truncation)]
 
 mod fs_cliente;
+mod gravacao;
 // A partida dos clientes de teste do `displayd` serve aqui também.
 #[path = "../../surfcli/src/sessao.rs"]
 mod sessao;
@@ -149,7 +153,27 @@ fn read_all(
     Ok(at)
 }
 
-fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> {
+/// A região por onde os bytes dos arquivos passam.
+fn shared(quota: Handle) -> Result<(Mapping, Handle), &'static str> {
+    let object = ostd::cap::create(quota, ObjectType::MemoryObject, u64::from(REGION))
+        .map_err(|_| "sem cota para a região")?;
+    let region = Mapping::new(
+        SELF,
+        object,
+        REGION_VA,
+        u64::from(REGION),
+        ostd::kabi::vm::WRITE,
+    )
+    .map_err(|_| "mapeando a região")?;
+    Ok((region, object))
+}
+
+fn mounted(
+    s: &mut Session,
+    dir: &DirectoryCliente,
+    region: &Mapping,
+    object: Handle,
+) -> Result<(), &'static str> {
     let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
     let list = dir
         .list(&mut s.buffer, "", 0)
@@ -173,21 +197,11 @@ fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> 
             return Err("caminho ruim aceito");
         }
     }
-    let object = ostd::cap::create(quota, ObjectType::MemoryObject, u64::from(REGION))
-        .map_err(|_| "sem cota para a região")?;
-    let region = Mapping::new(
-        SELF,
-        object,
-        REGION_VA,
-        u64::from(REGION),
-        ostd::kabi::vm::WRITE,
-    )
-    .map_err(|_| "mapeando a região")?;
-    let note = read_all(s, dir, "docs/nota.txt", &region, object, |_, b| {
+    let note = read_all(s, dir, "docs/nota.txt", region, object, |_, b| {
         b == b"ola do volume\n"
     })?;
     let large = |s: &mut Session| {
-        let n = read_all(s, dir, "grande.bin", &region, object, |at, b| {
+        let n = read_all(s, dir, "grande.bin", region, object, |at, b| {
             b.iter().zip(at..).all(|(x, i)| u64::from(*x) == i % 251)
         })?;
         if n != LARGE {
@@ -210,13 +224,9 @@ fn mounted(s: &mut Session, dir: &DirectoryCliente) -> Result<(), &'static str> 
     Ok(())
 }
 
-/// O endpoint de `/data/casa`, que o manifesto deu na partida. Pelo
-/// `connect` o `Directory` não sai.
-fn home(s: &mut Session) -> Result<Handle, &'static str> {
-    if sessao::connect(s, b"optimus.fs.Directory@1") != Err(true) {
-        return Err("o connect deu o Directory sem pasta");
-    }
-    let h = optcrypt::blake3::hash(b"/data/casa");
+/// O endpoint da pasta `full`, que o manifesto deu na partida.
+fn folder(s: &Session, full: &[u8]) -> Result<Handle, &'static str> {
+    let h = optcrypt::blake3::hash(full);
     let name = u32::from_le_bytes([h[0], h[1], h[2], h[3]]);
     s.boot
         .folder(name)
@@ -225,8 +235,13 @@ fn home(s: &mut Session) -> Result<Handle, &'static str> {
 }
 
 fn run(s: &mut Session) -> Result<(), &'static str> {
-    let ep = home(s)?;
+    // Pelo `connect` o `Directory` não sai.
+    if sessao::connect(s, b"optimus.fs.Directory@1") != Err(true) {
+        return Err("o connect deu o Directory sem pasta");
+    }
+    let ep = folder(s, b"/data/casa")?;
     let dir = DirectoryCliente::new(ep);
+    let rw = DirectoryCliente::new(folder(s, b"/data/escrita")?);
     // Interface que o endpoint não conhece: erro de protocolo 1,
     // `UnknownInterface` (ADR 0033, seção 2).
     let other = ipc::call(ep, &Message::new(1 << 32, &[]), 0).map_err(|_| "chamada alheia")?;
@@ -245,7 +260,18 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
     }
     match stat {
         Err(FsError::Locked) => locked(s, &dir),
-        Ok(st) if st.is_dir => mounted(s, &dir),
+        Ok(st) if st.is_dir => {
+            let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
+            let (mut region, object) = shared(quota)?;
+            mounted(s, &dir, &region, object)?;
+            gravacao::no_volume_semeado(s, &dir, &rw, &mut region, object)
+        }
+        // Volume novo, criado pelo `optfs`: a pasta `ro` não existe.
+        Err(FsError::NotFound) => {
+            let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
+            let (mut region, object) = shared(quota)?;
+            gravacao::persiste(s, &rw, &mut region, object)
+        }
         _ => Err("stat da raiz"),
     }
 }
