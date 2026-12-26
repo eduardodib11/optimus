@@ -1,0 +1,24 @@
+# O `fetchd` do cenário `web` (T-852): como o `manifest.toml`, com os nomes
+# `*.optimus.test` do `tlshost` na porta dele. O endereço do host (10.0.2.2) é
+# interno e precisa estar listado; a porta 47111 fica sem ele, para o cenário
+# provar a recusa de *DNS rebinding*.
+[service]
+name = "fetchd"
+binary = "fetchd"
+priority = 125
+restart = "always"
+
+[capabilities]
+needs = [
+  "mem:quota:6MiB",
+  "kernel:debug",
+  "svc:optimus.policy.Redeem@1?",
+  "svc:optimus.net.Socket@1?",
+  "svc:optimus.net.Tls@1?",
+  "fs:dir:/data/casa/web:rw:external",
+  "net:access:connect=tcp:*.optimus.test:47109-47111;connect=tcp:10.0.2.2:47109;conns=2;rate=5",
+]
+provides = ["optimus.web.Web@1.0"]
+
+[limits]
+max_threads = 1

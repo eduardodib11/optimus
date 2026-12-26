@@ -28,6 +28,8 @@ const LIGA: u64 = 1_000 * MS;
 const POLITICA: u64 = 10_000 * MS;
 /// Uma ferramenta espera o `policyd` antes de agir.
 const FERRAMENTA: u64 = 20_000 * MS;
+/// O `web.fetch` espera o `policyd` e até 30 s pela página (ADR 0090).
+const BUSCA: u64 = 45_000 * MS;
 /// O planejador pode esperar o `oie` subir e só volta com o contexto entregue.
 const TRABALHO: u64 = 30_000 * MS;
 /// `cancelar` e a sonda de um modelo.
@@ -347,7 +349,12 @@ impl Mundo for Servicos {
         let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
         let mut resposta = [0u8; 4096];
         let buf = &mut self.s.buffer;
-        let r = ipc::call_corpo(ep, buf, f.rotulo, corpo, &mut resposta, ate(FERRAMENTA));
+        let prazo = if f.nome == "web.fetch" {
+            BUSCA
+        } else {
+            FERRAMENTA
+        };
+        let r = ipc::call_corpo(ep, buf, f.rotulo, corpo, &mut resposta, ate(prazo));
         apaga(&[ep]);
         let (rotulo, n) = r.map_err(|_| Queda::SemResposta)?;
         saida.clear();
