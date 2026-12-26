@@ -439,9 +439,9 @@ fn servir(ep: Handle, embed: Option<Handle>, reply: Handle, servico: &mut Servic
                 // Cabe um vetor do `Embed` e o cabeçalho dele.
                 let mut saida = [0u8; 400];
                 let r = if alvo.is_some() {
-                    despacha_embed(servico, 1, &entrada, &mut saida, &mut [])
+                    despacha_embed(servico, 2, &entrada, &mut saida, &mut [])
                 } else {
-                    despacha_infer(servico, 1, &entrada, &mut saida, &mut [])
+                    despacha_infer(servico, 2, &entrada, &mut saida, &mut [])
                 };
                 if let Some(r) = r {
                     // Quem chamou pode ter desistido: a resposta se perde.

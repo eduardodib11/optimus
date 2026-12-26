@@ -6,6 +6,8 @@
 //! - com um pedido em curso, Esc na Conversa ou na Tarefa o cancela;
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
+//! - F7 liga e desliga a redução de movimento, que também se pede digitando
+//!   "reduzir movimento" (vale até o `cockpit` reiniciar);
 //! - o Alerta também abre sozinho quando a segurança piora;
 //! - na Tarefa, o teclado edita os formulários da spec (`formulario`), e a
 //!   spec rola e aceita cliques (`rolagem`).
@@ -13,7 +15,7 @@
 use crate::conversa::Conversa;
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
-use crate::movimento::{Atividade, Movimento};
+use crate::movimento::{self, Atividade, Movimento};
 use crate::paineis;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -26,6 +28,7 @@ use crate::teclas;
 
 /// F1; F2 a F6 vêm em seguida.
 const F1: u16 = 0x3b;
+const F7: u16 = 0x41;
 const PAGE_UP: u16 = 0x149;
 const PAGE_DOWN: u16 = 0x151;
 /// Quanto Page Up e Page Down rolam, em pixels.
@@ -219,6 +222,10 @@ impl Cockpit {
             self.modo = modo;
             return true;
         }
+        if codigo == F7 {
+            self.movimento.reduzido = !self.movimento.reduzido;
+            return true;
+        }
         if codigo == teclas::ESC {
             if self.conversa.ocupada() && matches!(self.modo, Modo::Conversa | Modo::Tarefa) {
                 self.conversa.parar();
@@ -246,7 +253,18 @@ impl Cockpit {
             if self.digitado.trim().is_empty() || self.conversa.ocupada() {
                 return false;
             }
-            self.conversa.dizer(core::mem::take(&mut self.digitado));
+            let texto = core::mem::take(&mut self.digitado);
+            if let Some(reduzido) = movimento::comando(&texto) {
+                self.movimento.reduzido = reduzido;
+                let resposta = if reduzido {
+                    "Redução de movimento ligada (F7 desliga)."
+                } else {
+                    "Redução de movimento desligada (F7 liga)."
+                };
+                self.conversa.local(texto, resposta);
+            } else {
+                self.conversa.dizer(texto);
+            }
         } else if codigo == teclas::BACKSPACE {
             return self.digitado.pop().is_some();
         } else {
@@ -355,6 +373,21 @@ mod tests {
         assert!(c.recolhido);
         c.tecla(F1, true);
         assert!(!c.recolhido);
+    }
+
+    #[test]
+    fn reducao_de_movimento_por_tecla_e_por_comando() {
+        let mut c = ligado();
+        assert!(c.tecla(F7, true));
+        assert!(c.movimento.reduzido);
+        c.tecla(F7, true);
+        assert!(!c.movimento.reduzido);
+        c.digitado = "reduzir movimento".into();
+        c.modo = Modo::Conversa;
+        c.tecla(0x1c, true);
+        assert!(c.movimento.reduzido);
+        assert!(!c.conversa.ocupada(), "não vai ao assistente");
+        assert_eq!(c.conversa.falas.len(), 2);
     }
 
     #[test]

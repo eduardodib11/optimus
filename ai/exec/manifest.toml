@@ -21,7 +21,7 @@ needs = [
     "svc:optimus.sys.Status@1?",
     "svc:optimus.time.Clock@1?",
 ]
-provides = ["optimus.ai.Exec@1.1"]
+provides = ["optimus.ai.Exec@1.2"]
 
 [limits]
 max_threads = 2

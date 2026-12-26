@@ -248,7 +248,7 @@ fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
                     corpo: &corpo[..n],
                     caps: &[],
                 };
-                despacha_model(servico, 1, &entrada, &mut saida, &mut caps_out)
+                despacha_model(servico, 2, &entrada, &mut saida, &mut caps_out)
             });
         let resposta = match feito {
             Some(d) => {

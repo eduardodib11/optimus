@@ -89,6 +89,10 @@ impl Exec for Servico {
         self.anota(&format!("executar {numero} {titulo}"))
     }
 
+    fn desfazer(&mut self, _ctx: &Contexto, numero: u32, texto: &str) -> Result<(), AiError> {
+        self.anota(&format!("desfazer {numero} {}", texto.len()))
+    }
+
     fn formulario(
         &mut self,
         _ctx: &Contexto,
@@ -140,7 +144,7 @@ fn main(start: Start) -> ! {
             caps: &caps[..n],
         };
         let mut saida = [0u8; 64];
-        if let Some(r) = despacha_exec(&mut servico, 1, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_exec(&mut servico, 2, &entrada, &mut saida, &mut []) {
             let _ = ipc::responde_corpo(reply, &mut s.buffer, r.rotulo, &saida[..r.corpo], 0);
         }
         let usadas = if servico.ficou { 2 } else { 0 };

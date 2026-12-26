@@ -106,6 +106,18 @@ pub enum Evento {
     Caiu,
 }
 
+/// O que o `optfs` disse de um `Files.undo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Volta {
+    /// A pasta voltou.
+    Feita,
+    /// O snapshot não existe mais (venceu, saiu da fila ou a memória foi
+    /// apagada).
+    Sumiu,
+    /// Recusado por outro motivo, como o volume trancado.
+    Recusada,
+}
+
 /// Maior episódio (`Memory.record`, `string<3968>`).
 pub const MAX_EPISODIO: usize = 3968;
 
@@ -133,12 +145,18 @@ pub trait Mundo {
     /// [`Negativa`].
     fn situacao(&mut self, auth: u64) -> Result<Bilhete, Negativa>;
     /// `Files.snapshot`: o `optfs` guarda a pasta do usuário, para o plano
-    /// poder ser desfeito.
+    /// poder ser desfeito. Devolve o número do snapshot.
     ///
     /// # Errors
     ///
     /// [`Queda`], também quando ele recusa.
-    fn retrato(&mut self) -> Result<(), Queda>;
+    fn retrato(&mut self) -> Result<u64, Queda>;
+    /// `Files.undo`: a pasta do usuário volta a ser a do snapshot `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`Queda`].
+    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda>;
     /// Chama a ferramenta; devolve o rótulo e deixa o corpo da resposta em
     /// `saida`.
     ///

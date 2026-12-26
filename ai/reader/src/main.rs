@@ -185,7 +185,7 @@ impl Porta {
             caps: &caps[..n],
         };
         let mut saida = [0u8; 64];
-        if let Some(r) = despacha_leitor(self, 1, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_leitor(self, 2, &entrada, &mut saida, &mut []) {
             let corpo = &saida[..r.corpo];
             let _ = ipc::responde_corpo(self.reply, &mut self.s.buffer, r.rotulo, corpo, 0);
         }
