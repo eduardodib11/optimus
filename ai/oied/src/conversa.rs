@@ -110,6 +110,14 @@ impl Modelo {
         })
     }
 
+    /// Quantos tokens `texto` dá (o `cargo xtask bench-ai` relata o prefixo).
+    #[must_use]
+    pub fn contar(&self, texto: &str) -> Option<usize> {
+        let mut out = Vec::new();
+        self.codifica(texto, &mut out).ok()?;
+        Some(out.len())
+    }
+
     /// O nome do pacote.
     #[must_use]
     pub fn nome(&self) -> &str {

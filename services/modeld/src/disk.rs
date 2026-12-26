@@ -129,7 +129,12 @@ impl BlockIo for Disk {
     fn read(&mut self, block: u64, buf: &mut [u8; BLOCK_SIZE]) -> Result<(), IoError> {
         if block < self.inicio || block >= self.inicio + self.validos {
             let resto = self.blocks.checked_sub(block).ok_or(IoError::Io)?;
-            let janela = if block == self.proximo { JANELA } else { 1 };
+            // Em sequência, ou quase: o `optfs` intercala nós da árvore com os
+            // blocos de dados de um arquivo grande, e um pulo curto para a
+            // frente ainda vale a janela. Sem isso, cada bloco é um pedido
+            // (medido no 350M: cerca de 60 mil, contra 27 mil assim; T-866).
+            let salto = block.wrapping_sub(self.proximo);
+            let janela = if salto < u64::from(JANELA) { JANELA } else { 1 };
             let count = u64::from(janela).min(resto);
             if count == 0 {
                 return Err(IoError::Io);

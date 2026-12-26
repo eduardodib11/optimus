@@ -1,0 +1,13 @@
+# Cliente do `cargo xtask bench-ai` (T-866). Só entra no bootfs dele.
+[service]
+name = "oie-bench"
+binary = "oie-bench"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.ai.Infer@1"]
+provides = []
+
+[limits]
+max_threads = 2

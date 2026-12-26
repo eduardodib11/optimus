@@ -19,6 +19,7 @@ use std::{env, fs, sync::mpsc, thread};
 mod ai_exec;
 mod asm_policy;
 mod bench;
+mod bench_ai;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
@@ -329,6 +330,11 @@ enum Bootfs {
     Ai,
     /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
     Oie,
+    /// O `cargo xtask bench-ai` (T-866) no perfil Lite: o mesmo que o `Oie`,
+    /// com o `oie-bench`.
+    BenchAi,
+    /// O `bench-ai` no Básico, com as cotas do 3B.
+    BenchAiBasic,
     /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
     /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
     AiExec,
@@ -376,6 +382,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Oie => (&["oie-cliente"], &[]),
+            Self::BenchAi | Self::BenchAiBasic => (&["oie-bench"], &[]),
             Self::AiExec => (
                 &[
                     "oie-roteiro-exec",
@@ -469,6 +476,9 @@ struct Options {
     hostfwd: Vec<String>,
     /// `modelos --modelo <nome>`: quais empacotar; vazio: todos.
     modelos: Vec<String>,
+    /// O `.omdl` que a partição `models` leva no lugar do sintético, com o
+    /// disco do tamanho dele (`bench-ai`, T-866).
+    pacote: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -497,6 +507,7 @@ impl Default for Options {
             objects: Vec::new(),
             hostfwd: Vec::new(),
             modelos: Vec::new(),
+            pacote: None,
         }
     }
 }
@@ -579,7 +590,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil|modelos> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -592,6 +603,7 @@ fn main() -> ExitCode {
         "check" => check(),
         "kani" => kani(),
         "bench" => bench::bench(&opts),
+        "bench-ai" => bench_ai::bench_ai(&opts),
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
@@ -945,6 +957,16 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         so_os_servicos(&mut inputs, SERVICOS_OIE);
         inputs.push(root().join("ai/oie-teste/real.toml"));
     }
+    if matches!(bootfs, Bootfs::BenchAi | Bootfs::BenchAiBasic) {
+        so_os_servicos(&mut inputs, SERVICOS_OIE);
+        inputs.push(root().join("ai/oie-teste/bench.toml"));
+    }
+    if bootfs == Bootfs::BenchAiBasic {
+        inputs
+            .retain(|p| !p.ends_with("modeld/manifest.toml") && !p.ends_with("oied/manifest.toml"));
+        let dir = root().join("ai/oie-teste/bench-basico");
+        inputs.extend([dir.join("modeld.toml"), dir.join("oied.toml")]);
+    }
     so_o_essencial(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
@@ -1146,12 +1168,32 @@ fn crc32(data: &[u8]) -> u32 {
 /// Os setores entre a tabela e a primeira partição ficam livres para os
 /// autotestes dos drivers.
 #[allow(clippy::cast_possible_truncation)]
-fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
+fn gpt_disk(renamed: Option<&str>, pacote: Option<&Path>) -> Result<Vec<u8>> {
     const SS: usize = 512;
-    let total = DISK_SECTORS;
+    // O modelo do disco: o sintético ou o do `bench-ai`, numa partição do
+    // tamanho dele.
+    let (nome_modelo, pacote) = match pacote {
+        Some(p) => (
+            p.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+            Some(fs::read(p).map_err(|e| format!("lendo {}: {e}", p.display()))?),
+        ),
+        None => ("sintetico.omdl", None),
+    };
+    let mut parts = DISK_PARTS.to_vec();
+    let mut total = DISK_SECTORS;
+    if let Some(p) = &pacote {
+        // Folga para a árvore do volume, em MiB inteiros.
+        let mib = (p.len() as u64 + p.len() as u64 / 32 + (8 << 20)).div_ceil(1 << 20);
+        parts[3].2 = parts[3].1 + mib * 2048 - 1;
+        total = parts[3].2 + 1 + 2048;
+    }
+    let pacote = match pacote {
+        Some(p) => p,
+        None => modelos::pacote_sintetico()?,
+    };
     let mut d = vec![0u8; total as usize * SS];
     let mut ents = vec![0u8; 128 * 128];
-    for (i, (name, first, last)) in DISK_PARTS.iter().enumerate() {
+    for (i, (name, first, last)) in parts.iter().enumerate() {
         // No teste de queda (T-533) a `data` vira `crash` (ver `crash_step`).
         let name = match renamed {
             Some(r) if *name == "data" => r,
@@ -1194,11 +1236,10 @@ fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
         let at = table as usize * SS;
         d[at..at + ents.len()].copy_from_slice(&ents);
     }
-    let (_, first, last) = DISK_PARTS[3];
-    let pacote = modelos::pacote_sintetico()?;
+    let (_, first, last) = parts[3];
     let volume = modelos::volume(
         (last + 1 - first) * SS as u64 / 4096,
-        &[("sintetico.omdl", &pacote)],
+        &[(nome_modelo, &pacote)],
     )?;
     let at = first as usize * SS;
     d[at..at + volume.len()].copy_from_slice(&volume);
@@ -1229,7 +1270,7 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            let mut image = gpt_disk(renamed)?;
+            let mut image = gpt_disk(renamed, opts.pacote.as_deref())?;
             match DISK_MODE.load(Ordering::SeqCst) {
                 DISK_FS => fs_suite::seed_disk(&mut image)?,
                 DISK_JUNK => fs_suite::junk_disk(&mut image),
@@ -2395,6 +2436,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::FilesChaos
             | Bootfs::Ai
             | Bootfs::Oie
+            | Bootfs::BenchAi
+            | Bootfs::BenchAiBasic
             | Bootfs::AiExec => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);

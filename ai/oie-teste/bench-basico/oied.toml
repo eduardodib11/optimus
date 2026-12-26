@@ -1,0 +1,14 @@
+# `oie` do perfil Básico no `cargo xtask bench-ai` (T-866): o cache KV do 3B
+# não cabe nas 62 MiB do Lite.
+[service]
+name = "oie"
+binary = "oied"
+priority = 100
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:24MiB", "mem:pages:1024MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
+provides = ["optimus.ai.Infer@1.0"]
+
+[limits]
+max_threads = 4

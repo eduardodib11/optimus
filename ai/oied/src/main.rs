@@ -161,6 +161,8 @@ impl Memoria for Paginas {
             return None;
         };
         FAIXAS.fetch_or(1 << faixa, Ordering::Relaxed);
+        // O `cargo xtask bench-ai` (T-866) soma as páginas grandes em uso.
+        ostd::debug::print_fmt(format_args!("oie: cache {} KiB", bytes >> 10));
         Some(Area {
             mapa: Some(mapa),
             objeto,
