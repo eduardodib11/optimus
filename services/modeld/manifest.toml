@@ -1,0 +1,20 @@
+# Manifesto do `modeld` (T-827; ADR 0081, item 2, e ADR 0084, item 7): lê a
+# partição `models` e entrega os pesos ao `oie` em páginas grandes, só com
+# leitura. Carrega no primeiro pedido, então não espera o disco no boot: o
+# `storaged` só existe depois que o `devmgr` casa o dispositivo.
+#
+# As páginas grandes dão o modelo Lite (226 MiB) e sobram 62 MiB dos 290 da
+# máquina de 512 MiB para o cache KV do `oie`. Sem reserva, parte assim mesmo e
+# responde que o modelo não está disponível (ADR 0081, item 8).
+[service]
+name = "modeld"
+binary = "modeld"
+priority = 110
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "mem:pages:228MiB?", "kernel:debug", "svc:optimus.storage.Storage@1?"]
+provides = ["optimus.ai.Model@1.0"]
+
+[limits]
+max_threads = 1
