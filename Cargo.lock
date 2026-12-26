@@ -1181,5 +1181,6 @@ dependencies = [
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

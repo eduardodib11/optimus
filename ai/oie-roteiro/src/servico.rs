@@ -155,7 +155,7 @@ pub fn roda(start: &Start, roteiro: &'static str) -> ! {
             caps: &caps[..n],
         };
         let mut saida = [0u8; 64];
-        if let Some(r) = despacha_infer(&mut servico, 0, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_infer(&mut servico, 1, &entrada, &mut saida, &mut []) {
             let _ = ipc::responde_corpo(reply, &mut s.buffer, r.rotulo, &saida[..r.corpo], 0);
         }
         // O anel fica com as duas primeiras; o resto não se acumula.
