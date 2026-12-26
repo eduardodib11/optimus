@@ -8,6 +8,10 @@
 //! da pasta do badge; o `OptFS` não tem link simbólico, e o `resolve` recusa
 //! `..` e caminho absoluto, então nada sai dela.
 //!
+//! A origem do que se grava (ADR 0083, item 4) sai na mesma transação: a que
+//! o manifesto fixou para a pasta (vem no badge), senão a declarada pelo
+//! cliente; sem nenhuma, `External`. Ela só cresce ([`optfs::stamp`]).
+//!
 //! Cada mudança é um commit do [`optfs::Store`]: quando a resposta sai, ela já
 //! está no disco.
 
@@ -15,13 +19,13 @@ use ostd::string::String;
 use ostd::vec::Vec;
 
 use optfs::{
-    Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, create, list_packed, mkdir,
-    remove, rename, resolve,
+    Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, SYSTEM, StoreError, Tx, create, list_packed,
+    mkdir, remove, rename, resolve, stamp,
 };
 use ostd::kabi::{Handle, Rights};
 use ostd::vm::{Mapping, SELF};
 
-use crate::fs_servidor::{Contexto, Directory, File, FsError, Stat};
+use crate::fs_servidor::{Contexto, Directory, File, FsError, Origin, Stat};
 use crate::mount::{Io, Sha, Volume};
 
 /// Pastas de badges lembradas; a mais velha sai.
@@ -52,11 +56,18 @@ pub const fn is_folder_badge(badge: u64) -> bool {
     badge & FILE_TAG == 0 && badge >> FOLDER_SHIFT != 0
 }
 
+/// A origem que o manifesto fixou para o badge de uma pasta; 0 se nenhuma.
+const fn fixed_origin(badge: u64) -> u8 {
+    (badge >> oman::ORIGIN_SHIFT) as u8 & 0x1F
+}
+
 /// Um arquivo aberto.
 struct Open {
     obj: u64,
     /// A pasta por onde foi aberto aceita escrita.
     write: bool,
+    /// A origem fixada da pasta por onde foi aberto.
+    fixed: u8,
     generation: u32,
     /// A nossa cópia do endpoint entregue.
     cap: Handle,
@@ -111,14 +122,15 @@ fn write_tx<R>(
 }
 
 /// Cria a pasta de um badge `rw` que ainda não existe, nome a nome, num
-/// commit só. Um arquivo no caminho fica como está.
+/// commit só. Um arquivo no caminho fica como está. Os nomes vêm do
+/// manifesto, da imagem: a origem deles é o sistema.
 fn make_folder(fs: &mut Fs, tx: &mut Tx<'_, Io, Sha>, path: &str) -> Result<u64, Fail> {
     path.split('/')
         .filter(|n| !n.is_empty())
         .try_fold(ROOT_DIR, |dir, name| match fs.lookup(tx, dir, name)? {
             Some((obj, ObjKind::Dir)) => Ok(obj),
             Some(_) => Err(Fail::NotFound),
-            None => fs.mkdir(tx, dir, name),
+            None => mkdir(fs, tx, dir, name, SYSTEM),
         })
 }
 
@@ -221,6 +233,7 @@ impl Directory for Server {
     }
 
     fn open(&mut self, ctx: &Contexto, path: &str) -> Result<u64, FsError> {
+        let fixed = fixed_origin(ctx.badge);
         let (v, root, write) = self.folder(ctx)?;
         let obj = read_tx(v, |fs, tx| match resolve(fs, tx, root, path)? {
             (obj, ObjKind::File) => Ok(obj),
@@ -238,6 +251,7 @@ impl Directory for Server {
         self.files[slot] = Some(Open {
             obj,
             write,
+            fixed,
             generation: self.generation,
             cap,
             region: None,
@@ -246,23 +260,52 @@ impl Directory for Server {
     }
 
     fn create(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
-        let (v, root) = self.writable(ctx)?;
-        write_tx(v, |fs, tx| create(fs, tx, root, path).map(drop))
+        self.create_labeled(ctx, path, Origin(0))
     }
 
     fn mkdir(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
-        let (v, root) = self.writable(ctx)?;
-        write_tx(v, |fs, tx| mkdir(fs, tx, root, path).map(drop))
+        self.mkdir_labeled(ctx, path, Origin(0))
     }
 
     fn rename(&mut self, ctx: &Contexto, from: &str, to: &str) -> Result<(), FsError> {
+        let fixed = fixed_origin(ctx.badge);
         let (v, root) = self.writable(ctx)?;
-        write_tx(v, |fs, tx| rename(fs, tx, root, from, to))
+        write_tx(v, |fs, tx| {
+            rename(fs, tx, root, from, to)?;
+            // O nome novo é do serviço de origem fixada: soma a dele.
+            let (obj, _) = resolve(fs, tx, root, to)?;
+            fs.add_origin(tx, obj, fixed)
+        })
     }
 
     fn remove(&mut self, ctx: &Contexto, path: &str) -> Result<(), FsError> {
         let (v, root) = self.writable(ctx)?;
         write_tx(v, |fs, tx| remove(fs, tx, root, path))
+    }
+
+    fn origin(&mut self, ctx: &Contexto, path: &str) -> Result<Origin, FsError> {
+        let (v, root, _) = self.folder(ctx)?;
+        read_tx(v, |fs, tx| {
+            let (obj, _) = resolve(fs, tx, root, path)?;
+            fs.origin(tx, obj).map(Origin)
+        })
+    }
+
+    fn create_labeled(
+        &mut self,
+        ctx: &Contexto,
+        path: &str,
+        labels: Origin,
+    ) -> Result<(), FsError> {
+        let labels = stamp(fixed_origin(ctx.badge), labels.0);
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| create(fs, tx, root, path, labels).map(drop))
+    }
+
+    fn mkdir_labeled(&mut self, ctx: &Contexto, path: &str, labels: Origin) -> Result<(), FsError> {
+        let labels = stamp(fixed_origin(ctx.badge), labels.0);
+        let (v, root) = self.writable(ctx)?;
+        write_tx(v, |fs, tx| mkdir(fs, tx, root, path, labels).map(drop))
     }
 }
 
@@ -311,6 +354,16 @@ impl File for Server {
     }
 
     fn write(&mut self, ctx: &Contexto, offset: u64, len: u32) -> Result<(), FsError> {
+        self.write_labeled(ctx, offset, len, Origin(0))
+    }
+
+    fn write_labeled(
+        &mut self,
+        ctx: &Contexto,
+        offset: u64,
+        len: u32,
+        labels: Origin,
+    ) -> Result<(), FsError> {
         let slot = self.slot(ctx)?;
         let (Some(v), Some(file)) = (self.volume.as_mut(), self.files[slot].as_mut()) else {
             return Err(FsError::NotFound);
@@ -322,9 +375,9 @@ impl File for Server {
         if len > *max {
             return Err(FsError::Io);
         }
-        let obj = file.obj;
+        let (obj, labels) = (file.obj, stamp(file.fixed, labels.0));
         let data = &map.bytes()[..len as usize];
-        write_tx(v, |fs, tx| fs.write(tx, obj, offset, data))
+        write_tx(v, |fs, tx| fs.write_labeled(tx, obj, offset, data, labels))
     }
 
     fn truncate(&mut self, ctx: &Contexto, size: u64) -> Result<(), FsError> {
@@ -335,8 +388,11 @@ impl File for Server {
         if !file.write {
             return Err(FsError::ReadOnly);
         }
-        let obj = file.obj;
-        write_tx(v, |fs, tx| fs.truncate(tx, obj, size))
+        let (obj, fixed) = (file.obj, file.fixed);
+        write_tx(v, |fs, tx| {
+            fs.truncate(tx, obj, size)?;
+            fs.add_origin(tx, obj, fixed)
+        })
     }
 
     /// Cada escrita já saiu confirmada.

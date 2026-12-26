@@ -408,7 +408,7 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
         "fs" => {
             if oman::folder(rest).is_none() {
                 return err(format!(
-                    "{service}: pasta inválida (`fs:dir:/data/<pasta>:<ro|rw>`): {item:?}"
+                    "{service}: pasta inválida (`fs:dir:/data/<pasta>:<ro|rw>[:<origem>]`): {item:?}"
                 ));
             }
             Ok(plain(NeedKind::Fs))
@@ -856,6 +856,15 @@ ipc_rate = 10000
         };
         assert!(m("fs:dir:/data/ai:rw").is_ok());
         assert!(m("fs:dir:/data/casa/docs:ro?").is_ok());
+        assert!(m("fs:dir:/data/casa/web:rw:external").is_ok());
+        // A origem fixada são os bits de `Origin` do `fs.oidl`.
+        let origin = |n| oman::folder(n).map(|f| f.origin);
+        assert_eq!(origin("dir:/data/a:rw"), Some(0));
+        assert_eq!(origin("dir:/data/a:rw:external"), Some(8));
+        assert_eq!(origin("dir:/data/a:ro:ai"), Some(16));
+        assert!(m("fs:dir:/data/a:rw:").is_err());
+        assert!(m("fs:dir:/data/a:rw:web").is_err());
+        assert!(m("fs:dir:/data/a:rw:external:user").is_err());
         for bad in [
             "fs:dir:/data:rw",
             "fs:dir:/data/:rw",

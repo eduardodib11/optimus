@@ -661,6 +661,7 @@ dependencies = [
  "memd",
  "obcache",
  "oidl-rt",
+ "oman",
  "optcrypt",
  "optfs",
  "optfs-format",
