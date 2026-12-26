@@ -18,7 +18,7 @@ needs = [
   "svc:optimus.keyd.Keyring@1?",
   "svc:optimus.mem.Mem@1?",
 ]
-provides = ["optimus.fs.Directory@1.0"]
+provides = ["optimus.fs.Directory@1.1"]
 
 [limits]
 max_threads = 2

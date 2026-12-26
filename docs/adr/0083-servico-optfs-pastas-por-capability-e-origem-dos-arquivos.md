@@ -67,3 +67,11 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - O OptFS ainda não tem link simbólico (os objetos são arquivo ou pasta), então não há link para fora. Quando houver, o `resolve` tem de recusar o que sai da pasta.
 - A pasta que não existe no volume dá `NotFound`. Criar a de um `fs:dir:…:rw` e recusar com `ReadOnly` a escrita numa pasta `ro` ficam com a escrita (T-815).
 - As regras e listas do usuário do `policyd` (`/data/policy`, ADR 0086) não entram aqui: precisam de escrita.
+
+## Notas de implementação (T-817, 2026-12-26)
+
+- A origem fixada no manifesto é um terceiro campo da pasta: `fs:dir:/data/<pasta>:<ro|rw>:<user|system|local|external|ai>`. O `svcmgr` a põe nos bits 56 a 60 do badge (`oman::ORIGIN_SHIFT`), sem chamada nova. Ela vale no lugar da declarada em tudo o que o serviço cria ou grava, e é somada no `truncate` e no `rename` dele.
+- `optimus.fs` passa a 1.1: `Directory` ganha `origin`, `create_labeled` e `mkdir_labeled`, e `File`, `write_labeled`. Os métodos antigos gravam `External`, que é o que vale uma declaração vazia.
+- Pastas também têm origem, a do nome. As que o `optfs` cria (a do manifesto e `.lixeira`) são `System`; as que `trash` e `restore` recriam levam a das originais.
+- A biblioteca não tem como tirar etiqueta: o `files.trust` (R3) fica para a T-845, que também decide com que etiquetas o arquivo confiado fica. Voltar a um snapshot traz o conteúdo e as etiquetas daquele instante.
+- Não há cópia no `optfs`: somar as etiquetas da fonte é de quem copia, que as lê por `origin`.

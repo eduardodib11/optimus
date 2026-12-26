@@ -72,7 +72,13 @@ const DATA: &str = "/data/";
 /// Maior caminho de uma pasta no manifesto.
 pub const MAX_FOLDER: usize = 255;
 
-/// Uma necessidade `fs:dir:<pasta>:<ro|rw>` lida.
+/// Onde fica, no badge de uma pasta, a origem que o manifesto fixou (T-817);
+/// são os bits de `Origin` do `fs.oidl`, 0 quando não fixou.
+pub const ORIGIN_SHIFT: u32 = 56;
+/// As etiquetas que um manifesto pode fixar, na ordem dos bits de `Origin`.
+const ORIGINS: [&str; 5] = ["user", "system", "local", "external", "ai"];
+
+/// Uma necessidade `fs:dir:<pasta>:<ro|rw>[:<origem>]` lida.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Folder<'a> {
     /// Como no manifesto: `/data/ai`.
@@ -81,6 +87,9 @@ pub struct Folder<'a> {
     pub path: &'a str,
     /// `rw`.
     pub write: bool,
+    /// A origem de tudo o que o serviço gravar por ela, no lugar da que ele
+    /// declarar (ADR 0083, item 4); 0 quando ele declara.
+    pub origin: u8,
 }
 
 /// Lê o nome de uma necessidade `fs:` (`dir:/data/ai:rw`). A pasta é sempre
@@ -88,7 +97,15 @@ pub struct Folder<'a> {
 /// ou NUL.
 #[must_use]
 pub fn folder(name: &str) -> Option<Folder<'_>> {
-    let (full, mode) = name.strip_prefix("dir:")?.rsplit_once(':')?;
+    let mut parts = name.strip_prefix("dir:")?.split(':');
+    let (full, mode) = (parts.next()?, parts.next()?);
+    let origin = match parts.next() {
+        Some(label) => 1 << ORIGINS.iter().position(|&o| o == label)?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
     let path = full.strip_prefix(DATA)?;
     let write = match mode {
         "ro" => false,
@@ -98,8 +115,13 @@ pub fn folder(name: &str) -> Option<Folder<'_>> {
     let ok = full.len() <= MAX_FOLDER
         && path
             .split('/')
-            .all(|n| !matches!(n, "" | "." | "..") && !n.contains(['\0', ':']));
-    ok.then_some(Folder { full, path, write })
+            .all(|n| !matches!(n, "" | "." | "..") && !n.contains('\0'));
+    ok.then_some(Folder {
+        full,
+        path,
+        write,
+        origin,
+    })
 }
 
 /// Uma necessidade.

@@ -15,7 +15,7 @@ use crate::{
     rename, resolve, restore, trash,
 };
 
-struct Sha;
+pub(super) struct Sha;
 impl Sha256 for Sha {
     fn sha256(&self, data: &[u8]) -> [u8; 32] {
         optcrypt::sha256::hash(data)
@@ -35,7 +35,7 @@ fn keys() -> VolumeKeys {
 
 /// Sal diferente a cada chamada, como o do gerador do sistema.
 #[allow(clippy::unnecessary_wraps)]
-fn salt() -> Option<[u8; 32]> {
+pub(super) fn salt() -> Option<[u8; 32]> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(1);
     let mut s = [9; 32];
@@ -52,19 +52,19 @@ fn header() -> VolumeHeader {
     }
 }
 
-fn formatted(blocks: usize) -> Sim {
+pub(super) fn formatted(blocks: usize) -> Sim {
     let mut d = Sim::new(blocks);
     format_volume(&mut d, &Sha, &header(), keys(), NAME, 0, &salt().unwrap()).unwrap();
     d
 }
 
-fn mount(d: Sim) -> Store<Sim, Sha> {
+pub(super) fn mount(d: Sim) -> Store<Sim, Sha> {
     let mut d = d;
     let v = mount_volume(&mut d, &Sha, UUID, 0, keys()).unwrap();
     Store::new(d, Sha, v, NAME)
 }
 
-fn change<R>(
+pub(super) fn change<R>(
     s: &mut Store<Sim, Sha>,
     f: impl FnOnce(&mut crate::Fs, &mut crate::Tx<'_, Sim, Sha>) -> Result<R, FsError>,
 ) -> Result<R, StoreError> {
@@ -75,7 +75,7 @@ fn put(s: &mut Store<Sim, Sha>, path: &str, at: u64, data: &[u8]) -> Result<(), 
     change(s, |fs, tx| {
         let obj = match resolve(fs, tx, ROOT_DIR, path) {
             Ok((obj, _)) => obj,
-            Err(FsError::NotFound) => create(fs, tx, ROOT_DIR, path)?,
+            Err(FsError::NotFound) => create(fs, tx, ROOT_DIR, path, 0)?,
             Err(e) => return Err(e),
         };
         fs.write(tx, obj, at, data)
@@ -120,7 +120,7 @@ fn pattern(n: usize, seed: u8) -> Vec<u8> {
 fn grava_e_volta_igual_depois_de_remontar_em_outra_epoca() {
     let mut s = mount(formatted(512));
     put(&mut s, "a.txt", 0, b"um").unwrap();
-    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "d")).unwrap();
+    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "d", 0)).unwrap();
     put(&mut s, "d/grande", 0, &pattern(20_000, 1)).unwrap();
     let before = tree(&mut s);
     let mut s = mount(s.into_io());
@@ -221,10 +221,10 @@ fn sem_espaco_nao_muda_nada_e_nao_perde_blocos() {
 fn caminhos_e_regras_do_rename_e_do_remove() {
     let mut s = mount(formatted(512));
     change(&mut s, |fs, tx| {
-        mkdir(fs, tx, ROOT_DIR, "d")?;
-        mkdir(fs, tx, ROOT_DIR, "d/e")?;
-        create(fs, tx, ROOT_DIR, "d/a")?;
-        create(fs, tx, ROOT_DIR, "b")
+        mkdir(fs, tx, ROOT_DIR, "d", 0)?;
+        mkdir(fs, tx, ROOT_DIR, "d/e", 0)?;
+        create(fs, tx, ROOT_DIR, "d/a", 0)?;
+        create(fs, tx, ROOT_DIR, "b", 0)
     })
     .unwrap();
     let before = tree(&mut s);
@@ -259,7 +259,7 @@ fn caminhos_e_regras_do_rename_e_do_remove() {
 #[test]
 fn lixeira_guarda_o_caminho_antigo_e_restaura() {
     let mut s = mount(formatted(512));
-    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "docs")).unwrap();
+    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "docs", 0)).unwrap();
     let bin = |s: &mut Store<Sim, Sha>, p: &str| change(s, |fs, tx| trash(fs, tx, ROOT_DIR, p));
     let back = |s: &mut Store<Sim, Sha>, p: &str| change(s, |fs, tx| restore(fs, tx, ROOT_DIR, p));
     put(&mut s, "docs/n", 0, b"velho").unwrap();
@@ -284,8 +284,8 @@ fn lixeira_guarda_o_caminho_antigo_e_restaura() {
     put(&mut s, "x", 0, b"arquivo").unwrap();
     bin(&mut s, "x").unwrap();
     change(&mut s, |fs, tx| {
-        mkdir(fs, tx, ROOT_DIR, "x")?;
-        create(fs, tx, ROOT_DIR, "x/y")
+        mkdir(fs, tx, ROOT_DIR, "x", 0)?;
+        create(fs, tx, ROOT_DIR, "x/y", 0)
     })
     .unwrap();
     bin(&mut s, "x/y").unwrap();
@@ -297,7 +297,7 @@ fn lixeira_guarda_o_caminho_antigo_e_restaura() {
 #[test]
 fn queda_no_meio_do_rename_deixa_um_nome_so() {
     let mut s = mount(formatted(512));
-    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "d")).unwrap();
+    change(&mut s, |fs, tx| mkdir(fs, tx, ROOT_DIR, "d", 0)).unwrap();
     put(&mut s, "velho", 0, &pattern(9000, 4)).unwrap();
     let base = s.into_io().durable;
     let (mut old, mut new, mut rng) = (0, 0, 7u64);
@@ -360,7 +360,7 @@ fn quedas_seguidas_nunca_perdem_o_confirmado() {
                 _ => {
                     let obj = match resolve(fs, tx, ROOT_DIR, &name) {
                         Ok((obj, _)) => obj,
-                        Err(_) => create(fs, tx, ROOT_DIR, &name)?,
+                        Err(_) => create(fs, tx, ROOT_DIR, &name, 0)?,
                     };
                     fs.truncate(tx, obj, 0)?;
                     fs.write(tx, obj, 0, &data)

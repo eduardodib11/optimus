@@ -39,6 +39,8 @@ const KIND_KERNEL: u8 = 5;
 const MAX_BODY: usize = 2080;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
+/// Versão menor de `optimus.fs` servida (a do `fs.oidl` e do manifesto).
+const MINOR: u16 = 1;
 /// Quanto esperar o `svcmgr` dizer de que pasta é um badge.
 const FOLDER_NS: u64 = 500_000_000;
 /// Prioridade do processo (a do manifesto), também a da thread da senha.
@@ -104,10 +106,10 @@ fn serve(
                 caps: &caps[..n_caps],
             };
             match (rec.msg.label >> 32) as u32 {
-                ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
+                ID_FILE => despacha_file(svc, MINOR, &entry, &mut out, &mut []),
                 // O `Directory`; para outra interface, o mesmo despacho
                 // responde `UnknownInterface`.
-                _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
+                _ => despacha_directory(svc, MINOR, &entry, &mut out, &mut caps_out),
             }
         });
         for c in received.into_iter().take(n_caps) {

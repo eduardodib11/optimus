@@ -12,6 +12,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use crate::io::{BlockIo, IoError};
+use crate::origin::ORIGIN_XATTR;
 use crate::tree::{MAX_VALUE, Tx};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -84,7 +85,7 @@ pub struct Fs {
     read_only: bool,
 }
 
-fn key(object: u64, kind: KeyKind, offset: u64) -> Key {
+pub(crate) fn key(object: u64, kind: KeyKind, offset: u64) -> Key {
     Key {
         object,
         kind,
@@ -196,7 +197,7 @@ impl Fs {
         }
     }
 
-    fn put<IO: BlockIo, H: Sha256>(
+    pub(crate) fn put<IO: BlockIo, H: Sha256>(
         &mut self,
         tx: &mut Tx<'_, IO, H>,
         k: Key,
@@ -631,6 +632,7 @@ impl Fs {
         }
         self.drop_extents(tx, obj, 0)?;
         self.del(tx, &key(obj, KeyKind::Inode, 0))?;
+        self.del(tx, &key(obj, KeyKind::Xattr, ORIGIN_XATTR))?;
         self.unlist(tx, dir, name)
     }
 

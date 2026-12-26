@@ -157,10 +157,12 @@ pub trait Caps {
 /// item 2). Um badge comum tem zero ali.
 pub const FOLDER_SHIFT: u32 = 48;
 
-/// Badge do endpoint da pasta da necessidade `index` de um cliente.
+/// Badge do endpoint da pasta da necessidade `index` de um cliente, com a
+/// origem que o manifesto dela fixou (`origin`; ver [`oman::ORIGIN_SHIFT`]).
+/// A posição cabe em 8 bits: um manifesto tem poucas dezenas de necessidades.
 #[must_use]
-pub const fn folder_badge(client: Badge, index: u16) -> Badge {
-    client | ((index as u64 + 1) << FOLDER_SHIFT)
+pub const fn folder_badge(client: Badge, index: u16, origin: u8) -> Badge {
+    client | ((index as u64 + 1) << FOLDER_SHIFT) | ((origin as u64) << oman::ORIGIN_SHIFT)
 }
 
 /// Uma capability do descritor de partida (layout da ADR 0033, 12 bytes).
@@ -348,7 +350,7 @@ impl Broker {
         if (badge >> 32) & 0xFFFF != u64::from(e.generation) {
             return None;
         }
-        let index = usize::try_from((badge >> FOLDER_SHIFT).checked_sub(1)?).ok()?;
+        let index = usize::try_from((badge >> FOLDER_SHIFT & 0xFF).checked_sub(1)?).ok()?;
         let need = e.manifest.needs.get(index)?;
         (need.kind == NeedKind::Fs).then(|| oman::folder(&need.name))?
     }
@@ -428,7 +430,7 @@ impl Broker {
             Some((p, j)) => Ok(Some(Step::Mint {
                 src: p.roots[j],
                 rights: CLIENT_RIGHTS,
-                badge: folder_badge(client, index),
+                badge: folder_badge(client, index, folder.origin),
                 kind: KIND_FS,
                 index,
                 name_hash: name_hash(folder.full),

@@ -98,7 +98,7 @@ impl Tela {
     }
 
     /// A legenda dos anéis, de dentro para fora, e o aviso de isolamento.
-    fn legenda(&self, e: &Estado) -> ([(String, Color); 4], Color) {
+    pub(crate) fn legenda(&self, e: &Estado) -> ([(String, Color); 4], Color) {
         let t = self.tema;
         let seguranca = if e.dma_isolado {
             ("Segurança em ordem", t.ok)
@@ -261,6 +261,21 @@ impl Tela {
     /// Desenha o Repouso e devolve os pixels `ARGB8888`, linha a linha.
     pub fn desenhar(&mut self, e: &Estado) -> Option<&[u32]> {
         let Quadro { arvore, nucleo, .. } = self.dispor(e)?;
+        self.fundo_e_nucleo(nucleo, e);
+        let (w, h) = (i32::from(self.largura), i32::from(self.altura));
+        let mut alvo = Target {
+            pixels: &mut self.pixels,
+            width: w,
+            height: h,
+            stride: usize::from(self.largura),
+        };
+        holo::paint(&arvore, &mut Canvas::new(&mut alvo), &mut self.face);
+        Some(&self.pixels)
+    }
+
+    /// A parte fixa do núcleo, guardada de um quadro para o outro, e as
+    /// leituras de agora por cima.
+    pub(crate) fn fundo_e_nucleo(&mut self, nucleo: Nucleo, e: &Estado) {
         let (w, h) = (i32::from(self.largura), i32::from(self.altura));
         let toda = Rect::new(0, 0, w, h);
         let mut alvo = Target {
@@ -269,16 +284,12 @@ impl Tela {
             height: h,
             stride: usize::from(self.largura),
         };
-        // A parte fixa é desenhada uma vez e, depois, só copiada.
         if self.fundo_de != Some(nucleo) || !self.fundo.restore(&mut alvo, toda) {
             nucleo.fixo(&mut Canvas::new(&mut alvo), &self.tema, self.escala, toda);
             self.fundo.save(&alvo);
             self.fundo_de = Some(nucleo);
         }
-        let mut c = Canvas::new(&mut alvo);
-        nucleo.vivo(&mut c, &self.tema, e);
-        holo::paint(&arvore, &mut c, &mut self.face);
-        Some(&self.pixels)
+        nucleo.vivo(&mut Canvas::new(&mut alvo), &self.tema, e);
     }
 }
 

@@ -7,7 +7,7 @@ use alloc::string::String;
 use optfs_format::Sha256;
 
 use crate::fs::MAX_NAME;
-use crate::{BlockIo, Fs, FsError, ObjKind, Tx};
+use crate::{BlockIo, Fs, FsError, ObjKind, SYSTEM, Tx};
 
 /// Pasta da lixeira, na raiz da pasta do usuário (ADR 0083, item 5).
 pub const TRASH: &str = ".lixeira";
@@ -55,7 +55,8 @@ fn parent<'p, IO: BlockIo, H: Sha256>(
     }
 }
 
-/// Cria o arquivo vazio `path`.
+/// Cria o arquivo vazio `path`, com as etiquetas `labels` (0: nenhuma, e ele
+/// vale `EXTERNAL`).
 ///
 /// # Errors
 /// [`FsError::Exists`], [`FsError::BadName`], [`FsError::NotFound`] (falta a
@@ -65,12 +66,15 @@ pub fn create<IO: BlockIo, H: Sha256>(
     tx: &mut Tx<'_, IO, H>,
     root: u64,
     path: &str,
+    labels: u8,
 ) -> Result<u64, FsError> {
     let (dir, name) = parent(fs, tx, root, path)?;
-    fs.create_file(tx, dir, name)
+    let obj = fs.create_file(tx, dir, name)?;
+    fs.label_new(tx, obj, labels)?;
+    Ok(obj)
 }
 
-/// Cria a pasta `path`.
+/// Cria a pasta `path`, com as etiquetas `labels` do nome dela.
 ///
 /// # Errors
 /// Como [`create`].
@@ -79,9 +83,12 @@ pub fn mkdir<IO: BlockIo, H: Sha256>(
     tx: &mut Tx<'_, IO, H>,
     root: u64,
     path: &str,
+    labels: u8,
 ) -> Result<u64, FsError> {
     let (dir, name) = parent(fs, tx, root, path)?;
-    fs.mkdir(tx, dir, name)
+    let obj = fs.mkdir(tx, dir, name)?;
+    fs.label_new(tx, obj, labels)?;
+    Ok(obj)
 }
 
 /// Apaga de vez o arquivo ou a pasta vazia `path`.
@@ -143,23 +150,38 @@ fn free_name<IO: BlockIo, H: Sha256>(
 }
 
 /// Garante as pastas de `dirs` (um caminho) a partir de `from`. Um arquivo no
-/// meio do caminho é posto de lado com outro nome.
+/// meio do caminho é posto de lado com outro nome. Cada uma fica com as
+/// etiquetas da de mesmo caminho a partir de `like`, para o nome não perder a
+/// origem; sem `like`, são do sistema.
 fn ensure_dirs<IO: BlockIo, H: Sha256>(
     fs: &mut Fs,
     tx: &mut Tx<'_, IO, H>,
     from: u64,
     dirs: &str,
+    mut like: Option<u64>,
 ) -> Result<u64, FsError> {
     let mut at = from;
     for name in dirs.split('/').filter(|n| !n.is_empty()) {
+        let mut labels = None;
+        if let Some(dir) = like {
+            let (obj, _) = fs.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
+            like = Some(obj);
+            labels = Some(fs.origin(tx, obj)?);
+        }
         at = match fs.lookup(tx, at, name)? {
-            Some((obj, ObjKind::Dir)) => obj,
-            Some(_) => {
-                let aside = free_name(fs, tx, at, name)?;
-                fs.rename_entry(tx, at, name, at, &aside)?;
-                fs.mkdir(tx, at, name)?
+            Some((obj, ObjKind::Dir)) => {
+                fs.add_origin(tx, obj, labels.unwrap_or(0))?;
+                obj
             }
-            None => fs.mkdir(tx, at, name)?,
+            other => {
+                if other.is_some() {
+                    let aside = free_name(fs, tx, at, name)?;
+                    fs.rename_entry(tx, at, name, at, &aside)?;
+                }
+                let obj = fs.mkdir(tx, at, name)?;
+                fs.label_new(tx, obj, labels.unwrap_or(SYSTEM))?;
+                obj
+            }
         };
     }
     Ok(at)
@@ -186,9 +208,9 @@ pub fn trash<IO: BlockIo, H: Sha256>(
     }
     let (dir, name) = parent(fs, tx, root, path)?;
     fs.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
-    let bin = ensure_dirs(fs, tx, root, TRASH)?;
+    let bin = ensure_dirs(fs, tx, root, TRASH, None)?;
     let old_dirs = path.rsplit_once('/').map_or("", |(d, _)| d);
-    let to_dir = ensure_dirs(fs, tx, bin, old_dirs)?;
+    let to_dir = ensure_dirs(fs, tx, bin, old_dirs, Some(root))?;
     if fs.lookup(tx, to_dir, name)?.is_some() {
         let aside = free_name(fs, tx, to_dir, name)?;
         fs.rename_entry(tx, to_dir, name, to_dir, &aside)?;
@@ -217,12 +239,18 @@ pub fn restore<IO: BlockIo, H: Sha256>(
     fs.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
     let old_dirs = path.rsplit_once('/').map_or("", |(d, _)| d);
     // Sem `ensure_dirs`: aqui um arquivo no caminho é do usuário e fica.
-    let mut to_dir = root;
+    let (mut to_dir, mut like) = (root, bin);
     for part in old_dirs.split('/').filter(|n| !n.is_empty()) {
+        like = fs.lookup(tx, like, part)?.ok_or(FsError::NotFound)?.0;
         to_dir = match fs.lookup(tx, to_dir, part)? {
             Some((obj, ObjKind::Dir)) => obj,
             Some(_) => return Err(FsError::Exists),
-            None => fs.mkdir(tx, to_dir, part)?,
+            None => {
+                let obj = fs.mkdir(tx, to_dir, part)?;
+                let labels = fs.origin(tx, like)?;
+                fs.label_new(tx, obj, labels)?;
+                obj
+            }
         };
     }
     fs.rename_entry(tx, dir, name, to_dir, name)

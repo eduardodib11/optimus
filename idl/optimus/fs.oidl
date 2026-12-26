@@ -24,12 +24,19 @@
 // pasta `ro` toda mudança é `ReadOnly`; a pasta `rw` que não existe é criada
 // no primeiro uso.
 //
+// Origem (ADR 0083, item 4; T-817): cada arquivo e pasta tem etiquetas, que
+// só crescem. O que se cria ou grava leva as que o cliente declara nos
+// métodos `_labeled` (os sem o sufixo, ou uma declaração vazia, gravam
+// `External`), ou as que o manifesto fixou em `fs:dir:`, no lugar delas.
+// `rename` mantém as do objeto; quem copia declara também as da fonte, que
+// `origin` diz. Objeto sem etiqueta é `External`.
+//
 // `list` devolve as entradas a partir da posição `start` que couberem na
 // resposta; resposta vazia quer dizer que a pasta acabou. O `oidlc` ainda não
 // devolve texto nem `vec` de `struct`, então cada entrada vai em bytes: tipo
 // (1 byte: 0 arquivo, 1 pasta), tamanho (`u64` little-endian), tamanho do
 // nome (1 byte) e o nome em UTF-8.
-package optimus.fs @1.0;
+package optimus.fs @1.1;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
 
@@ -107,6 +114,9 @@ interface Directory {
     mkdir(path: string<1024>) -> result<(), FsError>;
     rename(from: string<1024>, to: string<1024>) -> result<(), FsError>;
     remove(path: string<1024>) -> result<(), FsError>;
+    origin(path: string<1024>) -> result<Origin, FsError>;
+    create_labeled(path: string<1024>, labels: Origin) -> result<(), FsError>;
+    mkdir_labeled(path: string<1024>, labels: Origin) -> result<(), FsError>;
 }
 
 interface File {
@@ -116,4 +126,5 @@ interface File {
     write(offset: u64, len: u32) -> result<(), FsError>;
     truncate(size: u64) -> result<(), FsError>;
     sync() -> result<(), FsError>;
+    write_labeled(offset: u64, len: u32, labels: Origin) -> result<(), FsError>;
 }
