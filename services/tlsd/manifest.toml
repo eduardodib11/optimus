@@ -1,7 +1,7 @@
 # Manifesto do `tlsd` (T-654; ADR 0070 e 0071): sessões TLS 1.3 para os
 # clientes. As chaves e o estado do handshake ficam só aqui; o cliente vê o
 # texto claro por anéis e o `netd` só vê registros TLS. Pede a hora de
-# parede ao `timed` (sem hora sincronizada, a cadeia falha fechada) e abre os
+# parede ao `timed` (sem hora válida, a cadeia falha fechada) e abre os
 # sockets pelo endpoint do `netd` que o próprio cliente entrega, então a
 # política `NetAccess` aplicada é a dele, nunca a do `tlsd`.
 #

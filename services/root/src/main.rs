@@ -38,8 +38,8 @@ const BOOTFS_VA: u64 = 0x4000_0000;
 const TABLE_VA: u64 = 0x5000_0000;
 /// Faixa dos mapeamentos temporários do carregador.
 const SCRATCH_VA: u64 = 0x8000_0000;
-/// Cota do `hello`.
-const HELLO_QUOTA: u64 = 4 << 20;
+/// Cota do `hello`, presa enquanto o `root` vive: ele chega a 457 KiB (T-888).
+const HELLO_QUOTA: u64 = 768 << 10;
 /// Badge da `DebugLog` que o `root` dá ao `hello`: "hell" em ASCII.
 const HELLO_LOG_BADGE: u64 = 0x6865_6c6c;
 /// Prioridade do `hello`: a mesma do `root`, para a troca direta do
@@ -82,9 +82,13 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// `displayd` em 8 MiB e o `virtio-gpu` em 10 MiB); o heap do kernel passa a
 /// 143 MiB e
 /// 103 MiB com o `modeld` (T-827, 4 MiB; o heap do kernel passa a 148 MiB) e
-/// 127 MiB com o `oie` (T-827, 24 MiB; o heap do kernel passa a 176 MiB).
+/// 127 MiB com o `oie` (T-827, 24 MiB; o heap do kernel passa a 176 MiB) e
+/// 152 MiB com lugar para os outros serviços do M8 (T-888): o heap fica em
+/// 176 MiB, e a folga do kernel nele (`kcap`), que crescia com o limite, para
+/// em 6 MiB. A cota raiz, de 170 MiB, paga isto, até 16 MiB de bootfs e o
+/// próprio `root`. O `xtask` confere a soma dos manifestos ao montar a imagem.
 // Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 127 << 20;
+const SVCMGR_QUOTA: u64 = 152 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.

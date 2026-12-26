@@ -110,6 +110,17 @@ pub trait Keyring {
     /// Método `dataset_key` (ordinal 2).
     fn dataset_key(&mut self, ctx: &Contexto, uuid: &str, dataset: u32)
     -> Result<&[u8], KeydError>;
+    /// Método `sign_audit` (ordinal 3).
+    fn sign_audit(
+        &mut self,
+        ctx: &Contexto,
+        epoch: u64,
+        first: u64,
+        last: u64,
+        head: &[u8],
+    ) -> Result<&[u8], KeydError>;
+    /// Método `audit_key` (ordinal 4).
+    fn audit_key(&mut self, ctx: &Contexto) -> Result<&[u8], KeydError>;
 }
 
 fn pedido_keyring_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
@@ -208,6 +219,68 @@ fn resp_err_keyring_2(saida: &mut [u8], v: &KeydError) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn pedido_keyring_3<'a>(
+    r: &mut Reader<'a>,
+    caps: &[u64],
+) -> Result<(u64, u64, u64, &'a [u8]), Error> {
+    let _ = caps;
+    Ok((r.u64()?, r.u64()?, r.u64()?, r.bytes(32)?))
+}
+
+fn resp_ok_keyring_3(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        let off4 = {
+            w.seek(0);
+            w.vec((*v).len(), 1, 64)?
+        };
+        for (i4, el) in (*v).iter().enumerate() {
+            let at2 = off4 + i4 * 1;
+            w.seek(at2);
+            w.u8((*el))?;
+        }
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_keyring_3(saida: &mut [u8], v: &KeydError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_keyring_4(saida: &mut [u8], v: &&[u8]) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        let off5 = {
+            w.seek(0);
+            w.vec((*v).len(), 1, 32)?
+        };
+        for (i5, el) in (*v).iter().enumerate() {
+            let at2 = off5 + i5 * 1;
+            w.seek(at2);
+            w.u8((*el))?;
+        }
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_keyring_4(saida: &mut [u8], v: &KeydError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Keyring`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_keyring<S: Keyring>(
@@ -223,7 +296,7 @@ pub fn despacha_keyring<S: Keyring>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 40 {
@@ -261,7 +334,7 @@ pub fn despacha_keyring<S: Keyring>(
             }
         }
         1 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1664 {
@@ -299,7 +372,7 @@ pub fn despacha_keyring<S: Keyring>(
             }
         }
         2 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 48 {
@@ -327,6 +400,71 @@ pub fn despacha_keyring<S: Keyring>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_keyring_2(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        3 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 64 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 32) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_epoch, p_first, p_last, p_head) = match pedido_keyring_3(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.sign_audit(&ctx, p_epoch, p_first, p_last, p_head) {
+                Ok(x) => match resp_ok_keyring_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_keyring_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.audit_key(&ctx) {
+                Ok(x) => match resp_ok_keyring_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_keyring_4(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,
