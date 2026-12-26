@@ -93,6 +93,37 @@ pub(crate) struct Alvo {
     pub segue: bool,
 }
 
+/// Larga da spec o que a tela nunca mostra: um cartão tem [`LINHAS`] linhas e
+/// um gráfico, [`PONTOS`] pontos. Uma tabela de milhares de linhas ocupa perto
+/// de 2 MiB, e [`crate::modo::MAX_SPECS`] delas derrubavam o `cockpit` numa
+/// tela de 1920x1080 (T-880).
+pub(crate) fn aparar(spec: &mut Spec) {
+    /// Uma a mais que as linhas do cartão, para o "…" continuar saindo.
+    fn primeiros<T>(v: &mut Vec<T>) {
+        v.truncate(LINHAS + 1);
+        v.shrink_to_fit();
+    }
+    for p in &mut spec.panels {
+        match &mut p.body {
+            Body::Table(Data::Inline(t)) => primeiros(&mut t.rows),
+            Body::List { items, .. } => primeiros(items),
+            Body::Timeline(eventos) => primeiros(eventos),
+            Body::Chart {
+                data: Data::Inline(d),
+                ..
+            } => {
+                // Os rótulos ainda não são desenhados.
+                d.labels = Vec::new();
+                for s in &mut d.series {
+                    s.points.drain(..s.points.len().saturating_sub(PONTOS));
+                    s.points.shrink_to_fit();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// O quadro de um painel em construção.
 struct Cartao<'a> {
     arvore: &'a mut Tree,
@@ -537,5 +568,54 @@ mod tests {
                 assert!(t.desenhar_modo(&c, &e).is_some(), "{layout}: {corpo}");
             }
         }
+    }
+
+    /// O que a spec perde em `mostrar` não aparecia: o quadro é o mesmo, e
+    /// tabelas compridas não se acumulam na memória (T-880).
+    #[test]
+    fn mostrar_so_guarda_o_que_se_desenha() {
+        let ate =
+            |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<Vec<_>>().join(",");
+        let linhas = ate(100, &|i| format!("[{i}]"));
+        let itens = ate(100, &|i| format!(r#""{i}""#));
+        let eventos = ate(100, &|i| format!(r#"{{"hora":{i},"texto":"{i}"}}"#));
+        let pontos = ate(500, &|i| format!("{}", i % 97));
+        let serie = format!(r#""series":[{{"nome":"s","pontos":[{pontos}]}}]"#);
+        let json = format!(
+            r#"{{"hud":1,"id":"g","titulo":"g","layout":"grade","paineis":[
+            {{"tipo":"table","colunas":["a"],"linhas":[{linhas}]}},
+            {{"tipo":"list","ordenada":true,"itens":[{itens}]}},
+            {{"tipo":"timeline","eventos":[{eventos}]}},
+            {{"tipo":"chart","grafico":"linha",{serie}}},
+            {{"tipo":"chart","grafico":"barras",{serie}}}]}}"#
+        );
+        let spec = ohud::validate(json.as_bytes()).unwrap();
+        let e = estado();
+        let mut c = Cockpit::default();
+        c.estado(&e);
+        c.mostrar(spec.clone());
+        let mut inteira = c.clone();
+        inteira.specs = alloc::vec![spec];
+        let quadro = |c: &Cockpit| {
+            let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+            t.desenhar_modo(c, &e).unwrap().to_vec()
+        };
+        assert!(quadro(&c) == quadro(&inteira), "o quadro mudou");
+        let guardado: Vec<usize> = c.specs[0]
+            .panels
+            .iter()
+            .map(|p| match &p.body {
+                Body::Table(Data::Inline(t)) => t.rows.len(),
+                Body::List { items, .. } => items.len(),
+                Body::Timeline(e) => e.len(),
+                Body::Chart {
+                    data: Data::Inline(d),
+                    ..
+                } => d.series[0].points.len(),
+                _ => 0,
+            })
+            .collect();
+        let n = LINHAS + 1;
+        assert_eq!(guardado, [n, n, n, PONTOS, PONTOS]);
     }
 }
