@@ -1,7 +1,7 @@
 //! Edição dos formulários da HUD Spec (T-748; ADR 0077, itens 4 e 8): o
 //! foco, o que foi digitado em cada campo e o [`Pedido`] tipado do envio.
-//! Sem o `ai-exec` (M8), o pedido não vai a lugar nenhum: o `cockpit` nunca
-//! chama outro serviço por causa de um formulário.
+//! O `main.rs` manda ao `ai-router` a resposta de uma pergunta do assistente
+//! (T-846); de outros formulários, o pedido não vai a lugar nenhum.
 //!
 //! Na Tarefa, sobre a spec na tela: Tab e as setas para cima e para baixo
 //! movem o foco; para os lados trocam a opção; espaço marca ou troca a opção;
@@ -13,6 +13,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 use ohud::{Body, Field, FieldKind, Number, Spec};
 
 use crate::teclas;
@@ -85,6 +86,64 @@ struct Formulario {
     valores: Vec<Valor>,
     /// O resultado do último envio e se foi um erro.
     aviso: Option<(String, bool)>,
+}
+
+/// As specs de `ask_user` do `ai-exec`, as únicas cuja resposta ele aceita.
+#[must_use]
+pub fn pergunta_do_assistente(spec: &str) -> bool {
+    spec.starts_with("pergunta-")
+}
+
+impl Pedido {
+    /// Os valores como um objeto JSON, um campo por nome do formulário.
+    #[must_use]
+    pub fn valores_json(&self) -> String {
+        let mut out = String::from("{");
+        for (i, (nome, v)) in self.valores.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            aspas(&mut out, nome);
+            out.push(':');
+            match v {
+                Resposta::Texto(s) | Resposta::Escolha(s) | Resposta::Data(s) => {
+                    aspas(&mut out, s);
+                }
+                Resposta::Marca(b) => out.push_str(if *b { "true" } else { "false" }),
+                Resposta::Numero(n) => decimal(&mut out, n.mantissa, n.scale),
+            }
+        }
+        out.push('}');
+        out
+    }
+}
+
+fn aspas(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            _ if c < ' ' => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn decimal(out: &mut String, mantissa: i64, casas: u8) {
+    let casas = usize::from(casas);
+    let digitos = format!("{:0>1$}", mantissa.unsigned_abs(), casas + 1);
+    let (inteiro, fracao) = digitos.split_at(digitos.len() - casas);
+    if mantissa < 0 {
+        out.push('-');
+    }
+    out.push_str(inteiro);
+    if casas > 0 {
+        out.push('.');
+        out.push_str(fracao);
+    }
 }
 
 /// O que uma tecla fez nos formulários.
@@ -306,7 +365,12 @@ impl Formulario {
                 }
             }
         }
-        self.aviso = Some((String::from("Pronto; sem IA ligada para receber"), false));
+        let aviso = if pergunta_do_assistente(&self.spec) {
+            "Resposta enviada"
+        } else {
+            "Pronto; sem IA ligada para receber"
+        };
+        self.aviso = Some((String::from(aviso), false));
         Some(Pedido {
             spec: self.spec.clone(),
             formulario: self.painel.clone(),
