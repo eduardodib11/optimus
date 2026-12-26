@@ -20,16 +20,20 @@ mod cache;
 mod crypt;
 mod fs;
 mod io;
+mod path;
 mod tree;
 mod txg;
+mod volume;
 
 pub use alloc_map::Allocator;
 pub use cache::CachedIo;
 pub use crypt::{BlockCipher, VolumeCipher};
-pub use fs::{Fs, FsError, Inode, ObjKind, Snap};
+pub use fs::{Fs, FsError, Inode, ObjKind, ROOT_DIR, Snap};
 pub use io::{BlockIo, IoError};
+pub use path::{list_packed, resolve};
 pub use tree::{MAX_VALUE, Tx};
 pub use txg::{Mounted, commit, mount};
+pub use volume::{Volume, VolumeError, VolumeKeys, mount_volume, read_headers, sign};
 
 #[cfg(test)]
 mod sim;

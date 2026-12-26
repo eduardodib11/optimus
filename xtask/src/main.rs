@@ -127,6 +127,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
     ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
     ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
+    ("ai-planner", "ai/planner/src/main.rs", USER_TARGET),
+    ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -179,6 +181,7 @@ const HOST_TESTED: &[&str] = &[
     "oai",
     "oie-roteiro",
     "ai-exec",
+    "ai-planner",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -301,6 +304,9 @@ enum Bootfs {
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
+    /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
+    /// lastro do `fscli`.
+    FilesPressure,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
     /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
@@ -320,8 +326,11 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files => (&["fscli"], &[]),
-            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
+            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
+            Self::Ai => (
+                &["oie-roteiro", "oie-teste", "ai-planner", "planner-teste"],
+                &[],
+            ),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -615,7 +624,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
+        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -689,7 +700,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 56 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 60 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -767,6 +778,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("services/keyd/console.toml"));
     }
     if bootfs == Bootfs::Files {
+        // Sem tela: a senha é digitada no console.
+        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+        inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/fscli/teste.toml"));
     } else if !clients.is_empty() {
@@ -794,11 +808,34 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         if bootfs == Bootfs::Ai {
             inputs.push(root().join("ai/oie-roteiro/teste.toml"));
             inputs.push(root().join("ai/oie-teste/teste.toml"));
+            inputs.push(root().join("ai/planner/teste.toml"));
+            inputs.push(root().join("ai/planner-teste/teste.toml"));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
             inputs.push(dir.join("teste.toml"));
         }
+    }
+    if bootfs == Bootfs::FilesPressure {
+        inputs.retain(|p| {
+            [
+                "memd",
+                "logd",
+                "timed",
+                "devmgr",
+                "pcid",
+                "acpid",
+                "virtio-blk",
+                "virtio-rng",
+                "virtio-console",
+                "storaged",
+                "optfsd",
+            ]
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/fscli/pressao.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -976,6 +1013,8 @@ const DISK_KEEP: u8 = 2;
 const DISK_PERSIST: u8 = 3;
 /// Disco zerado com a partição `caos` (T-541).
 const DISK_CAOS: u8 = 4;
+/// Disco com um volume cifrado gravado na `data` (T-814).
+const DISK_FS: u8 = 5;
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -1077,8 +1116,11 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed)?)
-                .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
+            let mut image = gpt_disk(renamed)?;
+            if DISK_MODE.load(Ordering::SeqCst) == DISK_FS {
+                fs_suite::seed_disk(&mut image)?;
+            }
+            fs::write(&disk, image).map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
             "-drive",
@@ -1219,6 +1261,8 @@ const CONSOLE_INPUT: &str =
 const PERSIST_FIRST_INPUT: &str =
     "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
 const PERSIST_NEXT_INPUT: &str = "optimus-entrada\nsenha-de-teste\n";
+/// Entrada do console no cenário de arquivos (T-814): só o `keyd` lê.
+const FS_INPUT: &str = "senha-de-teste\n";
 /// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 1 e 2 = as
 /// do cenário cifrado.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1256,6 +1300,9 @@ impl ConsoleFeed {
                 match CONSOLE_MODE.load(Ordering::SeqCst) {
                     1 => PERSIST_FIRST_INPUT,
                     2 => PERSIST_NEXT_INPUT,
+                    3 => FS_INPUT,
+                    // Ninguém digita a senha (T-814).
+                    4 => "",
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),
@@ -2226,7 +2273,12 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::NoPolicy | Bootfs::Files | Bootfs::Ai => {}
+            Bootfs::Pressure
+            | Bootfs::Pages
+            | Bootfs::NoPolicy
+            | Bootfs::Files
+            | Bootfs::FilesPressure
+            | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -3078,7 +3130,8 @@ fn check_orphan_release(serial: &str) -> Result {
     Ok(())
 }
 
-/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+/// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
+/// dublê do `oie`.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3090,10 +3143,16 @@ fn ai(opts: &Options) -> Result {
         name: "IA: Infer@1 no dublê",
         markers: &[
             "oie-teste: Infer@1 ok",
+            "planner-teste: Planner@1 ok",
             "memd: encerrado",
             "okernel: root terminou",
         ],
-        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-teste: falhou",
+            "planner-teste: falhou",
+        ],
         rounds: None,
         hello: false,
         key: None,
