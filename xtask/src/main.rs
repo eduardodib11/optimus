@@ -820,6 +820,25 @@ const MANIFESTOS_DE_IA: [&str; 10] = [
     "reader-teste/teste.toml",
 ];
 
+/// Os cenários de memória e de IA levam só o essencial: a cota do `memcli` não
+/// cabe junto com os outros serviços, e a IA não precisa deles.
+fn so_o_essencial(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    let ai = |m| root().join("ai").join(m);
+    let memcli = |m| root().join("services/memcli").join(m);
+    let teste: Vec<PathBuf> = match bootfs {
+        Bootfs::Pressure => vec![memcli("teste.toml")],
+        Bootfs::Pages => paginas_grandes::MANIFESTS.map(memcli).into(),
+        Bootfs::Ai => MANIFESTOS_DE_IA.map(ai).into(),
+        Bootfs::AiExec => ai_exec::MANIFESTS.map(ai).into(),
+        _ => return,
+    };
+    inputs.retain(|p| {
+        let fica = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
+        ["memd", "logd", "timed"].iter().any(fica) || (bootfs == Bootfs::AiExec && fica(&"policyd"))
+    });
+    inputs.extend(teste);
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -867,28 +886,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(
-        bootfs,
-        Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai | Bootfs::AiExec
-    ) {
-        // Só o essencial: a cota do `memcli` não cabe junto com os outros
-        // serviços, e os cenários de IA não precisam deles.
-        inputs.retain(|p| {
-            let fica = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
-            ["memd", "logd", "timed"].iter().any(fica)
-                || (bootfs == Bootfs::AiExec && fica(&"policyd"))
-        });
-        let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Ai {
-            inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
-        } else if bootfs == Bootfs::AiExec {
-            inputs.extend(ai_exec::MANIFESTS.map(|m| root().join("ai").join(m)));
-        } else if bootfs == Bootfs::Pages {
-            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
-        } else {
-            inputs.push(dir.join("teste.toml"));
-        }
-    }
+    so_o_essencial(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         inputs.retain(|p| {
             [
@@ -3528,13 +3526,22 @@ fn check_report(serial: &str, harness: &str, (start, end): (&str, &str)) -> Resu
     Ok(())
 }
 
+/// O `svcmgr` começa o desligamento, pelos drivers.
+const SHUTDOWN: &str = "svcmgr: encerrando os serviços";
+
+/// O `displayd` com um quadro a caminho quando o driver saiu.
+const VIDEO_LOST: &str = "displayd: falhou: o dispositivo de vídeo sumiu";
+
 /// Exige `markers`, recusa `forbidden` e exige ao menos um segmento do
 /// kernel e nenhum segmento W+X.
 fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     if let Some(missing) = markers.iter().find(|m| !serial.contains(*m)) {
         return Err(format!("faltou \"{missing}\""));
     }
-    if let Some(bad) = forbidden.iter().find(|m| serial.contains(*m)) {
+    let (running, ending) = serial.split_once(SHUTDOWN).unwrap_or((serial, ""));
+    let ending = ending.replace(VIDEO_LOST, "");
+    let seen = |m: &&&str| running.contains(**m) || ending.contains(**m);
+    if let Some(bad) = forbidden.iter().find(seen) {
         return Err(format!("não devia aparecer \"{bad}\""));
     }
     let mut segments = 0;
@@ -5461,6 +5468,19 @@ mod tests {
         assert!(check_utest(short).is_err());
         // O cenário também recusa a linha de falha, mesmo com o resto ok.
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
+    }
+
+    /// No desligamento os drivers saem antes do `displayd`, que pode ter um
+    /// quadro a caminho. Antes dele, ou com outra falha, o vídeo que some é erro.
+    #[test]
+    fn o_video_some_so_no_desligamento() {
+        let kernel = format!("optboot: {SEGMENT_PREFIX}0 R\n");
+        let check = |s: &str| check_serial(&format!("{kernel}{s}"), &[], &["displayd: falhou"]);
+        assert!(check(&format!("info  {SHUTDOWN}\ninfo  {VIDEO_LOST}\n")).is_ok());
+        assert!(check(&format!("info  {VIDEO_LOST}\ninfo  {SHUTDOWN}\n")).is_err());
+        assert!(check(&format!("info  {VIDEO_LOST}\n")).is_err());
+        let outra = "displayd: falhou: descritor sem os endpoints";
+        assert!(check(&format!("{SHUTDOWN}\n{VIDEO_LOST}\n{outra}\n")).is_err());
     }
 
     #[test]
