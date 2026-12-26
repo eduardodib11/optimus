@@ -1,0 +1,21 @@
+[package]
+name = "reader-teste"
+description = "reader-teste: cliente de teste de optimus.ai.Leitor@1, como o ai-exec usará (T-844)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "reader-teste"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+
+[lints]
+workspace = true

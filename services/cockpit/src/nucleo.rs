@@ -54,8 +54,7 @@ fn graus(g: u32) -> u32 {
 
 /// Quantas das [`PARTES`] de cada anel acendem, e a cor, de fora para dentro:
 /// segurança, rede, memória e processador. A quantidade se lê sem depender da
-/// cor. A carga do processador ainda não é publicada (T-819): o anel mostra
-/// uma parte por CPU ligada.
+/// cor.
 pub(crate) fn aneis(t: &Theme, e: &Estado) -> [(u32, Color); 4] {
     let seguranca = if e.dma_isolado {
         (PARTES, t.ok)
@@ -67,12 +66,12 @@ pub(crate) fn aneis(t: &Theme, e: &Estado) -> [(u32, Color); 4] {
         Rede::Desconectada => (0, t.text_dim),
         Rede::SemDns | Rede::EmClaro => (PARTES / 2, t.alert),
     };
-    let memoria = (u32::from(e.ram.min(100)) * PARTES + 50) / 100;
+    let partes = |por_cento: u8| (u32::from(por_cento.min(100)) * PARTES + 50) / 100;
     [
         seguranca,
         rede,
-        (memoria, t.accent_2),
-        (e.cpus.min(PARTES), t.accent),
+        (partes(e.ram), t.accent_2),
+        (partes(e.cpu), t.accent),
     ]
 }
 
@@ -352,6 +351,7 @@ mod tests {
 
     const E: Estado = Estado {
         cpus: 1,
+        cpu: 10,
         ram: 25,
         rede: Rede::Segura,
         dma_isolado: true,
@@ -383,7 +383,7 @@ mod tests {
     fn cada_leitura_muda_o_nucleo() {
         let base = nucleo(&E);
         for outro in [
-            Estado { cpus: 2, ..E },
+            Estado { cpu: 90, ..E },
             Estado { ram: 90, ..E },
             Estado {
                 rede: Rede::SemDns,
@@ -410,9 +410,10 @@ mod tests {
     #[test]
     fn quantidade_de_cada_anel() {
         let partes = |e: Estado| aneis(&tema(), &e).map(|a| a.0);
-        assert_eq!(partes(E), [60, 60, 15, 1]);
+        assert_eq!(partes(E), [60, 60, 15, 6]);
         let ruim = Estado {
             cpus: 200,
+            cpu: 100,
             ram: 100,
             rede: Rede::EmClaro,
             dma_isolado: false,

@@ -1,4 +1,15 @@
 # Roteiro do dublê na imagem de teste (formato em `src/lib.rs`).
+# Regras do leitor (T-844) primeiro: a primeira que casa vale.
+se DOC-LEITOR-A
+diga {"texto":"Fatura de dezembro.",
+diga "pontos":["total de R$ 90"],"urgentes":["vence hoje"]}
+se DOC-LEITOR-B
+diga {"texto":"Segue o boleto.","pontos":["pagar no banco"],"urgentes":[]}
+se DOC-LEITOR-RUIM
+diga claro! aqui vai
+se DOC-LEITOR-ESPERA
+diga {
+espere
 # Planejador (T-843). A autocrítica cita "plano": vem antes de `se plano`.
 se Revise o plano
 diga plano alta\n

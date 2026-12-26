@@ -32,6 +32,8 @@ const STATS_VA: u64 = 0x30_0000_0000;
 const PERIODO_NS: u64 = 1_000_000_000;
 /// Prazo das chamadas ao `svcmgr` e ao `netd`.
 const CALL_NS: u64 = 200_000_000;
+/// Consultas seguidas ao `netd` que podem falhar antes de a rede cair.
+const FALHAS_REDE: u8 = 3;
 /// Rótulos de `optimus.net.Config@1`, os do cliente gerado.
 const CONFIG_STATUS: u64 = 0xA18C_CC64_0001_0000;
 const CONFIG_DNS_MODE: u64 = 0xA18C_CC64_0001_0001;
@@ -91,6 +93,8 @@ struct Estado {
     /// O `netd`, ligado quando ele sobe; `sem_rede` se fora do manifesto.
     rede: Option<Handle>,
     sem_rede: bool,
+    /// Consultas seguidas ao `netd` que falharam.
+    falhas_rede: u8,
     retrato: Retrato,
     /// Versão do bloco, o `cursor` do `Feed`.
     cursor: u64,
@@ -113,11 +117,19 @@ impl Estado {
         let Some(netd) = self.rede else {
             return Rede::Desconectada;
         };
-        consulta(s, netd).unwrap_or_else(|_| {
-            let _ = ostd::cap::delete(netd);
-            self.rede = None;
+        if let Ok(rede) = consulta(s, netd) {
+            self.falhas_rede = 0;
+            return rede;
+        }
+        let _ = ostd::cap::delete(netd);
+        self.rede = None;
+        self.falhas_rede = self.falhas_rede.saturating_add(1);
+        // Uma demora passageira não derruba a rede na tela.
+        if self.falhas_rede < FALHAS_REDE {
+            self.retrato.rede
+        } else {
             Rede::Desconectada
-        })
+        }
     }
 
     fn amostra(&mut self, s: &mut Session) {
@@ -276,6 +288,7 @@ fn main(start: Start) -> ! {
         carga: Carga::default(),
         rede: None,
         sem_rede: false,
+        falhas_rede: 0,
         retrato: Retrato::default(),
         cursor: 0,
         bloco: [0; BLOCO_BYTES],
