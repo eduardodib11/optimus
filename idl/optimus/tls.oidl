@@ -22,7 +22,7 @@
 //
 // `name` é o nome do servidor (DNS, ASCII) ou vazio para um endereço IP, que
 // se confere contra os `IP:` do certificado. `pin` vazio usa as raízes do
-// sistema e exige hora de parede sincronizada (`ClockUnsynced` senão); com 64
+// sistema e exige hora de parede válida no `timed` (`ClockUnsynced` senão); com 64
 // dígitos hexadecimais, é o SHA-256 do SPKI do servidor: a cadeia e o relógio
 // deixam de importar (item 7). O OCSP grampeado vale como a ADR 0071, item 6.
 package optimus.net @1.0;
