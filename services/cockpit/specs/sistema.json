@@ -1,0 +1,3 @@
+{"hud":1,"id":"fabrica.sistema","titulo":"Sistema","layout":"coluna","paineis":[
+{"tipo":"text","texto":"@hora@","nivel":"titulo"},
+{"tipo":"text","texto":"UTC\n@rede@\n@seguranca@"}]}
