@@ -67,8 +67,24 @@ pub fn commit<'a>(
     io: &mut impl BlockIo,
     h: &impl Sha256,
     prev: &Superblock,
+    new: Superblock,
+    blocks: impl IntoIterator<Item = (u64, &'a [u8; BLOCK_SIZE])>,
+) -> Result<Superblock, IoError> {
+    commit_with(io, h, prev, new, blocks, |_| {})
+}
+
+/// Como [`commit`], com `seal` sobre os bytes do superbloco antes de gravá-lo
+/// (o HMAC, num volume cifrado).
+///
+/// # Errors
+/// Os de [`commit`].
+pub(crate) fn commit_with<'a>(
+    io: &mut impl BlockIo,
+    h: &impl Sha256,
+    prev: &Superblock,
     mut new: Superblock,
     blocks: impl IntoIterator<Item = (u64, &'a [u8; BLOCK_SIZE])>,
+    seal: impl FnOnce(&mut [u8; BLOCK_SIZE]),
 ) -> Result<Superblock, IoError> {
     // O txg vem do disco: no limite do `u64` não há próximo commit.
     let txg = prev.txg.checked_add(1).ok_or(IoError::Full)?;
@@ -83,7 +99,9 @@ pub fn commit<'a>(
     new.txg = txg;
     new.volume_blocks = prev.volume_blocks;
     new.uuid = prev.uuid;
-    io.write(SUPERBLOCKS[(new.txg % 2) as usize], &new.encode(h))?;
+    let mut sb = new.encode(h);
+    seal(&mut sb);
+    io.write(SUPERBLOCKS[(new.txg % 2) as usize], &sb)?;
     io.flush()?;
     Ok(new)
 }

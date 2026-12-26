@@ -302,8 +302,10 @@ impl AddressSpace {
 
     /// Como [`map`](Self::map), com o frame de cada página dado por
     /// `frames`. Num objeto `LAZY` (com a trava dele na mão), a página sem
-    /// frame fica sem mapeamento, e as tabelas da faixa toda ficam cobradas
-    /// para as páginas que forem publicadas depois.
+    /// frame fica sem mapeamento, mas as tabelas da faixa toda já são
+    /// criadas, para as páginas que forem publicadas depois: o que se cobra
+    /// é sempre tabela viva, e mapear de novo a mesma faixa não cobra outra
+    /// vez (T-882).
     #[expect(clippy::too_many_arguments, reason = "os de `vm_map` mais a busca")]
     pub(super) fn map_with(
         &mut self,
@@ -374,7 +376,7 @@ impl AddressSpace {
             let virt = start + done * PAGE_SIZE;
             let mapped = match frames(first + done) {
                 Some(f) => self.tables.map(virt, f, size, perms.page_flags()),
-                None if lazy => Ok(()),
+                None if lazy => self.tables.ensure(virt, size, perms.page_flags().user),
                 None => Err(MapError::NotMapped),
             };
             match mapped {
@@ -386,9 +388,7 @@ impl AddressSpace {
             }
         }
         let used = self.live_tables() - before;
-        if !lazy || failed.is_some() {
-            self.charge.shrink(needed.saturating_sub(used) * PAGE_SIZE);
-        }
+        self.charge.shrink(needed.saturating_sub(used) * PAGE_SIZE);
         if let Some(e) = failed {
             let stop = start + done * PAGE_SIZE;
             if clear(&mut self.tables, start, stop, size) {
@@ -416,7 +416,7 @@ impl AddressSpace {
 
     /// Instala `frame`, a página `page` de `object` (`LAZY`, com a trava
     /// dele na mão), nas visões `RAW` (com `raw`) ou nas normais que a
-    /// mostram; o que já está mapeado fica. As tabelas já foram cobradas no
+    /// mostram; o que já está mapeado fica. As tabelas já foram criadas no
     /// `map_with`.
     ///
     /// # Errors

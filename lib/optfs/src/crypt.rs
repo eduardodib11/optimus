@@ -108,6 +108,25 @@ impl VolumeCipher {
         self.read_only = true;
     }
 
+    /// Passa a selar na época `epoch`, com um sal que nunca selou nada: é o
+    /// que mantém os nonces sem repetição (ADR 0093).
+    ///
+    /// # Errors
+    /// Como em [`VolumeCipher::new`]; [`Error::Unsupported`] também se a
+    /// época já é conhecida.
+    pub fn new_epoch(&mut self, epoch: u32, salt: &[u8; SALT_LEN]) -> Result<(), Error> {
+        if self.open.iter().any(|(e, ..)| *e >= epoch) {
+            return Err(Error::Unsupported);
+        }
+        let meta = EpochSealer::with_algo(self.algo, &self.meta, epoch, salt)?;
+        let data = EpochSealer::with_algo(self.algo, &self.data, epoch, salt)?;
+        self.add_epoch(epoch, salt)?;
+        self.meta_seal = meta;
+        self.data_seal = data;
+        self.read_only = false;
+        Ok(())
+    }
+
     /// Registra uma época anterior, para ler os blocos dela.
     ///
     /// # Errors
