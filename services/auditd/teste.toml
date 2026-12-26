@@ -1,0 +1,14 @@
+# Serviço de teste do `auditd` (T-836). Só entra no bootfs do cenário de
+# auditoria do `xtask`.
+[service]
+name = "audcli"
+binary = "audcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:768KiB", "kernel:debug", "svc:optimus.audit.Audit@1"]
+provides = []
+
+[limits]
+max_threads = 1

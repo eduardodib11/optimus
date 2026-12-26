@@ -17,8 +17,11 @@ needs = [
   "svc:optimus.storage.Storage@1?",
   "svc:optimus.keyd.Keyring@1?",
   "svc:optimus.mem.Mem@1?",
+  # `Files`: o resgate de R2 e R3 e a validade dos snapshots (T-845).
+  "svc:optimus.policy.Redeem@1?",
+  "svc:optimus.time.Clock@1?",
 ]
-provides = ["optimus.fs.Directory@1.2"]
+provides = ["optimus.fs.Directory@1.2", "optimus.fs.Files@1.2"]
 
 [limits]
 max_threads = 2

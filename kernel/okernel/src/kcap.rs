@@ -23,8 +23,16 @@ pub use tests::TESTS;
 /// passos o p99 já beirava os 50 µs).
 pub const REVOKE_SLICE_BUDGET: u32 = 64;
 
-/// Fração do heap reservada ao próprio kernel, fora da cota raiz (1/8).
+/// Parte do heap só do próprio kernel, fora da cota raiz: 1/8, até
+/// [`KERNEL_RESERVE_MAX`]. Dela saem os metadados da reserva de páginas
+/// grandes (`kpages`) e o que o slab arredonda para cima.
 const KERNEL_RESERVE_SHIFT: u32 = 3;
+/// Teto dessa parte (T-888). O que o kernel gasta sem cobrar não cresce com o
+/// limite do heap, que sobe pela memória dos serviços: com todos os do M8 no
+/// ar e a tela em 1920x1080, o heap inteiro ocupa 7,9 MiB, quase tudo cobrado;
+/// antes do `svcmgr`, 0,6 MiB. Metade cobre os metadados de 13 GiB de páginas
+/// grandes (a ADR 0082, item 3, pede 8 GiB).
+const KERNEL_RESERVE_MAX: u64 = 6 << 20;
 
 static ROOT: SpinLock<Option<Arc<MemoryQuota>>> = SpinLock::with_class(LockClass::Object, None);
 
@@ -33,7 +41,7 @@ static ROOT: SpinLock<Option<Arc<MemoryQuota>>> = SpinLock::with_class(LockClass
 pub fn init() {
     let (limit, used) = kheap::usage();
     let free = limit.saturating_sub(used);
-    let bytes = free - (free >> KERNEL_RESERVE_SHIFT);
+    let bytes = free - (free >> KERNEL_RESERVE_SHIFT).min(KERNEL_RESERVE_MAX);
     *ROOT.lock() = Some(MemoryQuota::root(bytes));
     info!("okernel: cota raiz de {} KiB", bytes >> 10);
 }

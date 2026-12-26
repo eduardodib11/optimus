@@ -5,6 +5,19 @@
 // preenchidos pelo `ai-exec` e não aparecem para o planejador. Toda ferramenta
 // `stored` devolve a origem gravada no campo `origin`.
 //
+// Ferramentas (T-845): a pasta do usuário é `/data/user`, criada no primeiro
+// uso. O `optfs` só faz um passo R2 ou R3 depois de resgatar `auth` no
+// `policyd`; sem isso, `Denied`. `files.read` só lê texto em UTF-8 (`NotText`).
+// `files.list` esconde a lixeira da pasta do usuário e `files.search` não entra
+// nela. `files.write` e `files.move` somam `labels` às etiquetas que o objeto
+// tem. `files.trust` tira `External` e põe `User`.
+//
+// `snapshot` e `undo` não são ferramentas: o planejador não as vê. O `ai-exec`
+// chama `snapshot` antes do primeiro passo de um plano que muda arquivos, e
+// `undo` devolve a pasta do usuário ao que ela era nele, depois de guardar o
+// estado atual (o número devolvido, que desfaz o desfazer). Ficam os 8
+// últimos, por no máximo 7 dias.
+//
 // Sistema de arquivos: o `optfs` serve um volume (T-814). O endpoint do
 // `Directory` vem da necessidade `fs:dir:` do manifesto e vale para uma pasta
 // (o badge diz qual; o `optfs` pergunta ao `svcmgr`, T-816). Os
@@ -45,7 +58,20 @@ package optimus.fs @1.2;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
 
-enum FilesError : u8 { Locked, NotFound, AlreadyExists, NotDirectory, TooLarge, Denied, Io }
+enum FilesError : u8 {
+    Locked,
+    NotFound,
+    AlreadyExists,
+    NotDirectory,
+    TooLarge,
+    Denied,
+    Io,
+    BadPath,
+    IsDirectory,
+    NotEmpty,
+    NotText,
+    NoSpace
+}
 
 enum FilesKind : u8 { File, Dir }
 
@@ -79,7 +105,7 @@ interface Files {
     write(auth: u64, labels: Origin, path: string<1024>, text: string<2048>) -> result<(), FilesError>;
 
     @tool(risk = R2, desc = "Move ou renomeia um arquivo", name = "files.move", origin = SYSTEM)
-    rename(auth: u64, from: string<1024>, to: string<1024>) -> result<(), FilesError>;
+    rename(auth: u64, labels: Origin, from: string<1024>, to: string<1024>) -> result<(), FilesError>;
 
     @tool(risk = R2, desc = "Move um arquivo para a lixeira", name = "files.trash", origin = SYSTEM)
     trash(auth: u64, path: string<1024>) -> result<(), FilesError>;
@@ -89,6 +115,9 @@ interface Files {
 
     @tool(risk = R3, desc = "Marca um arquivo vindo de fora como confiável", name = "files.trust", origin = SYSTEM)
     trust(auth: u64, path: string<1024>) -> result<(), FilesError>;
+
+    snapshot() -> result<u64, FilesError>;
+    undo(snapshot: u64) -> result<u64, FilesError>;
 }
 
 enum FsError : u8 {

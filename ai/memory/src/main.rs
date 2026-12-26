@@ -222,7 +222,7 @@ fn responde(
             let mut s = Lembrar {
                 estado: &mut estado,
             };
-            ai::despacha_recall(&mut s, 0, &e, saida, &mut []).map(|d| (d.rotulo, d.corpo))
+            ai::despacha_recall(&mut s, 1, &e, saida, &mut []).map(|d| (d.rotulo, d.corpo))
         }
         Contrato::Memory => {
             let e = Entrada {

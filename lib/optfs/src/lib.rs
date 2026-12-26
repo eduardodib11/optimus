@@ -18,6 +18,7 @@ extern crate alloc;
 mod alloc_map;
 mod cache;
 mod crypt;
+pub mod files;
 mod fs;
 mod io;
 mod origin;
@@ -25,6 +26,7 @@ mod path;
 mod store;
 mod tree;
 mod txg;
+mod undo;
 mod volume;
 
 pub use alloc_map::Allocator;
@@ -34,11 +36,10 @@ pub use fs::{Fs, FsError, Inode, ObjKind, ROOT_DIR, Snap};
 pub use io::{BlockIo, IoError};
 pub use origin::{AI, EXTERNAL, LOCAL, SYSTEM, USER, stamp};
 pub use path::{TRASH, create, list_packed, mkdir, remove, rename, resolve, restore, trash};
-/// Começo do nome dos snapshots automáticos da IA (ADR 0083, item 5).
-pub const AI_SNAPSHOT: &str = "ia-";
 pub use store::{MAX_WRITE_BLOCKS, Store, StoreError, format_volume, is_blank};
 pub use tree::{MAX_VALUE, Tx};
 pub use txg::{Mounted, commit, mount};
+pub use undo::{AI_SNAPSHOT, SNAPSHOT_TTL_SECS, SNAPSHOTS_KEPT};
 pub use volume::{Volume, VolumeError, VolumeKeys, mount_volume, read_headers, sign};
 
 #[cfg(test)]

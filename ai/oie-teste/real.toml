@@ -7,7 +7,7 @@ priority = 100
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.ai.Infer@1"]
+needs = ["mem:quota:6MiB", "kernel:debug", "svc:optimus.ai.Infer@1", "svc:optimus.ai.Embed@1"]
 provides = []
 
 [limits]

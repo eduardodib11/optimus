@@ -132,6 +132,13 @@ pub trait Mundo {
     ///
     /// [`Negativa`].
     fn situacao(&mut self, auth: u64) -> Result<Bilhete, Negativa>;
+    /// `Files.snapshot`: o `optfs` guarda a pasta do usuário, para o plano
+    /// poder ser desfeito.
+    ///
+    /// # Errors
+    ///
+    /// [`Queda`], também quando ele recusa.
+    fn retrato(&mut self) -> Result<(), Queda>;
     /// Chama a ferramenta; devolve o rótulo e deixa o corpo da resposta em
     /// `saida`.
     ///

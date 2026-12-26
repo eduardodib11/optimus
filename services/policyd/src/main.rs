@@ -5,11 +5,15 @@
 //! Uma thread, sem heap. A resposta da Faixa é perguntada de tempos em tempos,
 //! nunca esperada: um usuário que não responde não prende o serviço, e um
 //! `displayd` que não atende o prende por [`CALL_NS`], no máximo.
+//!
+//! Cada decisão vai para o `auditd` antes da resposta (ADR 0086, item 10); o
+//! que não autoriza nada e não pôde ser gravado espera na [`Journal`].
 
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]
 
+mod audit_cliente;
 #[allow(
     clippy::type_complexity,
     reason = "gerado: a tupla dos parâmetros de `authorize`"
@@ -17,15 +21,18 @@
 mod policy_servidor;
 mod trusted_cliente;
 
+use audit_cliente::AuditCliente;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::Session;
+use ostd::sync::Mutex;
 use policy_servidor::{
     self as wire, Contexto, Denial, Despacho, Entrada, ID_POLICY, ID_REDEEM, Origin, RedeemError,
     Ticket,
 };
-use policyd::{Audit, Core, Outcome, Record, Step, factory};
+use policyd::journal::{Journal, Sink};
+use policyd::{Audit, Core, Outcome, Record, Step, Verdict, factory};
 use trusted_cliente::{Answer, Kind, TrustedCliente};
 
 ostd::entry!(main);
@@ -52,24 +59,112 @@ const CONNECT_NS: u64 = 1_000_000_000;
 const CALL_NS: u64 = 2_000_000_000;
 /// De quanto em quanto tempo tentar um aviso que a Faixa não pôde mostrar.
 const ALERT_NS: u64 = 30_000_000_000;
+/// Quanto esperar o `auditd` confirmar um registro.
+const AUDIT_NS: u64 = 3_000_000_000;
+/// De quanto em quanto tempo tentar gravar o que está na fila, e quantos de
+/// cada vez, para não atrasar quem pede.
+const FLUSH_NS: u64 = 1_000_000_000;
+const FLUSH_AT_ONCE: usize = 4;
+
+/// Os registros à espera: no estático, e não na pilha.
+static JOURNAL: Mutex<Journal> = Mutex::new(Journal::new());
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
-/// O registro das decisões. O `auditd` chega na T-836; sem ele nada é gravado
-/// e todo passo R2 ou R3 é negado (ADR 0086, item 10). Só na imagem de teste a
-/// serial faz as vezes dele.
-struct Log;
-
-impl Audit for Log {
-    fn record(&mut self, r: &Record<'_>) -> bool {
-        if TESTE {
-            ostd::debug::print_fmt(format_args!("policyd: {:?} {:?}", r.verdict, r.tool));
-        }
-        TESTE
+/// O endpoint do `auditd`, se está de pé.
+fn auditor(s: &mut Session, ep: &mut Option<Handle>) -> Option<Handle> {
+    if ep.is_none() {
+        let until = ostd::time::now_ns().saturating_add(CONNECT_NS);
+        let id = hash(b"optimus.audit.Audit@1");
+        *ep = s.connect_svc_until(id, 0, until).ok().and_then(Result::ok);
     }
+    *ep
+}
+
+/// O caminho até o `auditd`.
+struct Wire<'a> {
+    session: &'a mut Session,
+    ep: &'a mut Option<Handle>,
+}
+
+impl Sink for Wire<'_> {
+    fn append(&mut self, r: &Record<'_>, at: u64) -> bool {
+        let Some(ep) = auditor(self.session, self.ep) else {
+            // Só na imagem de teste sem o `auditd` a serial faz as vezes dele.
+            if TESTE {
+                ostd::debug::print_fmt(format_args!("policyd: {:?} {:?}", r.verdict, r.tool));
+            }
+            return TESTE;
+        };
+        let (verdict, reason) = match r.verdict {
+            Verdict::Free => (audit_cliente::Verdict::Free, 0),
+            Verdict::Asked => (audit_cliente::Verdict::Asked, 0),
+            Verdict::Granted => (audit_cliente::Verdict::Granted, 0),
+            Verdict::Denied(d) => (audit_cliente::Verdict::Denied, d as u8),
+            Verdict::Misused => (audit_cliente::Verdict::Misused, 0),
+        };
+        let mut end = r.tool.len().min(63);
+        while !r.tool.is_char_boundary(end) {
+            end -= 1;
+        }
+        let client = AuditCliente {
+            ep,
+            prazo: ostd::time::now_ns().saturating_add(AUDIT_NS),
+        };
+        let answer = client.append(
+            &mut self.session.buffer,
+            at,
+            r.caller,
+            r.request,
+            &r.tool[..end],
+            verdict,
+            reason,
+            r.labels.bits(),
+            &r.hash,
+            r.summary,
+        );
+        match answer {
+            Ok(done) => done.is_ok(),
+            // Sem resposta, o endpoint pode ser de uma instância morta.
+            Err(e) => {
+                if e != Error::TimedOut
+                    && let Some(old) = self.ep.take()
+                {
+                    let _ = ostd::cap::delete(old);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// O registro das decisões: o `auditd`, com a fila do que pode esperar.
+struct Log<'a> {
+    session: &'a mut Session,
+    ep: &'a mut Option<Handle>,
+}
+
+impl Audit for Log<'_> {
+    fn record(&mut self, r: &Record<'_>) -> bool {
+        let mut wire = Wire {
+            session: self.session,
+            ep: self.ep,
+        };
+        JOURNAL.lock().record(r, ostd::time::now_ns(), &mut wire)
+    }
+}
+
+/// `&mut Log` sobre os campos do serviço, sem prender o `core`.
+macro_rules! log {
+    ($svc:expr) => {
+        &mut Log {
+            session: &mut $svc.session,
+            ep: &mut $svc.auditd,
+        }
+    };
 }
 
 /// Um número de autorização, ou zero, que nega, se o kernel não tem entropia.
@@ -149,6 +244,10 @@ struct Service {
     core: Core<'static>,
     /// O endpoint da Faixa, ligado na primeira confirmação.
     strip: Option<Handle>,
+    /// O do `auditd`, ligado no primeiro registro.
+    auditd: Option<Handle>,
+    /// Quando tentar de novo gravar a fila.
+    flush_at: u64,
     /// A pergunta aberta na Faixa.
     request: Option<u32>,
     /// A Faixa pode ter uma pergunta que já não vale: é preciso tirá-la antes
@@ -177,12 +276,12 @@ impl Service {
         let now = ostd::time::now_ns();
         match raised {
             Raised::Shown(id) => self.request = Some(id),
-            Raised::Refused => self.core.not_shown(now, &mut Log),
+            Raised::Refused => self.core.not_shown(now, log!(self)),
             // O usuário ainda pode vê-la: conta para os tetos.
             Raised::Lost => {
                 self.stale = true;
                 let denied = Err(policyd::Denial::NoDisplay);
-                self.core.answered(now, denied, &mut Log);
+                self.core.answered(now, denied, log!(self));
                 self.rest();
             }
         }
@@ -236,10 +335,26 @@ impl Service {
         self.ask_at = ostd::time::now_ns().saturating_add(CALL_NS);
     }
 
+    /// Grava um pouco do que está na fila.
+    fn flush(&mut self, now: u64) {
+        let mut journal = JOURNAL.lock();
+        if journal.pending() {
+            let mut wire = Wire {
+                session: &mut self.session,
+                ep: &mut self.auditd,
+            };
+            journal.flush(now, FLUSH_AT_ONCE, &mut wire);
+        }
+    }
+
     /// Fala com a Faixa, se já é hora: tira o que não vale, lê a resposta do
     /// usuário e avisa do teto.
     fn poll(&mut self) {
         let now = ostd::time::now_ns();
+        if now >= self.flush_at {
+            self.flush_at = now.saturating_add(FLUSH_NS);
+            self.flush(now);
+        }
         if now < self.ask_at {
             return;
         }
@@ -280,7 +395,7 @@ impl Service {
             _ => Err(policyd::Denial::NoDisplay),
         };
         self.request = None;
-        self.core.answered(ostd::time::now_ns(), answer, &mut Log);
+        self.core.answered(ostd::time::now_ns(), answer, log!(self));
     }
 
     /// Atende um pedido de `ep`, se houver até `until`.
@@ -323,7 +438,7 @@ impl Service {
         // Quem desistiu de esperar não sabe o número: nem a pergunta nem a
         // autorização servem a alguém.
         if let (Err(_), Some(auth)) = (sent, self.fresh.take())
-            && self.core.abandon(ostd::time::now_ns(), auth, &mut Log)
+            && self.core.abandon(ostd::time::now_ns(), auth, log!(self))
         {
             self.withdraw();
         }
@@ -357,7 +472,7 @@ impl wire::Policy for Service {
     ) -> Result<Ticket, Denial> {
         let now = ostd::time::now_ns();
         // A pergunta de uma instância morta não prende a que veio depois.
-        if self.core.reap(now, ctx.badge, &mut Log) {
+        if self.core.reap(now, ctx.badge, log!(self)) {
             self.withdraw();
         }
         let step = Step {
@@ -368,7 +483,7 @@ impl wire::Policy for Service {
             labels,
             context: context.0,
         };
-        let outcome = self.core.authorize(now, &step, draw(), &mut Log);
+        let outcome = self.core.authorize(now, &step, draw(), log!(self));
         match outcome.map_err(denial)? {
             Outcome::Free => Ok(Ticket {
                 auth: 0,
@@ -408,7 +523,7 @@ impl wire::Redeem for Service {
         caller: u64,
     ) -> Result<(), RedeemError> {
         self.core
-            .redeem(ostd::time::now_ns(), auth, tool, hash, caller, &mut Log)
+            .redeem(ostd::time::now_ns(), auth, tool, hash, caller, log!(self))
             .then_some(())
             .ok_or(RedeemError::Denied)
     }
@@ -454,6 +569,8 @@ fn main(start: Start) -> ! {
         session,
         core: Core::new(factory()),
         strip: None,
+        auditd: None,
+        flush_at: 0,
         request: None,
         alert_at: 0,
         stale: false,

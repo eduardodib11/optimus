@@ -108,16 +108,18 @@ fn read_tx<R>(
     v.read(f).map_err(wire)
 }
 
+/// O sal da época nova, na primeira escrita da montagem.
+pub(crate) fn random_salt() -> Option<[u8; 32]> {
+    let mut salt = [0; 32];
+    ostd::rand::secure_fill(&mut salt).ok().map(|()| salt)
+}
+
 /// Roda `f` e confirma a mudança.
 fn write_tx<R>(
     v: &mut Volume,
     f: impl FnOnce(&mut Fs, &mut Tx<'_, Io, Sha>) -> Result<R, Fail>,
 ) -> Result<R, FsError> {
-    let salt = || {
-        let mut salt = [0; 32];
-        ostd::rand::secure_fill(&mut salt).ok().map(|()| salt)
-    };
-    v.write(salt, f).map_err(|e| match e {
+    v.write(random_salt, f).map_err(|e| match e {
         StoreError::Fs(e) => wire(e),
         StoreError::ReadOnly => FsError::ReadOnly,
     })
@@ -126,7 +128,7 @@ fn write_tx<R>(
 /// Cria a pasta de um badge `rw` que ainda não existe, nome a nome, num
 /// commit só. Um arquivo no caminho fica como está. Os nomes vêm do
 /// manifesto, da imagem: a origem deles é o sistema.
-fn make_folder(fs: &mut Fs, tx: &mut Tx<'_, Io, Sha>, path: &str) -> Result<u64, Fail> {
+pub(crate) fn make_folder(fs: &mut Fs, tx: &mut Tx<'_, Io, Sha>, path: &str) -> Result<u64, Fail> {
     path.split('/')
         .filter(|n| !n.is_empty())
         .try_fold(ROOT_DIR, |dir, name| match fs.lookup(tx, dir, name)? {

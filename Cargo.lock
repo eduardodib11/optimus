@@ -89,6 +89,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
+name = "auditd"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -130,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "forge",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "oidl-rt",
@@ -723,6 +734,7 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "memd",
  "obcache",
  "oidl-rt",
@@ -732,6 +744,7 @@ dependencies = [
  "optfs-format",
  "ostd",
  "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -797,6 +810,7 @@ dependencies = [
 name = "polcli"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "oidl-rt",
  "optcrypt",
  "ostd",
@@ -1171,16 +1185,19 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ai-exec",
  "cockpit",
  "displayd",
  "forge",
  "gpu-hal",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "omdl",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

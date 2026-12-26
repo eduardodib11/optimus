@@ -39,6 +39,8 @@ const QUADRO: u64 = SEGUNDO / 5;
 /// Bytes que as ferramentas e o leitor devolvem num pedido.
 const MAX_DADOS: usize = 1024 * 1024;
 /// Páginas de uma ferramenta.
+/// A interface das ferramentas de arquivos no catálogo.
+const ARQUIVOS: &str = "optimus.fs.Files@1";
 const MAX_PAGINAS: usize = 1024;
 /// Maior pergunta ao leitor (`string<512>`).
 const MAX_PERGUNTA: usize = 512;
@@ -129,6 +131,8 @@ pub struct Estado {
     /// Algum passo pediu para esquecer: a conversa em RAM também sai, para o
     /// que foi apagado não voltar numa resposta.
     pub esqueceu: bool,
+    /// O plano que já pediu o snapshot dos arquivos.
+    retratado: Option<u32>,
     prazo: u64,
     perguntas: u32,
     lidos: usize,
@@ -150,6 +154,7 @@ impl Estado {
             feitos: Vec::new(),
             valores: Vec::new(),
             ultima: String::new(),
+            retratado: None,
             prazo: agora.saturating_add(PRAZO),
             perguntas: 0,
             lidos: 0,
@@ -394,7 +399,20 @@ impl<M: Mundo> Execucao<'_, M> {
                 Err(e) => Err(da_ferramenta(crate::ponte::motivo(&nome(e)).to_string())),
             };
         }
+        // Antes do primeiro passo de um plano que muda arquivos (ADR 0083,
+        // item 5). Sem como desfazer, ele não acontece.
+        if f.interface == ARQUIVOS && muda(f) && self.estado.retratado != Some(self.estado.planos) {
+            self.mundo.retrato().map_err(|_| {
+                da_ferramenta("não consegui guardar o estado para desfazer".to_string())
+            })?;
+            self.estado.retratado = Some(self.estado.planos);
+        }
         let r = self.chama(f, step, c);
+        // O `forget` descarta os snapshots da IA, o deste plano junto: o
+        // próximo passo em arquivos pede outro.
+        if f.nome == "memory.forget" {
+            self.estado.retratado = None;
+        }
         if r.is_ok() && muda(f) {
             self.estado.feitos.push(Feito {
                 ferramenta: f.nome.to_string(),

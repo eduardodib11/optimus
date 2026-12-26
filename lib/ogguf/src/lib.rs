@@ -35,6 +35,9 @@ pub const MAX_TENSORS: u64 = 4096;
 /// Maior número de elementos de um array de metadados (o vocabulário e as
 /// fusões do Granite têm uns 100 mil).
 pub const MAX_ARRAY_LEN: u64 = 1 << 20;
+/// Maior array de `u8`: bytes crus, como o índice do tokenizador que o
+/// `xtask` grava na conversão (T-828), lidos sem percorrer.
+pub const MAX_BYTE_ARRAY_LEN: u64 = 1 << 26;
 /// Maior texto, em bytes (chaves param em 65535, como diz o formato).
 pub const MAX_STRING_LEN: u64 = 1 << 20;
 /// Maior nome de tensor, em bytes (`GGML_MAX_NAME` conta o NUL final).
@@ -75,12 +78,13 @@ pub enum Error {
     UnknownArchitecture,
 }
 
-/// Arquiteturas do M8 (ADR 0084, item 5). O codificador de embeddings entra
-/// com a T-828, que fixa o nome dele.
+/// Arquiteturas do M8 (ADR 0084, item 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Architecture {
     /// Decodificador Granite 4 sem camadas de espaço de estados.
     Granite,
+    /// Codificador de embeddings (`modern-bert`): o Granite Embedding.
+    ModernBert,
 }
 
 /// Um GGUF lido e conferido.
@@ -132,6 +136,7 @@ impl<'a> Gguf<'a> {
         };
         let architecture = match lookup(&metadata, "general.architecture") {
             Some(Value::Str("granite")) => Architecture::Granite,
+            Some(Value::Str("modern-bert")) => Architecture::ModernBert,
             Some(Value::Str(_)) => return Err(Error::UnknownArchitecture),
             _ => return Err(Error::MissingArchitecture),
         };

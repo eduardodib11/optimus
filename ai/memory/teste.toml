@@ -17,7 +17,7 @@ needs = [
     "fs:dir:/data/ai:rw",
     "svc:optimus.policy.Redeem@1?",
 ]
-provides = ["optimus.memory.Memory@1.0", "optimus.ai.Recall@1.0"]
+provides = ["optimus.memory.Memory@1.0", "optimus.ai.Recall@1.1"]
 
 [limits]
 max_threads = 1
