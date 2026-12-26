@@ -123,6 +123,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("ai-memory", "ai/memory/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),

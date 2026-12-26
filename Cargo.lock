@@ -29,6 +29,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-memory"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+]
+
+[[package]]
 name = "ai-planner"
 version = "0.1.0"
 dependencies = [

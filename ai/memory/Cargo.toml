@@ -1,0 +1,22 @@
+[package]
+name = "ai-memory"
+description = "ai-memory: memória episódica e perfil, busca por palavras e esquecimento (ADR 0087; T-848)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+oai = { path = "../../lib/oai" }
+
+[dev-dependencies]
+# O esquecimento é conferido no volume OptFS de verdade, com snapshots.
+optcrypt = { path = "../../lib/optcrypt" }
+optfs = { path = "../../lib/optfs" }
+optfs-format = { path = "../../lib/optfs-format" }
+
+[lints]
+workspace = true
