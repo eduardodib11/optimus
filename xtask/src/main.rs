@@ -128,6 +128,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-memory", "ai/memory/src/lib.rs", KERNEL_TARGET),
     ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
+    ("auditd", "services/auditd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
     ("tlsd", "services/tlsd/src/main.rs", USER_TARGET),
@@ -192,6 +193,7 @@ const HOST_TESTED: &[&str] = &[
     "opl",
     "ogbnf",
     "policyd",
+    "auditd",
     "gpu-hal",
     "displayd",
     "cockpit",
@@ -245,6 +247,7 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: acpid em Running",
     "svcmgr: displayd em Running",
     "svcmgr: policyd em Running",
+    "svcmgr: auditd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
@@ -252,7 +255,7 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: statd em Running",
     "svcmgr: ai-router em Running",
     "svcmgr: ai-exec em Running",
-    "svcmgr: 18 serviços em Running",
+    "svcmgr: 19 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -358,6 +361,9 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// O `auditd` sobre o `optfs` e o `keyd` de verdade (T-836), com o
+    /// `audcli` a gravar.
+    Audit,
     /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
     /// usam, com rede, disco e a Faixa.
     Web,
@@ -412,6 +418,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Drivers => (&[], &[]),
+            Self::Audit => (&["audcli"], &["auditd/teste.toml"]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
                 &[
@@ -578,7 +585,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "audit" | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -710,8 +717,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
-        | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
+        | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
             &["-C", "relocation-model=static"]
         }
@@ -831,6 +838,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("drvcli", "drvcli"),
     ("displayd", "displayd"),
     ("policyd", "policyd"),
+    ("auditd", "auditd"),
     ("storaged", "storaged"),
     ("netd", "netd"),
     ("netcli", "netcli"),
@@ -980,6 +988,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::NoPolicy {
         inputs.retain(|p| !p.ends_with("policyd/manifest.toml"));
     }
+    // Sem `optfs` (drivers) ou sem volume (o pedinte do `policyd`, que usa a
+    // serial no lugar dele) o `auditd` não tem onde gravar (T-836).
+    if matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::NoPolicy) {
+        inputs.retain(|p| !p.ends_with("auditd/manifest.toml"));
+    }
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
@@ -993,6 +1006,12 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.push(root().join("services/fscli/pressao.toml"));
+    }
+    if bootfs == Bootfs::Audit {
+        // Só o volume, o `auditd` e o cliente dele (T-836).
+        so_os_servicos(&mut inputs, &[SERVICOS_ARQUIVOS, &["auditd"]].concat());
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/auditd/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2442,7 +2461,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::FilesChaos
             | Bootfs::Ai
             | Bootfs::Oie
-            | Bootfs::AiExec => {}
+            | Bootfs::AiExec
+            | Bootfs::Audit => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -4548,6 +4568,9 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "persist" | "all") {
         fs_suite::persist(opts)?;
     }
+    if matches!(opts.suite.as_str(), "audit" | "all") {
+        fs_suite::audit(opts)?;
+    }
     if matches!(opts.suite.as_str(), "caos-storaged" | "all") {
         caos_storaged(opts, &CAOS_STORAGED)?;
     }
@@ -5564,6 +5587,7 @@ fn check_unsafe() -> Result {
             "tools/mkroots/src/main.rs",
             // As decisões do `policyd` (TCB) ficam na biblioteca dele.
             "services/policyd/src/lib.rs",
+            "services/auditd/src/lib.rs",
         ])
         .collect();
     unsafe_budget::check(&roots)
@@ -5707,6 +5731,7 @@ mod tests {
                   info  [7376636d] svcmgr: acpid em Running\r\n\
                   info  [7376636d] svcmgr: displayd em Running\r\n\
                   info  [7376636d] svcmgr: policyd em Running\r\n\
+                  info  [7376636d] svcmgr: auditd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
@@ -5714,7 +5739,7 @@ mod tests {
                   info  [7376636d] svcmgr: statd em Running\r\n\
                   info  [7376636d] svcmgr: ai-router em Running\r\n\
                   info  [7376636d] svcmgr: ai-exec em Running\r\n\
-                  info  [7376636d] svcmgr: 18 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 19 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
