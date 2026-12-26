@@ -25,3 +25,19 @@ logits, que chegam a 40, em décimos. Medido em 2026-12-25 nos oito maiores logi
 
 Com os mesmos pesos abertos em `F16`, sem ativação em 8 bits, o `oie` e o `llama.cpp` ficam a 0,017 um do outro no
 pior caso.
+
+## Cache KV em 8 bits (T-825)
+
+O limite de `granite_350m_cache_em_8_bits_perto_do_f16` é: diferença média de até 0,6 nos oito maiores logits de cada
+posição, e o token de maior logit só muda onde a margem em `F16` é menor que 1,5. Medido em 2026-12-25:
+
+| Comparação, oito maiores logits | média | tokens diferentes em 47 |
+|---|---:|---:|
+| cache em 8 bits contra cache em `F16` (AVX2) | 0,49 | 6, o de maior margem em 1,05 |
+| cache em `F16`: AVX2 contra SSE2, que só diferem no arredondamento do FMA | 0,42 | 2 |
+| cache em 8 bits contra o `llama.cpp` | 0,53 | 5 |
+| cache em `F16` contra o `llama.cpp` | 0,38 | 3 |
+
+A diferença do cache em 8 bits fica perto do ruído que a ativação em 8 bits dos pesos `Q4_K` já traz, e contra o
+`llama.cpp` nenhum token muda onde a margem passa de 1. No sintético (`F16` e `Q8_0`) a maior diferença é 1,9e-4 e
+nenhum token muda.
