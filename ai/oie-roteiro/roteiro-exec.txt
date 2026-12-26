@@ -1,0 +1,60 @@
+# Roteiro do dublê no cenário do `ai-exec` (T-841). O que cada pedido prova
+# está em `ai/exec-cli/src/cockpit.rs`.
+# O leitor manda o texto do documento.
+se DOC-FATURA
+diga {"texto":"Fatura de dezembro.","pontos":["total de R$ 90"],"urgentes":[]}
+# A autocrítica não muda nada: vale o rascunho.
+se Revise o plano
+diga nada a mudar
+se nota resumida
+diga plano alta\n
+diga plan "resumir" {\n
+diga let r = reader.extract("DOC-FATURA de dezembro", schema: Resumo)\n
+diga files.create("resumo.txt", r.texto)\n
+diga }
+se duas notas novas
+diga plano alta\n
+diga plan "criar notas" {\n
+diga files.create("notas/a.txt", "um")\n
+diga let t = files.read("notas/a.txt")\n
+diga ui.show("texto", t)\n
+diga files.create("notas/b.txt", t.text)\n
+diga }
+# O passo que não existe vem depois de um bom.
+se nota errada
+diga plano alta\n
+diga plan "errado" {\n
+diga files.create("invalido.txt", "x")\n
+diga files.inventada("y")\n
+diga }
+se nota apagada de vez
+diga plano alta\n
+diga plan "apagar" { files.delete_forever("notas/b.txt") }
+se nota no lixo
+diga plano alta\n
+diga plan "lixeira" { files.trash("notas/a.txt") }
+se nota com pergunta
+diga plano alta\n
+diga plan "perguntar" {\n
+diga let sim = ask_user("Posso criar?")\n
+diga if sim { files.create("sim.txt", "ok") }\n
+diga }
+se nota que derruba
+diga plano alta\n
+diga plan "cair" {\n
+diga files.create("cai.txt", "x")\n
+diga files.create("depois.txt", "x")\n
+diga }
+se nota sem volta
+diga plano alta\n
+diga plan "morrer" {\n
+diga files.create("morre.txt", "x")\n
+diga files.create("depois.txt", "x")\n
+diga }
+se nota demorada
+diga plano alta\n
+espere
+se tudo bem
+diga resposta alta\n
+diga Está tudo 
+diga bem.

@@ -21,7 +21,7 @@ fn arquivo() -> oidlc::ast::File {
             Decl::Struct(x) => &x.name,
             Decl::Interface(x) => &x.name,
         };
-        nome.name != "Origin" && !nome.name.starts_with("Files")
+        !nome.name.starts_with("Files")
     });
     file
 }
