@@ -293,6 +293,79 @@ fn tamper_header(image: &mut [u8]) {
 /// duas; o quarto, com o cabeçalho adulterado, recusa montar. Depois de cada
 /// boot o `xtask` confere que o texto do usuário não está em claro no disco.
 pub fn persist(opts: &Options) -> Result {
+    cold(opts)?;
+    crash(opts)
+}
+
+/// Aceite da T-879: o `storaged` morre com o `fscli` gravando; o `optfs`
+/// religa ao novo, as escritas seguem e um segundo boot lê a última.
+fn crash(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::FilesChaos,
+        devices: vec![
+            "virtio-blk-pci,drive=vd0,disable-legacy=on",
+            "virtio-rng-pci,disable-legacy=on",
+            "virtio-serial-pci,disable-legacy=on",
+            "virtconsole,chardev=vcon",
+        ],
+        window: Some(30_000),
+        ..opts.clone()
+    };
+    // 1,5 s depois da primeira escrita do `fscli`, que grava por 10 s.
+    let killed = Options {
+        kill: Some("storaged 1500 escrita".into()),
+        ..plain.clone()
+    };
+    build_test(&plain)?;
+    let boot = |opts: &Options, name, markers: &'static [&'static str]| {
+        let sc = Scenario {
+            name,
+            markers,
+            forbidden: &[
+                "okernel: FALTA",
+                "PÂNICO",
+                "fscli: falhou",
+                "optfs: o storaged não voltou",
+                "svcmgr: mata: storaged não voltou",
+                "svcmgr: mata: sem aviso de escrita",
+            ],
+            rounds: None,
+            hello: false,
+            key: None,
+            ..SCENARIOS[0]
+        };
+        boot_scenario(opts, &sc).map(drop)
+    };
+    let run = || -> Result {
+        DISK_MODE.store(0, Ordering::SeqCst);
+        CONSOLE_MODE.store(5, Ordering::SeqCst);
+        boot(
+            &killed,
+            "optfs: queda do storaged durante a escrita",
+            &[
+                "svcmgr: mata: storaged voltou",
+                "optfs: religado ao storaged",
+                "fscli: caos: gravado",
+                "okernel: root terminou",
+            ],
+        )?;
+        DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
+        CONSOLE_MODE.store(3, Ordering::SeqCst);
+        boot(
+            &plain,
+            "optfs: relê depois da queda",
+            &["fscli: caos: relido igual", "okernel: root terminou"],
+        )?;
+        println!("xtask: persist: o optfs religou ao storaged e o volume remontou inteiro");
+        Ok(())
+    };
+    let r = run();
+    DISK_MODE.store(0, Ordering::SeqCst);
+    CONSOLE_MODE.store(0, Ordering::SeqCst);
+    r
+}
+
+fn cold(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Files,
         devices: vec![

@@ -25,6 +25,7 @@ mod storage_cliente;
 
 use fs_servidor::{Entrada, ID_DIRECTORY, ID_FILE, despacha_directory, despacha_file};
 use mount::{Pending, WAKE_BADGE};
+use ostd::boxed::Box;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
@@ -53,7 +54,7 @@ fn hash(text: &[u8]) -> u32 {
 fn serve(
     ep: Handle,
     quota: Handle,
-    s: &mut Session,
+    session: &mut Option<Box<Session>>,
     svc: &mut Server,
     pending: &mut Option<Pending>,
 ) -> Error {
@@ -72,12 +73,15 @@ fn serve(
         // resposta.
         if rec.badge == WAKE_BADGE {
             if let Some(p) = pending.take() {
-                svc.volume = p.finish(s, quota);
+                svc.volume = p.finish(session, quota);
                 log_state(svc.volume.as_ref());
             }
             got = ipc::recv(ep, reply, 0);
             continue;
         }
+        let Some(s) = session.as_deref_mut() else {
+            return Error::InvalidHandle;
+        };
         // Capabilities de um pedido (a região do `attach`) não se acumulam.
         let n_caps = usize::from(rec.msg.info.caps).min(MSG_MAX_CAPS);
         let received = s.buffer.get().caps;
@@ -96,6 +100,10 @@ fn serve(
                 svc.learn(rec.badge, path, write);
             }
         }
+        // O disco leva a sessão durante o pedido, para religar ao `storaged`.
+        if let Some(v) = svc.volume.as_mut() {
+            v.io_mut().inner_mut().lend(session.take());
+        }
         let dispatched = copied.and_then(|n| {
             let entry = Entrada {
                 rotulo: rec.msg.label,
@@ -110,6 +118,12 @@ fn serve(
                 _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
             }
         });
+        if let Some(v) = svc.volume.as_mut() {
+            *session = v.io_mut().inner_mut().take_back();
+        }
+        let Some(s) = session.as_deref_mut() else {
+            return Error::InvalidHandle;
+        };
         for c in received.into_iter().take(n_caps) {
             let _ = ostd::cap::delete(Handle::from_raw(c));
         }
@@ -168,12 +182,15 @@ fn main(start: Start) -> ! {
         None => log_state(None),
     }
     let mut server = Server::new(ep, None);
-    let e = serve(ep, quota, &mut s, &mut server, &mut pending);
-    if let Some(v) = server.volume.take() {
-        v.into_io().into_inner().release(&mut s.buffer);
-    }
-    if let Some(p) = pending.take() {
-        p.release(&mut s.buffer);
+    let mut session = Some(Box::new(s));
+    let e = serve(ep, quota, &mut session, &mut server, &mut pending);
+    if let Some(s) = session.as_deref_mut() {
+        if let Some(v) = server.volume.take() {
+            v.into_io().into_inner().release(&mut s.buffer);
+        }
+        if let Some(p) = pending.take() {
+            p.release(&mut s.buffer);
+        }
     }
     ostd::debug::print_fmt(format_args!("optfs: encerrado ({e:?})"));
     // A thread da senha pode estar presa no `keyd`: sai o processo inteiro.

@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 #![allow(dead_code, clippy::cast_possible_truncation)]
 
+mod caos;
 mod fs_cliente;
 mod gravacao;
 // A partida dos clientes de teste do `displayd` serve aqui também.
@@ -257,6 +258,14 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
         }
         ostd::time::sleep(Duration::from_millis(100));
         stat = dir.stat(&mut s.buffer, "").map_err(|_| "chamada stat")?;
+    }
+    // Só o manifesto do cenário de queda (T-879) pede esta pasta.
+    if let Ok(crash) = folder(s, b"/data/caos")
+        && !matches!(stat, Err(FsError::Locked))
+    {
+        let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
+        let (mut region, object) = shared(quota)?;
+        return caos::run(s, &DirectoryCliente::new(crash), &mut region, object);
     }
     match stat {
         Err(FsError::Locked) => locked(s, &dir),
