@@ -434,6 +434,17 @@ fn so_quem_prove_mem_e_o_servidor_de_memoria() {
     assert!(!b.is_memory_server(99));
 }
 
+#[test]
+fn so_quem_prove_infer_e_o_servidor_de_inferencia() {
+    let b = Broker::new(vec![
+        manifest("oie", &[], &["optimus.ai.Infer@1.0"]),
+        manifest("hello", &[], &[]),
+    ])
+    .expect("corretor");
+    assert!(b.is_infer_server(0) && !b.is_infer_server(1));
+    assert!(!b.is_infer_server(99));
+}
+
 /// Quem pede o `tlsd` leva `SEND|GRANT` (entrega o endpoint do `netd` e os
 /// anéis); quem pede o `timed` leva só `SEND` (ADR 0070, item 1).
 #[test]
@@ -573,7 +584,10 @@ fn cada_pasta_ganha_um_endpoint_com_o_badge_dela() {
         .iter()
         .map(|&(_, r, b)| (r, b))
         .collect();
-    let (ai, docs) = (folder_badge(badge(1, 1), 0), folder_badge(badge(1, 1), 1));
+    let (ai, docs) = (
+        folder_badge(badge(1, 1), 0, 0),
+        folder_badge(badge(1, 1), 1, 0),
+    );
     assert_eq!(sent, [(CLIENT_RIGHTS, ai), (CLIENT_RIGHTS, docs)]);
     assert_eq!(grant(&b, ai), Some(("ai", true)));
     assert_eq!(grant(&b, docs), Some(("casa/docs", false)));
@@ -582,16 +596,33 @@ fn cada_pasta_ganha_um_endpoint_com_o_badge_dela() {
     // existe: nada.
     for bad in [
         badge(1, 1),
-        folder_badge(badge(1, 1), 2),
-        folder_badge(badge(1, 1), 9),
-        folder_badge(badge(2, 1), 0),
-        folder_badge(badge(7, 1), 0),
+        folder_badge(badge(1, 1), 2, 0),
+        folder_badge(badge(1, 1), 9, 0),
+        folder_badge(badge(2, 1), 0, 0),
+        folder_badge(badge(7, 1), 0, 0),
     ] {
         assert_eq!(grant(&b, bad), None, "{bad:#x}");
     }
     // Instância nova: o badge velho não vale mais.
     b.retire(1);
     assert_eq!(grant(&b, ai), None);
+}
+
+#[test]
+fn a_origem_fixada_no_manifesto_vai_no_badge() {
+    let mut b = Broker::new(vec![
+        manifest("optfs", &[], &["optimus.fs.Directory@1.1"]),
+        manifest("web", &["fs:dir:/data/casa/web:rw:external"], &[]),
+    ])
+    .expect("corretor");
+    let mut caps = Fake::default();
+    sobe(&mut b, 0, &mut caps);
+    sobe(&mut b, 1, &mut caps);
+    let want = folder_badge(badge(1, 1), 0, 8);
+    let sent = caps.sent_to(child(1));
+    assert_eq!(sent.last().map(|s| s.2), Some(want));
+    assert_eq!(want >> oman::ORIGIN_SHIFT, 8);
+    assert_eq!(grant(&b, want), Some(("casa/web", true)));
 }
 
 #[test]

@@ -30,7 +30,7 @@ crates = [
 "lib/ostd/src/ring" = 4    # anéis SPSC compartilhados: cabeçalho atômico e cópia da carga útil (T-339)
 "lib/ostd/src/sync" = 28   # guardas (UnsafeCell), Send/Sync das travas e OnceLock (T-336)
 "lib/optcrypt/src/arch" = 7   # AES-256-GCM em asm! (ADR 0078, T-734): XGETBV, reset (XRSTOR e pxor), etapa da expansão da chave, bloco, CTR e GHASH
-"ai/oie/src/arch" = 16   # kernels do oie em asm! (ADR 0084, T-823 e T-825): XGETBV; linha K, linha Q6_K, linha Q8_0 e quantização em SSE2 e AVX2; os blocos de ponto flutuante (um modelo em SSE2, dois em AVX2), a soma escalada de Q8_0 em SSE2 e AVX2 e a sonda de YMM do utest
+"ai/oie/src/arch" = 24   # kernels do oie em asm! (ADR 0084, T-823 e T-825): XGETBV; linha K, linha Q6_K, linha Q8_0 e quantização em SSE2 e AVX2; os blocos de ponto flutuante (um modelo em SSE2, dois em AVX2), a soma escalada de Q8_0 em SSE2 e AVX2 e a sonda de YMM do utest; a equipe de threads (T-827): o trabalho com os tipos apagados e o ponteiro da tarefa
 "lib/oalloc" = 74         # alocador (núcleo e testes; T-337: +4 no teste do ponteiro interior, +6 no rastro de coleções)
 
 # Previstos pela ADR 0039 para quando os módulos existirem (o primeiro PR de

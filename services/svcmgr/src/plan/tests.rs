@@ -110,3 +110,60 @@ fn drivers_ficam_fora_dos_niveis() {
     assert!(!p.broker.is_device_manager(1));
     assert!(!p.broker.is_device_manager(9));
 }
+
+#[test]
+fn quem_usa_driver_para_antes_dele() {
+    let files = fs(&[
+        ("cockpit", b"elf".to_vec()),
+        ("displayd", b"elf".to_vec()),
+        ("inputd", b"elf".to_vec()),
+        ("logd", b"elf".to_vec()),
+        ("virtio-gpu", b"elf".to_vec()),
+        ("virtio-input", b"elf".to_vec()),
+        (
+            "manifest/cockpit.oman",
+            oman("cockpit", &["svc:optimus.display.Surface@1"], &[]),
+        ),
+        (
+            "manifest/displayd.oman",
+            oman(
+                "displayd",
+                // Opcionais: não ordenam a partida, mas ordenam a parada.
+                &[
+                    "svc:optimus.display.DisplayDevice@1?",
+                    "svc:optimus.input.Sink@1?",
+                ],
+                &["optimus.display.Surface@1.0"],
+            ),
+        ),
+        (
+            "manifest/inputd.oman",
+            oman("inputd", &[], &["optimus.input.Sink@1.0"]),
+        ),
+        ("manifest/logd.oman", oman("logd", &[], &[])),
+        (
+            "manifest/virtio-gpu.oman",
+            oman(
+                "virtio-gpu",
+                &["dev:gpu"],
+                &["optimus.display.DisplayDevice@1.0"],
+            ),
+        ),
+        (
+            "manifest/virtio-input.oman",
+            oman(
+                "virtio-input",
+                &["dev:input", "svc:optimus.input.Sink@1"],
+                &[],
+            ),
+        ),
+    ]);
+    let plan = run(&files).expect("plano");
+    let names: Vec<&str> = plan
+        .stop_first
+        .iter()
+        .map(|&id| plan.broker.manifest(id).expect("manifesto").name.as_str())
+        .collect();
+    // `inputd` e `logd` não usam driver: ficam para a ordem dos níveis.
+    assert_eq!(names, ["virtio-input", "cockpit", "displayd", "virtio-gpu"]);
+}

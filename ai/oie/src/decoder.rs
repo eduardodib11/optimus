@@ -153,6 +153,16 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> Cache<S> {
         n
     }
 
+    /// Recomeça a sessão aproveitando o começo de `prompt` que ela mesma já
+    /// calculou, sem copiar nada, e devolve quantos tokens são. Como em
+    /// [`Self::resume`], o último token do pedido nunca é aproveitado.
+    pub fn rewind(&mut self, prompt: &[u32]) -> usize {
+        let same = self.tokens.iter().zip(prompt).take_while(|(a, b)| a == b);
+        let n = same.count().min(prompt.len().saturating_sub(1));
+        self.tokens.truncate(n);
+        n
+    }
+
     /// Copia as primeiras `n` posições de um cache da mesma forma.
     fn copy<T: AsRef<[u8]> + AsMut<[u8]>>(
         &mut self,

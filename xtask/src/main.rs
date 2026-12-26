@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
+mod ai_exec;
 mod asm_policy;
 mod bench;
 mod bench_cockpit;
@@ -107,6 +108,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
     ("modeld", "services/modeld/src/main.rs", USER_TARGET),
+    ("oied", "ai/oied/src/main.rs", USER_TARGET),
     ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
@@ -137,6 +139,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
     ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
     ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
+    ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
+    ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -156,6 +160,7 @@ const HOST_TESTED: &[&str] = &[
     "optcrypt",
     "oie",
     "modeld",
+    "oied",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -240,8 +245,9 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
+    "svcmgr: oie em Running",
     "svcmgr: statd em Running",
-    "svcmgr: 16 serviços em Running",
+    "svcmgr: 17 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -324,12 +330,20 @@ enum Bootfs {
     /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
     /// e os dois.
     Ai,
+    /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
+    Oie,
+    /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
+    /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
+    AiExec,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
     /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
     /// lastro do `fscli`.
     FilesPressure,
+    /// Como `Files`, com o `fscli` gravando durante a queda do `storaged`
+    /// (T-879).
+    FilesChaos,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
     /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
@@ -352,7 +366,7 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
+            Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -364,6 +378,19 @@ impl Bootfs {
                     "exec-teste",
                     "ai-reader",
                     "reader-teste",
+                ],
+                &[],
+            ),
+            Self::Oie => (&["oie-cliente"], &[]),
+            Self::AiExec => (
+                &[
+                    "oie-roteiro-exec",
+                    "ai-reader",
+                    "ai-planner",
+                    "ai-router",
+                    "ai-exec",
+                    "exec-cockpit",
+                    "exec-arquivos",
                 ],
                 &[],
             ),
@@ -666,8 +693,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
-        | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" => &["-C", "relocation-model=static"],
+        | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
+        | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -792,9 +819,49 @@ const BOOTFS: &[(&str, &str)] = &[
     ("keyd", "keyd"),
     ("optfsd", "optfsd"),
     ("modeld", "modeld"),
+    ("oied", "oied"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
+
+/// Os serviços do cenário do `oie` (T-827): o disco até o modelo, e nada da
+/// tela nem da rede.
+const SERVICOS_OIE: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "storaged",
+    "modeld",
+    "oied",
+];
+
+/// Os do cenário dos arquivos sob pressão.
+const SERVICOS_ARQUIVOS: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "virtio-rng",
+    "virtio-console",
+    "storaged",
+    "optfsd",
+];
+
+/// Deixa só os manifestos dos diretórios `nomes`.
+fn so_os_servicos(inputs: &mut Vec<PathBuf>, nomes: &[&str]) {
+    inputs.retain(|p| {
+        nomes
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+    });
+}
 
 /// Os manifestos do cenário de IA, em `ai/`.
 const MANIFESTOS_DE_IA: [&str; 10] = [
@@ -810,34 +877,23 @@ const MANIFESTOS_DE_IA: [&str; 10] = [
     "reader-teste/teste.toml",
 ];
 
-/// Nos cenários de arquivos com pouco em volta (pressão e auditoria): só o que
-/// o volume precisa, a senha no console e o cliente.
-fn only_the_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
-    let audit = bootfs == Bootfs::Audit;
+/// Os cenários de memória e de IA levam só o essencial: a cota do `memcli` não
+/// cabe junto com os outros serviços, e a IA não precisa deles.
+fn so_o_essencial(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    let ai = |m| root().join("ai").join(m);
+    let memcli = |m| root().join("services/memcli").join(m);
+    let teste: Vec<PathBuf> = match bootfs {
+        Bootfs::Pressure => vec![memcli("teste.toml")],
+        Bootfs::Pages => paginas_grandes::MANIFESTS.map(memcli).into(),
+        Bootfs::Ai => MANIFESTOS_DE_IA.map(ai).into(),
+        Bootfs::AiExec => ai_exec::MANIFESTS.map(ai).into(),
+        _ => return,
+    };
     inputs.retain(|p| {
-        let is = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
-        [
-            "memd",
-            "logd",
-            "timed",
-            "devmgr",
-            "pcid",
-            "acpid",
-            "virtio-blk",
-            "virtio-rng",
-            "virtio-console",
-            "storaged",
-            "optfsd",
-        ]
-        .iter()
-        .any(is)
-            // O `audcli` já está na lista.
-            || audit && (is(&"auditd") || p.ends_with("auditd/teste.toml"))
+        let fica = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
+        ["memd", "logd", "timed"].iter().any(fica) || (bootfs == Bootfs::AiExec && fica(&"policyd"))
     });
-    inputs.push(root().join("services/keyd/console.toml"));
-    if !audit {
-        inputs.push(root().join("services/fscli/pressao.toml"));
-    }
+    inputs.extend(teste);
 }
 
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
@@ -850,6 +906,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
+    // O `oie` mora em `ai/`, com os outros processos de IA (ADR 0081).
+    inputs.push(root().join("ai/oied/manifest.toml"));
     let (_, clients) = bootfs.clients();
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
@@ -868,12 +926,16 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if bootfs == Bootfs::Files {
+    if matches!(bootfs, Bootfs::Files | Bootfs::FilesChaos) {
         // Sem tela: a senha é digitada no console.
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        inputs.push(root().join("services/fscli/teste.toml"));
+        let fscli = match bootfs {
+            Bootfs::FilesChaos => "services/fscli/caos.toml",
+            _ => "services/fscli/teste.toml",
+        };
+        inputs.push(root().join(fscli));
     } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
@@ -892,25 +954,21 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
-        // Só o essencial: a cota do `memcli` não cabe junto com os outros
-        // serviços, e o cenário de IA não precisa deles.
-        inputs.retain(|p| {
-            ["memd", "logd", "timed"]
-                .iter()
-                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
-        let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Ai {
-            inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
-        } else if bootfs == Bootfs::Pages {
-            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
-        } else {
-            inputs.push(dir.join("teste.toml"));
-        }
+    if bootfs == Bootfs::Oie {
+        so_os_servicos(&mut inputs, SERVICOS_OIE);
+        inputs.push(root().join("ai/oie-teste/real.toml"));
     }
-    if matches!(bootfs, Bootfs::FilesPressure | Bootfs::Audit) {
-        only_the_volume(&mut inputs, bootfs);
+    so_o_essencial(&mut inputs, bootfs);
+    if bootfs == Bootfs::FilesPressure {
+        so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/fscli/pressao.toml"));
+    }
+    if bootfs == Bootfs::Audit {
+        // Só o volume, o `auditd` e o cliente dele (T-836).
+        so_os_servicos(&mut inputs, &[SERVICOS_ARQUIVOS, &["auditd"]].concat());
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/auditd/teste.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -2353,7 +2411,10 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
+            | Bootfs::FilesChaos
             | Bootfs::Ai
+            | Bootfs::Oie
+            | Bootfs::AiExec
             | Bootfs::Audit => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
@@ -2864,6 +2925,26 @@ fn hud_fontes(uso: u8) -> Vec<cockpit::fontes::Fonte> {
         .collect()
 }
 
+/// O que o `statd` disse por último sobre a saúde, que a Cabine mostra nos
+/// avisos (T-876).
+fn last_health(raw: &[u8]) -> cockpit::fabrica::Saude {
+    let text = String::from_utf8_lossy(raw);
+    let campo = |l: &str, nome: &str| -> Option<u32> {
+        l.split_whitespace()
+            .find_map(|c| c.strip_prefix(nome)?.parse().ok())
+    };
+    text.lines()
+        .rev()
+        .find_map(|l| {
+            let l = l.split_once("statd: cpu=")?.1;
+            Some(cockpit::fabrica::Saude {
+                faltas_dma: campo(l, "f=")?,
+                reiniciados: campo(l, "re=")?,
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// A memória em uso na última resposta do `fluxo` do `hudcli`.
 fn last_feed(raw: &[u8]) -> Option<u8> {
     String::from_utf8_lossy(raw)
@@ -2947,6 +3028,7 @@ impl CockpitWalk {
             return;
         };
         self.model.fontes = hud_fontes(uso);
+        self.model.saude = last_health(raw);
         if let Err(e) = check_cockpit_frame(monitor, self.screen, &self.model, &state, self.pointer)
         {
             println!("xtask: cockpit: {e}");
@@ -3053,6 +3135,7 @@ fn check_cockpit_frame(
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
         .to_vec();
+    let grafico = screen.mapa.grafico;
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
@@ -3090,6 +3173,14 @@ fn check_cockpit_frame(
             [r, g, b]
         })
         .collect();
+    // O gráfico de fábrica depende de quando cada leitura chegou: fica fora
+    // da comparação (T-876).
+    let ignorado = |i: usize| {
+        let (Ok(x), Ok(y)) = (i32::try_from(i % width), i32::try_from(i / width)) else {
+            return false;
+        };
+        grafico.is_some_and(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
+    };
     let shot = root().join("target/cockpit.ppm");
     let mut last = String::from("sem captura");
     for _ in 0..2 {
@@ -3103,7 +3194,11 @@ fn check_cockpit_frame(
             continue;
         };
         let pairs = pixels[w * strip * 3..].chunks(3).zip(expected.chunks(3));
-        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, w, h, None)?;
+        let wrong = pairs
+            .enumerate()
+            .filter(|&(i, (a, b))| a != b && !ignorado(i))
+            .count()
+            + wrong_in_strip(pixels, w, h, None)?;
         if wrong == 0 {
             return Ok(());
         }
@@ -3302,6 +3397,46 @@ fn check_router_time(serial: &str) -> Result {
             "o ai-router levou {us} us (teto {ROUTER_LIMIT_US})"
         ));
     }
+    Ok(())
+}
+
+/// T-827: o cliente usa o `oie` de verdade com o modelo sintético do disco, o
+/// `svcmgr` mata o `oie` e o cliente refaz tudo, sem o `modeld` recarregar.
+fn oie_real(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Oie,
+        devices: vec!["virtio-blk-pci,drive=vd0,disable-legacy=on"],
+        window: Some(60_000),
+        kill: Some("oie 30000".into()),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no oie",
+        markers: &[
+            "oie-cliente: volta 1 ok",
+            "svcmgr: mata: oie voltou",
+            "oie-cliente: volta 2 ok",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-cliente: falhou",
+            "svcmgr: mata: oie não voltou",
+        ],
+        rounds: None,
+        hello: false,
+        key: None,
+        exit: None,
+        timeout: Duration::from_secs(90),
+        ..SCENARIOS[0]
+    };
+    let serial = boot_scenario(&plain, &sc)?;
+    let cargas = serial.matches("modeld: sintetico carregado").count();
+    if cargas != 1 {
+        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    }
+    println!("xtask: o oie voltou sem o modeld recarregar os pesos");
     Ok(())
 }
 
@@ -4346,6 +4481,8 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
+        oie_real(opts)?;
+        ai_exec::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
@@ -5532,8 +5669,9 @@ mod tests {
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
+                  info  [7376636d] svcmgr: oie em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
-                  info  [7376636d] svcmgr: 16 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 17 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\

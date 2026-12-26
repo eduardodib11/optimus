@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use ohud::Spec;
+use ohud::{Cell, Rows, Spec};
 
 use crate::estado::{Estado, Rede};
 
@@ -39,6 +39,24 @@ pub struct Saude {
     pub faltas_dma: u32,
     /// Serviços que reiniciaram.
     pub reiniciados: u32,
+}
+
+impl Saude {
+    /// Da linha que o `statd` manda no `Feed`; coluna que falte conta zero.
+    #[must_use]
+    pub fn ler(tabela: &Rows) -> Self {
+        let numero = |nome: &str| {
+            let i = tabela.columns.iter().position(|c| c == nome)?;
+            match tabela.rows.first()?.get(i)? {
+                Cell::Number(n) if n.scale == 0 => u32::try_from(n.mantissa).ok(),
+                _ => None,
+            }
+        };
+        Self {
+            faltas_dma: numero("faltas_dma").unwrap_or(0),
+            reiniciados: numero("reiniciados").unwrap_or(0),
+        }
+    }
 }
 
 /// Um painel de fábrica.
@@ -206,6 +224,29 @@ mod tests {
         }
         assert_eq!((h.cpu.len(), h.ram.len()), (AMOSTRAS, AMOSTRAS));
         assert!(h.cpu.iter().all(|&v| v == 0), "a primeira saiu");
+    }
+
+    #[test]
+    fn saude_vem_das_colunas_do_statd() {
+        let linha = Rows {
+            columns: ["cpu", "reiniciados", "faltas_dma"]
+                .map(String::from)
+                .to_vec(),
+            rows: alloc::vec![
+                [5, 1, 2]
+                    .map(|v| Cell::Number(ohud::Number::int(v)))
+                    .to_vec()
+            ],
+        };
+        let s = Saude::ler(&linha);
+        assert_eq!((s.faltas_dma, s.reiniciados), (2, 1));
+        assert_eq!(
+            Saude::ler(&Rows {
+                rows: Vec::new(),
+                ..linha
+            }),
+            Saude::default()
+        );
     }
 
     #[test]

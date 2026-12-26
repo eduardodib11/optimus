@@ -23,6 +23,8 @@ dependencies = [
  "ojson",
  "ops",
  "optcrypt",
+ "ostd",
+ "osvc",
  "policyd",
 ]
 
@@ -57,7 +59,7 @@ dependencies = [
 name = "ai-router"
 version = "0.1.0"
 dependencies = [
- "catalogo",
+ "ai-exec",
  "oai",
  "ops",
  "optcrypt",
@@ -199,6 +201,19 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "exec-cli"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "policyd",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -546,6 +561,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oied"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "ogbnf",
+ "ogguf",
+ "oie",
+ "optcrypt",
+ "ostd",
+ "osvc",
+ "otoken",
+]
+
+[[package]]
 name = "oinput"
 version = "0.1.0"
 dependencies = [
@@ -656,6 +685,7 @@ dependencies = [
  "memd",
  "obcache",
  "oidl-rt",
+ "oman",
  "optcrypt",
  "optfs",
  "optfs-format",

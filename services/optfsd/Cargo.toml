@@ -18,6 +18,7 @@ optcrypt = { path = "../../lib/optcrypt" }
 optfs = { path = "../../lib/optfs" }
 optfs-format = { path = "../../lib/optfs-format" }
 obcache = { path = "../../lib/obcache" }
+oman = { path = "../../lib/oman" }
 memd = { path = "../memd" }
 
 [lints]

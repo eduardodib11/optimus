@@ -1,0 +1,14 @@
+# O dublê do `oie` com o roteiro do cenário do `ai-exec` (T-841). O
+# `teste.toml` é o do cenário de IA.
+[service]
+name = "oie-roteiro"
+binary = "oie-roteiro-exec"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug"]
+provides = ["optimus.ai.Infer@1.0"]
+
+[limits]
+max_threads = 1

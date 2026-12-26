@@ -63,6 +63,8 @@ pub const TRUSTED: &str = "optimus.display.Trusted";
 pub const HUD: &str = "optimus.hud.Hud";
 /// A interface do `memd` (ADR 0038, item 4): o `manage` leva o objeto.
 pub const MEM: &str = "optimus.mem.Mem";
+/// A interface de inferência do `oie` (ADR 0084, item 8).
+pub const INFER: &str = "optimus.ai.Infer";
 const STATUS: &str = "optimus.sys.Status";
 
 /// Os contratos do AI Core (`idl/optimus/ai.oidl`): todos recebem anel,
@@ -157,10 +159,12 @@ pub trait Caps {
 /// item 2). Um badge comum tem zero ali.
 pub const FOLDER_SHIFT: u32 = 48;
 
-/// Badge do endpoint da pasta da necessidade `index` de um cliente.
+/// Badge do endpoint da pasta da necessidade `index` de um cliente, com a
+/// origem que o manifesto dela fixou (`origin`; ver [`oman::ORIGIN_SHIFT`]).
+/// A posição cabe em 8 bits: um manifesto tem poucas dezenas de necessidades.
 #[must_use]
-pub const fn folder_badge(client: Badge, index: u16) -> Badge {
-    client | ((index as u64 + 1) << FOLDER_SHIFT)
+pub const fn folder_badge(client: Badge, index: u16, origin: u8) -> Badge {
+    client | ((index as u64 + 1) << FOLDER_SHIFT) | ((origin as u64) << oman::ORIGIN_SHIFT)
 }
 
 /// Uma capability do descritor de partida (layout da ADR 0033, 12 bytes).
@@ -332,6 +336,15 @@ impl Broker {
         self.entry(id).is_some_and(|e| e.provide_ids.contains(&mem))
     }
 
+    /// `id` é o `oie`: provê `optimus.ai.Infer@1` e solta as sessões de
+    /// cliente morto (ADR 0084, item 9).
+    #[must_use]
+    pub fn is_infer_server(&self, id: u32) -> bool {
+        let infer = interface_id(INFER, 1);
+        self.entry(id)
+            .is_some_and(|e| e.provide_ids.contains(&infer))
+    }
+
     /// `id` é o `optfs`: provê `optimus.fs.Directory@1`, o único que pode
     /// perguntar de que pasta é um badge.
     #[must_use]
@@ -348,7 +361,7 @@ impl Broker {
         if (badge >> 32) & 0xFFFF != u64::from(e.generation) {
             return None;
         }
-        let index = usize::try_from((badge >> FOLDER_SHIFT).checked_sub(1)?).ok()?;
+        let index = usize::try_from((badge >> FOLDER_SHIFT & 0xFF).checked_sub(1)?).ok()?;
         let need = e.manifest.needs.get(index)?;
         (need.kind == NeedKind::Fs).then(|| oman::folder(&need.name))?
     }
@@ -428,7 +441,7 @@ impl Broker {
             Some((p, j)) => Ok(Some(Step::Mint {
                 src: p.roots[j],
                 rights: CLIENT_RIGHTS,
-                badge: folder_badge(client, index),
+                badge: folder_badge(client, index, folder.origin),
                 kind: KIND_FS,
                 index,
                 name_hash: name_hash(folder.full),

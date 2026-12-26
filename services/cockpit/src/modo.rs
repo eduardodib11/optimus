@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use ohud::Spec;
 
 use crate::estado::{Estado, Rede};
+use crate::fabrica::{Historico, Saude};
 use crate::rolagem::{Aperto, Gesto, Mapa, gesto};
 use crate::teclas;
 
@@ -106,6 +107,10 @@ pub struct Cockpit {
     pub rolagem: i32,
     /// O próximo quadro rola até o foco aparecer.
     pub seguir_foco: bool,
+    /// Para os painéis de fábrica (T-876).
+    pub historico: Historico,
+    /// O que o `statd` conta além do retrato, para os avisos.
+    pub saude: Saude,
     aperto: Option<Aperto>,
     /// Onde o ponteiro está, se já se mexeu.
     cursor: Option<(i32, i32)>,
@@ -163,6 +168,7 @@ impl Cockpit {
         if self.modo == Modo::Boot {
             self.modo = Modo::Repouso;
         }
+        self.historico.amostra(e);
         if let Some(antes) = self.visto.replace(*e) {
             let dma = antes.dma_isolado && !e.dma_isolado;
             let dns = antes.rede != Rede::EmClaro && e.rede == Rede::EmClaro;

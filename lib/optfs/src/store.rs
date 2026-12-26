@@ -228,6 +228,11 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
         self.sb.txg
     }
 
+    /// O dispositivo, para quem precisa preparar algo nele entre operações.
+    pub fn io_mut(&mut self) -> &mut IO {
+        &mut self.io
+    }
+
     /// O dispositivo, na desmontagem.
     pub fn into_io(self) -> IO {
         self.io
@@ -390,3 +395,7 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "origin_tests.rs"]
+mod origin_tests;

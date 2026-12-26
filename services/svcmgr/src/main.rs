@@ -807,14 +807,17 @@ impl Svcmgr<'_> {
     }
 
     /// Resposta de `instance(who)`: o `netd` pergunta se o cliente dos
-    /// sockets abertos ainda vive (ADR 0068, item 6), e o `memd`, se o dono
-    /// das regiões registradas vive (T-855).
+    /// sockets abertos ainda vive (ADR 0068, item 6), o `memd`, se o dono
+    /// das regiões registradas vive (T-855), e o `oie`, se o dono de uma
+    /// sessão vive (T-827).
     fn instance_answer(&self, id: u32, req: &[u8], body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
         let Ok(who) = osvc::decode_name_of(req) else {
             return (osvc::REPLY_BAD_MESSAGE, 0);
         };
-        if !(self.plan.broker.is_net_server(id) || self.plan.broker.is_memory_server(id)) {
+        let broker = &self.plan.broker;
+        if !(broker.is_net_server(id) || broker.is_memory_server(id) || broker.is_infer_server(id))
+        {
             return err(SvcError::NotInManifest, body);
         }
         // A geração é a metade alta do badge; serviço não partido (morto ou
@@ -1146,16 +1149,25 @@ impl Svcmgr<'_> {
         }
     }
 
-    /// Desligamento ordenado: encerra os serviços em ordem inversa de
-    /// partida, para a cota voltar ao `root`.
+    /// Desligamento ordenado: encerra os drivers e quem os usa
+    /// ([`Plan::stop_first`]) e depois o resto em ordem inversa de partida,
+    /// para a cota voltar ao `root`.
     fn shutdown(&mut self) {
-        // Os drivers primeiro: dependem dos serviços, e um driver que
-        // espera uma IRQ não sai sozinho.
-        // As cópias dos recursos deles ficam até o fim: um `devmgr` reiniciado
-        // não tem as originais, e os domínios de DMA têm de durar até ele
-        // desligar o bus master (T-856).
+        // Os drivers e quem os usa primeiro, cada um antes de quem lhe provê
+        // um contrato: um driver que espera uma IRQ não sai sozinho, e o
+        // `displayd` vivo depois do `virtio-gpu` perde o vídeo (T-884).
+        // As cópias dos recursos dos drivers ficam até o fim: um `devmgr`
+        // reiniciado não tem as originais, e os domínios de DMA têm de durar
+        // até ele desligar o bus master (T-856).
         let mut held: Vec<(Handle, u32)> = Vec::new();
-        for id in self.plan.drivers.clone().into_iter().rev() {
+        for id in self.plan.stop_first.clone() {
+            if !self.plan.drivers.contains(&id) {
+                self.retire_graceful(id);
+                continue;
+            }
+            // Quem usava o driver e não saiu no prazo sai antes dele: o
+            // `yield_now` desta prioridade não o deixou rodar.
+            self.destroy_stragglers();
             // `DESTROY` no `CapSpace` mata a thread parada na notificação
             // da própria tabela; só apagar deixaria o processo preso na
             // cota (o ciclo da ADR 0029).
