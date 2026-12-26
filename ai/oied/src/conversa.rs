@@ -50,13 +50,24 @@ pub struct Modelo {
     estilo: Estilo,
 }
 
-fn textos<'a>(gguf: &Gguf<'a>, chave: &str) -> Result<Vec<&'a str>, ModeloError> {
-    let lista = gguf.get(chave).and_then(Value::as_array);
-    let lista = lista.ok_or(ModeloError::Metadado)?;
-    lista
-        .iter()
-        .map(|v| v.as_str().ok_or(ModeloError::Metadado))
-        .collect()
+/// Os elementos da lista `chave`, num vetor do tamanho certo: são uns 100 mil,
+/// e um vetor que dobra ocuparia três vezes isso ao crescer.
+fn lista<'a, T>(
+    gguf: &Gguf<'a>,
+    chave: &str,
+    de: impl Fn(Value<'a>) -> Option<T>,
+) -> Result<Vec<T>, ModeloError> {
+    let valores = gguf.get(chave).and_then(Value::as_array);
+    let valores = valores.ok_or(ModeloError::Metadado)?;
+    let mut itens = Vec::with_capacity(valores.len());
+    for v in valores.iter() {
+        itens.push(de(v).ok_or(ModeloError::Metadado)?);
+    }
+    Ok(itens)
+}
+
+fn texto(v: Value<'_>) -> Option<&str> {
+    v.as_str()
 }
 
 impl Modelo {
@@ -66,27 +77,27 @@ impl Modelo {
     ///
     /// [`ModeloError`].
     pub fn new(nome: &str, gguf: &Gguf) -> Result<Self, ModeloError> {
-        let texto = |chave| gguf.get(chave).and_then(Value::as_str);
-        let tokens = textos(gguf, "tokenizer.ggml.tokens")?;
-        let merges = textos(gguf, "tokenizer.ggml.merges")?;
-        let tipos = gguf.get("tokenizer.ggml.token_type");
-        let tipos = tipos.and_then(Value::as_array);
-        let tipos = tipos.ok_or(ModeloError::Metadado)?;
-        let tipos: Vec<i32> = tipos
-            .iter()
-            .map(|v| match v {
-                Value::I32(t) => Ok(t),
-                _ => Err(ModeloError::Metadado),
+        let metadado = |chave| {
+            let valor = gguf.get(chave).and_then(Value::as_str);
+            valor.ok_or(ModeloError::Metadado)
+        };
+        let tokenizer = {
+            // As listas saem da memória antes da árvore da gramática.
+            let tokens = lista(gguf, "tokenizer.ggml.tokens", texto)?;
+            let merges = lista(gguf, "tokenizer.ggml.merges", texto)?;
+            let tipos = lista(gguf, "tokenizer.ggml.token_type", |v| match v {
+                Value::I32(t) => Some(t),
+                _ => None,
+            })?;
+            Tokenizer::new(&Vocab {
+                model: metadado("tokenizer.ggml.model")?,
+                pre: metadado("tokenizer.ggml.pre")?,
+                tokens: &tokens,
+                token_types: &tipos,
+                merges: &merges,
             })
-            .collect::<Result<_, _>>()?;
-        let tokenizer = Tokenizer::new(&Vocab {
-            model: texto("tokenizer.ggml.model").ok_or(ModeloError::Metadado)?,
-            pre: texto("tokenizer.ggml.pre").ok_or(ModeloError::Metadado)?,
-            tokens: &tokens,
-            token_types: &tipos,
-            merges: &merges,
-        })
-        .map_err(|_| ModeloError::Vocabulario)?;
+            .map_err(|_| ModeloError::Vocabulario)?
+        };
         let id = |nome| tokenizer.control_id(nome);
         let estilo = if let (Some(abre), Some(meio), Some(fim)) = (
             id("<|start_of_role|>"),
