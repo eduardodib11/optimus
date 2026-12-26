@@ -45,6 +45,7 @@ members = [
     "lib/ogguf",
     "ai/opl",
     "ai/catalogo",
+    "ai/memory",
     "ai/oie",
     "services/pcid",
     "services/devmgr",

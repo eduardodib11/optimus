@@ -1,0 +1,25 @@
+[package]
+name = "ai-memory-fuzz"
+description = "Alvo de fuzz dos segmentos da memória da IA (T-848; ADR 0087). Fora da imagem: só ferramenta de fuzzing, nightly."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Crate própria, fora do workspace principal: `libfuzzer-sys` nunca entra na
+# imagem do sistema nem no `cargo xtask build`.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ai-memory = { path = "../../ai/memory" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "segmentos"
+path = "fuzz_targets/segmentos.rs"
+test = false
+doc = false
+bench = false
