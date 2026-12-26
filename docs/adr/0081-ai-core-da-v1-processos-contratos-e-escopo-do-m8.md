@@ -90,3 +90,13 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 - **Item 8:** um passo com efeito cuja resposta se perdeu, ou veio fora do contrato, não é repetido nem replanejado: o cartão diz que não se sabe se aconteceu.
 - Um plano pronto do roteador que falha não é replanejado, porque não há modelo que o tenha escrito.
 - A resposta de um `ask_user` volta por `Exec.formulario` com o `id` `<spec>/<painel>` e os valores em JSON. Ela não é um pedido novo e não tem `FIM`.
+
+## Notas de implementação (T-841, serviço, 2026-12-25)
+
+- **Item 3:** o `ai-exec` tem duas threads. Uma atende o `Exec@1` e só guarda pedidos, cancelamentos e respostas; a outra conduz. Assim o roteador e o `cockpit` nunca esperam por um passo, e o `cockpit` pode mostrar um cartão enquanto manda um pedido.
+- **Item 6:** o pedido em curso não conta na fila de 8. Um pedido cancelado na fila tem o `FIM` na vez dele. O cancelamento interrompe a geração e as esperas; uma ferramenta já chamada termina antes, em até 20 segundos.
+- **Item 8:** o `ai-exec` que reinicia mostra um cartão com o aviso, sem dizer qual pedido parou, porque o estado morreu com ele. O pedido não ganha um `FIM`: o `cockpit` nota a queda pelo cartão ou pelo `Unavailable` da próxima chamada (T-846).
+- O endpoint de uma ferramenta é pedido ao `svcmgr` a cada chamada. Com um guardado, o erro de um serviço que reiniciou antes da chamada pareceria um passo de resultado incerto.
+- O texto deixa 1 KiB livre no anel do `cockpit` para os `FIM`: um `cockpit` que parou de ler perde texto, não o fim do pedido.
+- Um `cockpit` novo não recebe os registros de um pedido feito pelo anterior.
+- O `ai-exec` está só no cenário de teste (`cargo xtask test ai`). A entrada na imagem de sempre espera o `oie` (T-827) e o `cockpit` (T-846), com a cota de 8 MiB.

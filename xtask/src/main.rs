@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
+mod ai_exec;
 mod asm_policy;
 mod bench;
 mod bench_cockpit;
@@ -137,6 +138,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
     ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
     ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
+    ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
+    ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -326,6 +329,9 @@ enum Bootfs {
     Ai,
     /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
     Oie,
+    /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
+    /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
+    AiExec,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
@@ -367,6 +373,18 @@ impl Bootfs {
                 &[],
             ),
             Self::Oie => (&["oie-cliente"], &[]),
+            Self::AiExec => (
+                &[
+                    "oie-roteiro-exec",
+                    "ai-reader",
+                    "ai-planner",
+                    "ai-router",
+                    "ai-exec",
+                    "exec-cockpit",
+                    "exec-arquivos",
+                ],
+                &[],
+            ),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -666,7 +684,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" => &["-C", "relocation-model=static"],
+        | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -848,6 +866,25 @@ const MANIFESTOS_DE_IA: [&str; 10] = [
     "reader-teste/teste.toml",
 ];
 
+/// Os cenários de memória e de IA levam só o essencial: a cota do `memcli` não
+/// cabe junto com os outros serviços, e a IA não precisa deles.
+fn so_o_essencial(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    let ai = |m| root().join("ai").join(m);
+    let memcli = |m| root().join("services/memcli").join(m);
+    let teste: Vec<PathBuf> = match bootfs {
+        Bootfs::Pressure => vec![memcli("teste.toml")],
+        Bootfs::Pages => paginas_grandes::MANIFESTS.map(memcli).into(),
+        Bootfs::Ai => MANIFESTOS_DE_IA.map(ai).into(),
+        Bootfs::AiExec => ai_exec::MANIFESTS.map(ai).into(),
+        _ => return,
+    };
+    inputs.retain(|p| {
+        let fica = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
+        ["memd", "logd", "timed"].iter().any(fica) || (bootfs == Bootfs::AiExec && fica(&"policyd"))
+    });
+    inputs.extend(teste);
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -901,23 +938,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         so_os_servicos(&mut inputs, SERVICOS_OIE);
         inputs.push(root().join("ai/oie-teste/real.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
-        // Só o essencial: a cota do `memcli` não cabe junto com os outros
-        // serviços, e o cenário de IA não precisa deles.
-        inputs.retain(|p| {
-            ["memd", "logd", "timed"]
-                .iter()
-                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
-        let dir = root().join("services/memcli");
-        if bootfs == Bootfs::Ai {
-            inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
-        } else if bootfs == Bootfs::Pages {
-            inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
-        } else {
-            inputs.push(dir.join("teste.toml"));
-        }
-    }
+    so_o_essencial(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -2365,7 +2386,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::Files
             | Bootfs::FilesPressure
             | Bootfs::Ai
-            | Bootfs::Oie => {}
+            | Bootfs::Oie
+            | Bootfs::AiExec => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -3581,13 +3603,22 @@ fn check_report(serial: &str, harness: &str, (start, end): (&str, &str)) -> Resu
     Ok(())
 }
 
+/// O `svcmgr` começa o desligamento, pelos drivers.
+const SHUTDOWN: &str = "svcmgr: encerrando os serviços";
+
+/// O `displayd` com um quadro a caminho quando o driver saiu.
+const VIDEO_LOST: &str = "displayd: falhou: o dispositivo de vídeo sumiu";
+
 /// Exige `markers`, recusa `forbidden` e exige ao menos um segmento do
 /// kernel e nenhum segmento W+X.
 fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     if let Some(missing) = markers.iter().find(|m| !serial.contains(*m)) {
         return Err(format!("faltou \"{missing}\""));
     }
-    if let Some(bad) = forbidden.iter().find(|m| serial.contains(*m)) {
+    let (running, ending) = serial.split_once(SHUTDOWN).unwrap_or((serial, ""));
+    let ending = ending.replace(VIDEO_LOST, "");
+    let seen = |m: &&&str| running.contains(**m) || ending.contains(**m);
+    if let Some(bad) = forbidden.iter().find(seen) {
         return Err(format!("não devia aparecer \"{bad}\""));
     }
     let mut segments = 0;
@@ -4398,6 +4429,7 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
         oie_real(opts)?;
+        ai_exec::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;
@@ -5514,6 +5546,19 @@ mod tests {
         assert!(check_utest(short).is_err());
         // O cenário também recusa a linha de falha, mesmo com o resto ok.
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
+    }
+
+    /// No desligamento os drivers saem antes do `displayd`, que pode ter um
+    /// quadro a caminho. Antes dele, ou com outra falha, o vídeo que some é erro.
+    #[test]
+    fn o_video_some_so_no_desligamento() {
+        let kernel = format!("optboot: {SEGMENT_PREFIX}0 R\n");
+        let check = |s: &str| check_serial(&format!("{kernel}{s}"), &[], &["displayd: falhou"]);
+        assert!(check(&format!("info  {SHUTDOWN}\ninfo  {VIDEO_LOST}\n")).is_ok());
+        assert!(check(&format!("info  {VIDEO_LOST}\ninfo  {SHUTDOWN}\n")).is_err());
+        assert!(check(&format!("info  {VIDEO_LOST}\n")).is_err());
+        let outra = "displayd: falhou: descritor sem os endpoints";
+        assert!(check(&format!("{SHUTDOWN}\n{VIDEO_LOST}\n{outra}\n")).is_err());
     }
 
     #[test]

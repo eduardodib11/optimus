@@ -1,9 +1,7 @@
-use std::boxed::Box;
 use std::string::String;
 use std::vec::Vec;
 
-use catalogo::{FERRAMENTAS, Papel as Quem, Tipo};
-use ops::{Labels, Origin, Param, Record, Ret, Tool, Type};
+use ai_exec::ponte::Ponte;
 
 use super::*;
 
@@ -101,44 +99,10 @@ fn acerto_no_conjunto_separado() {
     assert!(perdidas * 100 <= tarefas.count() * 10, "{perdidas}");
 }
 
-/// O tipo do catálogo como o plano o vê. A ponte de verdade é do `ai-exec`
-/// (T-841); aqui ela só confere que os planos da gramática têm os nomes e os
-/// argumentos das ferramentas.
-fn tipo(t: &'static Tipo) -> Type {
-    match t {
-        Tipo::Texto(_) | Tipo::Enum { .. } => Type::Text,
-        Tipo::Bool => Type::Bool,
-        Tipo::Data => Type::Date,
-        Tipo::Lista(t, _) => Type::List(Box::leak(Box::new(tipo(t)))),
-        Tipo::Registro(campos) => Type::Record(Box::leak(Box::new(Record {
-            name: "Registro",
-            fields: Vec::leak(campos.iter().map(|(n, t)| (*n, tipo(t))).collect()),
-        }))),
-        _ => Type::Number,
-    }
-}
-
+/// Os planos da gramática passam pela mesma conferência que o `ai-exec` faz.
 #[test]
 fn todo_plano_passa_na_checagem() {
-    let ferramentas: Vec<Tool> = FERRAMENTAS
-        .iter()
-        .map(|f| Tool {
-            name: f.nome,
-            params: Vec::leak(
-                f.params
-                    .iter()
-                    .filter(|p| p.papel == Quem::Plano)
-                    .map(|p| (p.nome, Param::Value(tipo(&p.tipo))))
-                    .collect(),
-            ),
-            ret: match &f.saida {
-                Tipo::Vazio => Ret::Nothing,
-                t => Ret::Value(tipo(t)),
-            },
-            origin: Origin::Fixed(Labels::default()),
-            effect: false,
-        })
-        .collect();
+    let ponte = Ponte::nova();
     let mut vistos = 0;
     // Cada bloco do arquivo, com a captura trocada por um valor.
     for bloco in COMANDOS.split("\n[").skip(1) {
@@ -149,8 +113,10 @@ fn todo_plano_passa_na_checagem() {
             .flat_map(|l| [l, "\n"])
             .collect();
         let fonte = fonte.replace("{x}", "a.txt").replace("{n}", "1+1");
-        if let Err(e) = ops::load(fonte.as_bytes(), &ferramentas) {
-            panic!("{fonte}: {e:?}");
+        let plano = ops::load(fonte.as_bytes(), ponte.catalogo());
+        let conferido = plano.and_then(|p| ponte.confere(&p, true));
+        if let Err(e) = conferido {
+            panic!("{fonte}: {e}");
         }
         vistos += 1;
     }

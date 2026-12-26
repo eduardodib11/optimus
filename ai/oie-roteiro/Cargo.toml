@@ -15,6 +15,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "oie-roteiro-exec"
+path = "src/exec.rs"
+test = false
+bench = false
+
 [dependencies]
 oai = { path = "../../lib/oai" }
 ostd = { path = "../../lib/ostd" }

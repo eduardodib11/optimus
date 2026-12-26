@@ -1,0 +1,30 @@
+[package]
+name = "exec-cli"
+description = "O cockpit e os arquivos de teste do ai-exec, para o cenário de execução (T-841)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "exec-cockpit"
+path = "src/cockpit.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "exec-arquivos"
+path = "src/arquivos.rs"
+test = false
+bench = false
+
+[dependencies]
+catalogo = { path = "../catalogo" }
+oai = { path = "../../lib/oai" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+optcrypt = { path = "../../lib/optcrypt" }
+policyd = { path = "../../services/policyd" }
+
+[lints]
+workspace = true

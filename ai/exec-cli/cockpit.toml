@@ -1,0 +1,14 @@
+# O `cockpit` do cenário do `ai-exec` (T-841): faz os pedidos por `Chat@1`, que
+# só atende este nome, e recebe os cartões por `Hud@1`.
+[service]
+name = "cockpit"
+binary = "exec-cockpit"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.ai.Chat@1?"]
+provides = ["optimus.hud.Hud@1.0"]
+
+[limits]
+max_threads = 1

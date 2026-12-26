@@ -1152,6 +1152,8 @@ impl Svcmgr<'_> {
     /// Desligamento ordenado: encerra os serviços em ordem inversa de
     /// partida, para a cota voltar ao `root`.
     fn shutdown(&mut self) {
+        // O `xtask` separa por esta linha o que só é normal no desligamento.
+        ostd::debug::print("svcmgr: encerrando os serviços");
         // Os drivers primeiro: dependem dos serviços, e um driver que
         // espera uma IRQ não sai sozinho.
         // As cópias dos recursos deles ficam até o fim: um `devmgr` reiniciado
