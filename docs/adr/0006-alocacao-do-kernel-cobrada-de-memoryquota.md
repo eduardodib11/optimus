@@ -43,3 +43,14 @@ Internamente o kernel usa buddy e slab; a cota limita, não escolhe o endereço.
 - Mais simples que untyped e fácil de explicar em manifestos.
 - Todo serviço declara orçamento de memória no manifesto.
 - O kernel precisa contabilizar bytes exatos por objeto, incluindo metadados.
+
+## Nota de implementação (T-881, 2026-12-26)
+
+O lugar de uma thread numa fila de espera (`Endpoint`, `Notification`, futex)
+é pago pela thread, ao ser criada, e não pelo objeto em que ela espera: senão
+um cliente com muitas threads gastaria a cota do servidor. Uma thread espera
+em um lugar por vez, então a conta fecha se a fila devolver ao heap o espaço
+de quem sai. Ela tem menos de quatro lugares por thread, já cobrados na
+thread, ou até quatro lugares, cobrados no objeto, que ficam mesmo com a fila
+vazia para o IPC não ir ao heap a cada mensagem. As listas do `DmaDomain` são
+cobradas da cota dele, pela capacidade.

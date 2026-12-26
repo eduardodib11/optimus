@@ -1,0 +1,3 @@
+{"hud":1,"id":"fabrica.rede","titulo":"Rede","layout":"coluna","paineis":[
+{"tipo":"text","texto":"@rede@","nivel":"subtitulo"},
+{"tipo":"text","texto":"@nomes@","nivel":"legenda"}]}

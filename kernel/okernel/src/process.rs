@@ -34,7 +34,7 @@ use core::fmt;
 use kabi::Error;
 use kabi::exit::{CAUSE_EXITED, CAUSE_FAULTED, CAUSE_KILLED};
 
-use crate::cap::{SharedCapSpace, xcdt};
+use crate::cap::{SharedCapSpace, compact, xcdt};
 use crate::sys::Env;
 use crate::thread::{Event, Thread};
 
@@ -115,8 +115,9 @@ pub struct Process {
     fixed: bool,
     event: Option<Event>,
     /// As threads vivas, para o encerramento as achar (cada uma sai daqui
-    /// ao morrer). Cresce no heap sem cobrança de cota, no máximo uma
-    /// entrada por thread viva (as threads já são cobradas).
+    /// ao morrer). Cresce no heap por conta das threads
+    /// ([`THREAD_BYTES`](crate::waitq::THREAD_BYTES)) e encolhe quando elas
+    /// saem.
     threads: Vec<Arc<Thread>>,
 }
 
@@ -221,6 +222,7 @@ pub fn undo_start(space: &SharedCapSpace, t: &Thread, env: &mut dyn Env) {
             .iter()
             .position(|w| core::ptr::eq(Arc::as_ptr(w), t))
             .map(|i| p.threads.swap_remove(i));
+        compact(&mut p.threads);
         let event = (p.live == 0 && (p.life == Life::Dying || p.ran)).then(|| p.die());
         (gone, event.flatten())
     };
@@ -268,6 +270,7 @@ pub fn thread_died(t: &Arc<Thread>, env: &mut dyn Env) {
             .iter()
             .position(|w| Arc::ptr_eq(w, t))
             .map(|i| p.threads.swap_remove(i));
+        compact(&mut p.threads);
         let event = (p.live == 0 && p.life != Life::Dead).then(|| p.die());
         (gone, event.flatten())
     };

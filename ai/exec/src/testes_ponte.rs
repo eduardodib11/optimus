@@ -259,3 +259,27 @@ fn datas_no_calendario() {
         assert_eq!(data_texto(ops::parse_date(t).unwrap()), t);
     }
 }
+
+/// Os planos do cenário do QEMU são o que o cenário acha que são.
+#[test]
+fn os_planos_do_roteiro_de_teste_passam_fora_o_errado() {
+    let ponte = Ponte::nova();
+    let mut planos = 0;
+    for regra in include_str!("../../oie-roteiro/roteiro-exec.txt")
+        .split("\nse ")
+        .skip(1)
+    {
+        let dito: String = regra
+            .lines()
+            .filter_map(|l| l.strip_prefix("diga "))
+            .collect();
+        let dito = dito.replace("\\n", "\n");
+        if let Some(plano) = dito.strip_prefix("plano alta\n").filter(|p| !p.is_empty()) {
+            let r = ops::load(plano.as_bytes(), ponte.catalogo())
+                .and_then(|p| ponte.confere(&p, false));
+            assert_eq!(r.is_ok(), !plano.contains("inventada"), "{plano}: {r:?}");
+            planos += 1;
+        }
+    }
+    assert_eq!(planos, 8);
+}

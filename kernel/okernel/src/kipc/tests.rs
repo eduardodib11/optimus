@@ -24,6 +24,7 @@ use crate::ktime;
 use crate::kvm::activate;
 
 mod doacao;
+mod filas;
 
 /// Testes de kernel do IPC.
 pub const TESTS: &[Test] = &[
@@ -46,6 +47,14 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "ipc.doacao_de_schedcontext_evita_inversao_de_prioridade",
         run: doacao::sem_inversao_de_prioridade,
+    },
+    Test {
+        name: "ipc.filas_vazias_nao_seguram_heap",
+        run: filas::vazias,
+    },
+    Test {
+        name: "ipc.dominios_vazios_nao_seguram_heap",
+        run: filas::dominios,
     },
 ];
 
