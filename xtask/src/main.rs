@@ -3089,6 +3089,8 @@ fn cockpit_rest(opts: &Options) -> Result<String> {
         name: "cockpit: modos",
         markers: &[
             "cockpit: boot",
+            // T-819: o retrato veio do `statd`, não da reserva local.
+            "cockpit: estado do statd",
             "cockpit: spec recusada",
             "hudcli: spec entregue",
             REST,
