@@ -21,6 +21,7 @@ path = "src/main.rs"
 rustls = { version = "0.23", default-features = true }
 
 [dev-dependencies]
+ohttp = { path = "../../lib/ohttp" }
 otls = { path = "../../lib/otls" }
 ox509 = { path = "../../lib/ox509" }
 optcrypt = { path = "../../lib/optcrypt" }

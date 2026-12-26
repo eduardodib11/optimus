@@ -13,6 +13,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-exec"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oidl-rt",
+ "ojson",
+ "ops",
+ "policyd",
+]
+
+[[package]]
+name = "ai-planner"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
+ "ogbnf",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -339,6 +363,7 @@ name = "netd"
 version = "0.1.0"
 dependencies = [
  "odot",
+ "ohttp",
  "oidl-rt",
  "onet",
  "optcrypt",
@@ -400,6 +425,15 @@ name = "ofont"
 version = "0.1.0"
 
 [[package]]
+name = "ogbnf"
+version = "0.1.0"
+dependencies = [
+ "ojson",
+ "ops",
+ "otoken",
+]
+
+[[package]]
 name = "ogguf"
 version = "0.1.0"
 
@@ -433,6 +467,9 @@ dependencies = [
 [[package]]
 name = "oie"
 version = "0.1.0"
+dependencies = [
+ "ogguf",
+]
 
 [[package]]
 name = "oie-roteiro"
@@ -562,8 +599,12 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "memd",
+ "obcache",
  "oidl-rt",
  "optcrypt",
+ "optfs",
+ "optfs-format",
  "ostd",
  "osvc",
 ]
@@ -612,6 +653,16 @@ version = "0.1.0"
 dependencies = [
  "odev",
  "opci",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "planner-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
  "optcrypt",
  "ostd",
  "osvc",
@@ -731,6 +782,18 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "statd"
+version = "0.1.0"
+dependencies = [
+ "kabi",
+ "ohud",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
 
 [[package]]
 name = "storaged"

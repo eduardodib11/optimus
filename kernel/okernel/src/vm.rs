@@ -28,7 +28,7 @@
 
 #![forbid(unsafe_code)]
 
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::mem::size_of;
@@ -43,10 +43,11 @@ use crate::mm::PhysAddr;
 use crate::mm::paging::{Flags, PageSize};
 use crate::mm::reserve::{BLOCK_BYTES, BLOCK_PAGES};
 use crate::platform::Platform;
-use crate::sync::{LockClass, SpinLock};
 
 mod aspace;
-pub use aspace::{AddressSpace, SharedAddressSpace, vm_map, vm_protect, vm_unmap};
+mod lazy;
+pub use aspace::{AddressSpace, SharedAddressSpace, unmap_from, vm_map, vm_protect, vm_unmap};
+use lazy::{COMMITTED, Lazy, PRESENT, SharedLazy};
 
 /// Permissões de uma página de usuário além da leitura.
 #[expect(
@@ -137,11 +138,6 @@ impl Perms {
     }
 }
 
-/// Bit de um slot de objeto `LAZY`: a página tem frame (oculta ou presente).
-const COMMITTED: u64 = 1;
-/// Bit de um slot de objeto `LAZY`: a página aparece nos mapeamentos.
-const PRESENT: u64 = 2;
-
 /// Frames comprometidos de objetos `LAZY`, em todo o sistema (`sys_info`
 /// de memória, ADR 0038, item 5).
 static LAZY_COMMITTED: AtomicU64 = AtomicU64::new(0);
@@ -152,40 +148,6 @@ pub fn lazy_committed() -> u64 {
     LAZY_COMMITTED.load(Ordering::Relaxed)
 }
 
-/// Estado de um objeto `LAZY` (ADR 0038, item 1), sob a trava do objeto,
-/// que vem antes da do `AddressSpace` (ADR 0031).
-struct Lazy {
-    /// Cota do dono: metadados e um frame por página comprometida.
-    charge: Charge,
-    /// Por página: zero (ausente) ou o frame com [`COMMITTED`] e, se
-    /// visível, [`PRESENT`].
-    slots: Vec<u64>,
-    /// Espaços em que o objeto foi mapeado; uma entrada pode estar
-    /// obsoleta (espaço morto ou já sem região do objeto) até a próxima
-    /// limpeza.
-    spaces: Vec<Weak<SharedAddressSpace>>,
-}
-
-impl Lazy {
-    fn present(&self, page: u64) -> Option<PhysAddr> {
-        self.visible(page, false)
-    }
-
-    /// Frame da página `page` numa visão normal (só presente) ou `raw`
-    /// (oculta ou presente).
-    fn visible(&self, page: u64, raw: bool) -> Option<PhysAddr> {
-        let slot = *self.slots.get(usize::try_from(page).ok()?)?;
-        let need = if raw { COMMITTED } else { PRESENT };
-        (slot & need != 0).then_some(PhysAddr(slot & !(PAGE_SIZE - 1)))
-    }
-
-    /// Tira as entradas obsoletas da lista de espaços.
-    fn prune(&mut self, object: &MemoryObject) {
-        self.spaces
-            .retain(|w| w.upgrade().is_some_and(|s| s.lock().shows(object)));
-    }
-}
-
 enum Store {
     /// Todas as páginas presentes desde a criação.
     Eager {
@@ -193,7 +155,7 @@ enum Store {
         frames: Vec<PhysAddr>,
     },
     /// Comprometido sob demanda (`mem_op`).
-    Lazy(SpinLock<Lazy>),
+    Lazy(SharedLazy),
     /// Blocos de 2 MiB da reserva (ADR 0082), todos presentes.
     Large {
         charge: Charge,
@@ -286,14 +248,9 @@ impl MemoryObject {
             .try_reserve_exact(count)
             .map_err(|_| Error::QuotaExceeded)?;
         slots.resize(count, 0);
-        let lazy = Lazy {
-            charge,
-            slots,
-            spaces: Vec::new(),
-        };
         Ok(Self {
             pages,
-            store: Store::Lazy(SpinLock::with_class(LockClass::Object, lazy)),
+            store: Store::Lazy(SharedLazy::new(charge, slots)),
             platform,
         })
     }
@@ -441,19 +398,34 @@ impl MemoryObject {
             return space.lock().map(start, self, offset, len, perms, max);
         };
         let mut l = lazy.lock();
-        l.prune(self);
-        let known = l.spaces.iter().any(|w| w.as_ptr() == Arc::as_ptr(space));
-        if !known {
-            l.spaces.try_reserve(1).map_err(|_| Error::QuotaExceeded)?;
-        }
+        l.reserve_space()?;
         let lookup = |page| l.visible(page, perms.raw);
-        space
-            .lock()
-            .map_with(start, self, offset, len, perms, max, &lookup)?;
-        if !known {
-            l.spaces.push(Arc::downgrade(space));
+        let mapped = {
+            let mut s = space.lock();
+            s.map_with(start, self, offset, len, perms, max, &lookup)
+                .map(|()| (s.id(), s.lazy_maps()))
+        };
+        match mapped {
+            Ok((id, maps)) => l.list(space, id, maps),
+            Err(_) => l.release_spare(),
         }
-        Ok(())
+        mapped.map(drop)
+    }
+
+    /// Tira o espaço `id` da lista do objeto, se ele não o mapeou de novo
+    /// depois de `maps`. Nunca com a trava de um `AddressSpace` na mão.
+    fn unlist(&self, id: u64, maps: u64) {
+        if let Store::Lazy(lazy) = &self.store {
+            lazy.lock().unlist(id, maps);
+        }
+    }
+
+    /// Tira da lista do objeto o espaço `id`, que está morrendo. Vale com
+    /// qualquer trava na mão.
+    fn unlist_dead(&self, id: u64) {
+        if let Store::Lazy(lazy) = &self.store {
+            lazy.unlist_dead(id);
+        }
     }
 
     /// `COMMIT` das páginas `[first, first + count)` (já conferidas):
@@ -482,7 +454,7 @@ impl MemoryObject {
                 l.slots[i] = frame.0 | COMMITTED;
                 LAZY_COMMITTED.fetch_add(1, Ordering::Relaxed);
                 // Oculta: só as visões `RAW` a mostram.
-                for space in l.spaces.iter().filter_map(Weak::upgrade) {
+                for space in l.spaces() {
                     space.lock().install(self, page, frame, true)?;
                 }
             }
@@ -521,7 +493,7 @@ impl MemoryObject {
     fn publish_one(&self, l: &mut Lazy, i: usize) -> Result<(), Error> {
         l.slots[i] |= PRESENT;
         let frame = PhysAddr(l.slots[i] & !(PAGE_SIZE - 1));
-        for space in l.spaces.iter().filter_map(Weak::upgrade) {
+        for space in l.spaces() {
             space.lock().install(self, i as u64, frame, false)?;
         }
         Ok(())
@@ -549,7 +521,7 @@ impl MemoryObject {
         let i = usize::try_from(page).unwrap_or(usize::MAX);
         if l.slots.get(i).is_some_and(|s| s & PRESENT != 0) {
             l.slots[i] &= !PRESENT;
-            for space in l.spaces.iter().filter_map(Weak::upgrade) {
+            for space in l.spaces() {
                 space.lock().remove(object, page, false);
             }
         }
@@ -577,7 +549,7 @@ impl MemoryObject {
                 continue;
             }
             Self::hide_one(&mut l, self, page);
-            for space in l.spaces.iter().filter_map(Weak::upgrade) {
+            for space in l.spaces() {
                 space.lock().remove(self, page, true);
             }
             l.slots[i] = 0;
@@ -610,7 +582,7 @@ impl MemoryObject {
                 continue;
             }
             let mut hit = false;
-            for space in l.spaces.iter().filter_map(Weak::upgrade) {
+            for space in l.spaces() {
                 hit |= space.lock().take_accessed(self, page);
             }
             if hit {

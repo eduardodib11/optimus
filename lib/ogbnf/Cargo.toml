@@ -1,0 +1,18 @@
+[package]
+name = "ogbnf"
+description = "Gramática do oie: subconjunto do GBNF, autômato de pilha sobre bytes e máscara de tokens (ADR 0084, item 11; T-826)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dev-dependencies]
+ojson = { path = "../ojson" }
+ops = { path = "../../ai/ops" }
+otoken = { path = "../otoken" }
+
+[lints]
+workspace = true

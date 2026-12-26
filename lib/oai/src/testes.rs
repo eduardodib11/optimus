@@ -1,6 +1,7 @@
 //! Ida e volta dos registros que o IDL não descreve.
 
 use crate::anel::{Confianca, Fim, Forma, Motivo};
+use crate::contexto::{self, Especie, Registro};
 use crate::itens::{Item, Tipo, etiqueta, grava, le};
 
 #[test]
@@ -33,4 +34,25 @@ fn item_vai_e_volta() {
     assert_eq!(grava(&item, &mut buf[..n - 1]), None);
     buf[17] = 3;
     assert_eq!(le(&buf), None);
+}
+
+#[test]
+fn contexto_vai_e_volta() {
+    let mut buf = [0xAA; 64];
+    assert_eq!(contexto::grava_cabeca(1, 512, &mut buf), Some(8));
+    assert_eq!(contexto::le_cabeca(&buf), Some((1, 512)));
+    let r = Registro {
+        especie: Especie::Forma,
+        etiquetas: etiqueta::EXTERNAL,
+        nome: "v_3",
+        texto: "Resumo",
+        tamanho: 2,
+    };
+    let n = contexto::grava(&r, &mut buf).unwrap();
+    assert_eq!(n % 8, 0);
+    assert_eq!(contexto::le(&buf), Some((r, n)));
+    assert_eq!(contexto::le(&buf[..n - 1]), None);
+    assert_eq!(contexto::grava(&r, &mut buf[..n - 1]), None);
+    buf[0] = 10;
+    assert_eq!(contexto::le(&buf), None);
 }

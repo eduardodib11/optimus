@@ -874,7 +874,7 @@
     },
     {
       "nome": "time.now",
-      "descricao": "Data e hora de agora, com o fuso",
+      "descricao": "Data e hora de agora, em UTC",
       "risco": "R0",
       "origem": "SYSTEM",
       "entrada": {
@@ -890,15 +890,25 @@
             "tipo": "integer",
             "descricao": "nanossegundos desde 1970-01-01 UTC"
           },
-          "offset_minutes": {
+          "mono_ns": {
             "tipo": "integer",
-            "minimo": -2147483648,
-            "maximo": 2147483647
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "uncertainty_ns": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "synced": {
+            "tipo": "boolean"
           }
         },
         "obrigatorios": [
           "utc",
-          "offset_minutes"
+          "mono_ns",
+          "uncertainty_ns",
+          "synced"
         ],
         "adicionais": false
       },

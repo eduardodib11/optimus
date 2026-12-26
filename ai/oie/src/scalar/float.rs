@@ -3,7 +3,7 @@
 //! resultado bit a bit, e só o FMA do AVX2 difere.
 
 use crate::float::{Halves, Lanes};
-use crate::quant::f16_to_f32;
+use crate::quant::{Q8_0_BYTES, Q8_0_LEN, f16_to_f32, half_at};
 
 /// Junta as oito somas parciais na ordem em que os blocos o fazem.
 fn reduce(s: Lanes) -> f32 {
@@ -52,6 +52,16 @@ pub fn axpy_f32(y: &mut [Lanes], a: f32, x: &[Lanes]) {
 /// `y += a * x`, com `x` em `F16`.
 pub fn axpy_f16(y: &mut [Lanes], a: f32, x: &[Halves]) {
     each(y, x.iter().map(f16s), |y, x| y + a * x);
+}
+
+/// `y += a * x`, com `x` em blocos `Q8_0`.
+pub fn axpy_q80(y: &mut [[f32; Q8_0_LEN]], a: f32, x: &[[u8; Q8_0_BYTES]]) {
+    for (y, x) in y.iter_mut().zip(x) {
+        let scale = a * half_at(x, 0);
+        for (y, q) in y.iter_mut().zip(&x[2..]) {
+            *y += scale * f32::from(q.cast_signed());
+        }
+    }
 }
 
 /// `y *= x`; o segundo argumento não é usado.

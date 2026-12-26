@@ -450,13 +450,13 @@ fn dns_seguro(
         cli.connect_name(&mut s.buffer, sock.id, "eco.optimus.test", TCP_ECHO_PORT),
         Ok(Ok(()))
     ) {
-        return Err("connect_name por DoT");
+        return Err("connect_name pelo DNS seguro");
     }
     let until = ostd::time::now_ns().saturating_add(DNS_WAIT_NS);
     if dns_event(&mut sock, until)? != (EV_CONNECTED, 0) {
-        return Err("o nome não resolveu pelo DoT");
+        return Err("o nome não resolveu pelo DNS seguro");
     }
-    ostd::debug::print("netcli: dns: nome resolvido por DoT e conectado");
+    ostd::debug::print("netcli: dns: nome resolvido pelo DNS seguro e conectado");
     let _ = cli.close(&mut s.buffer, sock.id);
     let mut sock = open(cli, s, quota, 1, 21)?;
     if !matches!(

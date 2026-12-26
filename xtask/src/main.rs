@@ -71,6 +71,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("svcmgr", "services/svcmgr/src/main.rs", USER_TARGET),
     ("memd", "services/memd/src/main.rs", USER_TARGET),
     ("timed", "services/timed/src/main.rs", USER_TARGET),
+    ("statd", "services/statd/src/main.rs", USER_TARGET),
     ("logd", "services/logd/src/main.rs", USER_TARGET),
     ("pcid", "services/pcid/src/main.rs", USER_TARGET),
     ("acpid", "services/acpid/src/main.rs", USER_TARGET),
@@ -112,12 +113,14 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
     ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
+    ("ai-exec", "ai/exec/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
     ("holo", "lib/holo/src/lib.rs", KERNEL_TARGET),
     ("ogguf", "lib/ogguf/src/lib.rs", KERNEL_TARGET),
     ("opl", "ai/opl/src/lib.rs", KERNEL_TARGET),
+    ("ogbnf", "lib/ogbnf/src/lib.rs", KERNEL_TARGET),
     ("policyd", "services/policyd/src/main.rs", USER_TARGET),
     ("netd", "services/netd/src/main.rs", USER_TARGET),
     ("netcli", "services/netcli/src/main.rs", USER_TARGET),
@@ -126,6 +129,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
     ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
     ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
+    ("ai-planner", "ai/planner/src/main.rs", USER_TARGET),
+    ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -151,6 +156,7 @@ const HOST_TESTED: &[&str] = &[
     "opci",
     "svcmgr",
     "timed",
+    "statd",
     "virtio-core",
     "acpid",
     "mktz",
@@ -168,6 +174,7 @@ const HOST_TESTED: &[&str] = &[
     "holo",
     "ogguf",
     "opl",
+    "ogbnf",
     "policyd",
     "gpu-hal",
     "displayd",
@@ -176,6 +183,8 @@ const HOST_TESTED: &[&str] = &[
     "memcli",
     "oai",
     "oie-roteiro",
+    "ai-exec",
+    "ai-planner",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -218,7 +227,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 13 serviços em Running",
+    "svcmgr: statd em Running",
+    "svcmgr: 14 serviços em Running",
+    // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
+    "statd: cpu=",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -302,6 +314,9 @@ enum Bootfs {
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
+    /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
+    /// lastro do `fscli`.
+    FilesPressure,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
     /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
@@ -321,8 +336,11 @@ impl Bootfs {
             Self::Cockpit => (&["cockpit", "hudcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files => (&["fscli"], &[]),
-            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
+            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
+            Self::Ai => (
+                &["oie-roteiro", "oie-teste", "ai-planner", "planner-teste"],
+                &[],
+            ),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -615,12 +633,13 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "okernel" => &["-C", "code-model=kernel", "-C", "relocation-model=pie"],
         // Binários de usuário: ET_EXEC no endereço de `lib/ostd/user.ld`
         // (o kernel ainda não reloca processos; ASLR de usuário depois).
-        "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
-        | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
-        | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
+        "root" | "hello" | "svcmgr" | "timed" | "statd" | "logd" | "memd" | "pcid" | "acpid"
+        | "devmgr" | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console"
+        | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
+        | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
+        | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
+        | "planner-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -694,7 +713,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 122 MiB), de onde saem também os 96 MiB do `svcmgr`: perto de 20 MiB o
+/// de 125 MiB), de onde saem também os 99 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -717,6 +736,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("hello", "hello"),
     ("svcmgr", "svcmgr"),
     ("timed", "timed"),
+    ("statd", "statd"),
     ("logd", "logd"),
     ("memd", "memd"),
     ("pcid", "pcid"),
@@ -772,6 +792,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("services/keyd/console.toml"));
     }
     if bootfs == Bootfs::Files {
+        // Sem tela: a senha é digitada no console.
+        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+        inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
         inputs.push(root().join("services/fscli/teste.toml"));
     } else if !clients.is_empty() {
@@ -799,11 +822,34 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         if bootfs == Bootfs::Ai {
             inputs.push(root().join("ai/oie-roteiro/teste.toml"));
             inputs.push(root().join("ai/oie-teste/teste.toml"));
+            inputs.push(root().join("ai/planner/teste.toml"));
+            inputs.push(root().join("ai/planner-teste/teste.toml"));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
             inputs.push(dir.join("teste.toml"));
         }
+    }
+    if bootfs == Bootfs::FilesPressure {
+        inputs.retain(|p| {
+            [
+                "memd",
+                "logd",
+                "timed",
+                "devmgr",
+                "pcid",
+                "acpid",
+                "virtio-blk",
+                "virtio-rng",
+                "virtio-console",
+                "storaged",
+                "optfsd",
+            ]
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
+        inputs.push(root().join("services/keyd/console.toml"));
+        inputs.push(root().join("services/fscli/pressao.toml"));
     }
     inputs.sort();
     if inputs.is_empty() {
@@ -981,6 +1027,8 @@ const DISK_KEEP: u8 = 2;
 const DISK_PERSIST: u8 = 3;
 /// Disco zerado com a partição `caos` (T-541).
 const DISK_CAOS: u8 = 4;
+/// Disco com um volume cifrado gravado na `data` (T-814).
+const DISK_FS: u8 = 5;
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -1082,8 +1130,11 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            fs::write(&disk, gpt_disk(renamed)?)
-                .map_err(|e| format!("gravando {}: {e}", disk.display()))?;
+            let mut image = gpt_disk(renamed)?;
+            if DISK_MODE.load(Ordering::SeqCst) == DISK_FS {
+                fs_suite::seed_disk(&mut image)?;
+            }
+            fs::write(&disk, image).map_err(|e| format!("gravando {}: {e}", disk.display()))?;
         }
         cmd.args([
             "-drive",
@@ -1224,6 +1275,8 @@ const CONSOLE_INPUT: &str =
 const PERSIST_FIRST_INPUT: &str =
     "optimus-entrada\nsenha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
 const PERSIST_NEXT_INPUT: &str = "optimus-entrada\nsenha-de-teste\n";
+/// Entrada do console no cenário de arquivos (T-814): só o `keyd` lê.
+const FS_INPUT: &str = "senha-de-teste\n";
 /// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 1 e 2 = as
 /// do cenário cifrado.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
@@ -1261,6 +1314,9 @@ impl ConsoleFeed {
                 match CONSOLE_MODE.load(Ordering::SeqCst) {
                     1 => PERSIST_FIRST_INPUT,
                     2 => PERSIST_NEXT_INPUT,
+                    3 => FS_INPUT,
+                    // Ninguém digita a senha (T-814).
+                    4 => "",
                     _ => CONSOLE_INPUT,
                 }
                 .as_bytes(),
@@ -1573,10 +1629,9 @@ macro_rules! m4_markers {
             // sessão com o servidor DoT e oferece o enlace, e `connect_name`
             // resolve por ele: o nome do eco conecta, e uma resposta com o ID
             // trocado vira "DNS seguro indisponível", sem cair para o claro.
-            "netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada",
             "tlsd: dns: enlace seguro oferecido ao netd",
             "netd: dns: enlace seguro 1 no ar",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: dns: resposta falsa recusada, DNS seguro indisponível",
             // T-854 (ADR 0090, item 8): o `netd` confere a cadeia DNSSEC da
             // zona de teste até a âncora do `netd.dns`.
@@ -1611,7 +1666,8 @@ macro_rules! m4_markers {
 /// o que o aceite de cada um pede.
 const VIRTIO_SCENARIO: Scenario = Scenario {
     name: "drivers do M4: legados e virtio, sem IOMMU",
-    markers: m4_markers!(),
+    // Sem VT-d o enlace é `DoT`; com VT-d, `DoH` (T-853).
+    markers: m4_markers!("netd: dns: servidor DoT 10.0.2.2:47112, consulta em claro negada"),
     forbidden: M4_FORBIDDEN,
     key: Some("a"),
     // O `tlsd` faz handshakes de verdade sob TCG (T-657).
@@ -1628,6 +1684,9 @@ const VIRTIO_IOMMU_SCENARIO: Scenario = Scenario {
         "okernel: remapeamento de interrupções ligado",
         // T-750: os dispositivos param antes de o domínio deles morrer.
         "devmgr: DMA desligado em ",
+        // T-853 (ADR 0090, item 7): neste boot o `netd.dns` manda usar DoH,
+        // e o `connect_name` resolve pelo servidor do host por HTTPS.
+        "netd: dns: servidor DoH 10.0.2.2:47115, consulta em claro negada",
     ),
     forbidden: M4_IOMMU_FORBIDDEN,
     ..VIRTIO_SCENARIO
@@ -2228,7 +2287,12 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         match opts.bootfs {
             Bootfs::Default | Bootfs::Drivers => shoot_gpu(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Pressure | Bootfs::Pages | Bootfs::NoPolicy | Bootfs::Files | Bootfs::Ai => {}
+            Bootfs::Pressure
+            | Bootfs::Pages
+            | Bootfs::NoPolicy
+            | Bootfs::Files
+            | Bootfs::FilesPressure
+            | Bootfs::Ai => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -3114,7 +3178,8 @@ fn check_orphan_release(serial: &str) -> Result {
     Ok(())
 }
 
-/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+/// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
+/// dublê do `oie`.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3126,10 +3191,16 @@ fn ai(opts: &Options) -> Result {
         name: "IA: Infer@1 no dublê",
         markers: &[
             "oie-teste: Infer@1 ok",
+            "planner-teste: Planner@1 ok",
             "memd: encerrado",
             "okernel: root terminou",
         ],
-        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-teste: falhou",
+            "planner-teste: falhou",
+        ],
         rounds: None,
         hello: false,
         key: None,
@@ -3986,7 +4057,7 @@ fn caos_tlsd(opts: &Options) -> Result {
             "netcli: caos-tls: tlsd de volta, GET ok",
             "netd: intermediario ",
             "netcli: caos-tls: 0 orfao(s) fechado(s)",
-            "netcli: dns: nome resolvido por DoT e conectado",
+            "netcli: dns: nome resolvido pelo DNS seguro e conectado",
             "netcli: firewall: limite de sockets contido",
         ],
         forbidden: &[
@@ -4113,8 +4184,15 @@ const TEST_NETD_DNS: &str = "dot=10.0.2.2:47112 nome=tls.optimus.test \
     pin=d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8eb72029 claro=nega \
     ancora=49957:13:ef2e3d9f101b5ed39145102b8f8f7028054d71556aadc7df09bb0c1557f9670d";
 
+/// O mesmo `netd.dns` com o `DoH` do `tlshost` (porta base + 6) no lugar do
+/// `DoT` (T-853), usado no boot com VT-d: as duas formas do enlace rodam no
+/// `test virtio`.
+fn test_netd_doh() -> String {
+    TEST_NETD_DNS.replace("dot=10.0.2.2:47112", "doh=10.0.2.2:47115")
+}
+
 /// Pacotes de rede e TLS testados no host.
-const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509"];
+const NET_PACKAGES: &[&str] = &["onet", "odot", "otls", "ox509", "ohttp"];
 
 /// T-673: a suíte de rede (`cargo xtask test net`) e, com `net-isolamento`,
 /// o aceite de segurança da T-672. Roda os testes do host da pilha e o boot
@@ -4197,7 +4275,7 @@ fn virtio_iommu(opts: &Options) -> Result {
         // segundos a mais sob TCG.
         window: Some(300_000),
         hostfwd: HostScan::forwards(),
-        dns: Some(TEST_NETD_DNS.into()),
+        dns: Some(test_netd_doh()),
         ..opts.clone()
     };
     let scan = HostScan::start();
@@ -4641,8 +4719,8 @@ impl HostTls {
             .spawn()
             .map_err(|e| format!("subindo {}: {e}", bin.display()))?;
         let me = Self { child };
-        // Espera as quatro portas atenderem.
-        for n in 0..4 {
+        // Espera as cinco portas atenderem.
+        for n in [0, 1, 2, 3, 6] {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], HOST_TLS_PORT + n));
             let up = (0..100).any(|_| {
                 std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() || {
@@ -5458,7 +5536,9 @@ mod tests {
                   info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: statd em Running\r\n\
+                  info  [7376636d] svcmgr: 14 serviços em Running\r\n\
+                  info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

@@ -231,8 +231,8 @@ impl<'a> Net<'a> {
         stack.start_dhcp();
         stack.start_ipv6();
         let mut table = Box::new(Table::new());
-        // O resolvedor só fala por DoT: sem `netd.dns`, nada sai em claro.
-        table.set_dns(dns.dot.map(|d| (d.ip, d.port)), dns.plain);
+        // O resolvedor só fala por DoT ou DoH: sem `netd.dns`, nada sai em claro.
+        table.set_dns(dns.upstream.map(|d| (d.ip, d.port)), dns.plain);
         // Toda resposta passa pelo DNSSEC (T-854; ADR 0090, item 8).
         table.set_dnssec(dns.anchor);
         Ok(Self {
@@ -518,7 +518,7 @@ impl<'a> Net<'a> {
         wake: Handle,
     ) -> Result<u32, SocketError> {
         self.dns_allowed(badge)?;
-        if self.dns.config().dot.is_none() {
+        if self.dns.config().upstream.is_none() {
             return Err(SocketError::NoRoute);
         }
         let now = ostd::time::now_ns();
@@ -707,7 +707,7 @@ impl Socket for Net<'_> {
         ctx: &crate::socket_servidor::Contexto,
     ) -> Result<DnsUpstream, SocketError> {
         self.dns_allowed(ctx.badge)?;
-        let up = self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        let up = self.dns.config().upstream.ok_or(SocketError::NoRoute)?;
         Ok(DnsUpstream {
             ip: u32::from_be_bytes(up.ip),
             port: up.port,
@@ -716,13 +716,13 @@ impl Socket for Net<'_> {
 
     fn dns_name(&mut self, ctx: &crate::socket_servidor::Contexto) -> Result<&[u8], SocketError> {
         self.dns_allowed(ctx.badge)?;
-        self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        self.dns.config().upstream.ok_or(SocketError::NoRoute)?;
         Ok(self.dns.name_bytes())
     }
 
     fn dns_pin(&mut self, ctx: &crate::socket_servidor::Contexto) -> Result<&[u8], SocketError> {
         self.dns_allowed(ctx.badge)?;
-        self.dns.config().dot.ok_or(SocketError::NoRoute)?;
+        self.dns.config().upstream.ok_or(SocketError::NoRoute)?;
         Ok(self.dns.pin_bytes())
     }
 

@@ -1,5 +1,5 @@
-//! A HUD Spec na tela (T-719; ADR 0077): cada painel vira um cartão do
-//! `holo`. O validador (`ohud`) já recusou o que não cabe no esquema; aqui
+//! A HUD Spec na tela (T-719; ADR 0077): a spec é um cartão (`cartao`) e
+//! cada painel dela, um quadro do `holo` dentro dele. O validador (`ohud`) já recusou o que não cabe no esquema; aqui
 //! só se corta o que não cabe na tela.
 //!
 //! Painel com `fonte` cujo token não veio mostra isso, e o de tipo errado,
@@ -11,21 +11,24 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::cartao::BARRA;
 use crate::fontes::{Resolvido, imagem, resolver};
 use crate::modo::Cockpit;
 use forge::Color;
-use holo::{Align, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
+use holo::{Align, Border, Dim, Direction, Kind, NodeId, Style, Theme, Tree};
 use ohud::token::Snapshot;
 use ohud::{
     Body, Cell, ChartKind, Data, Emphasis, Layout, Number, Panel, ProgressValue, Spec, TextLevel,
 };
 
-/// Caracteres por linha num cartão da largura da tela.
+/// Caracteres por linha num painel da largura da tela.
 const COLUNAS: usize = 72;
 /// Linhas de texto por cartão.
 const LINHAS: usize = 6;
 /// Barras de um gráfico (os últimos pontos).
 const BARRAS: usize = 32;
+/// Respiro entre a borda do cartão e os painéis, em px lógicos.
+const DENTRO: i32 = 8;
 /// Pontos de um gráfico de linha ou de área (os últimos).
 const PONTOS: usize = 120;
 /// Largura da barra de progresso e altura do gráfico, em px lógicos.
@@ -90,7 +93,7 @@ pub(crate) struct Alvo {
     pub segue: bool,
 }
 
-/// O cartão de um painel em construção.
+/// O quadro de um painel em construção.
 struct Cartao<'a> {
     arvore: &'a mut Tree,
     no: NodeId,
@@ -339,8 +342,17 @@ impl Cartao<'_> {
     }
 }
 
-/// Põe o título da spec e um cartão por painel dentro de `pai`, que tem
-/// `largura` px lógicos.
+/// Os nós do cartão de uma spec.
+pub(crate) struct Montado {
+    /// O lugar da barra de título, que o `cartao` desenha.
+    pub barra: NodeId,
+    /// Os painéis.
+    pub corpo: NodeId,
+    pub alvos: Vec<Alvo>,
+}
+
+/// Põe o lugar da barra de título e os painéis da spec dentro de `pai`, que
+/// tem `largura` px lógicos.
 pub(crate) fn montar(
     a: &mut Tree,
     pai: NodeId,
@@ -348,34 +360,44 @@ pub(crate) fn montar(
     spec: &Spec,
     cockpit: &Cockpit,
     largura: i32,
-) -> Option<Vec<Alvo>> {
+) -> Option<Montado> {
     let mut alvos = Vec::new();
-    let titulo = Kind::Text {
-        text: corta(&spec.title, COLUNAS / 2),
-        size: 20,
-        color: tema.accent,
+    let barra = Style {
+        height: Dim::Px(BARRA),
+        ..Style::default()
     };
-    a.add(pai, titulo, Style::default()).ok()?;
+    let barra = a.add(pai, Kind::Box, barra).ok()?;
+    let corpo = Style {
+        direction: Direction::Column,
+        padding: holo::Edges::all(DENTRO),
+        gap: 6,
+        ..Style::default()
+    };
+    let corpo = a.add(pai, Kind::Box, corpo).ok()?;
+    let largura = largura - 2 * DENTRO;
     let por_linha = match spec.layout {
         Layout::Column => 1,
         Layout::Row => spec.panels.len().min(4),
         Layout::Grid => 2,
     };
     let n = i32::try_from(por_linha.max(1)).ok()?;
-    let cartao = (largura - 6 * (n - 1)) / n;
+    let painel = (largura - 6 * (n - 1)) / n;
     for grupo in spec.panels.chunks(por_linha.max(1)) {
         let linha = Style {
             gap: 6,
             ..Style::default()
         };
-        let linha = a.add(pai, Kind::Box, linha).ok()?;
+        let linha = a.add(corpo, Kind::Box, linha).ok()?;
         for p in grupo {
             let estilo = Style {
                 direction: Direction::Column,
-                width: Dim::Px(cartao),
+                width: Dim::Px(painel),
                 padding: holo::Edges::all(6),
                 gap: 2,
-                background: Some(tema.surface),
+                border: Some(Border {
+                    width: tema.border_width,
+                    color: tema.border,
+                }),
                 radius: tema.radius,
                 clip: true,
                 ..Style::default()
@@ -387,7 +409,7 @@ pub(crate) fn montar(
                 tema,
                 colunas: COLUNAS / por_linha.max(1),
                 linhas: 0,
-                largura: cartao - 12,
+                largura: painel - 12,
                 alvos: &mut alvos,
                 ultimo: None,
             };
@@ -395,10 +417,14 @@ pub(crate) fn montar(
                 c.linha(t, 14, tema.accent_2)?;
                 c.linhas = 0;
             }
-            c.painel(p, &spec.id, cockpit, cartao - 12)?;
+            c.painel(p, &spec.id, cockpit, painel - 12)?;
         }
     }
-    Some(alvos)
+    Some(Montado {
+        barra,
+        corpo,
+        alvos,
+    })
 }
 
 #[cfg(test)]
@@ -435,11 +461,11 @@ mod tests {
             let mut a = Tree::new(Style::default());
             let raiz = a.root();
             montar(&mut a, raiz, &tema, &spec, &Cockpit::default(), 600).unwrap();
-            // raiz, título, fileira, cartão, nome da série, gráfico, barras.
+            // raiz, barra, corpo, fileira, painel, nome da série, gráfico, barras.
             a.len()
         };
-        assert_eq!(arvore("barras"), 9);
-        assert_eq!(arvore("linha"), 6);
-        assert_eq!(arvore("area"), 6);
+        assert_eq!(arvore("barras"), 10);
+        assert_eq!(arvore("linha"), 7);
+        assert_eq!(arvore("area"), 7);
     }
 }

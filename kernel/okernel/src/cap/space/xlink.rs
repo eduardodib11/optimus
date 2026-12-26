@@ -5,7 +5,13 @@
 //! índice e a geração do slot) e o da original, a lista dos filhos remotos.
 //! Os elos ficam numa tabela à parte, ordenada por índice de slot, para não
 //! aumentar todos os slots; cada entrada e cada filho remoto são cobrados
-//! da cota do `CapSpace` que os guarda.
+//! da cota do `CapSpace` que os guarda, pela capacidade dos vetores.
+//!
+//! A referência fraca de um elo mantém no heap o bloco da outra tabela
+//! mesmo depois de ela morrer e devolver a própria cobrança. Por isso cada
+//! elo paga também esse bloco ([`CapSpace::PINNED_BYTES`]), esteja a outra
+//! tabela viva ou não: senão um serviço em laço (copiar para uma tabela nova
+//! e apagar as duas) encheria o heap do kernel quase sem gastar cota (T-860).
 //!
 //! Como um par (índice, geração) nunca volta a valer num `CapSpace`, um elo
 //! vencido (o slot do outro lado foi liberado, ou a tabela morreu) é
@@ -26,6 +32,7 @@ use kabi::{CAPSPACE_SLOTS_PER_LEVEL, Error, Handle};
 
 use super::{Cap, CapObject, CapSpace, NIL};
 use crate::cap::Object;
+use crate::cap::object::object_bytes;
 use crate::sync::SpinLock;
 
 /// Um slot de outro `CapSpace`, como o elo o vê.
@@ -112,11 +119,26 @@ impl<const N: usize, O: CapObject> fmt::Debug for XLinks<N, O> {
     }
 }
 
+impl<const N: usize, O: CapObject> XLinks<N, O> {
+    /// Bytes cobrados pelos elos da entrada, fora a própria entrada: o vetor
+    /// dos filhos e os blocos das tabelas que os elos seguram.
+    fn bytes(&self) -> u64 {
+        let refs = self.children.len() + usize::from(self.parent.is_some());
+        self.children.capacity() as u64 * CapSpace::<N, O>::XREF_BYTES
+            + refs as u64 * CapSpace::<N, O>::PINNED_BYTES
+    }
+}
+
 impl<const N: usize, O: CapObject> CapSpace<N, O> {
-    /// Bytes cobrados por entrada da tabela de elos remotos.
+    /// Bytes cobrados por lugar na tabela de elos remotos.
     const XENTRY_BYTES: u64 = size_of::<XLinks<N, O>>() as u64;
-    /// Bytes cobrados por filho remoto.
+    /// Bytes cobrados por lugar na lista de filhos remotos de um slot.
     const XREF_BYTES: u64 = size_of::<XRef<N, O>>() as u64;
+    /// Bytes que um elo segura no heap depois de a outra tabela morrer: o
+    /// bloco do `Arc` dela, que só volta com a última referência fraca. Vai
+    /// arredondado como o slab o arredonda: são muitos blocos iguais, e a
+    /// diferença, somada, passaria da reserva do kernel.
+    const PINNED_BYTES: u64 = object_bytes::<SpinLock<Self>>().next_power_of_two();
 
     fn xfind(&self, index: u32) -> Result<usize, usize> {
         self.xlinks.binary_search_by_key(&index, |e| e.index)
@@ -131,11 +153,8 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
         let at = match self.xfind(index) {
             Ok(at) => at,
             Err(at) => {
-                self.charge.grow(Self::XENTRY_BYTES)?;
-                if self.xlinks.try_reserve(1).is_err() {
-                    self.charge.shrink(Self::XENTRY_BYTES);
-                    return Err(Error::QuotaExceeded);
-                }
+                self.charge
+                    .reserve(&mut self.xlinks, 1, Self::XENTRY_BYTES)?;
                 self.xlinks.insert(
                     at,
                     XLinks {
@@ -156,9 +175,19 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
             && self.xlinks[at].parent.is_none()
             && self.xlinks[at].children.is_empty()
         {
-            self.xlinks.remove(at);
-            self.charge.shrink(Self::XENTRY_BYTES);
+            self.xremove(at);
         }
+    }
+
+    /// Tira a entrada `at`, com os elos dela, e devolve o que custavam.
+    fn xremove(&mut self, at: usize) {
+        let entry = self.xlinks.remove(at);
+        let bytes = entry.bytes();
+        // A memória volta ao heap antes de os bytes voltarem à cota.
+        drop(entry);
+        self.charge.shrink(bytes);
+        self.charge
+            .release_spare(&mut self.xlinks, Self::XENTRY_BYTES);
     }
 
     /// Índice do slot de `h` (só capabilities, não marcadores).
@@ -241,20 +270,34 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     ///
     /// # Errors
     ///
-    /// [`Error::QuotaExceeded`] sem cota ou memória para a entrada;
+    /// [`Error::QuotaExceeded`] sem cota ou memória para o elo;
     /// [`Error::InvalidArgument`] se `index` tiver pai local.
     pub fn set_xparent(&mut self, index: u32, parent: XRef<N, O>) -> Result<(), Error> {
         if self.slot(index).parent != NIL {
             return Err(Error::InvalidArgument);
         }
-        self.xentry(index)?.parent = Some(parent);
+        self.charge.grow(Self::PINNED_BYTES)?;
+        let entry = match self.xentry(index) {
+            Ok(entry) => entry,
+            Err(e) => {
+                self.charge.shrink(Self::PINNED_BYTES);
+                return Err(e);
+            }
+        };
+        let old = entry.parent.replace(parent);
+        if old.is_some() {
+            drop(old);
+            self.charge.shrink(Self::PINNED_BYTES);
+        }
         Ok(())
     }
 
     /// Esquece o pai remoto de `index`.
     pub fn clear_xparent(&mut self, index: u32) {
         if let Ok(at) = self.xfind(index) {
-            self.xlinks[at].parent = None;
+            if self.xlinks[at].parent.take().is_some() {
+                self.charge.shrink(Self::PINNED_BYTES);
+            }
             self.xprune(index);
         }
     }
@@ -266,28 +309,32 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     ///
     /// [`Error::QuotaExceeded`] sem cota ou memória.
     pub fn add_xchild(&mut self, index: u32, child: XRef<N, O>) -> Result<(), Error> {
-        let mut dead = 0;
         if let Ok(at) = self.xfind(index) {
             let children = &mut self.xlinks[at].children;
             let before = children.len();
             children.retain(|c| !c.dead());
-            dead = before - children.len();
-        }
-        self.charge.shrink(dead as u64 * Self::XREF_BYTES);
-        self.charge.grow(Self::XREF_BYTES)?;
-        let entry = match self.xentry(index) {
-            Ok(entry) => entry,
-            Err(e) => {
-                self.charge.shrink(Self::XREF_BYTES);
-                return Err(e);
+            let dead = (before - children.len()) as u64;
+            self.charge.shrink(dead * Self::PINNED_BYTES);
+            if dead > 0 {
+                self.charge.release_spare(children, Self::XREF_BYTES);
             }
-        };
-        if entry.children.try_reserve(1).is_err() {
-            self.charge.shrink(Self::XREF_BYTES);
-            self.xprune(index);
-            return Err(Error::QuotaExceeded);
         }
-        entry.children.push(child);
+        self.charge.grow(Self::PINNED_BYTES)?;
+        let added = self.push_xchild(index, child);
+        if added.is_err() {
+            self.charge.shrink(Self::PINNED_BYTES);
+            self.xprune(index);
+        }
+        added
+    }
+
+    /// Põe `child`, com o bloco dele já pago, na entrada de `index`.
+    fn push_xchild(&mut self, index: u32, child: XRef<N, O>) -> Result<(), Error> {
+        self.xentry(index)?;
+        let at = self.xfind(index).map_err(|_| Error::InvalidHandle)?;
+        let children = &mut self.xlinks[at].children;
+        self.charge.reserve(children, 1, Self::XREF_BYTES)?;
+        children.push(child);
         Ok(())
     }
 
@@ -308,7 +355,8 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
             return false;
         };
         children.swap_remove(i);
-        self.charge.shrink(Self::XREF_BYTES);
+        self.charge.shrink(Self::PINNED_BYTES);
+        self.charge.release_spare(children, Self::XREF_BYTES);
         self.xprune(index);
         true
     }
@@ -323,8 +371,10 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
                     && c.generation == child.generation
             })
         {
-            self.xlinks[at].children.swap_remove(0);
-            self.charge.shrink(Self::XREF_BYTES);
+            let children = &mut self.xlinks[at].children;
+            children.swap_remove(0);
+            self.charge.shrink(Self::PINNED_BYTES);
+            self.charge.release_spare(children, Self::XREF_BYTES);
             self.xprune(index);
         }
     }
@@ -347,10 +397,7 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
     pub fn free_leaf(&mut self, index: u32) -> Option<Cap<O>> {
         debug_assert!(!self.has_children(index));
         if let Ok(at) = self.xfind(index) {
-            let children = self.xlinks[at].children.len() as u64;
-            self.xlinks.remove(at);
-            self.charge
-                .shrink(Self::XENTRY_BYTES + children * Self::XREF_BYTES);
+            self.xremove(at);
         }
         if self.revoking == Some(index) {
             self.revoking = None;
@@ -376,6 +423,12 @@ impl<const N: usize, O: CapObject> CapSpace<N, O> {
             if e.parent.is_some() && self.slot(e.index).parent != NIL {
                 return Err("pai remoto em slot com pai local");
             }
+        }
+        let xlinks = self.xlinks.capacity() as u64 * Self::XENTRY_BYTES
+            + self.xlinks.iter().map(XLinks::bytes).sum::<u64>();
+        let leaves = self.leaves.len() as u64 * Self::LEAF_BYTES;
+        if self.charge.bytes() != Self::OBJECT_BYTES + leaves + xlinks {
+            return Err("cobrança diferente do que a tabela ocupa");
         }
         Ok(())
     }
