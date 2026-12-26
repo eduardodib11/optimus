@@ -40,6 +40,9 @@ const INPUT_VA: u64 = 0x32_0000_0000;
 const WAIT_NS: u64 = 10_000_000_000;
 const CALL_NS: u64 = 200_000_000;
 const PERIODO_NS: u64 = 1_000_000_000;
+/// Leituras seguidas do `statd` que podem falhar antes de a última linha
+/// deixar de valer: ele tem uma thread só e às vezes demora a atender.
+const FALHAS: u8 = 5;
 /// De quanto em quanto o teclado é lido.
 const TECLADO_NS: u64 = 30_000_000;
 const MINUTO_NS: i64 = 60_000_000_000;
@@ -71,12 +74,16 @@ struct Statd {
     ep: Option<Handle>,
     cursor: u64,
     linha: Option<Rows>,
+    falhas: u8,
+    /// O `xtask` já pode ler no registro que o retrato veio do `statd`.
+    avisou: bool,
     /// Fora do manifesto: não adianta insistir.
     ausente: bool,
 }
 
 impl Statd {
-    /// A linha de agora; uma falha solta o endpoint, para ligar de novo.
+    /// A linha de agora. Uma falha solta o endpoint, para ligar de novo, e
+    /// guarda a linha anterior por [`FALHAS`] leituras.
     fn ler(&mut self, s: &mut Session) -> Option<&Rows> {
         if self.ep.is_none() && !self.ausente {
             let until = now_ns().saturating_add(CALL_NS);
@@ -86,19 +93,19 @@ impl Statd {
                 _ => {}
             }
         }
-        let ep = self.ep?;
-        if let Some((cursor, dados)) = hud::ler(s, ep, self.cursor) {
-            self.cursor = cursor;
+        if let Some((cursor, dados)) = self.ep.and_then(|ep| hud::ler(s, ep, self.cursor)) {
+            (self.cursor, self.falhas) = (cursor, 0);
             if let Ok(Snapshot::Table(t)) = token::decode(&dados) {
-                if self.linha.is_none() {
-                    // O `xtask` confere que o Repouso lê do `statd`.
-                    ostd::debug::print("cockpit: estado do statd");
-                }
                 self.linha = Some(t);
             }
         } else {
-            let _ = ostd::cap::delete(ep);
-            (self.ep, self.linha) = (None, None);
+            if let Some(ep) = self.ep.take() {
+                let _ = ostd::cap::delete(ep);
+            }
+            self.falhas = self.falhas.saturating_add(1);
+            if self.falhas >= FALHAS {
+                self.linha = None;
+            }
         }
         self.linha.as_ref()
     }
@@ -125,8 +132,11 @@ fn ler(s: &mut Session, statd: &mut Statd, boot: Option<(i64, u64)>) -> Estado {
         dma_isolado: ostd::dev::dma_isolated().unwrap_or(false),
         minuto,
     };
-    if let Some(linha) = statd.ler(s) {
-        estado.aplicar(linha);
+    let aplicou = statd.ler(s).is_some_and(|linha| estado.aplicar(linha));
+    if aplicou && !statd.avisou {
+        // O `xtask` confere que o Repouso lê do `statd`.
+        ostd::debug::print("cockpit: estado do statd");
+        statd.avisou = true;
     }
     estado
 }
@@ -340,7 +350,13 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
         mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
             let e = ler(s, &mut statd, boot);
-            mudou |= estado != Some(e);
+            // Só o Repouso mostra a carga, que oscila o tempo todo: fora
+            // dele ela não vale um quadro novo.
+            let visivel = |e: Estado| match cockpit.modo {
+                Modo::Repouso => e,
+                _ => Estado { cpu: 0, ..e },
+            };
+            mudou |= estado.map(visivel) != Some(visivel(e));
             estado = Some(e);
             let antes = cockpit.modo;
             cockpit.estado(&e);
