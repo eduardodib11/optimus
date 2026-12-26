@@ -17,6 +17,7 @@ bench = false
 [dependencies]
 forge = { path = "../../lib/forge" }
 holo = { path = "../../lib/holo" }
+oai = { path = "../../lib/oai" }
 ofont = { path = "../../lib/ofont" }
 oinput = { path = "../../lib/oinput" }
 ohud = { path = "../../lib/ohud" }

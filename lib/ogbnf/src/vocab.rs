@@ -13,6 +13,9 @@ pub(crate) struct Node {
     ids: u32,
 }
 
+/// Tokens para que se reserva lugar antes de contá-los (o teto do `otoken`).
+const MAX_HINT: usize = 1 << 20;
+
 /// Os tokens de um modelo, prontos para a máscara.
 pub struct Vocabulary {
     pub(crate) nodes: Vec<Node>,
@@ -29,23 +32,34 @@ impl Vocabulary {
     /// ou fora da lista (os de controle) nunca entra na máscara.
     #[must_use]
     pub fn new<'a>(tokens: impl IntoIterator<Item = (u32, &'a [u8])>) -> Self {
-        let mut tokens: Vec<(&[u8], u32)> = tokens
-            .into_iter()
-            .filter(|(_, b)| !b.is_empty() && b.len() <= Self::MAX_TOKEN)
-            .map(|(id, b)| (b, id))
-            .collect();
+        let source = tokens.into_iter();
+        let most = source.size_hint().1.unwrap_or(0).min(MAX_HINT);
+        let mut tokens: Vec<(&[u8], u32)> = Vec::with_capacity(most);
+        tokens.extend(
+            source
+                .filter(|(_, b)| !b.is_empty() && b.len() <= Self::MAX_TOKEN)
+                .map(|(id, b)| (b, id)),
+        );
         tokens.sort_unstable();
+        // Os vetores nascem do tamanho certo: um nó por byte que o token não
+        // divide com o anterior.
+        let mut last: &[u8] = &[];
+        let mut nodes = 0;
+        for &(bytes, _) in &tokens {
+            nodes += bytes.len() - shared(bytes, last);
+            last = bytes;
+        }
         let size = tokens.iter().map(|t| t.1 as usize + 1).max().unwrap_or(0);
         let mut vocabulary = Self {
-            nodes: Vec::new(),
-            ids: Vec::new(),
+            nodes: Vec::with_capacity(nodes),
+            ids: Vec::with_capacity(tokens.len()),
             size,
         };
         // Os nós abertos, um por byte do token anterior.
         let mut open: Vec<usize> = Vec::new();
         let mut last: &[u8] = &[];
         for (bytes, id) in tokens {
-            let shared = bytes.iter().zip(last).take_while(|(a, b)| a == b).count();
+            let shared = shared(bytes, last);
             vocabulary.close(&mut open, shared);
             for (depth, &byte) in (1u16..).zip(bytes).skip(shared) {
                 open.push(vocabulary.nodes.len());
@@ -79,6 +93,11 @@ impl Vocabulary {
             .map_or(self.ids.len(), |n| n.ids as usize);
         &self.ids[from..to]
     }
+}
+
+/// Bytes do começo que `a` e `b` têm iguais.
+fn shared(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
 /// Os índices cabem: um vocabulário com 4 Gi de nós não cabe na memória.

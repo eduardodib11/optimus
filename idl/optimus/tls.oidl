@@ -25,7 +25,7 @@
 // nome (T-852): o `netd` o resolve (`connect_name`, até 64 bytes), e a
 // política do cliente e o bloqueio de endereço interno (*DNS rebinding*) são
 // os dele. Nome que não resolve, ou só para endereço interno, falha com 8. `pin` vazio usa as raízes do
-// sistema e exige hora de parede sincronizada (`ClockUnsynced` senão); com 64
+// sistema e exige hora de parede válida no `timed` (`ClockUnsynced` senão); com 64
 // dígitos hexadecimais, é o SHA-256 do SPKI do servidor: a cadeia e o relógio
 // deixam de importar (item 7). O OCSP grampeado vale como a ADR 0071, item 6.
 package optimus.net @1.0;

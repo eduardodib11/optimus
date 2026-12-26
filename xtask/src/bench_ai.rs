@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::bench::{GATE_PCT, Meta, meta, metrics_comment, parse_metrics};
-use super::{Bootfs, Options, Result, SCENARIOS, Scenario};
+use super::{Bootfs, Options, Result, SCENARIOS, SERVICOS_OIE, Scenario, so_os_servicos};
 use super::{boot_scenario, build_test, kvm_usable, modelos, root};
 
 /// O perfil e as metas do SDD 15.2.
@@ -58,6 +58,20 @@ const BASIC: Perfil = Perfil {
     pico_mib: None,
     prazo: Duration::from_mins(55),
 };
+
+/// Os manifestos do bench: os do `oie`, o do cliente e, no Básico, os do
+/// `modeld` e do `oie` com as cotas do 3B.
+pub fn manifestos(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    so_os_servicos(inputs, SERVICOS_OIE);
+    let dir = root().join("ai/oie-teste");
+    inputs.push(dir.join("bench.toml"));
+    if bootfs == Bootfs::BenchAiBasic {
+        inputs
+            .retain(|p| !p.ends_with("modeld/manifest.toml") && !p.ends_with("oied/manifest.toml"));
+        let dir = dir.join("bench-basico");
+        inputs.extend([dir.join("modeld.toml"), dir.join("oied.toml")]);
+    }
+}
 
 /// O que o convidado e o kernel dizem.
 #[derive(Debug, PartialEq, Eq)]
