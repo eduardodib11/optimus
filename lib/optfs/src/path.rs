@@ -1,10 +1,16 @@
-//! Caminhos e listagem do contrato `Directory` (`idl/optimus/fs.oidl`,
-//! T-814): caminho sempre relativo a uma pasta, e a listagem empacotada em
+//! Caminhos, listagem e lixeira do contrato `Directory`
+//! (`idl/optimus/fs.oidl`, T-814 e T-815): caminho sempre relativo a uma pasta, e a listagem empacotada em
 //! bytes, porque o `oidlc` ainda não devolve `vec` de `struct`.
 
+use alloc::format;
+use alloc::string::String;
 use optfs_format::Sha256;
 
+use crate::fs::MAX_NAME;
 use crate::{BlockIo, Fs, FsError, ObjKind, Tx};
+
+/// Pasta da lixeira, na raiz da pasta do usuário (ADR 0083, item 5).
+pub const TRASH: &str = ".lixeira";
 
 /// Bytes de uma entrada antes do nome: tipo, tamanho e tamanho do nome.
 const CABECA: usize = 10;
@@ -28,6 +34,198 @@ pub fn resolve<IO: BlockIo, H: Sha256>(
     nomes().try_fold((dir, ObjKind::Dir), |(obj, _), nome| {
         fs.lookup(tx, obj, nome)?.ok_or(FsError::NotFound)
     })
+}
+
+/// Separa `path` na pasta que o contém (resolvida a partir de `root`) e no
+/// nome. `""`, a própria pasta, não tem nome: [`FsError::BadName`].
+fn parent<'p, IO: BlockIo, H: Sha256>(
+    fs: &Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &'p str,
+) -> Result<(u64, &'p str), FsError> {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    // Um caminho começado por `/` deixaria `dir` vazio.
+    if matches!(name, "" | "." | "..") || path.starts_with('/') {
+        return Err(FsError::BadName);
+    }
+    match resolve(fs, tx, root, dir)? {
+        (obj, ObjKind::Dir) => Ok((obj, name)),
+        _ => Err(FsError::NotDir),
+    }
+}
+
+/// Cria o arquivo vazio `path`.
+///
+/// # Errors
+/// [`FsError::Exists`], [`FsError::BadName`], [`FsError::NotFound`] (falta a
+/// pasta), [`FsError::NotDir`].
+pub fn create<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &str,
+) -> Result<u64, FsError> {
+    let (dir, name) = parent(fs, tx, root, path)?;
+    fs.create_file(tx, dir, name)
+}
+
+/// Cria a pasta `path`.
+///
+/// # Errors
+/// Como [`create`].
+pub fn mkdir<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &str,
+) -> Result<u64, FsError> {
+    let (dir, name) = parent(fs, tx, root, path)?;
+    fs.mkdir(tx, dir, name)
+}
+
+/// Apaga de vez o arquivo ou a pasta vazia `path`.
+///
+/// # Errors
+/// [`FsError::NotFound`], [`FsError::NotEmpty`], [`FsError::BadName`].
+pub fn remove<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &str,
+) -> Result<(), FsError> {
+    let (dir, name) = parent(fs, tx, root, path)?;
+    fs.unlink(tx, dir, name)
+}
+
+/// Move `from` para `to`, sem sobrescrever. Uma pasta não vai para dentro de
+/// si mesma ([`FsError::BadName`]).
+///
+/// # Errors
+/// [`FsError::NotFound`], [`FsError::Exists`], [`FsError::BadName`],
+/// [`FsError::NotDir`].
+pub fn rename<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    from: &str,
+    to: &str,
+) -> Result<(), FsError> {
+    // Sem link e sem `..`, estar dentro é ter `from/` no começo.
+    if to.strip_prefix(from).is_some_and(|r| r.starts_with('/')) {
+        return Err(FsError::BadName);
+    }
+    let (dir, name) = parent(fs, tx, root, from)?;
+    let (to_dir, to_name) = parent(fs, tx, root, to)?;
+    fs.rename_entry(tx, dir, name, to_dir, to_name)
+}
+
+/// Primeiro `nome~N` que não existe em `dir`, encurtando `nome` para caber.
+fn free_name<IO: BlockIo, H: Sha256>(
+    fs: &Fs,
+    tx: &mut Tx<'_, IO, H>,
+    dir: u64,
+    name: &str,
+) -> Result<String, FsError> {
+    let mut n = 1u32;
+    loop {
+        let suffix = format!("~{n}");
+        let mut end = name.len().min(MAX_NAME - suffix.len());
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let candidate = format!("{}{suffix}", &name[..end]);
+        if fs.lookup(tx, dir, &candidate)?.is_none() {
+            return Ok(candidate);
+        }
+        n = n.checked_add(1).ok_or(FsError::Exists)?;
+    }
+}
+
+/// Garante as pastas de `dirs` (um caminho) a partir de `from`. Um arquivo no
+/// meio do caminho é posto de lado com outro nome.
+fn ensure_dirs<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    from: u64,
+    dirs: &str,
+) -> Result<u64, FsError> {
+    let mut at = from;
+    for name in dirs.split('/').filter(|n| !n.is_empty()) {
+        at = match fs.lookup(tx, at, name)? {
+            Some((obj, ObjKind::Dir)) => obj,
+            Some(_) => {
+                let aside = free_name(fs, tx, at, name)?;
+                fs.rename_entry(tx, at, name, at, &aside)?;
+                fs.mkdir(tx, at, name)?
+            }
+            None => fs.mkdir(tx, at, name)?,
+        };
+    }
+    Ok(at)
+}
+
+/// Se `path` é a própria lixeira ou está nela.
+fn in_trash(path: &str) -> bool {
+    path.split('/').next() == Some(TRASH)
+}
+
+/// Move `path` para `.lixeira/path`, dentro de `root`. Se já houver um lá com
+/// o mesmo caminho, o antigo vira `nome~N` e o novo fica com o nome.
+///
+/// # Errors
+/// [`FsError::NotFound`]; [`FsError::BadName`] para a lixeira e o que está nela.
+pub fn trash<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &str,
+) -> Result<(), FsError> {
+    if in_trash(path) {
+        return Err(FsError::BadName);
+    }
+    let (dir, name) = parent(fs, tx, root, path)?;
+    fs.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
+    let bin = ensure_dirs(fs, tx, root, TRASH)?;
+    let old_dirs = path.rsplit_once('/').map_or("", |(d, _)| d);
+    let to_dir = ensure_dirs(fs, tx, bin, old_dirs)?;
+    if fs.lookup(tx, to_dir, name)?.is_some() {
+        let aside = free_name(fs, tx, to_dir, name)?;
+        fs.rename_entry(tx, to_dir, name, to_dir, &aside)?;
+    }
+    fs.rename_entry(tx, dir, name, to_dir, name)
+}
+
+/// Tira de `.lixeira/path` e devolve a `path`, recriando as pastas do caminho.
+///
+/// # Errors
+/// [`FsError::NotFound`] se não está na lixeira; [`FsError::Exists`] se o
+/// lugar antigo já está ocupado.
+pub fn restore<IO: BlockIo, H: Sha256>(
+    fs: &mut Fs,
+    tx: &mut Tx<'_, IO, H>,
+    root: u64,
+    path: &str,
+) -> Result<(), FsError> {
+    if in_trash(path) {
+        return Err(FsError::BadName);
+    }
+    let Some((bin, ObjKind::Dir)) = fs.lookup(tx, root, TRASH)? else {
+        return Err(FsError::NotFound);
+    };
+    let (dir, name) = parent(fs, tx, bin, path)?;
+    fs.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
+    let old_dirs = path.rsplit_once('/').map_or("", |(d, _)| d);
+    // Sem `ensure_dirs`: aqui um arquivo no caminho é do usuário e fica.
+    let mut to_dir = root;
+    for part in old_dirs.split('/').filter(|n| !n.is_empty()) {
+        to_dir = match fs.lookup(tx, to_dir, part)? {
+            Some((obj, ObjKind::Dir)) => obj,
+            Some(_) => return Err(FsError::Exists),
+            None => fs.mkdir(tx, to_dir, part)?,
+        };
+    }
+    fs.rename_entry(tx, dir, name, to_dir, name)
 }
 
 /// Empacota em `out` as entradas de `dir` a partir da posição `start`, só as

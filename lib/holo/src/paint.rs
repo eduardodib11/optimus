@@ -59,15 +59,7 @@ fn node(
     if let Some(b) = s.border
         && b.width > 0
     {
-        let half = from_px(b.width) / 2;
-        let path = Path::rounded_rect(
-            from_px(r.x0) + half,
-            from_px(r.y0) + half,
-            from_px(w) - 2 * half,
-            from_px(h) - 2 * half,
-            from_px(s.radius),
-        );
-        canvas.stroke_path(&path, from_px(b.width), &Paint::Solid(fade(b.color, op)));
+        border(canvas, r, s.radius, b.width, fade(b.color, op));
     }
     if let Kind::Text { text, size, color } = &n.kind {
         let st = TextStyle::new(from_px((*size).max(1)));
@@ -82,6 +74,15 @@ fn node(
     } = &n.kind
     {
         canvas.draw_image(r, pixels, i32::from(*width), i32::from(*height));
+    }
+    if let Kind::Bars {
+        heights,
+        width,
+        gap,
+        color,
+    } = &n.kind
+    {
+        bars(canvas, r, heights, *width, *gap, fade(*color, op));
     }
     if let Kind::Plot {
         points,
@@ -102,6 +103,66 @@ fn node(
     }
     if clip {
         canvas.run(&[Command::PopClip]);
+    }
+}
+
+/// Traça a borda de `r`, por dentro dele. Só os cantos passam pelo
+/// rasterizador, e os lados são retângulos: a cobertura tem o tamanho da caixa
+/// do caminho, e a de um quadro alto inteiro (cerca de 1 MiB) não cabe na cota
+/// do `cockpit` (T-880).
+fn border(canvas: &mut Canvas<'_, '_>, r: Rect, radius: i32, width: i32, color: Color) {
+    let (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
+    let half = from_px(width) / 2;
+    let path = Path::rounded_rect(
+        from_px(r.x0) + half,
+        from_px(r.y0) + half,
+        from_px(w) - 2 * half,
+        from_px(h) - 2 * half,
+        from_px(radius),
+    );
+    let paint = Paint::Solid(color);
+    // Lado do quadrado de cada canto: pega o arco inteiro.
+    let side = radius.max(0).saturating_add(width);
+    if w <= side.saturating_mul(2) || h <= side.saturating_mul(2) {
+        canvas.stroke_path(&path, from_px(width), &paint);
+        return;
+    }
+    let (x0, x1) = (r.x0 + side, r.x1 - side);
+    let (y0, y1) = (r.y0 + side, r.y1 - side);
+    for edge in [
+        Rect::new(x0, r.y0, x1, r.y0 + width),
+        Rect::new(x0, r.y1 - width, x1, r.y1),
+        Rect::new(r.x0, y0, r.x0 + width, y1),
+        Rect::new(r.x1 - width, y0, r.x1, y1),
+    ] {
+        canvas.fill_rect(edge, &paint);
+    }
+    for corner in [
+        Rect::new(r.x0, r.y0, x0, y0),
+        Rect::new(x1, r.y0, r.x1, y0),
+        Rect::new(r.x0, y1, x0, r.y1),
+        Rect::new(x1, y1, r.x1, r.y1),
+    ] {
+        canvas.run(&[Command::PushClip(corner)]);
+        canvas.stroke_path(&path, from_px(width), &paint);
+        canvas.run(&[Command::PopClip]);
+    }
+}
+
+/// Desenha um [`Kind::Bars`] em `r`.
+fn bars(canvas: &mut Canvas<'_, '_>, r: Rect, heights: &[i32], width: i32, gap: i32, color: Color) {
+    let n = i32::try_from(heights.len()).unwrap_or(i32::MAX).max(1);
+    let sobra = (r.x1 - r.x0).saturating_sub(gap.saturating_mul(n - 1));
+    let width = width.min(sobra / n);
+    if width <= 0 {
+        return;
+    }
+    let paint = Paint::Solid(color);
+    let mut x = r.x0;
+    for &h in heights {
+        let h = h.clamp(0, r.y1 - r.y0);
+        canvas.fill_rect(Rect::new(x, r.y1 - h, x + width, r.y1), &paint);
+        x += width + gap;
     }
 }
 

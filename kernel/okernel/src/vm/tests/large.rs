@@ -168,7 +168,7 @@ fn cortar_so_em_2_mib() {
     let (_, _, mut space, mo) = space_and(3);
     space.map(U, &mo, 0, 3 * B, RW, RW).unwrap();
     for (start, len) in [(U, P), (U + P, B), (U + B, B + P), (U + B - P, P)] {
-        assert_eq!(space.unmap(start, len), Err(Error::InvalidArgument));
+        assert_eq!(space.unmap(start, len).err(), Some(Error::InvalidArgument));
         let e = space.protect(start, len, READ);
         assert_eq!(e, Err(Error::InvalidArgument));
     }

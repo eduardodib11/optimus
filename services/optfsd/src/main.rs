@@ -28,7 +28,7 @@ use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::Session;
-use serve::Server;
+use serve::{Server, is_folder_badge};
 
 ostd::entry!(main);
 
@@ -38,6 +38,8 @@ const KIND_KERNEL: u8 = 5;
 const MAX_BODY: usize = 1040;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
+/// Quanto esperar o `svcmgr` dizer de que pasta é um badge.
+const FOLDER_NS: u64 = 500_000_000;
 /// Prioridade do processo (a do manifesto), também a da thread da senha.
 const PRIORITY: u8 = 120;
 
@@ -83,22 +85,30 @@ fn serve(
             *dst = u64::from(c);
         }
         let mut caps_out = [0u64; 1];
-        let dispatched = ipc::copia(&mut s.buffer, &rec.msg, &mut body)
-            .ok()
-            .and_then(|n| {
-                let entry = Entrada {
-                    rotulo: rec.msg.label,
-                    badge: rec.badge,
-                    corpo: &body[..n],
-                    caps: &caps[..n_caps],
-                };
-                match (rec.msg.label >> 32) as u32 {
-                    ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
-                    // O `Directory`; para outra interface, o mesmo despacho
-                    // responde `UnknownInterface`.
-                    _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
-                }
-            });
+        let copied = ipc::copia(&mut s.buffer, &rec.msg, &mut body).ok();
+        // O primeiro pedido de um badge de pasta: pergunta ao `svcmgr` qual é
+        // (o corpo já saiu do buffer). Sem resposta, o pedido é recusado.
+        if svc.volume.is_some() && is_folder_badge(rec.badge) && !svc.knows(rec.badge) {
+            let mut answer = [0u8; osvc::MAX_FOLDER_BYTES];
+            let until = ostd::time::now_ns().saturating_add(FOLDER_NS);
+            if let Ok((write, path)) = s.folder_until(rec.badge, &mut answer, until) {
+                svc.learn(rec.badge, path, write);
+            }
+        }
+        let dispatched = copied.and_then(|n| {
+            let entry = Entrada {
+                rotulo: rec.msg.label,
+                badge: rec.badge,
+                corpo: &body[..n],
+                caps: &caps[..n_caps],
+            };
+            match (rec.msg.label >> 32) as u32 {
+                ID_FILE => despacha_file(svc, 0, &entry, &mut out, &mut []),
+                // O `Directory`; para outra interface, o mesmo despacho
+                // responde `UnknownInterface`.
+                _ => despacha_directory(svc, 0, &entry, &mut out, &mut caps_out),
+            }
+        });
         for c in received.into_iter().take(n_caps) {
             let _ = ostd::cap::delete(Handle::from_raw(c));
         }

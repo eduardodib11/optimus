@@ -100,7 +100,8 @@ pub fn seed_disk(image: &mut [u8]) -> Result {
     seed(&mut image[from..from + blocks * BLOCK])
 }
 
-/// Grava na partição um volume com `docs/nota.txt` e `grande.bin`.
+/// Grava na partição um volume com `casa/docs/nota.txt` e `casa/grande.bin`,
+/// a pasta do `fscli`, e `segredo/outro.txt` fora dela.
 fn seed(part: &mut [u8]) -> Result {
     let mut io = Image(part);
     let blocks = io.blocks();
@@ -158,11 +159,16 @@ fn seed(part: &mut [u8]) -> Result {
     let sb = {
         let mut tx = Tx::new(&mut io, &HostSha, &mut al, 2, 1).with_cipher(&mut cipher);
         let mut fs = Fs::create(&mut tx, *keys.nome.expose()).map_err(erro)?;
-        let docs = fs.mkdir(&mut tx, 1, "docs").map_err(erro)?;
+        let home = fs.mkdir(&mut tx, 1, "casa").map_err(erro)?;
+        let secret = fs.mkdir(&mut tx, 1, "segredo").map_err(erro)?;
+        let other = fs.create_file(&mut tx, secret, "outro.txt").map_err(erro)?;
+        fs.write(&mut tx, other, 0, b"de fora da pasta\n")
+            .map_err(erro)?;
+        let docs = fs.mkdir(&mut tx, home, "docs").map_err(erro)?;
         let note = fs.create_file(&mut tx, docs, "nota.txt").map_err(erro)?;
         fs.write(&mut tx, note, 0, b"ola do volume\n")
             .map_err(erro)?;
-        let large = fs.create_file(&mut tx, 1, "grande.bin").map_err(erro)?;
+        let large = fs.create_file(&mut tx, home, "grande.bin").map_err(erro)?;
         let body: Vec<u8> = (0..300_000).map(pattern).collect();
         fs.write(&mut tx, large, 0, &body).map_err(erro)?;
         let mut new = first;

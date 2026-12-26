@@ -45,3 +45,12 @@ O kernel tem 34 syscalls estáveis (SDD 14). `sys_info` já devolve memória e C
 - Uma CPU ocupada não escreve, e os campos dela ficam parados até o próximo ocioso. O `statd` deve calcular a carga pelo relógio dele: `1 − Δ idle_at(agora) / Δ agora`, e não por `on_ns`. As trocas de contexto de uma CPU sempre ocupada também só aparecem quando ela volta ao ocioso.
 - O tempo ligado é o relógio do kernel na última escrita, com zero para a CPU que não ligou.
 - O `memcli`, que só entra na imagem do teste de pressão, também pede `kernel:stats`. É a prova de que o `root` e o `svcmgr` a entregam enquanto o `statd` (T-819) não existe.
+
+## Notas de implementação (T-819, 2026-12-25)
+
+- O `statd` serve `Status@1` e `Feed@1` no mesmo endpoint (o rótulo diz a interface), então quem fala com ele pede só `svc:optimus.sys.Status@1`. Uma thread não espera em dois endpoints.
+- O bloco do `Feed` é uma tabela de uma linha (formato do token `instantaneo`) com as colunas `cpu`, `memoria`, `rede` (0 desconectada, 1 DNS seguro, 2 sem DNS, 3 DNS em claro), `dma_isolado`, `faltas_dma` e `reiniciados`.
+- O `svcmgr` ganhou `health()` (1.7), só para quem provê `optimus.sys.Status`: serviços que partiram mais de uma vez e drivers parados pelo `driver_stop`, que o `devmgr` só usa numa falta de DMA.
+- O disco sai zerado, que quer dizer desconhecido, até o `optfs` informar o espaço livre.
+- As linhas de pressão de memória não entraram: os números vêm do `sys_info`.
+- A cota do `statd` é de 512 KiB, sem heap.

@@ -13,14 +13,20 @@
 
 use crate::io::{BlockIo, IoError};
 use crate::tree::{MAX_VALUE, Tx};
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use optfs_format::{BLOCK_SIZE, BlockPtr, Key, KeyKind, Sha256};
 
 /// Raiz do dataset: sempre o objeto 1.
 pub const ROOT_DIR: u64 = 1;
-const MAX_NAME: usize = 255;
+pub(crate) const MAX_NAME: usize = 255;
 const BS: u64 = BLOCK_SIZE as u64;
+/// Maior arquivo (256 TiB). Longe do fim do `u64`, para as contas de bloco não
+/// estourarem com um deslocamento hostil.
+const MAX_SIZE: u64 = 1 << 48;
+/// Maior arquivo com os bytes no próprio item: o valor leva um byte de tipo.
+const INLINE_MAX: u64 = MAX_VALUE as u64 - 1;
 
 /// Erro das operações de arquivo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,13 +298,7 @@ impl Fs {
             key(obj, KeyKind::Inode, 0),
             &enc_inode(&Inode { kind, size: 0 }),
         )?;
-        let mut list = self.dirents(tx, dir, name)?;
-        list.push((obj, kind, String::from(name)));
-        let v = enc_dirents(&list);
-        if v.len() > MAX_VALUE {
-            return Err(FsError::BadName);
-        }
-        self.put(tx, key(dir, KeyKind::Dirent, self.name_hash(name)), &v)?;
+        self.list_entry(tx, dir, name, obj, kind)?;
         Ok(obj)
     }
 
@@ -392,13 +392,13 @@ impl Fs {
         obj: u64,
         start: u64,
         size: u64,
-    ) -> Result<[u8; BLOCK_SIZE], FsError> {
-        let mut b = [0u8; BLOCK_SIZE];
+    ) -> Result<Box<[u8; BLOCK_SIZE]>, FsError> {
+        let mut b = Box::new([0u8; BLOCK_SIZE]);
         let Some(v) = tx.get(&self.root, &key(obj, KeyKind::Extent, start))? else {
             return Ok(b);
         };
         match v.first() {
-            Some(0) if start == 0 && size as usize <= MAX_VALUE => {
+            Some(0) if start == 0 && size <= BS => {
                 let n = v.len() - 1;
                 b[..n].copy_from_slice(&v[1..]);
             }
@@ -435,22 +435,18 @@ impl Fs {
         }
         let new_size = ino.size.max(
             off.checked_add(data.len() as u64)
+                .filter(|&end| end <= MAX_SIZE)
                 .ok_or(IoError::BadRequest)?,
         );
-        if new_size as usize <= MAX_VALUE && new_size < BS {
+        if new_size <= INLINE_MAX {
             // Arquivo pequeno: os bytes ficam no próprio item.
             let mut b = self.chunk(tx, obj, 0, ino.size)?;
             let o = off as usize;
             b[o..o + data.len()].copy_from_slice(data);
-            let mut v = Vec::with_capacity(1 + new_size as usize);
-            v.push(0);
-            v.extend_from_slice(&b[..new_size as usize]);
-            self.put(tx, key(obj, KeyKind::Extent, 0), &v)?;
+            self.put_inline(tx, obj, &b[..new_size as usize])?;
         } else {
-            // Se estava embutido (até 1 KiB), o item 0 vira bloco de dados.
-            if ino.size as usize <= MAX_VALUE {
-                self.promote(tx, obj, ino.size)?;
-            }
+            // Se estava embutido, o item 0 vira bloco de dados.
+            self.promote(tx, obj, ino.size)?;
             let mut pos = off;
             let end = off + data.len() as u64;
             while pos < end {
@@ -481,21 +477,125 @@ impl Fs {
         Ok(())
     }
 
-    /// Transforma o conteúdo embutido em bloco de dados (bloco 0).
+    /// Grava `bytes` como o conteúdo embutido de `obj`.
+    fn put_inline<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+        bytes: &[u8],
+    ) -> Result<(), FsError> {
+        self.old_data_free(tx, obj, 0)?;
+        let mut v = Vec::with_capacity(1 + bytes.len());
+        v.push(0);
+        v.extend_from_slice(bytes);
+        self.put(tx, key(obj, KeyKind::Extent, 0), &v)
+    }
+
+    /// Transforma o conteúdo embutido, se houver, em bloco de dados (bloco 0).
     fn promote<IO: BlockIo, H: Sha256>(
         &mut self,
         tx: &mut Tx<'_, IO, H>,
         obj: u64,
         size: u64,
     ) -> Result<(), FsError> {
-        if size == 0 {
+        let at = key(obj, KeyKind::Extent, 0);
+        if tx
+            .get(&self.root, &at)?
+            .is_none_or(|v| v.first() != Some(&0))
+        {
             return Ok(());
         }
         let b = self.chunk(tx, obj, 0, size)?;
         let p = tx.write_data(&b)?;
         let mut v = alloc::vec![1u8];
         v.extend_from_slice(&p.encode());
-        self.put(tx, key(obj, KeyKind::Extent, 0), &v)
+        self.put(tx, at, &v)
+    }
+
+    /// Muda o tamanho do arquivo. O que passa do fim é descartado, e crescer
+    /// lê zeros.
+    ///
+    /// # Errors
+    /// Como em [`Fs::write`].
+    pub fn truncate<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+        size: u64,
+    ) -> Result<(), FsError> {
+        if self.read_only {
+            return Err(FsError::ReadOnly);
+        }
+        let ino = self.stat(tx, obj)?;
+        if ino.kind == ObjKind::Dir {
+            return Err(FsError::IsDir);
+        }
+        if size > MAX_SIZE {
+            return Err(IoError::BadRequest.into());
+        }
+        if size <= INLINE_MAX {
+            let b = self.chunk(tx, obj, 0, ino.size)?;
+            // O que passava do tamanho antigo é zero, não resto.
+            let keep = size.min(ino.size) as usize;
+            let mut bytes = alloc::vec![0; size as usize];
+            bytes[..keep].copy_from_slice(&b[..keep]);
+            self.drop_extents(tx, obj, 1)?;
+            self.put_inline(tx, obj, &bytes)?;
+        } else {
+            self.promote(tx, obj, ino.size)?;
+            if size < ino.size {
+                self.drop_extents(tx, obj, size.next_multiple_of(BS))?;
+                // O resto do último bloco some, senão voltaria se o arquivo
+                // crescesse de novo.
+                let start = size / BS * BS;
+                if !size.is_multiple_of(BS)
+                    && tx
+                        .get(&self.root, &key(obj, KeyKind::Extent, start))?
+                        .is_some()
+                {
+                    let mut b = self.chunk(tx, obj, start, ino.size)?;
+                    b[(size - start) as usize..].fill(0);
+                    self.old_data_free(tx, obj, start)?;
+                    let p = tx.write_data(&b)?;
+                    let mut v = alloc::vec![1u8];
+                    v.extend_from_slice(&p.encode());
+                    self.put(tx, key(obj, KeyKind::Extent, start), &v)?;
+                }
+            }
+        }
+        self.put(
+            tx,
+            key(obj, KeyKind::Inode, 0),
+            &enc_inode(&Inode {
+                kind: ObjKind::File,
+                size,
+            }),
+        )
+    }
+
+    /// Apaga os itens de conteúdo de `obj` a partir do deslocamento `from` e
+    /// libera os blocos deles.
+    fn drop_extents<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+        from: u64,
+    ) -> Result<(), FsError> {
+        let mut at = key(obj, KeyKind::Extent, from);
+        while let Some((k, v)) = tx.first_ge(&self.root, &at)? {
+            if k.object != obj || k.kind != KeyKind::Extent {
+                break;
+            }
+            if v.first() == Some(&1) {
+                tx.free_ptr(&BlockPtr::decode(&v[1..]).map_err(|_| IoError::Integrity)?);
+            }
+            self.del(tx, &k)?;
+            let Some(next) = k.offset.checked_add(1) else {
+                break;
+            };
+            at = key(obj, KeyKind::Extent, next);
+        }
+        Ok(())
     }
 
     /// Libera o bloco de dados antigo de `start`, se houver.
@@ -529,30 +629,70 @@ impl Fs {
         if kind == ObjKind::Dir && !self.readdir(tx, obj)?.is_empty() {
             return Err(FsError::NotEmpty);
         }
-        let mut at = key(obj, KeyKind::Extent, 0);
-        while let Some((k, v)) = tx.first_ge(&self.root, &at)? {
-            if k.object != obj || k.kind != KeyKind::Extent {
-                break;
-            }
-            if v.first() == Some(&1) {
-                tx.free_ptr(&BlockPtr::decode(&v[1..]).map_err(|_| IoError::Integrity)?);
-            }
-            self.del(tx, &k)?;
-            let Some(next) = k.offset.checked_add(1) else {
-                break;
-            };
-            at = key(obj, KeyKind::Extent, next);
-        }
+        self.drop_extents(tx, obj, 0)?;
         self.del(tx, &key(obj, KeyKind::Inode, 0))?;
+        self.unlist(tx, dir, name)
+    }
+
+    /// Tira a entrada `name` de `dir`, sem tocar no objeto.
+    fn unlist<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        dir: u64,
+        name: &str,
+    ) -> Result<(), FsError> {
         let mut list = self.dirents(tx, dir, name)?;
         list.retain(|e| e.2 != name);
         let hk = key(dir, KeyKind::Dirent, self.name_hash(name));
         if list.is_empty() {
-            self.del(tx, &hk)?;
+            self.del(tx, &hk)
         } else {
-            self.put(tx, hk, &enc_dirents(&list))?;
+            self.put(tx, hk, &enc_dirents(&list))
         }
-        Ok(())
+    }
+
+    /// Põe a entrada `name` de `obj` em `dir`. O nome já foi conferido.
+    fn list_entry<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        dir: u64,
+        name: &str,
+        obj: u64,
+        kind: ObjKind,
+    ) -> Result<(), FsError> {
+        let mut list = self.dirents(tx, dir, name)?;
+        list.push((obj, kind, String::from(name)));
+        let v = enc_dirents(&list);
+        if v.len() > MAX_VALUE {
+            return Err(FsError::BadName);
+        }
+        self.put(tx, key(dir, KeyKind::Dirent, self.name_hash(name)), &v)
+    }
+
+    /// Move a entrada `name` de `dir` para `to_name` em `to_dir`, sem trocar o
+    /// objeto. Não sobrescreve. As duas mudanças saem no mesmo commit.
+    ///
+    /// Quem chama garante que `to_dir` não está dentro do que se move: sem
+    /// ponteiro para o pai, só o caminho diz isso (ver [`crate::rename`]).
+    ///
+    /// # Errors
+    /// [`FsError::NotFound`], [`FsError::Exists`], [`FsError::BadName`],
+    /// [`FsError::NotDir`].
+    pub fn rename_entry<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        dir: u64,
+        name: &str,
+        to_dir: u64,
+        to_name: &str,
+    ) -> Result<(), FsError> {
+        check_name(to_name)?;
+        let (obj, kind) = self.lookup(tx, dir, name)?.ok_or(FsError::NotFound)?;
+        if self.lookup(tx, to_dir, to_name)?.is_some() {
+            return Err(FsError::Exists);
+        }
+        self.unlist(tx, dir, name)?;
+        self.list_entry(tx, to_dir, to_name, obj, kind)
     }
 }
 

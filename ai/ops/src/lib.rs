@@ -22,7 +22,7 @@ mod types;
 mod value;
 
 pub use ast::{Arg, Call, Expr, ExprKind, Op, Plan, Pos, Stmt, StmtKind};
-pub use check::check;
+pub use check::{check, parse_date};
 pub use error::{Error, ErrorKind};
 pub use opl::Labels;
 pub use parse::parse;

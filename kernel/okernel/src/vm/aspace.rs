@@ -1,14 +1,16 @@
 //! `AddressSpace` e as syscalls `vm_map`, `vm_unmap` e `vm_protect` (T-205).
 
 use alloc::boxed::Box;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::mem::size_of;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::vm::{PAGE_SIZE, USER_END, USER_START};
 use kabi::{Error, Rights};
 
+use super::lazy::Listed;
 use super::{MemoryObject, Perms};
 use crate::cap::object::object_bytes;
 use crate::cap::{Cap, Charge, MemoryQuota};
@@ -60,7 +62,7 @@ struct Region {
 impl Region {
     /// A região e a entrada que ela pode ocupar na lista de espaços de um
     /// objeto `LAZY` (ADR 0038, item 1: cobrada da cota do espaço).
-    const BYTES: u64 = (size_of::<Self>() + size_of::<Weak<SharedAddressSpace>>()) as u64;
+    const BYTES: u64 = (size_of::<Self>() + Listed::BYTES) as u64;
 
     const fn end(&self) -> u64 {
         self.start + self.pages * PAGE_SIZE
@@ -87,9 +89,16 @@ impl Region {
     }
 }
 
+/// Próximo [`AddressSpace::id`].
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Espaço de endereçamento de um processo.
 pub struct AddressSpace {
-    /// Objeto, tabelas vivas e regiões.
+    /// Identidade nas listas dos objetos `LAZY`; nunca se repete.
+    id: u64,
+    /// Regiões de objetos `LAZY` já mapeadas aqui, contando as que saíram.
+    lazy_maps: u64,
+    /// Objeto, tabelas vivas e a capacidade do vetor de regiões.
     charge: Charge,
     tables: PageTables<Counted>,
     platform: &'static dyn Platform,
@@ -162,6 +171,8 @@ impl AddressSpace {
             mem.table(root)[i] = entry;
         }
         Ok(Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            lazy_maps: 0,
             charge,
             tables: PageTables::new(root, mem),
             platform,
@@ -173,6 +184,17 @@ impl AddressSpace {
     #[must_use]
     pub const fn root(&self) -> PhysAddr {
         self.tables.root()
+    }
+
+    /// Identidade do espaço nas listas dos objetos `LAZY`.
+    pub(super) const fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Quantas regiões de objetos `LAZY` já entraram aqui: a ordem entre um
+    /// mapeamento e um [`unmap`](Self::unmap) ([`Gone`]).
+    pub(super) const fn lazy_maps(&self) -> u64 {
+        self.lazy_maps
     }
 
     /// Bytes cobrados: objeto, tabelas e regiões.
@@ -209,14 +231,14 @@ impl AddressSpace {
     }
 
     /// Reserva cota e espaço no vetor para `extra` regiões novas.
-    fn reserve_regions(&mut self, extra: u64) -> Result<(), Error> {
-        self.charge.grow(extra * Region::BYTES)?;
-        let more = usize::try_from(extra).unwrap_or(usize::MAX);
-        if self.regions.try_reserve(more).is_err() {
-            self.charge.shrink(extra * Region::BYTES);
-            return Err(Error::QuotaExceeded);
-        }
-        Ok(())
+    fn reserve_regions(&mut self, extra: usize) -> Result<(), Error> {
+        self.charge.reserve(&mut self.regions, extra, Region::BYTES)
+    }
+
+    /// Devolve ao heap e à cota a sobra do vetor de regiões: um espaço vivo
+    /// que desmapeou tudo não pode segurar memória sem pagar (T-869).
+    fn release_regions(&mut self) {
+        self.charge.release_spare(&mut self.regions, Region::BYTES);
     }
 
     /// Invalida as traduções de `[start, end)` em toda CPU de uma vez (ADR
@@ -280,8 +302,10 @@ impl AddressSpace {
 
     /// Como [`map`](Self::map), com o frame de cada página dado por
     /// `frames`. Num objeto `LAZY` (com a trava dele na mão), a página sem
-    /// frame fica sem mapeamento, e as tabelas da faixa toda ficam cobradas
-    /// para as páginas que forem publicadas depois.
+    /// frame fica sem mapeamento, mas as tabelas da faixa toda já são
+    /// criadas, para as páginas que forem publicadas depois: o que se cobra
+    /// é sempre tabela viva, e mapear de novo a mesma faixa não cobra outra
+    /// vez (T-882).
     #[expect(clippy::too_many_arguments, reason = "os de `vm_map` mais a busca")]
     pub(super) fn map_with(
         &mut self,
@@ -340,6 +364,7 @@ impl AddressSpace {
         }
         let needed = self.tables.tables_needed(start, end, size);
         self.charge.grow(needed * PAGE_SIZE)?;
+        let room = self.regions.capacity();
         if let Err(e) = self.reserve_regions(1) {
             self.charge.shrink(needed * PAGE_SIZE);
             return Err(e);
@@ -351,7 +376,7 @@ impl AddressSpace {
             let virt = start + done * PAGE_SIZE;
             let mapped = match frames(first + done) {
                 Some(f) => self.tables.map(virt, f, size, perms.page_flags()),
-                None if lazy => Ok(()),
+                None if lazy => self.tables.ensure(virt, size, perms.page_flags().user),
                 None => Err(MapError::NotMapped),
             };
             match mapped {
@@ -363,15 +388,14 @@ impl AddressSpace {
             }
         }
         let used = self.live_tables() - before;
-        if !lazy || failed.is_some() {
-            self.charge.shrink(needed.saturating_sub(used) * PAGE_SIZE);
-        }
+        self.charge.shrink(needed.saturating_sub(used) * PAGE_SIZE);
         if let Some(e) = failed {
             let stop = start + done * PAGE_SIZE;
             if clear(&mut self.tables, start, stop, size) {
                 self.flush(start, stop);
             }
-            self.charge.shrink(Region::BYTES);
+            self.charge
+                .unreserve(&mut self.regions, room, Region::BYTES);
             return Err(map_error(e));
         }
         let at = self.regions.partition_point(|r| r.start < start);
@@ -386,19 +410,13 @@ impl AddressSpace {
                 max,
             },
         );
+        self.lazy_maps += u64::from(lazy);
         Ok(())
-    }
-
-    /// Verdadeiro se alguma região mostra `object`.
-    pub(super) fn shows(&self, object: &MemoryObject) -> bool {
-        self.regions
-            .iter()
-            .any(|r| core::ptr::eq(Arc::as_ptr(&r.object), object))
     }
 
     /// Instala `frame`, a página `page` de `object` (`LAZY`, com a trava
     /// dele na mão), nas visões `RAW` (com `raw`) ou nas normais que a
-    /// mostram; o que já está mapeado fica. As tabelas já foram cobradas no
+    /// mostram; o que já está mapeado fica. As tabelas já foram criadas no
     /// `map_with`.
     ///
     /// # Errors
@@ -463,57 +481,70 @@ impl AddressSpace {
 
     /// Desmapeia as páginas de `[start, start + len)`; páginas sem
     /// mapeamento são ignoradas. Os objetos sem outras referências morrem.
+    /// Quem chama solta a trava do espaço e tira das listas dos objetos
+    /// `LAZY` o que saiu ([`Gone::unlist`]), como faz [`unmap_from`]. Sem
+    /// memória para a lista do que sai, só uma parte sai, até
+    /// [`Gone::end`]: liberar memória não pode depender de ter memória.
     ///
     /// # Errors
     ///
     /// [`Error::InvalidArgument`] para faixa inválida ou que corte uma
-    /// página de 2 MiB; [`Error::QuotaExceeded`] se for preciso partir uma região em duas
-    /// sem cota para isso. Nada muda em caso de erro.
-    pub fn unmap(&mut self, start: u64, len: u64) -> Result<(), Error> {
+    /// página de 2 MiB; [`Error::QuotaExceeded`] sem cota para partir uma
+    /// região em duas. Nada muda em caso de erro.
+    pub(super) fn unmap(&mut self, start: u64, len: u64) -> Result<Gone, Error> {
         let end = user_range(start, len)?;
         if self.cuts_page(start) || self.cuts_page(end) {
             return Err(Error::InvalidArgument);
         }
-        let splits = self
-            .regions
+        // As regiões estão em ordem e não se sobrepõem: as que a faixa toca
+        // são `[first, last)`, e só as das pontas podem sair em parte.
+        let first = self.regions.partition_point(|r| r.end() <= start);
+        let last = self.regions.partition_point(|r| r.start < end);
+        let touched = self.regions.get(first..last).unwrap_or_default();
+        let head = touched.first().is_some_and(|r| r.start < start);
+        let tail = touched.last().is_some_and(|r| end < r.end());
+        let splits = head && tail && touched.len() == 1;
+        let whole = if splits {
+            first..first
+        } else {
+            first + usize::from(head)..last - usize::from(tail)
+        };
+        let mut lazy = self.regions[whole.clone()]
             .iter()
-            .any(|r| r.start < start && end < r.end());
+            .filter(|r| r.object.is_lazy());
+        let second = lazy.nth(1).map(|r| r.start);
+        let mut gone = Gone::new(self, end);
+        if let Some(second) = second
+            && !gone.reserve(2 + lazy.count())
+        {
+            // Uma região `LAZY` por vez: a lista de uma não usa o heap.
+            return self.unmap(start, second - start);
+        }
         if splits {
             self.reserve_regions(1)?;
         }
         // As regiões (e talvez os objetos, com os frames) só saem depois do
         // shootdown.
         self.unmap_regions(start, end);
-        let mut i = 0;
-        while i < self.regions.len() {
-            let r = &self.regions[i];
-            let (rs, re) = (r.start, r.end());
-            if re <= start || end <= rs {
-                i += 1;
-                continue;
-            }
-            match (rs < start, end < re) {
-                (true, true) => {
-                    let tail = r.sub(end, re);
-                    self.regions[i] = r.sub(rs, start);
-                    self.regions.insert(i + 1, tail);
-                    i += 2;
-                }
-                (true, false) => {
-                    self.regions[i] = r.sub(rs, start);
-                    i += 1;
-                }
-                (false, true) => {
-                    self.regions[i] = r.sub(end, re);
-                    i += 1;
-                }
-                (false, false) => {
-                    self.regions.remove(i);
-                    self.charge.shrink(Region::BYTES);
-                }
-            }
+        if splits {
+            let r = &self.regions[first];
+            let (left, right) = (r.sub(r.start, start), r.sub(end, r.end()));
+            self.regions[first] = left;
+            self.regions.insert(first + 1, right);
+            return Ok(gone);
         }
-        Ok(())
+        if head {
+            let r = &self.regions[first];
+            self.regions[first] = r.sub(r.start, start);
+        }
+        if tail {
+            let r = &self.regions[last - 1];
+            self.regions[last - 1] = r.sub(end, r.end());
+        }
+        gone.take(self.regions.drain(whole));
+        gone.mark_shown(&self.regions);
+        self.release_regions();
+        Ok(gone)
     }
 
     /// Parte a região que contém `addr` no meio (se houver uma).
@@ -560,7 +591,7 @@ impl AddressSpace {
             return Err(Error::InvalidArgument);
         }
         let inside = |a: u64| self.regions.iter().any(|r| r.start < a && a < r.end());
-        let extra = u64::from(inside(start)) + u64::from(inside(end));
+        let extra = usize::from(inside(start)) + usize::from(inside(end));
         self.reserve_regions(extra)?;
         self.split_at(start);
         self.split_at(end);
@@ -585,8 +616,97 @@ impl AddressSpace {
     }
 }
 
+/// Objetos `LAZY` que um [`AddressSpace::unmap`] deixou sem região no
+/// espaço. A trava do objeto vem antes da do espaço, então as listas só
+/// mudam depois de soltar a do espaço (ADR 0038, item 1).
+pub(super) struct Gone {
+    /// Fim do que saiu.
+    end: u64,
+    space: u64,
+    /// [`AddressSpace::lazy_maps`] na hora do `unmap`.
+    maps: u64,
+    /// Cada objeto e se o espaço ainda o mostra noutra região. Um só fica
+    /// em `one`, sem usar o heap.
+    one: Option<(Arc<MemoryObject>, bool)>,
+    many: Vec<(Arc<MemoryObject>, bool)>,
+}
+
+impl Gone {
+    /// Lista vazia, com lugar para um objeto, do que sai de `space` até
+    /// `end`.
+    const fn new(space: &AddressSpace, end: u64) -> Self {
+        Self {
+            end,
+            space: space.id,
+            maps: space.lazy_maps,
+            one: None,
+            many: Vec::new(),
+        }
+    }
+
+    /// Garante lugar para `count` objetos; falso sem memória.
+    fn reserve(&mut self, count: usize) -> bool {
+        #[cfg(test)]
+        if tests::NO_MEMORY.get() {
+            return false;
+        }
+        self.many.try_reserve_exact(count).is_ok()
+    }
+
+    /// Guarda os objetos `LAZY` das regiões que saíram, um de cada.
+    fn take(&mut self, regions: impl Iterator<Item = Region>) {
+        let mut objects = regions
+            .filter(|r| r.object.is_lazy())
+            .map(|r| (r.object, false));
+        if self.many.capacity() == 0 {
+            self.one = objects.next();
+            // O resto, só de objetos comuns, morre aqui.
+            debug_assert!(objects.next().is_none());
+            return;
+        }
+        self.many.extend(objects);
+        self.many
+            .sort_unstable_by_key(|(o, _)| Arc::as_ptr(o).addr());
+        self.many.dedup_by(|(a, _), (b, _)| Arc::ptr_eq(a, b));
+    }
+
+    /// Marca os objetos que `regions`, as que ficaram, ainda mostram.
+    fn mark_shown(&mut self, regions: &[Region]) {
+        let objects = if self.many.is_empty() {
+            self.one.as_mut_slice()
+        } else {
+            &mut self.many
+        };
+        if objects.is_empty() {
+            return;
+        }
+        for r in regions {
+            let at = Arc::as_ptr(&r.object).addr();
+            if let Ok(i) = objects.binary_search_by_key(&at, |(o, _)| Arc::as_ptr(o).addr()) {
+                objects[i].1 = true;
+            }
+        }
+    }
+
+    /// Tira o espaço das listas dos objetos que ele deixou de mostrar e
+    /// devolve o fim do que saiu. Só sem a trava de nenhum espaço na mão.
+    pub(super) fn unlist(self) -> u64 {
+        for (object, shown) in self.one.iter().chain(&self.many) {
+            if !shown {
+                object.unlist(self.space, self.maps);
+            }
+        }
+        self.end
+    }
+}
+
 impl Drop for AddressSpace {
     fn drop(&mut self) {
+        // Antes de a cobrança das regiões voltar: a entrada na lista de um
+        // objeto seguraria no heap o bloco deste espaço (T-869).
+        for r in &self.regions {
+            r.object.unlist_dead(self.id);
+        }
         // O escalonador nunca deixa no CR3 um espaço sem referências, então
         // não há TLB a invalidar. As regiões (e talvez os objetos) morrem
         // depois, já sem nada mapeado.
@@ -631,18 +751,36 @@ pub fn vm_map(
     memory.map_into(space, start, offset, len, perms, max)
 }
 
+/// Desmapeia `[start, start + len)` de `space` e o tira da lista de cada
+/// objeto `LAZY` que ele deixou de mostrar.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`] para faixa inválida ou que corte uma página
+/// de 2 MiB; [`Error::QuotaExceeded`] sem cota para partir uma região em
+/// duas. Nada muda em caso de erro.
+pub fn unmap_from(space: &SharedAddressSpace, start: u64, len: u64) -> Result<(), Error> {
+    let end = user_range(start, len)?;
+    let mut at = start;
+    while at < end {
+        let gone = space.lock().unmap(at, end - at)?;
+        at = gone.unlist();
+    }
+    Ok(())
+}
+
 /// `vm_unmap`: exige `UNMAP` no espaço.
 ///
 /// # Errors
 ///
 /// [`Error::WrongType`], [`Error::AccessDenied`] e os de
-/// [`AddressSpace::unmap`].
+/// [`unmap_from`].
 pub fn vm_unmap(aspace: &Cap, start: u64, len: u64) -> Result<(), Error> {
     let space = aspace.object.as_address_space()?;
     if !aspace.rights.contains(Rights::UNMAP) {
         return Err(Error::AccessDenied);
     }
-    space.lock().unmap(start, len)
+    unmap_from(space, start, len)
 }
 
 /// `vm_protect`: exige `MAP` no espaço; as permissões novas não passam das
@@ -666,4 +804,4 @@ pub fn vm_protect(aspace: &Cap, start: u64, len: u64, flags: u64) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

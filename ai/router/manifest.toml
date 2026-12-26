@@ -1,0 +1,16 @@
+# `ai-router` (T-842; ADR 0081, itens 2 a 4 e 9): serve o `Chat@1` ao
+# `cockpit` e só fala com o `ai-exec`. Sem modelo, rede nem arquivos. Ainda não
+# entra no boot de sempre: falta o `ai-exec` (T-841) e a ligação do `cockpit`
+# (T-846); por ora só o cenário de IA do `xtask` o usa.
+[service]
+name = "ai-router"
+binary = "ai-router"
+priority = 100
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.ai.Exec@1?"]
+provides = ["optimus.ai.Chat@1.0"]
+
+[limits]
+max_threads = 1

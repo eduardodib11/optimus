@@ -14,5 +14,6 @@ pub mod space;
 pub mod xcdt;
 
 pub use object::{Object, SharedCapSpace, default_rights, obj_create};
+pub(crate) use quota::compact;
 pub use quota::{Charge, MemoryQuota};
 pub use space::{Cap, CapInfo, CapSpace};
