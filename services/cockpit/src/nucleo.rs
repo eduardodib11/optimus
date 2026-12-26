@@ -282,8 +282,22 @@ impl Nucleo {
         }
     }
 
+    /// O quadrado que a esfera ocupa: sem tarefa, só ela se mexe.
+    pub(crate) fn area_da_esfera(self) -> Rect {
+        let r = self.raio * 180 / 400 + 3;
+        Rect::new(self.x - r, self.y - r, self.x + r, self.y + r)
+    }
+
     /// O anel de atividade da IA e a esfera, no instante de `m`.
+    #[cfg(test)]
     pub(crate) fn movel(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
+        self.arcos_e_face(c, t, m);
+        self.linhas(c, t, m);
+    }
+
+    /// O anel de atividade e a face da esfera: sem tarefa não mudam, e o
+    /// quadro de animação não os refaz.
+    pub(crate) fn arcos_e_face(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
         if self.raio < MINIMO {
             return;
         }
@@ -294,19 +308,34 @@ impl Nucleo {
             FillRule::NonZero,
             &Paint::Solid(com_alfa(t.accent, 170)),
         );
-        esfera(c, t, self.centro(), self.u(178), m);
+        face(c, t, self.centro(), self.u(178), m);
+    }
+
+    /// Os meridianos, os paralelos e a borda da esfera.
+    pub(crate) fn linhas(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
+        if self.raio >= MINIMO {
+            linhas(c, t, self.centro(), self.u(178), m);
+        }
     }
 }
 
 /// A esfera de raio `r`, a representação da IA: meridianos e paralelos dão o
 /// volume em 2D. Os meridianos giram e ela pulsa conforme `m`.
 pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
-    // O pulso encolhe até 1/24 do raio.
-    let r = r - r * m.pulso() / (24 * 256);
-    let nz = FillRule::NonZero;
+    face(c, t, centro, r, m);
+    linhas(c, t, centro, r, m);
+}
+
+/// O raio da esfera no instante de `m`: o pulso o encolhe até 1/24.
+fn pulsado(r: i32, m: Movimento) -> i32 {
+    r - r * m.pulso() / (24 * 256)
+}
+
+/// A face da esfera, sem as linhas.
+pub(crate) fn face(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
+    let r = pulsado(r, m);
     let (x, y) = (centro.x, centro.y);
-    let chapado = t.is_flat();
-    let face = if chapado {
+    let tinta = if t.is_flat() {
         Paint::Solid(t.surface)
     } else {
         Paint::Radial {
@@ -320,7 +349,15 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m
             ],
         }
     };
-    c.fill_path(&Path::ellipse(x - r, y - r, 2 * r, 2 * r), nz, &face);
+    let disco = Path::ellipse(x - r, y - r, 2 * r, 2 * r);
+    c.fill_path(&disco, FillRule::NonZero, &tinta);
+}
+
+/// Os meridianos, os paralelos e a borda da esfera.
+pub(crate) fn linhas(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
+    let r = pulsado(r, m);
+    let (x, y) = (centro.x, centro.y);
+    let chapado = t.is_flat();
     let linha = if chapado {
         t.accent
     } else {
@@ -356,7 +393,7 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m
     let mut borda = Path::new();
     borda.ring_sector(centro, r - r / 60, r + r / 180, 0, TURN);
     let cor = if chapado { t.accent } else { linha };
-    c.fill_path(&borda, nz, &Paint::Solid(cor));
+    c.fill_path(&borda, FillRule::NonZero, &Paint::Solid(cor));
 }
 
 #[cfg(test)]

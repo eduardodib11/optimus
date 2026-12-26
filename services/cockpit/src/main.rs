@@ -418,7 +418,10 @@ impl Animacao {
         self.anterior = agora;
         let largura = tela.largura_px();
         let inicio = now_ns();
-        let (area, pixels) = tela.animar(cockpit.movimento)?;
+        let Some((area, pixels)) = tela.animar(cockpit.movimento) else {
+            // A tarefa começou ou acabou: o próximo quadro inteiro resolve.
+            return Some(());
+        };
         let desenhado = now_ns();
         display.atualizar(s, shell, largura, area, pixels)?;
         let entregue = now_ns();

@@ -16,8 +16,8 @@ use ofont::Font;
 
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
-use crate::movimento::Movimento;
-use crate::nucleo::{Nucleo, esfera};
+use crate::movimento::{Atividade, Movimento};
+use crate::nucleo::{Nucleo, face, linhas};
 use crate::rolagem::Mapa;
 
 const FONTE: &[u8] = include_bytes!("../../../data/fonts/Inter-Regular.ttf");
@@ -64,8 +64,11 @@ pub(crate) enum Movel {
 }
 
 impl Movel {
-    fn area(self) -> Rect {
+    /// A área que muda de um quadro para o outro: `parada` é sem tarefa, em
+    /// que só as linhas da esfera se mexem.
+    fn area(self, parada: bool) -> Rect {
         match self {
+            Self::Nucleo(n) if parada => n.area_da_esfera(),
             Self::Nucleo(n) => n.miolo(),
             Self::Esfera(c, r) => {
                 let (x, y, r) = (c.x >> 8, c.y >> 8, (r >> 8) + 3);
@@ -89,6 +92,8 @@ pub struct Tela {
     /// O que se mexe no último quadro, e o que há debaixo disso.
     pub(crate) movel: Option<Movel>,
     base: Vec<u32>,
+    /// A `base` já tem a face da esfera e os arcos: o quadro é sem tarefa.
+    base_parada: bool,
     /// O que o último [`Tela::desenhar_modo`] pôs na tela.
     pub mapa: Mapa,
 }
@@ -113,6 +118,7 @@ impl Tela {
             fundo_de: None,
             movel: None,
             base: Vec::new(),
+            base_parada: true,
             mapa: Mapa::default(),
         })
     }
@@ -337,8 +343,16 @@ impl Tela {
         self.desenhar_movel(Movel::Nucleo(nucleo), m);
     }
 
-    /// Guarda o que há debaixo de `movel` e o desenha.
+    /// Desenha `movel`, guardando o que os quadros de animação não refazem.
     pub(crate) fn desenhar_movel(&mut self, movel: Movel, m: Movimento) {
+        self.movel = Some(movel);
+        self.base_parada = m.atividade == Atividade::Nenhuma;
+        if self.base_parada {
+            self.na_tela(|c, t| match movel {
+                Movel::Nucleo(n) => n.arcos_e_face(c, t, m),
+                Movel::Esfera(centro, r) => face(c, t, centro, r, m),
+            });
+        }
         let area = self.area_do_movel(movel);
         let w = usize::from(self.largura);
         self.base.clear();
@@ -350,29 +364,43 @@ impl Tela {
             self.base
                 .extend_from_slice(&self.pixels[inicio..inicio + linha]);
         }
-        self.movel = Some(movel);
         self.mapa.movel = Some(area);
         self.pintar_movel(m);
     }
 
     fn area_do_movel(&self, movel: Movel) -> Rect {
         let tela = Rect::new(0, 0, i32::from(self.largura), i32::from(self.altura));
-        movel.area().intersect(tela)
+        movel.area(self.base_parada).intersect(tela)
     }
 
-    fn pintar_movel(&mut self, m: Movimento) {
-        let Some(movel) = self.movel else { return };
+    fn na_tela(&mut self, desenho: impl FnOnce(&mut Canvas<'_, '_>, &Theme)) {
         let mut alvo = Target {
             pixels: &mut self.pixels,
             width: i32::from(self.largura),
             height: i32::from(self.altura),
             stride: usize::from(self.largura),
         };
-        let mut c = Canvas::new(&mut alvo);
-        match movel {
-            Movel::Nucleo(n) => n.movel(&mut c, &self.tema, m),
-            Movel::Esfera(centro, r) => esfera(&mut c, &self.tema, centro, r, m),
-        }
+        desenho(&mut Canvas::new(&mut alvo), &self.tema);
+    }
+
+    /// O que vai sobre a `base`.
+    fn pintar_movel(&mut self, m: Movimento) {
+        let Some(movel) = self.movel else { return };
+        let parada = self.base_parada;
+        self.na_tela(|c, t| match movel {
+            Movel::Nucleo(n) => {
+                if !parada {
+                    n.arcos_e_face(c, t, m);
+                }
+                n.linhas(c, t, m);
+            }
+            Movel::Esfera(centro, r) => {
+                if !parada {
+                    face(c, t, centro, r, m);
+                }
+                linhas(c, t, centro, r, m);
+            }
+        });
     }
 
     /// Desenha e guarda a parte fixa do núcleo do Repouso antes de ele ir à
@@ -397,8 +425,12 @@ impl Tela {
     }
 
     /// O quadro de animação: refaz só a área que se mexe no último quadro e a
-    /// devolve com os pixels da tela inteira. `None` sem o que mexer.
+    /// devolve com os pixels da tela inteira. `None` sem o que mexer, ou se a
+    /// IA começou ou parou uma tarefa: aí o quadro inteiro vem antes.
     pub fn animar(&mut self, m: Movimento) -> Option<(Rect, &[u32])> {
+        if self.base_parada != (m.atividade == Atividade::Nenhuma) {
+            return None;
+        }
         let area = self.area_do_movel(self.movel?);
         let w = usize::from(self.largura);
         let linha = usize::try_from(area.x1 - area.x0).ok()?;
