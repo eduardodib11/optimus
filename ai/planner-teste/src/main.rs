@@ -58,7 +58,7 @@ fn tira(c: &mut Consumer, texto: &mut [u8]) -> Option<(usize, Fim)> {
     loop {
         while let Some((kind, len)) = c.pop(&mut reg).ok()? {
             match kind {
-                anel::TEXTO => {
+                anel::TEXTO | anel::PLANO => {
                     texto.get_mut(n..n + len)?.copy_from_slice(&reg[..len]);
                     n += len;
                 }

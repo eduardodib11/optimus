@@ -16,7 +16,9 @@
 // Fluxo de texto. Quem recebe cria o anel (`ostd::ring`, `lib/oai`), com a
 // própria `Notification`, e o entrega com `anexar` (ou junto do pedido). O
 // produtor grava registros `TEXTO` (pedaços de bytes; um caractere UTF-8 pode
-// vir partido) e um `FIM` por geração, com o motivo e a contagem de tokens.
+// vir partido) e um `FIM` por geração, com o motivo e a contagem de tokens. O
+// `ai-planner` grava um plano em registros `PLANO`, e o `FIM` dele leva a
+// origem de tudo o que o modelo leu.
 // A chamada volta antes de o texto sair: assim `cancelar` vale durante a
 // geração. Só há uma geração por vez em cada sessão ou serviço.
 //
@@ -80,6 +82,9 @@ interface Exec {
     // Pedido que a gramática do roteador já resolveu num plano OPS. Se o
     // texto passa do limite, o roteador usa `pedir`.
     executar(numero: u32, texto: string<1024>, plano: string<2900>) -> result<(), AiError>;
+    // A resposta de um `ask_user`: `id` é `<spec>/<painel>` e `valores`, um
+    // objeto JSON com um campo por nome do formulário. Não é um pedido novo e
+    // não tem `FIM`; fora de uma pergunta aberta, `BadRequest`.
     formulario(numero: u32, id: string<256>, valores: handle<MemoryObject>, len: u32) -> result<(), AiError>;
     cancelar(numero: u32) -> result<(), AiError>;
 }

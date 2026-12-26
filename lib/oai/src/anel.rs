@@ -12,6 +12,10 @@ pub const SINAL: u64 = 1 << 3;
 pub const TEXTO: u16 = 1;
 /// Registro que encerra uma geração ([`Fim`]).
 pub const FIM: u16 = 2;
+/// Registro com um pedaço de um plano OPS (só o `ai-planner`): quem lê não
+/// confunde plano com resposta, que segue em fluxo antes de o `FIM` dizer a
+/// forma.
+pub const PLANO: u16 = 3;
 
 /// Por que a geração acabou.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,9 @@ pub struct Fim {
     pub forma: Forma,
     /// Autoavaliação.
     pub confianca: Confianca,
+    /// Bits de [`crate::itens::etiqueta`]: a origem de tudo o que o planejador
+    /// leu, memória inclusive (ADR 0085, item 6). Zero: não informada.
+    pub etiquetas: u8,
     /// Tokens gerados.
     pub tokens: u32,
 }
@@ -73,6 +80,7 @@ impl Fim {
             motivo,
             forma: Forma::Texto,
             confianca: Confianca::Nenhuma,
+            etiquetas: 0,
             tokens,
         }
     }
@@ -85,7 +93,7 @@ impl Fim {
             self.motivo as u8,
             self.forma as u8,
             self.confianca as u8,
-            0,
+            self.etiquetas,
             t[0],
             t[1],
             t[2],
@@ -96,9 +104,12 @@ impl Fim {
     /// Lê o registro; `None` se está malformado.
     #[must_use]
     pub fn decodifica(b: &[u8]) -> Option<Self> {
-        let &[motivo, forma, confianca, 0, a, b, c, d] = b else {
+        let &[motivo, forma, confianca, etiquetas, a, b, c, d] = b else {
             return None;
         };
+        if etiquetas >= 32 {
+            return None;
+        }
         let motivo = match motivo {
             0 => Motivo::Fim,
             1 => Motivo::Limite,
@@ -123,6 +134,7 @@ impl Fim {
             motivo,
             forma,
             confianca,
+            etiquetas,
             tokens: u32::from_le_bytes([a, b, c, d]),
         })
     }

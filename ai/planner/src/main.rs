@@ -177,6 +177,8 @@ impl Motor for Modelo<'_> {
 }
 
 struct Pedido {
+    /// Quem pediu (o badge).
+    dono: u64,
     numero: u32,
     geracao: Geracao,
     sessao: Sessao,
@@ -353,9 +355,15 @@ impl Servico {
 }
 
 impl Planner for Servico {
-    fn anexar(&mut self, _ctx: &Contexto, obj: u64, sinal: u64) -> Result<(), AiError> {
-        if self.atual.is_some() {
-            return Err(AiError::Busy);
+    fn anexar(&mut self, ctx: &Contexto, obj: u64, sinal: u64) -> Result<(), AiError> {
+        match self.atual.take() {
+            Some(p) if p.dono == ctx.badge => {
+                self.atual = Some(p);
+                return Err(AiError::Busy);
+            }
+            // Um `ai-exec` novo: o pedido do que morreu não serve a ninguém.
+            Some(p) => self.fecha(p.sessao),
+            None => {}
         }
         let caps = [handle(obj)?, handle(sinal)?];
         // O anel velho sai antes: o novo vai no mesmo endereço.
@@ -369,7 +377,7 @@ impl Planner for Servico {
 
     fn planejar(
         &mut self,
-        _ctx: &Contexto,
+        ctx: &Contexto,
         numero: u32,
         contexto: u64,
         len: u32,
@@ -401,6 +409,7 @@ impl Planner for Servico {
         match Geracao::iniciar(&mut m, &montagem) {
             Ok(geracao) => {
                 self.atual = Some(Pedido {
+                    dono: ctx.badge,
                     numero,
                     geracao,
                     sessao,

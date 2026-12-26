@@ -22,9 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use catalogo::{FERRAMENTAS, Tipo};
-
-use crate::prefixo::{campo_visivel, do_plano};
+use catalogo::{FERRAMENTAS, SUFIXO_HORA, Tipo, campo_do_plano};
 
 /// Funções do OPS que não são ferramentas do catálogo.
 const FUNCOES: [&str; 3] = ["ask_user", "ui.show", "reader.extract"];
@@ -80,12 +78,15 @@ car ::= [^"\\\x00-\x1F\x7F-\x9F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069\uFEF
 "#;
 
 /// Os nomes dos campos de todos os registros que as ferramentas devolvem.
-fn campos(t: &Tipo, out: &mut BTreeSet<&'static str>) {
+fn campos(t: &Tipo, out: &mut BTreeSet<String>) {
     match t {
         Tipo::Lista(item, _) => campos(item, out),
         Tipo::Registro(lista) => {
-            for (nome, t) in lista.iter().filter(|c| campo_visivel(c.0)) {
-                out.insert(nome);
+            for (nome, t) in lista.iter().filter(|c| campo_do_plano(c.0)) {
+                out.insert(String::from(*nome));
+                if *t == Tipo::Data {
+                    out.insert(format!("{nome}{SUFIXO_HORA}"));
+                }
                 campos(t, out);
             }
         }
@@ -124,15 +125,15 @@ fn plano(out: &mut String) {
     escolha(out, "ferramenta", nomes);
     let params: BTreeSet<&str> = FERRAMENTAS
         .iter()
-        .flat_map(|f| f.params.iter().filter(|p| do_plano(p)).map(|p| p.nome))
+        .flat_map(|f| f.params.iter().filter(|p| p.do_plano()).map(|p| p.nome))
         .chain(ARGUMENTOS)
         .collect();
     escolha(out, "param", params);
-    let mut todos = BTreeSet::from(CAMPOS);
+    let mut todos: BTreeSet<String> = CAMPOS.map(String::from).into();
     for f in FERRAMENTAS {
         campos(&f.saida, &mut todos);
     }
-    escolha(out, "campo", todos);
+    escolha(out, "campo", todos.iter().map(String::as_str));
 }
 
 /// Resposta em texto ou plano: a saída do primeiro `gerar`.

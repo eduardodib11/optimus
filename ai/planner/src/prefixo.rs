@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use catalogo::{FERRAMENTAS, Papel, Param, Tipo};
+use catalogo::{FERRAMENTAS, Param, SUFIXO_HORA, Tipo, campo_do_plano};
 
 use crate::BYTES_POR_TOKEN;
 
@@ -26,17 +26,6 @@ Além das ferramentas: ask_user(question) -> logico; ui.show(panel: texto, data:
 reader.extract(fonte, schema: Resumo|Fatos|Contatos|Compromissos|Tabela|Resposta, question: texto); today(); date(\"AAAA-MM-DD\").
 Ferramentas:
 ";
-
-/// Parâmetro que o plano escreve. Ficam de fora a autorização, as etiquetas e
-/// a paginação, que o `ai-exec` preenche.
-pub(crate) fn do_plano(p: &Param) -> bool {
-    p.papel == Papel::Plano && !matches!(p.nome, "cursor" | "offset")
-}
-
-/// Campo de retorno que o planejador usa.
-pub(crate) fn campo_visivel(nome: &str) -> bool {
-    !nome.contains("cursor") && !matches!(nome, "origin" | "labels")
-}
 
 fn tipo(t: &Tipo, fundo: u8, out: &mut String) {
     match t {
@@ -59,7 +48,7 @@ fn tipo(t: &Tipo, fundo: u8, out: &mut String) {
         }
         Tipo::Registro(campos) => {
             out.push('{');
-            let visiveis = campos.iter().filter(|c| campo_visivel(c.0));
+            let visiveis = campos.iter().filter(|c| campo_do_plano(c.0));
             for (i, (nome, t)) in visiveis.enumerate() {
                 if i > 0 {
                     out.push(',');
@@ -69,6 +58,12 @@ fn tipo(t: &Tipo, fundo: u8, out: &mut String) {
                 if fundo == 0 {
                     out.push(':');
                     tipo(t, 1, out);
+                }
+                if *t == Tipo::Data {
+                    let _ = write!(out, ",{nome}{SUFIXO_HORA}");
+                    if fundo == 0 {
+                        out.push_str(":texto");
+                    }
                 }
             }
             out.push('}');
@@ -83,7 +78,7 @@ pub fn catalogo() -> String {
     let mut out = String::new();
     for f in FERRAMENTAS {
         let _ = write!(out, "{}(", f.nome);
-        let params: Vec<&Param> = f.params.iter().filter(|p| do_plano(p)).collect();
+        let params: Vec<&Param> = f.params.iter().filter(|p| p.do_plano()).collect();
         for (i, p) in params.iter().enumerate() {
             if i > 0 {
                 out.push_str(", ");
