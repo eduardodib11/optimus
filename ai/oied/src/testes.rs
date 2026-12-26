@@ -12,6 +12,7 @@ use oie::{Decoder, Kernels, KvType, Model, Serial};
 use crate::{Memoria, Modelo, Motor, Saida};
 
 #[path = "../../../xtask/src/sintetico.rs"]
+#[allow(dead_code)]
 #[allow(clippy::pedantic)]
 mod sintetico;
 

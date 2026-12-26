@@ -22,6 +22,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod converter;
 mod fs_suite;
 mod modelos;
 mod paginas_grandes;
@@ -1196,9 +1197,13 @@ fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
     }
     let (_, first, last) = DISK_PARTS[3];
     let pacote = modelos::pacote_sintetico()?;
+    let codificador = modelos::pacote_sintetico_embed()?;
     let volume = modelos::volume(
         (last + 1 - first) * SS as u64 / 4096,
-        &[("sintetico.omdl", &pacote)],
+        &[
+            ("sintetico.omdl", &pacote),
+            ("sintetico-embed.omdl", &codificador),
+        ],
     )?;
     let at = first as usize * SS;
     d[at..at + volume.len()].copy_from_slice(&volume);
@@ -3395,6 +3400,7 @@ fn oie_real(opts: &Options) -> Result {
         name: "IA: Infer@1 no oie",
         markers: &[
             "oie-cliente: volta 1 ok",
+            "oie-cliente: Embed@1 ok",
             "svcmgr: mata: oie voltou",
             "oie-cliente: volta 2 ok",
         ],
@@ -3412,9 +3418,13 @@ fn oie_real(opts: &Options) -> Result {
         ..SCENARIOS[0]
     };
     let serial = boot_scenario(&plain, &sc)?;
-    let cargas = serial.matches("modeld: sintetico carregado").count();
-    if cargas != 1 {
-        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    for modelo in ["sintetico", "sintetico-embed"] {
+        let cargas = serial
+            .matches(&format!("modeld: {modelo} carregado"))
+            .count();
+        if cargas != 1 {
+            return Err(format!("o modeld carregou {modelo} {cargas} vezes"));
+        }
     }
     println!("xtask: o oie voltou sem o modeld recarregar os pesos");
     Ok(())

@@ -1,6 +1,6 @@
-//! As três classes de caracteres que o pré-tokenizador usa.
+//! As classes de caracteres que os pré-tokenizadores usam.
 
-use crate::tables::{LETTERS, NUMBERS};
+use crate::tables::{LETTERS, LOWER, MARKS, NUMBERS, UPPER};
 
 fn contains(table: &[(u32, u32)], c: char) -> bool {
     let c = u32::from(c);
@@ -28,4 +28,14 @@ pub(crate) fn is_number(c: char) -> bool {
 /// Propriedade `White_Space` do Unicode, que é o `char::is_whitespace`.
 pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace()
+}
+
+/// `[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]`: toda letra menos a minúscula, ou marca.
+pub(crate) fn is_upper_like(c: char) -> bool {
+    contains(MARKS, c) || (is_letter(c) && !contains(LOWER, c))
+}
+
+/// `[\p{Ll}\p{Lm}\p{Lo}\p{M}]`: toda letra menos a maiúscula, ou marca.
+pub(crate) fn is_lower_like(c: char) -> bool {
+    contains(MARKS, c) || (is_letter(c) && !contains(UPPER, c))
 }

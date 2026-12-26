@@ -10,7 +10,7 @@ restart = "always"
 
 [capabilities]
 needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.ai.Exec@1?"]
-provides = ["optimus.ai.Chat@1.0"]
+provides = ["optimus.ai.Chat@1.1"]
 
 [limits]
 max_threads = 1

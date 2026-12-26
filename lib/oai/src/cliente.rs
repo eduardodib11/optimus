@@ -194,7 +194,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x282966BE00000000,
+            0x282966BE00010000,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -220,7 +220,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x282966BE00000001,
+            0x282966BE00010001,
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
@@ -248,7 +248,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x282966BE00000002,
+            0x282966BE00010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -274,7 +274,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x282966BE00000003,
+            0x282966BE00010003,
             &pedido[..n],
             &[texto],
             &mut saida,
@@ -303,7 +303,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x282966BE00000004,
+            0x282966BE00010004,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -327,7 +327,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x282966BE00000005,
+            0x282966BE00010005,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -351,7 +351,7 @@ impl InferCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x282966BE00000006,
+            0x282966BE00010006,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -565,7 +565,7 @@ impl ModelCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x9CF5575B00000000,
+            0x9CF5575B00010000,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -588,7 +588,7 @@ impl ModelCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x9CF5575B00000001,
+            0x9CF5575B00010001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -611,7 +611,7 @@ impl ModelCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x9CF5575B00000002,
+            0x9CF5575B00010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -624,6 +624,56 @@ impl ModelCliente {
             Ok(Ok(ostd::kabi::Handle::from_raw(h)))
         } else {
             Ok(Err(decodifica_err_model_2(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `info_embed` (ordinal 3).
+    pub fn info_embed(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<ModelInfo, AiError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_model_3(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 16];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x9CF5575B00010003,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_model_3(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_model_3(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `obter_embed` (ordinal 4).
+    pub fn obter_embed(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<ostd::kabi::Handle, AiError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_model_4(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x9CF5575B00010004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            let h = buf.get().caps[0];
+            if h == 0 {
+                return Err(ostd::kabi::Error::InvalidArgument);
+            }
+            Ok(Ok(ostd::kabi::Handle::from_raw(h)))
+        } else {
+            Ok(Err(decodifica_err_model_4(&saida[..m]).map_err(erro_oidl)?))
         }
     }
 }
@@ -688,6 +738,47 @@ fn decodifica_err_model_2(corpo: &[u8]) -> Result<AiError, Error> {
     Ok(v)
 }
 
+fn codifica_model_3(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_model_3(corpo: &[u8]) -> Result<ModelInfo, Error> {
+    let mut r = Reader::new(corpo, 16)?;
+    let v = ModelInfo {
+        gguf: r.u64()?,
+        objeto: r.u64()?,
+    };
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_model_3(corpo: &[u8]) -> Result<AiError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_model_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_model_4(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(ostd::kabi::Handle::from_raw(0))
+}
+
+fn decodifica_err_model_4(corpo: &[u8]) -> Result<AiError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = AiError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
 /// Cliente da interface `Embed` (T-345).
 pub struct EmbedCliente {
     /// Endpoint para onde as chamadas vão.
@@ -716,7 +807,7 @@ impl EmbedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x30109A6A00000000,
+            0x30109A6A00010000,
             &pedido[..n],
             &[texto],
             &mut saida,
@@ -779,7 +870,7 @@ impl ChatCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x297E328B00000000,
+            0x297E328B00010000,
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
@@ -804,7 +895,7 @@ impl ChatCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x297E328B00000001,
+            0x297E328B00010001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -830,7 +921,7 @@ impl ChatCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x297E328B00000002,
+            0x297E328B00010002,
             &pedido[..n],
             &[valores],
             &mut saida,
@@ -855,7 +946,7 @@ impl ChatCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x297E328B00000003,
+            0x297E328B00010003,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -980,7 +1071,7 @@ impl ExecCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x155743CD00000000,
+            0x155743CD00010000,
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
@@ -1007,7 +1098,7 @@ impl ExecCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x155743CD00000001,
+            0x155743CD00010001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -1033,7 +1124,7 @@ impl ExecCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x155743CD00000002,
+            0x155743CD00010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -1060,7 +1151,7 @@ impl ExecCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x155743CD00000003,
+            0x155743CD00010003,
             &pedido[..n],
             &[valores],
             &mut saida,
@@ -1085,7 +1176,7 @@ impl ExecCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x155743CD00000004,
+            0x155743CD00010004,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -1251,7 +1342,7 @@ impl PlannerCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x1CFCFF5500000000,
+            0x1CFCFF5500010000,
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
@@ -1280,7 +1371,7 @@ impl PlannerCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x1CFCFF5500000001,
+            0x1CFCFF5500010001,
             &pedido[..n],
             &[contexto],
             &mut saida,
@@ -1307,7 +1398,7 @@ impl PlannerCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x1CFCFF5500000002,
+            0x1CFCFF5500010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -1413,7 +1504,7 @@ impl LeitorCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x88F0F41A00000000,
+            0x88F0F41A00010000,
             &pedido[..n],
             &[anel, sinal],
             &mut saida,
@@ -1443,7 +1534,7 @@ impl LeitorCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x88F0F41A00000001,
+            0x88F0F41A00010001,
             &pedido[..n],
             &[fonte],
             &mut saida,
@@ -1468,7 +1559,7 @@ impl LeitorCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x88F0F41A00000002,
+            0x88F0F41A00010002,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -1585,7 +1676,7 @@ impl RecallCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0xF7BA8FDA00000000,
+            0xF7BA8FDA00010000,
             &pedido[..n],
             &[destino],
             &mut saida,

@@ -45,7 +45,7 @@ enum Estilo {
 /// O vocabulário de um modelo, pronto para a conversa e a gramática.
 pub struct Modelo {
     nome: String,
-    tokenizer: Tokenizer,
+    tokenizer: Tokenizer<'static>,
     vocabulario: Vocabulary,
     estilo: Estilo,
 }
@@ -59,6 +59,31 @@ fn textos<'a>(gguf: &Gguf<'a>, chave: &str) -> Result<Vec<&'a str>, ModeloError>
         .collect()
 }
 
+/// O tokenizador que os metadados `tokenizer.ggml.*` descrevem.
+pub(crate) fn tokenizador(gguf: &Gguf) -> Result<Tokenizer<'static>, ModeloError> {
+    let texto = |chave| gguf.get(chave).and_then(Value::as_str);
+    let tokens = textos(gguf, "tokenizer.ggml.tokens")?;
+    let merges = textos(gguf, "tokenizer.ggml.merges")?;
+    let tipos = gguf.get("tokenizer.ggml.token_type");
+    let tipos = tipos.and_then(Value::as_array);
+    let tipos = tipos.ok_or(ModeloError::Metadado)?;
+    let tipos: Vec<i32> = tipos
+        .iter()
+        .map(|v| match v {
+            Value::I32(t) => Ok(t),
+            _ => Err(ModeloError::Metadado),
+        })
+        .collect::<Result<_, _>>()?;
+    Tokenizer::new(&Vocab {
+        model: texto("tokenizer.ggml.model").ok_or(ModeloError::Metadado)?,
+        pre: texto("tokenizer.ggml.pre").ok_or(ModeloError::Metadado)?,
+        tokens: &tokens,
+        token_types: &tipos,
+        merges: &merges,
+    })
+    .map_err(|_| ModeloError::Vocabulario)
+}
+
 impl Modelo {
     /// Monta o tokenizador do GGUF; `nome` é o do pacote.
     ///
@@ -66,27 +91,7 @@ impl Modelo {
     ///
     /// [`ModeloError`].
     pub fn new(nome: &str, gguf: &Gguf) -> Result<Self, ModeloError> {
-        let texto = |chave| gguf.get(chave).and_then(Value::as_str);
-        let tokens = textos(gguf, "tokenizer.ggml.tokens")?;
-        let merges = textos(gguf, "tokenizer.ggml.merges")?;
-        let tipos = gguf.get("tokenizer.ggml.token_type");
-        let tipos = tipos.and_then(Value::as_array);
-        let tipos = tipos.ok_or(ModeloError::Metadado)?;
-        let tipos: Vec<i32> = tipos
-            .iter()
-            .map(|v| match v {
-                Value::I32(t) => Ok(t),
-                _ => Err(ModeloError::Metadado),
-            })
-            .collect::<Result<_, _>>()?;
-        let tokenizer = Tokenizer::new(&Vocab {
-            model: texto("tokenizer.ggml.model").ok_or(ModeloError::Metadado)?,
-            pre: texto("tokenizer.ggml.pre").ok_or(ModeloError::Metadado)?,
-            tokens: &tokens,
-            token_types: &tipos,
-            merges: &merges,
-        })
-        .map_err(|_| ModeloError::Vocabulario)?;
+        let tokenizer = tokenizador(gguf)?;
         let id = |nome| tokenizer.control_id(nome);
         let estilo = if let (Some(abre), Some(meio), Some(fim)) = (
             id("<|start_of_role|>"),

@@ -5,6 +5,7 @@ use ogguf::Gguf;
 use oie::{Cache, DecodeError, Decoder, Kernels, KvType, Model, ModelError, Serial};
 
 #[path = "../../../xtask/src/sintetico.rs"]
+#[allow(dead_code)]
 mod sintetico;
 
 fn file() -> Vec<u8> {
