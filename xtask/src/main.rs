@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
+mod ai_exec;
 mod asm_policy;
 mod bench;
 mod bench_cockpit;
@@ -135,6 +136,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("router-teste", "ai/router-teste/src/chat.rs", USER_TARGET),
     ("ai-reader", "ai/reader/src/main.rs", USER_TARGET),
     ("reader-teste", "ai/reader-teste/src/main.rs", USER_TARGET),
+    ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
+    ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -318,6 +321,9 @@ enum Bootfs {
     /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
     /// e os dois.
     Ai,
+    /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
+    /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
+    AiExec,
     /// Cota de páginas de 2 MiB (T-812): os mesmos serviços, com o `memcli` a
     /// pedir `mem:pages:`.
     Pages,
@@ -355,6 +361,18 @@ impl Bootfs {
                     "exec-teste",
                     "ai-reader",
                     "reader-teste",
+                ],
+                &[],
+            ),
+            Self::AiExec => (
+                &[
+                    "oie-roteiro-exec",
+                    "ai-reader",
+                    "ai-planner",
+                    "ai-router",
+                    "ai-exec",
+                    "exec-cockpit",
+                    "exec-arquivos",
                 ],
                 &[],
             ),
@@ -656,9 +674,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
-        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader" | "reader-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader" | "reader-teste"
+        | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -843,17 +860,22 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
-    if matches!(bootfs, Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai) {
+    if matches!(
+        bootfs,
+        Bootfs::Pressure | Bootfs::Pages | Bootfs::Ai | Bootfs::AiExec
+    ) {
         // Só o essencial: a cota do `memcli` não cabe junto com os outros
-        // serviços, e o cenário de IA não precisa deles.
+        // serviços, e os cenários de IA não precisam deles.
         inputs.retain(|p| {
-            ["memd", "logd", "timed"]
-                .iter()
-                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+            let fica = |s: &&str| p.ends_with(format!("{s}/manifest.toml"));
+            ["memd", "logd", "timed"].iter().any(fica)
+                || (bootfs == Bootfs::AiExec && fica(&"policyd"))
         });
         let dir = root().join("services/memcli");
         if bootfs == Bootfs::Ai {
             inputs.extend(MANIFESTOS_DE_IA.map(|m| root().join("ai").join(m)));
+        } else if bootfs == Bootfs::AiExec {
+            inputs.extend(ai_exec::MANIFESTS.map(|m| root().join("ai").join(m)));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
@@ -2326,7 +2348,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
-            | Bootfs::Ai => {}
+            | Bootfs::Ai
+            | Bootfs::AiExec => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
                 type_display(&monitor, &raw, &mut last_key.0);
@@ -4425,6 +4448,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
+        ai_exec::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

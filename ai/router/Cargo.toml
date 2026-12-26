@@ -22,7 +22,7 @@ osvc = { path = "../../lib/osvc" }
 optcrypt = { path = "../../lib/optcrypt" }
 
 [dev-dependencies]
-catalogo = { path = "../catalogo" }
+ai-exec = { path = "../exec" }
 ops = { path = "../ops" }
 
 [lints]

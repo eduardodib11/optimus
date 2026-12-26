@@ -87,7 +87,7 @@ plan "conta" {
 > (list|show) [my|the] files
 > what files (do|are) [i] [there] [have]
 plan "listar arquivos" {
-    let arquivos = files.list(folder: "", cursor: 0)
+    let arquivos = files.list(folder: "")
     ui.show(panel: "arquivos", data: arquivos)
 }
 
@@ -95,7 +95,7 @@ plan "listar arquivos" {
 > (procure|procurar|busque|buscar|ache|encontre) [o] [os] (arquivo|arquivos) {x}
 > (find|search) [for] [the] (file|files) {x}
 plan "procurar arquivos" {
-    let achados = files.search(query: "{x}", cursor: 0)
+    let achados = files.search(query: "{x}")
     ui.show(panel: "arquivos", data: achados)
 }
 
@@ -103,7 +103,7 @@ plan "procurar arquivos" {
 > (leia|ler|abra|abrir|mostre|mostrar) [o] arquivo {x}
 > (read|open|show) [the] file {x}
 plan "ler um arquivo" {
-    let r = files.read(path: "{x}", offset: 0)
+    let r = files.read(path: "{x}")
     ui.show(panel: "texto", data: r.text)
 }
 
@@ -127,6 +127,6 @@ plan "tirar um arquivo da lixeira" {
 > o que voce sabe sobre mim
 > what do you know about me
 plan "o que sei sobre você" {
-    let itens = memory.list(cursor: 0)
+    let itens = memory.list()
     ui.show(panel: "memória", data: itens)
 }

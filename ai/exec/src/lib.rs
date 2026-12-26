@@ -1,6 +1,6 @@
 //! O `ai-exec`: conduz cada pedido do usuário (ADR 0081) e executa os planos
-//! OPS. Aqui fica tudo o que não toca no kernel, testado no host; o serviço vem no
-//! último PR da T-841.
+//! OPS. Aqui fica tudo o que não toca no kernel, testado no host; `main.rs`
+//! liga aos serviços.
 //!
 //! O plano e os textos vêm de modelos que podem ter sido manipulados: são dado
 //! hostil. Um plano só roda depois de conferido por inteiro, e cada passo só
