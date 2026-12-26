@@ -9,9 +9,14 @@
 //! Um manifesto ilegível, um binário ausente, um provedor duplicado, uma
 //! dependência obrigatória sem provedor ou um ciclo recusam o plano
 //! inteiro: o `svcmgr` não sobe um sistema pela metade sem dizer por quê.
+//!
+//! O desligamento começa pelos drivers e por quem os usa, consumidor antes de
+//! provedor ([`Plan::stop_first`]); o resto para na ordem inversa dos níveis.
 
 use alloc::string::String;
 use alloc::vec::Vec;
+
+use oman::Oman;
 
 use crate::broker::{Broker, DeliverError};
 
@@ -42,6 +47,10 @@ pub struct Plan {
     pub levels: Vec<Vec<u32>>,
     /// Ids dos drivers, na ordem dos nomes.
     pub drivers: Vec<u32>,
+    /// Os drivers e quem depende deles, na ordem de parada: cada um antes
+    /// de quem lhe provê um contrato, mesmo por necessidade opcional (um
+    /// `displayd` vivo depois do `virtio-gpu` perde o vídeo; T-884).
+    pub stop_first: Vec<u32>,
 }
 
 /// Monta o plano a partir das entradas `(nome, dados)` do bootfs.
@@ -69,6 +78,7 @@ pub fn build(entries: &[(&str, &[u8])]) -> Result<Plan, PlanError> {
         .filter(|(_, m)| m.needs.iter().any(|n| n.kind == oman::NeedKind::Dev))
         .map(|(id, _)| id)
         .collect();
+    let stop_first = stop_order(&manifests, &drivers);
     let broker = Broker::new(manifests).map_err(PlanError::Broker)?;
     let levels = order
         .into_iter()
@@ -84,7 +94,54 @@ pub fn build(entries: &[(&str, &[u8])]) -> Result<Plan, PlanError> {
         broker,
         levels,
         drivers,
+        stop_first,
     })
+}
+
+/// `consumer` precisa, mesmo opcionalmente, de um contrato de `provider`?
+fn uses(consumer: &Oman, provider: &Oman) -> bool {
+    consumer
+        .needs
+        .iter()
+        .filter_map(oman::Need::interface)
+        .any(|(name, major, minor)| {
+            provider
+                .provides
+                .iter()
+                .any(|p| p.name == name && p.major == major && p.minor >= minor)
+        })
+}
+
+/// Ver [`Plan::stop_first`]. Os ids são os índices de `manifests`.
+fn stop_order(manifests: &[Oman], drivers: &[u32]) -> Vec<u32> {
+    let ids: Vec<(u32, &Oman)> = (0u32..).zip(manifests).collect();
+    let mut left: Vec<(u32, &Oman)> = ids
+        .iter()
+        .copied()
+        .filter(|(id, _)| drivers.contains(id))
+        .collect();
+    // Fecho: quem usa alguém do conjunto entra nele.
+    let mut i = 0;
+    while let Some(&(_, provider)) = left.get(i) {
+        for &(id, m) in &ids {
+            if uses(m, provider) && !left.iter().any(|&(l, _)| l == id) {
+                left.push((id, m));
+            }
+        }
+        i += 1;
+    }
+    left.sort_by_key(|&(id, _)| id);
+    let mut order = Vec::with_capacity(left.len());
+    while !left.is_empty() {
+        // O último por nome que ninguém do resto usa. Num ciclo (só possível
+        // por necessidade opcional), o último por nome.
+        let next = left
+            .iter()
+            .rposition(|&(id, p)| !left.iter().any(|&(o, c)| o != id && uses(c, p)))
+            .unwrap_or(left.len() - 1);
+        order.push(left.remove(next).0);
+    }
+    order
 }
 
 #[cfg(test)]
