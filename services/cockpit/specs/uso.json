@@ -1,0 +1,3 @@
+{"hud":1,"id":"fabrica.uso","titulo":"Uso agora","layout":"coluna","paineis":[
+{"tipo":"progress","rotulo":"Processador @cpu@%","fracao":@cpu_fracao@},
+{"tipo":"progress","rotulo":"Memória @ram@%","fracao":@ram_fracao@}]}

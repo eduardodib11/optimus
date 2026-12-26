@@ -197,3 +197,39 @@ fn falta_sinaliza_a_ligacao_do_dominio_do_dispositivo() {
     drop(d);
     assert!(fault_binding(0xA320).is_none());
 }
+
+/// As listas são cobradas pela capacidade e encolhem quando esvaziam; um
+/// `dma_map` que falha não deixa lugar cobrado (T-881).
+#[test]
+fn listas_cobradas_pela_capacidade() {
+    let quota = MemoryQuota::root(1 << 20);
+    let o = object(&quota, 1);
+    let d = Arc::new(DmaDomain::with_unit(&quota, None).unwrap());
+    let empty = quota.used();
+    let paid = |d: &DmaDomain| {
+        let s = d.state.lock();
+        (s.maps.capacity() + s.devices.capacity()) as u64 * RECORD
+    };
+    for i in 0..100 {
+        d.map(&o, i * PAGE_SIZE, 0, PAGE_SIZE, false).unwrap();
+        assert_eq!(quota.used() - empty, paid(&d));
+    }
+    for i in 0..100 {
+        d.unmap(i * PAGE_SIZE, PAGE_SIZE).unwrap();
+        assert_eq!(quota.used() - empty, paid(&d));
+    }
+    d.attach(0xA881).unwrap();
+    assert_eq!(quota.used() - empty, paid(&d));
+    d.detach(0xA881).unwrap();
+    assert_eq!((quota.used(), paid(&d)), (empty, 0));
+
+    // Sem cota para o registro, nada muda.
+    let tight = MemoryQuota::root(object_bytes::<DmaDomain>() + RECORD);
+    let d = DmaDomain::with_unit(&tight, None).unwrap();
+    d.map(&o, 0, 0, PAGE_SIZE, false).unwrap();
+    assert_eq!(
+        d.map(&o, PAGE_SIZE, 0, PAGE_SIZE, false),
+        Err(Error::QuotaExceeded)
+    );
+    assert_eq!((d.counts(), tight.available()), ((1, 0), 0));
+}

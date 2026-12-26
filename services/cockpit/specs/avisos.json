@@ -1,0 +1,2 @@
+{"hud":1,"id":"fabrica.avisos","titulo":"Avisos","layout":"coluna","paineis":[
+{"tipo":"list","itens":@avisos@}]}
