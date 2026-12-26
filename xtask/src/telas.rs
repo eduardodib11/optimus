@@ -89,8 +89,7 @@ pub(super) fn scenarios(opts: &Options) -> Result {
                 "virtio-gpu: falhou",
             ],
             key: None,
-            // Acaba na captura, sem esperar o desligamento: nele o driver sai
-            // antes do `displayd`, que pode estar no meio de um quadro.
+            // Acaba na captura: o desligamento é conferido no `cockpit: modos`.
             exit: None,
             ..VIRTIO_SCENARIO
         };
