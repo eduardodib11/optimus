@@ -434,6 +434,17 @@ fn so_quem_prove_mem_e_o_servidor_de_memoria() {
     assert!(!b.is_memory_server(99));
 }
 
+#[test]
+fn so_quem_prove_infer_e_o_servidor_de_inferencia() {
+    let b = Broker::new(vec![
+        manifest("oie", &[], &["optimus.ai.Infer@1.0"]),
+        manifest("hello", &[], &[]),
+    ])
+    .expect("corretor");
+    assert!(b.is_infer_server(0) && !b.is_infer_server(1));
+    assert!(!b.is_infer_server(99));
+}
+
 /// Quem pede o `tlsd` leva `SEND|GRANT` (entrega o endpoint do `netd` e os
 /// anéis); quem pede o `timed` leva só `SEND` (ADR 0070, item 1).
 #[test]
