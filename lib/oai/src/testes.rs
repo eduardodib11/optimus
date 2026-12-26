@@ -10,10 +10,12 @@ fn fim_vai_e_volta() {
         motivo: Motivo::Incompleto,
         forma: Forma::Plano,
         confianca: Confianca::Media,
+        etiquetas: etiqueta::USER | etiqueta::AI,
         tokens: 70_000,
     };
     assert_eq!(Fim::decodifica(&fim.codifica()), Some(fim));
     assert_eq!(Fim::decodifica(&[9, 0, 0, 0, 0, 0, 0, 0]), None);
+    assert_eq!(Fim::decodifica(&[0, 0, 0, 32, 0, 0, 0, 0]), None);
     assert_eq!(Fim::decodifica(&fim.codifica()[..7]), None);
 }
 

@@ -99,6 +99,8 @@ members = [
     "ai/router",
     "ai/router-teste",
     "tools/router-treino",
+    "ai/reader",
+    "ai/reader-teste",
 ]
 # Só o xtask roda no host (os testes das bibliotecas também); as demais crates
 # são compiladas por `cargo xtask build`.
@@ -439,4 +441,11 @@ debug = 0
 opt-level = 2
 
 [profile.dev.package.planner-teste]
+debug = 0
+
+[profile.dev.package.ai-reader]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.reader-teste]
 debug = 0

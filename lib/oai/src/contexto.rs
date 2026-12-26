@@ -7,6 +7,8 @@
 //! texto, arredondados a 8. Cada registro leva as etiquetas de origem do que
 //! carrega: é por elas que o planejador decide o que entra no modelo.
 
+use crate::itens::etiqueta;
+
 /// Versão do formato.
 pub const VERSAO: u8 = 1;
 /// Bytes do cabeçalho do contexto e do cabeçalho de cada registro.
@@ -50,6 +52,28 @@ pub struct Registro<'a> {
     pub texto: &'a str,
     /// Itens ou caracteres do valor, na forma.
     pub tamanho: u16,
+}
+
+impl Registro<'_> {
+    /// A origem do que o modelo lê deste registro. Só a forma, ou o tamanho de
+    /// um texto omitido, não contamina (ADR 0085, itens 6 e 7); sem etiqueta,
+    /// é `EXTERNAL`.
+    #[must_use]
+    pub const fn lida(&self) -> u8 {
+        let externo = self.etiquetas & etiqueta::EXTERNAL != 0;
+        let omitido = match self.especie {
+            Especie::Forma => true,
+            Especie::Texto => externo,
+            // Um campo do leitor passou por um modelo: tem `AI`.
+            Especie::Leitor => externo && self.etiquetas & etiqueta::AI == 0,
+            _ => false,
+        };
+        match self.etiquetas {
+            _ if omitido => etiqueta::SYSTEM,
+            0 => etiqueta::EXTERNAL,
+            e => e,
+        }
+    }
 }
 
 /// Grava o cabeçalho do contexto; `None` se não cabe.

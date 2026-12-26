@@ -81,4 +81,5 @@ O `@tool` do OIDL hoje só leva `risk` e `desc`.
 
 - A ponte entre o catálogo e o OPS é `ai/exec/src/ponte.rs`. Os detalhes dos tipos estão em `docs/spec/ops.md`, seção Ferramentas do sistema.
 - **Item 6:** o que dado externo já mudou vale também para o plano seguinte do mesmo pedido: `Stopped::world` sai de um e `Env::world` entra no outro.
+- **Item 6:** o `FIM` do `ai-planner` leva a origem de tudo o que entrou no modelo, memória inclusive, que o `ai-exec` não vê. Ele a soma à do que mandou no contexto. Sem etiqueta, vale `EXTERNAL`.
 - `calc.eval` roda no próprio `ai-exec`, mas passa pelo `policyd` como as outras. As contas são exatas; o resultado que não termina em decimal começa por `≈`. Um número que tanto pode ser milhar quanto decimal (`1.000`) é recusado.
