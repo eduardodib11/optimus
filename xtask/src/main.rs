@@ -1281,7 +1281,7 @@ fn gpt_disk(renamed: Option<&str>, pacote: Option<&Path>) -> Result<Vec<u8>> {
     if pacote.is_some() {
         // Folga para a árvore do volume, em MiB inteiros.
         let len = arquivos.iter().map(|a| a.1.len() as u64).sum::<u64>();
-        let mib = (len + len / 32 + (8 << 20)).div_ceil(1 << 20);
+        let mib = (len + len / 4 + (8 << 20)).div_ceil(1 << 20);
         parts[3].2 = parts[3].1 + mib * 2048 - 1;
         total = parts[3].2 + 1 + 2048;
     }

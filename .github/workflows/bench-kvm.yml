@@ -76,6 +76,7 @@ jobs:
         run: cargo xtask test smp --smp 4
       # Velocidade da IA com os modelos reais (T-866). O 3B tem 2,1 GiB.
       - name: Cache dos modelos
+        if: always()
         uses: actions/cache@v4
         with:
           path: target/modelos/cache
