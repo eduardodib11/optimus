@@ -126,6 +126,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("oai", "lib/oai/src/lib.rs", KERNEL_TARGET),
     ("oie-roteiro", "ai/oie-roteiro/src/main.rs", USER_TARGET),
     ("oie-teste", "ai/oie-teste/src/main.rs", USER_TARGET),
+    ("ai-planner", "ai/planner/src/main.rs", USER_TARGET),
+    ("planner-teste", "ai/planner-teste/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -177,6 +179,7 @@ const HOST_TESTED: &[&str] = &[
     "memcli",
     "oai",
     "oie-roteiro",
+    "ai-planner",
 ];
 
 const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
@@ -322,7 +325,10 @@ impl Bootfs {
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure => (&["fscli"], &[]),
-            Self::Ai => (&["oie-roteiro", "oie-teste"], &[]),
+            Self::Ai => (
+                &["oie-roteiro", "oie-teste", "ai-planner", "planner-teste"],
+                &[],
+            ),
             Self::Drivers => (&[], &[]),
             Self::Display => (
                 &["surfcli-a", "surfcli-b"],
@@ -616,7 +622,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
         | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
         | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" => &["-C", "relocation-model=static"],
+        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" => {
+            &["-C", "relocation-model=static"]
+        }
         _ => &[],
     }
 }
@@ -798,6 +806,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         if bootfs == Bootfs::Ai {
             inputs.push(root().join("ai/oie-roteiro/teste.toml"));
             inputs.push(root().join("ai/oie-teste/teste.toml"));
+            inputs.push(root().join("ai/planner/teste.toml"));
+            inputs.push(root().join("ai/planner-teste/teste.toml"));
         } else if bootfs == Bootfs::Pages {
             inputs.extend(paginas_grandes::MANIFESTS.map(|m| dir.join(m)));
         } else {
@@ -3118,7 +3128,8 @@ fn check_orphan_release(serial: &str) -> Result {
     Ok(())
 }
 
-/// T-829: um cliente usa `optimus.ai.Infer@1` contra o dublê do `oie`.
+/// T-829 e T-843: os clientes de teste usam `Infer@1` e `Planner@1` contra o
+/// dublê do `oie`.
 fn ai(opts: &Options) -> Result {
     let plain = Options {
         bootfs: Bootfs::Ai,
@@ -3130,10 +3141,16 @@ fn ai(opts: &Options) -> Result {
         name: "IA: Infer@1 no dublê",
         markers: &[
             "oie-teste: Infer@1 ok",
+            "planner-teste: Planner@1 ok",
             "memd: encerrado",
             "okernel: root terminou",
         ],
-        forbidden: &["okernel: FALTA", "PÂNICO", "oie-teste: falhou"],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-teste: falhou",
+            "planner-teste: falhou",
+        ],
         rounds: None,
         hello: false,
         key: None,
