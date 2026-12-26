@@ -479,6 +479,7 @@ mod tests {
 
     fn estado() -> Estado {
         Estado {
+            cpu: 10,
             cpus: 1,
             ram: 25,
             rede: Rede::Segura,

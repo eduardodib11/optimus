@@ -3121,6 +3121,8 @@ fn cockpit_rest(opts: &Options) -> Result<String> {
         name: "cockpit: modos",
         markers: &[
             "cockpit: boot",
+            // T-819: o retrato veio do `statd`, não da reserva local.
+            "cockpit: estado do statd",
             "cockpit: spec recusada",
             "hudcli: spec entregue",
             REST,
@@ -4744,7 +4746,10 @@ impl HostScan {
         for (i, port) in SCAN_PORTS.iter().enumerate().take(last) {
             let mut c = TcpStream::connect_timeout(&host(i), Duration::from_secs(3))
                 .map_err(|e| format!("redirecionamento da porta {port}: {e}"))?;
-            c.set_read_timeout(Some(Duration::from_secs(5)))
+            // O `netd` manda no máximo um RST a cada 5 ms. Quando ele cala um,
+            // o QEMU só repete o SYN perto de 6 s depois: com um prazo menor, a
+            // porta fechada pareceria aberta.
+            c.set_read_timeout(Some(Duration::from_secs(15)))
                 .map_err(|e| e.to_string())?;
             let mut b = [0u8; 16];
             match c.read(&mut b) {
