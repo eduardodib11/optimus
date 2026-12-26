@@ -107,6 +107,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("storaged", "services/storaged/src/main.rs", USER_TARGET),
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
+    ("modeld", "services/modeld/src/main.rs", USER_TARGET),
     ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
@@ -156,6 +157,7 @@ const HOST_TESTED: &[&str] = &[
     "omdl",
     "optcrypt",
     "oie",
+    "modeld",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -237,8 +239,9 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
+    "svcmgr: modeld em Running",
     "svcmgr: statd em Running",
-    "svcmgr: 14 serviços em Running",
+    "svcmgr: 15 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -673,9 +676,9 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
-        | "planner-teste" | "ai-router" | "router-teste" | "ai-reader" | "reader-teste"
-        | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld"
+        | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
+        | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -798,6 +801,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("tlsd", "tlsd"),
     ("keyd", "keyd"),
     ("optfsd", "optfsd"),
+    ("modeld", "modeld"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
@@ -5631,8 +5635,9 @@ mod tests {
                   info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
+                  info  [7376636d] svcmgr: modeld em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
-                  info  [7376636d] svcmgr: 14 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 15 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\

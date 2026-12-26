@@ -393,6 +393,20 @@ name = "mkunicode"
 version = "0.1.0"
 
 [[package]]
+name = "modeld"
+version = "0.1.0"
+dependencies = [
+ "oai",
+ "oidl-rt",
+ "omdl",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "netcli"
 version = "0.1.0"
 dependencies = [

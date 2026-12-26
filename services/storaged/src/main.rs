@@ -479,6 +479,8 @@ struct Servico {
     down: bool,
     /// Próxima sondagem do driver (ns) ou, com `down`, próxima tentativa.
     next_check: u64,
+    /// O pedido em curso é de um serviço que só lê os modelos (T-827).
+    only_models: bool,
 }
 
 impl Servico {
@@ -1042,6 +1044,10 @@ impl Storage for Servico {
             .iter()
             .position(|p| p.is_some_and(|p| p.name() == name.as_bytes()))
             .ok_or(IoError::BadRequest)?;
+        // O `modeld` não recebe a partição `data` (ADR 0081, item 2).
+        if self.only_models && name != MODELS {
+            return Err(IoError::BadRequest);
+        }
         // Os 48 bits baixos do badge são o id e a geração do cliente.
         let owner = ctx.badge & 0xFFFF_FFFF_FFFF;
         self.reap_dead(owner);
@@ -1165,6 +1171,18 @@ impl BlockStore for Servico {
     }
 }
 
+/// Partição que o `modeld` pode abrir, e a única.
+const MODELS: &str = "models";
+
+/// Se quem chama só pode abrir a partição dos modelos. Sem o nome, o mais
+/// restrito.
+fn models_only(s: &mut Session, badge: u64) -> bool {
+    let mut name = [0u8; 31];
+    // Os 32 bits baixos do badge do `svcmgr` são o id do serviço.
+    let id = (badge & 0xFFFF_FFFF) as u32;
+    !matches!(s.name_of(id, &mut name), Ok(n) if name.get(..n) != Some(b"modeld"))
+}
+
 /// Atende `Storage` e `BlockStore` em `ep` até o endpoint ser revogado.
 fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Servico) -> Error {
     let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
@@ -1204,6 +1222,9 @@ fn serve(ep: Handle, quota: Handle, s: &mut Session, svc: &mut Servico) -> Error
                     corpo: &corpo[..n],
                     caps: &caps[..ncaps],
                 };
+                if (rec.msg.label >> 32) as u32 == ID_STORAGE {
+                    svc.only_models = models_only(s, ctx_badge);
+                }
                 let despacho = match (rec.msg.label >> 32) as u32 {
                     ID_STORAGE => despacha_storage(svc, 0, &entrada, &mut saida, &mut caps_out),
                     ID_BLOCKSTORE => {
@@ -1313,6 +1334,7 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         bank: 0,
         down: false,
         next_check: ostd::time::now_ns().saturating_add(PROBE_NS),
+        only_models: false,
     };
     ostd::debug::print("storaged: contrato BlockStore pronto");
     let e = serve(ep, quota, s, &mut svc);
