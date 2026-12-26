@@ -1,6 +1,6 @@
 # ADR 0095: Fonte de hora do sistema: RTC conferido agora, NTS depois
 
-- Status: proposta (espera a aprovação do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-26)
 - Data: 2026-12-26
 - Origem: T-886, achada na T-852 (SDD v1.0, seções 7.3 e 10.3; linha N9 do modelo de ameaças)
 - Relaciona-se com: ADR 0037 (`timed`), 0070 (item 9), 0071 (item 4), 0076 (`tlsd` e `netd` sem chamada de volta), 0090 (`fetchd`)
@@ -56,10 +56,10 @@ Gravar o RTC, guardar a última hora conhecida em disco, acertar a hora pela int
 - Aceitamos um risco: quem atrasar o RTC, sem passar do piso, faz valer um certificado que venceu depois da data da imagem. Quanto mais velha a imagem, maior essa janela. O NTS a reduz quando está ligado.
 - Um RTC adiantado não é notado pelo piso. O efeito é recusar certificados e assinaturas bons, não aceitar ruins, salvo os que ainda não começaram a valer.
 - Numa máquina com o RTC em hora local, um certificado emitido há poucas horas pode ser recusado até o NTS corrigir.
-- Com a aprovação, as ADRs 0037, 0070 e 0071 ganham uma nota que aponta para esta.
+- As ADRs 0037, 0070 e 0071 ganham uma nota que aponta para esta.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões para o Eduardo
+## Decisões aprovadas
 
 1. A hora do RTC acima do piso vale para validar certificados (itens 1 e 2). Afrouxa a ADR 0070.
 2. O NTS vem depois, num processo próprio e desligado até haver servidor escolhido (itens 6 e 7). Desvia da seção 7.3 do SDD só no lugar do código.
