@@ -11,7 +11,7 @@ restart = "always"
 
 [capabilities]
 needs = [
-    "mem:quota:8MiB",
+    "mem:quota:7MiB",
     "kernel:debug",
     "svc:optimus.ai.Planner@1?",
     "svc:optimus.ai.Leitor@1?",

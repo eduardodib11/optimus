@@ -14,7 +14,7 @@ use crate::{REGION, names, read_all};
 const SEGREDO: &[u8] = b"segredo-do-usuario-optfs-cifrado-T815";
 const TAMANHO: usize = 5000;
 
-fn corpo(seed: u8) -> Vec<u8> {
+pub fn corpo(seed: u8) -> Vec<u8> {
     let mut v: Vec<u8> = (0..TAMANHO)
         .map(|i| (i as u8).wrapping_mul(5).wrapping_add(seed))
         .collect();
@@ -22,7 +22,7 @@ fn corpo(seed: u8) -> Vec<u8> {
     v
 }
 
-fn feito(r: Result<Result<(), FsError>, ostd::kabi::Error>) -> Result<(), &'static str> {
+pub fn feito(r: Result<Result<(), FsError>, ostd::kabi::Error>) -> Result<(), &'static str> {
     match r {
         Ok(Ok(())) => Ok(()),
         Ok(Err(_)) => Err("mudança recusada"),
@@ -41,13 +41,13 @@ fn recusado(
 }
 
 /// Uma sessão de escrita num arquivo.
-struct Arquivo {
+pub struct Arquivo {
     ep: Handle,
-    file: FileCliente,
+    pub file: FileCliente,
 }
 
 impl Arquivo {
-    fn abre(
+    pub fn abre(
         s: &mut Session,
         dir: &DirectoryCliente,
         path: &str,
@@ -64,7 +64,7 @@ impl Arquivo {
         Ok(Self { ep, file })
     }
 
-    fn fecha(self, s: &mut Session) -> Result<(), &'static str> {
+    pub fn fecha(self, s: &mut Session) -> Result<(), &'static str> {
         feito(self.file.close(&mut s.buffer))?;
         let _ = ostd::cap::delete(self.ep);
         Ok(())
@@ -72,7 +72,7 @@ impl Arquivo {
 }
 
 /// Cria `path` com `data` (até o tamanho da região).
-fn grava(
+pub fn grava(
     s: &mut Session,
     dir: &DirectoryCliente,
     region: &mut Mapping,
@@ -88,7 +88,7 @@ fn grava(
     a.fecha(s)
 }
 
-fn confere(
+pub fn confere(
     s: &mut Session,
     dir: &DirectoryCliente,
     region: &Mapping,

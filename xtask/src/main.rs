@@ -109,6 +109,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("keyd", "services/keyd/src/main.rs", USER_TARGET),
     ("optfsd", "services/optfsd/src/main.rs", USER_TARGET),
     ("modeld", "services/modeld/src/main.rs", USER_TARGET),
+    ("oied", "ai/oied/src/main.rs", USER_TARGET),
     ("fscli", "services/fscli/src/main.rs", USER_TARGET),
     ("onet", "lib/onet/src/lib.rs", KERNEL_TARGET),
     ("odot", "lib/odot/src/lib.rs", KERNEL_TARGET),
@@ -159,6 +160,7 @@ const HOST_TESTED: &[&str] = &[
     "optcrypt",
     "oie",
     "modeld",
+    "oied",
     "oidl-rt",
     "catalogo",
     "osvc",
@@ -241,10 +243,11 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
     "svcmgr: modeld em Running",
+    "svcmgr: oie em Running",
     "svcmgr: statd em Running",
     "svcmgr: ai-router em Running",
     "svcmgr: ai-exec em Running",
-    "svcmgr: 17 serviços em Running",
+    "svcmgr: 18 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -329,6 +332,8 @@ enum Bootfs {
     /// O dublê do `oie` e o cliente dele (T-829): só `timed`, `logd`, `memd`
     /// e os dois.
     Ai,
+    /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
+    Oie,
     /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
     /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
     AiExec,
@@ -338,6 +343,9 @@ enum Bootfs {
     /// Como `Files`, só com o que a leitura precisa, para sobrar memória ao
     /// lastro do `fscli`.
     FilesPressure,
+    /// Como `Files`, com o `fscli` gravando durante a queda do `storaged`
+    /// (T-879).
+    FilesChaos,
     /// Senha do volume pela Faixa (T-818): o `keyd` e o `surfcli-s`.
     Password,
     /// Autorizações do `policyd` (T-835): o pedinte hostil, a ferramenta e o
@@ -367,7 +375,7 @@ impl Bootfs {
             ),
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
-            Self::Files | Self::FilesPressure => (&["fscli"], &[]),
+            Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -382,6 +390,7 @@ impl Bootfs {
                 ],
                 &[],
             ),
+            Self::Oie => (&["oie-cliente"], &[]),
             Self::AiExec => (
                 &[
                     "oie-roteiro-exec",
@@ -691,7 +700,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
         | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
-        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "modeld" | "oied"
         | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" | "ai-exec" | "exec-cli" => &["-C", "relocation-model=static"],
         _ => &[],
@@ -817,9 +826,49 @@ const BOOTFS: &[(&str, &str)] = &[
     ("keyd", "keyd"),
     ("optfsd", "optfsd"),
     ("modeld", "modeld"),
+    ("oied", "oied"),
     ("utest", "utest"),
     ("okfuzz", "okfuzz"),
 ];
+
+/// Os serviços do cenário do `oie` (T-827): o disco até o modelo, e nada da
+/// tela nem da rede.
+const SERVICOS_OIE: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "storaged",
+    "modeld",
+    "oied",
+];
+
+/// Os do cenário dos arquivos sob pressão.
+const SERVICOS_ARQUIVOS: &[&str] = &[
+    "memd",
+    "logd",
+    "timed",
+    "devmgr",
+    "pcid",
+    "acpid",
+    "virtio-blk",
+    "virtio-rng",
+    "virtio-console",
+    "storaged",
+    "optfsd",
+];
+
+/// Deixa só os manifestos dos diretórios `nomes`.
+fn so_os_servicos(inputs: &mut Vec<PathBuf>, nomes: &[&str]) {
+    inputs.retain(|p| {
+        nomes
+            .iter()
+            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+    });
+}
 
 /// Os manifestos do cenário de IA, em `ai/`.
 const MANIFESTOS_DE_IA: [&str; 10] = [
@@ -864,6 +913,8 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         .filter_map(|e| e.ok().map(|e| e.path().join("manifest.toml")))
         .filter(|p| p.is_file())
         .collect();
+    // O `oie` mora em `ai/`, com os outros processos de IA (ADR 0081).
+    inputs.push(root().join("ai/oied/manifest.toml"));
     let (_, clients) = bootfs.clients();
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
@@ -877,8 +928,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Conversa {
         // Sem rede: a cota do planejador e do dublê não cabe junto. Sem o
         // `drvcli`, que sonda o vídeo sem parar e deixaria a IA sem CPU.
+        // O `oie` e o `modeld` saem: quem serve o `Infer@1` é o dublê.
         inputs.retain(|p| {
-            !["netd", "netcli", "tlsd", "drvcli"]
+            !["netd", "netcli", "tlsd", "drvcli", "oied", "modeld"]
                 .iter()
                 .any(|s| p.ends_with(format!("{s}/manifest.toml")))
         });
@@ -896,12 +948,16 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if bootfs == Bootfs::Files {
+    if matches!(bootfs, Bootfs::Files | Bootfs::FilesChaos) {
         // Sem tela: a senha é digitada no console.
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        inputs.push(root().join("services/fscli/teste.toml"));
+        let fscli = match bootfs {
+            Bootfs::FilesChaos => "services/fscli/caos.toml",
+            _ => "services/fscli/teste.toml",
+        };
+        inputs.push(root().join(fscli));
     } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
@@ -915,25 +971,13 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if bootfs == Bootfs::Cockpit {
         inputs.push(root().join("services/hudcli/teste.toml"));
     }
+    if bootfs == Bootfs::Oie {
+        so_os_servicos(&mut inputs, SERVICOS_OIE);
+        inputs.push(root().join("ai/oie-teste/real.toml"));
+    }
     so_o_essencial(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
-        inputs.retain(|p| {
-            [
-                "memd",
-                "logd",
-                "timed",
-                "devmgr",
-                "pcid",
-                "acpid",
-                "virtio-blk",
-                "virtio-rng",
-                "virtio-console",
-                "storaged",
-                "optfsd",
-            ]
-            .iter()
-            .any(|s| p.ends_with(format!("{s}/manifest.toml")))
-        });
+        so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.push(root().join("services/fscli/pressao.toml"));
     }
@@ -2380,7 +2424,9 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::NoPolicy
             | Bootfs::Files
             | Bootfs::FilesPressure
+            | Bootfs::FilesChaos
             | Bootfs::Ai
+            | Bootfs::Oie
             | Bootfs::AiExec => {}
             Bootfs::Display => {
                 shoot_display(&monitor, &raw, &DISPLAY_FRAME, &mut gpu_shot);
@@ -3380,6 +3426,46 @@ fn check_router_time(serial: &str) -> Result {
     Ok(())
 }
 
+/// T-827: o cliente usa o `oie` de verdade com o modelo sintético do disco, o
+/// `svcmgr` mata o `oie` e o cliente refaz tudo, sem o `modeld` recarregar.
+fn oie_real(opts: &Options) -> Result {
+    let plain = Options {
+        bootfs: Bootfs::Oie,
+        devices: vec!["virtio-blk-pci,drive=vd0,disable-legacy=on"],
+        window: Some(60_000),
+        kill: Some("oie 30000".into()),
+        ..opts.clone()
+    };
+    build_test(&plain)?;
+    let sc = Scenario {
+        name: "IA: Infer@1 no oie",
+        markers: &[
+            "oie-cliente: volta 1 ok",
+            "svcmgr: mata: oie voltou",
+            "oie-cliente: volta 2 ok",
+        ],
+        forbidden: &[
+            "okernel: FALTA",
+            "PÂNICO",
+            "oie-cliente: falhou",
+            "svcmgr: mata: oie não voltou",
+        ],
+        rounds: None,
+        hello: false,
+        key: None,
+        exit: None,
+        timeout: Duration::from_secs(90),
+        ..SCENARIOS[0]
+    };
+    let serial = boot_scenario(&plain, &sc)?;
+    let cargas = serial.matches("modeld: sintetico carregado").count();
+    if cargas != 1 {
+        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    }
+    println!("xtask: o oie voltou sem o modeld recarregar os pesos");
+    Ok(())
+}
+
 /// T-741: o `svcmgr` mata o `displayd` com os dois clientes compostos; os
 /// dois veem `PeerClosed`, voltam ao `displayd` novo, refazem as superfícies
 /// e o quadro novo confere. `OPTIMUS_CAOS_DISPLAY_MS` fixa o instante da
@@ -3605,22 +3691,13 @@ fn check_report(serial: &str, harness: &str, (start, end): (&str, &str)) -> Resu
     Ok(())
 }
 
-/// O `svcmgr` começa o desligamento, pelos drivers.
-const SHUTDOWN: &str = "svcmgr: encerrando os serviços";
-
-/// O `displayd` com um quadro a caminho quando o driver saiu.
-const VIDEO_LOST: &str = "displayd: falhou: o dispositivo de vídeo sumiu";
-
 /// Exige `markers`, recusa `forbidden` e exige ao menos um segmento do
 /// kernel e nenhum segmento W+X.
 fn check_serial(serial: &str, markers: &[&str], forbidden: &[&str]) -> Result {
     if let Some(missing) = markers.iter().find(|m| !serial.contains(*m)) {
         return Err(format!("faltou \"{missing}\""));
     }
-    let (running, ending) = serial.split_once(SHUTDOWN).unwrap_or((serial, ""));
-    let ending = ending.replace(VIDEO_LOST, "");
-    let seen = |m: &&&str| running.contains(**m) || ending.contains(**m);
-    if let Some(bad) = forbidden.iter().find(seen) {
+    if let Some(bad) = forbidden.iter().find(|m| serial.contains(*m)) {
         return Err(format!("não devia aparecer \"{bad}\""));
     }
     let mut segments = 0;
@@ -4431,6 +4508,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "ai" | "all") {
         ai(opts)?;
+        oie_real(opts)?;
         ai_exec::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
@@ -5550,19 +5628,6 @@ mod tests {
         assert!(check_serial(bad, &[UTEST_START], USER_SCENARIO.forbidden).is_err());
     }
 
-    /// No desligamento os drivers saem antes do `displayd`, que pode ter um
-    /// quadro a caminho. Antes dele, ou com outra falha, o vídeo que some é erro.
-    #[test]
-    fn o_video_some_so_no_desligamento() {
-        let kernel = format!("optboot: {SEGMENT_PREFIX}0 R\n");
-        let check = |s: &str| check_serial(&format!("{kernel}{s}"), &[], &["displayd: falhou"]);
-        assert!(check(&format!("info  {SHUTDOWN}\ninfo  {VIDEO_LOST}\n")).is_ok());
-        assert!(check(&format!("info  {VIDEO_LOST}\ninfo  {SHUTDOWN}\n")).is_err());
-        assert!(check(&format!("info  {VIDEO_LOST}\n")).is_err());
-        let outra = "displayd: falhou: descritor sem os endpoints";
-        assert!(check(&format!("{SHUTDOWN}\n{VIDEO_LOST}\n{outra}\n")).is_err());
-    }
-
     #[test]
     fn falta_de_dma_so_do_edu() {
         let edu = format!("warn  {DMA_FAULT}{EDU_BDF} iova=0x0 motivo=0x2 leitura\r\n");
@@ -5626,10 +5691,11 @@ mod tests {
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
                   info  [7376636d] svcmgr: modeld em Running\r\n\
+                  info  [7376636d] svcmgr: oie em Running\r\n\
                   info  [7376636d] svcmgr: statd em Running\r\n\
                   info  [7376636d] svcmgr: ai-router em Running\r\n\
                   info  [7376636d] svcmgr: ai-exec em Running\r\n\
-                  info  [7376636d] svcmgr: 17 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: 18 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\

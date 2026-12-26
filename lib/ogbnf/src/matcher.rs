@@ -4,6 +4,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::ops::Deref;
 
 use crate::compile::{Grammar, RETURN, State};
 use crate::vocab::{Mask, Vocabulary};
@@ -49,8 +50,11 @@ impl Set {
 }
 
 /// Acompanha uma geração sobre uma [`Grammar`].
-pub struct Matcher<'g> {
-    grammar: &'g Grammar,
+///
+/// `G` é quem guarda a gramática: `&Grammar`, ou um `Rc` para o `Matcher` andar
+/// junto dela numa sessão.
+pub struct Matcher<G> {
+    grammar: G,
     /// `(retorno, pilha de baixo)`; a pilha 0 é a vazia.
     stacks: Vec<(u32, u32)>,
     known: BTreeMap<(u32, u32), u32>,
@@ -61,12 +65,13 @@ pub struct Matcher<'g> {
     budget: usize,
 }
 
-impl<'g> Matcher<'g> {
+impl<G: Deref<Target = Grammar> + Clone> Matcher<G> {
     /// No começo de uma frase de `root`.
     ///
     /// # Errors
     /// O começo da gramática já passa dos tetos.
-    pub fn new(grammar: &'g Grammar) -> Result<Self, Overflow> {
+    pub fn new(grammar: G) -> Result<Self, Overflow> {
+        let root = grammar.starts[grammar.root as usize];
         let mut matcher = Self {
             grammar,
             stacks: Vec::from([(RETURN, 0)]),
@@ -77,7 +82,6 @@ impl<'g> Matcher<'g> {
             budget: BASE_WORK,
         };
         let mut start = Set::default();
-        let root = grammar.starts[grammar.root as usize];
         matcher.todo.push((root, 0));
         matcher.closure(&mut start)?;
         matcher.current = start;
@@ -116,7 +120,7 @@ impl<'g> Matcher<'g> {
         for (i, &byte) in bytes.iter().enumerate() {
             let from = if i == 0 { &self.current } else { &set };
             let seeds = core::mem::take(&mut self.todo);
-            let (seeds, cost) = step(self.grammar, from, byte, seeds);
+            let (seeds, cost) = step(&self.grammar, from, byte, seeds);
             self.todo = seeds;
             self.work += cost;
             self.closure(&mut next)?;
@@ -152,7 +156,7 @@ impl<'g> Matcher<'g> {
                 None => &self.current,
             };
             let seeds = core::mem::take(&mut self.todo);
-            let (seeds, cost) = step(self.grammar, from, node.byte, seeds);
+            let (seeds, cost) = step(&self.grammar, from, node.byte, seeds);
             self.todo = seeds;
             self.work += cost;
             self.closure(&mut set)?;
@@ -177,7 +181,8 @@ impl<'g> Matcher<'g> {
     fn closure(&mut self, out: &mut Set) -> Result<(), Overflow> {
         out.configs.clear();
         out.complete = false;
-        let grammar = self.grammar;
+        // Outra referência: `intern` muda o resto do `Matcher`.
+        let grammar = self.grammar.clone();
         if self.work > self.budget {
             self.todo.clear();
             return Err(Overflow);

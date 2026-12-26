@@ -103,7 +103,7 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 
 ## Notas de implementação (T-846, Conversa, 2026-12-26)
 
-- **Item 3:** o `cockpit` pede `svc:optimus.ai.Chat@1?` e liga só quando há o que mandar. O `ai-router` e o `ai-exec` entram na imagem de sempre; o `ai-planner` e o `ai-reader` entram com o `oie` (T-827). Até lá só os comandos da gramática respondem, e a Conversa diz que o modelo não está disponível.
+- **Item 3:** o `cockpit` pede `svc:optimus.ai.Chat@1?` e liga só quando há o que mandar. O `ai-router` e o `ai-exec` entram na imagem de sempre; o `ai-planner` e o `ai-reader` ainda não entram, porque a cota deles não cabe no heap de 176 MiB, mesmo com o `oie` (T-827) já na imagem. Até lá só os comandos da gramática respondem, e a Conversa diz que o modelo não está disponível.
 - **Item 6:** com um pedido em curso, Esc na Conversa ou na Tarefa o cancela. Se o `FIM` não vier, um segundo Esc larga o pedido, e o `cockpit` troca o anel para o resto dele não aparecer no seguinte.
 - **Item 8:** o cartão `ai-exec` ("Assistente reiniciado") encerra o pedido em curso na Conversa.
 - O `cockpit` só envia ao roteador a resposta de um `ask_user` (spec `pergunta-*`): o `ai-exec` recusaria qualquer outro formulário.
