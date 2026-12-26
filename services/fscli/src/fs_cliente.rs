@@ -53,10 +53,16 @@ impl FsError {
     pub const Io: FsError = FsError(6);
     /// Variante `ReadOnly`.
     pub const ReadOnly: FsError = FsError(7);
+    /// Variante `NotEmpty`.
+    pub const NotEmpty: FsError = FsError(8);
+    /// Variante `Exists`.
+    pub const Exists: FsError = FsError(9);
+    /// Variante `NoSpace`.
+    pub const NoSpace: FsError = FsError(10);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<FsError> {
         match v {
-            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => Some(FsError(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => Some(FsError(v)),
             _ => None,
         }
     }
@@ -180,6 +186,119 @@ impl DirectoryCliente {
             ))
         }
     }
+
+    /// Método `create` (ordinal 3).
+    pub fn create(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        path: &str,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 1032];
+        let n = codifica_directory_3(&mut pedido, &path).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xA17CD8BB00000003,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_directory_3(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_directory_3(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `mkdir` (ordinal 4).
+    pub fn mkdir(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        path: &str,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 1032];
+        let n = codifica_directory_4(&mut pedido, &path).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xA17CD8BB00000004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_directory_4(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_directory_4(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `rename` (ordinal 5).
+    pub fn rename(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        from: &str,
+        to: &str,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 2064];
+        let n = codifica_directory_5(&mut pedido, &from, &to).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xA17CD8BB00000005,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_directory_5(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_directory_5(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
+
+    /// Método `remove` (ordinal 6).
+    pub fn remove(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        path: &str,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 1032];
+        let n = codifica_directory_6(&mut pedido, &path).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0xA17CD8BB00000006,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(
+                decodifica_ok_directory_6(&saida[..m]).map_err(erro_oidl)?
+            ))
+        } else {
+            Ok(Err(
+                decodifica_err_directory_6(&saida[..m]).map_err(erro_oidl)?
+            ))
+        }
+    }
 }
 
 fn codifica_directory_0(saida: &mut [u8], path: &&str) -> Result<usize, Error> {
@@ -244,6 +363,92 @@ fn decodifica_ok_directory_2(corpo: &[u8]) -> Result<ostd::kabi::Handle, Error> 
 }
 
 fn decodifica_err_directory_2(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_directory_3(saida: &mut [u8], path: &&str) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.string((*path), 1024)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_directory_3(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_directory_3(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_directory_4(saida: &mut [u8], path: &&str) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.string((*path), 1024)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_directory_4(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_directory_4(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_directory_5(saida: &mut [u8], from: &&str, to: &&str) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 16)?;
+    w.seek(0);
+    w.string((*from), 1024)?;
+    w.seek(8);
+    w.string((*to), 1024)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_directory_5(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_directory_5(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_directory_6(saida: &mut [u8], path: &&str) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.string((*path), 1024)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_directory_6(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_directory_6(corpo: &[u8]) -> Result<FsError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;
@@ -338,6 +543,78 @@ impl FileCliente {
             Ok(Err(decodifica_err_file_2(&saida[..m]).map_err(erro_oidl)?))
         }
     }
+
+    /// Método `write` (ordinal 3).
+    pub fn write(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        offset: u64,
+        len: u32,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 16];
+        let n = codifica_file_3(&mut pedido, &offset, &len).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x7467284300000003,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_file_3(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_file_3(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `truncate` (ordinal 4).
+    pub fn truncate(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        size: u64,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 8];
+        let n = codifica_file_4(&mut pedido, &size).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x7467284300000004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_file_4(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_file_4(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `sync` (ordinal 5).
+    pub fn sync(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+    ) -> Result<Result<(), FsError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 0];
+        let n = codifica_file_5(&mut pedido).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x7467284300000005,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_file_5(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_file_5(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
 }
 
 fn codifica_file_0(saida: &mut [u8], len: &u32) -> Result<usize, Error> {
@@ -397,6 +674,69 @@ fn decodifica_ok_file_2(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_file_2(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_file_3(saida: &mut [u8], offset: &u64, len: &u32) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 16)?;
+    w.seek(0);
+    w.u64((*offset))?;
+    w.seek(8);
+    w.u32((*len))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_file_3(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_file_3(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_file_4(saida: &mut [u8], size: &u64) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.u64((*size))?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_file_4(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_file_4(corpo: &[u8]) -> Result<FsError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_file_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_file_5(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_file_5(corpo: &[u8]) -> Result<FsError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = FsError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;
