@@ -16,6 +16,7 @@ test = false
 bench = false
 
 [dependencies]
+auditd = { path = "../../services/auditd" }
 catalogo = { path = "../catalogo" }
 oai = { path = "../../lib/oai" }
 oidl-rt = { path = "../../lib/oidl-rt" }

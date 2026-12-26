@@ -17,6 +17,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod acoes;
 pub mod format;
 
 use format::{Body, Entry, MAX_ITEM, Parsed, Seal, encode, parse};

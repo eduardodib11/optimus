@@ -13,6 +13,7 @@ needs = [
   "mem:quota:6MiB",
   "kernel:debug",
   "svc:optimus.policy.Redeem@1?",
+  "svc:optimus.audit.Audit@1?",
   "svc:optimus.net.Socket@1?",
   "svc:optimus.net.Tls@1?",
   "fs:dir:/data/casa/web:rw:external",

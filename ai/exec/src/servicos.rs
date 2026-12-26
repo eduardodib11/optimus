@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
+use auditd::acoes::{Acao, Fila, Fim};
 use catalogo::Ferramenta;
 use oai::anel;
 use oai::cliente::{self, Esquema, LeitorCliente, PlannerCliente};
@@ -17,6 +18,7 @@ use ostd::svc::Session;
 use ostd::sync::Mutex;
 use ostd::vm::{Mapping, SELF};
 
+use crate::envio::envia;
 use crate::frente::Caixa;
 use crate::policy_cliente::{Denial, Origin, PolicyCliente, Ticket};
 use crate::{PAGINA, apaga, hash};
@@ -87,6 +89,8 @@ pub struct Servicos {
     pedidos: u64,
     /// O `cockpit` não lê o anel.
     entupido: bool,
+    /// O que o `auditd` ainda não confirmou.
+    registros: Fila,
 }
 
 fn ate(ns: u64) -> u64 {
@@ -129,7 +133,20 @@ impl Servicos {
             ouvindo: None,
             pedidos: 0,
             entupido: false,
+            registros: Fila::new(),
         }
+    }
+
+    /// Há registro esperando o `auditd`?
+    pub const fn deve_registro(&self) -> bool {
+        self.registros.pendente()
+    }
+
+    /// Tenta gravar o que está na fila.
+    pub fn descarrega(&mut self) {
+        let s = &mut self.s;
+        self.registros
+            .descarrega(ostd::time::now_ns(), |a| envia(s, a));
     }
 
     /// Começa um pedido.
@@ -364,6 +381,21 @@ impl Mundo for Servicos {
         saida.clear();
         saida.extend_from_slice(&resposta[..n]);
         Ok(rotulo)
+    }
+
+    fn registra(&mut self, ferramenta: &'static str, etiquetas: u8, hash: [u8; 32], fim: Fim) {
+        let acao = Acao {
+            at: ostd::time::now_ns(),
+            caller: self.s.badge().unwrap_or(0),
+            request: self.pedidos,
+            tool: ferramenta,
+            fim,
+            labels: etiquetas,
+            hash,
+            perdidos: 0,
+        };
+        let s = &mut self.s;
+        self.registros.grava(acao, |a| envia(s, a));
     }
 
     fn inicia(&mut self, numero: u32, trabalho: Trabalho<'_>) -> Result<(), AiError> {
