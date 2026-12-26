@@ -11,6 +11,7 @@
 
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
+use crate::movimento::Movimento;
 use crate::paineis;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -111,6 +112,8 @@ pub struct Cockpit {
     pub historico: Historico,
     /// O que o `statd` conta além do retrato, para os avisos.
     pub saude: Saude,
+    /// O que se mexe na tela e por quê (T-878).
+    pub movimento: Movimento,
     aperto: Option<Aperto>,
     /// Onde o ponteiro está, se já se mexeu.
     cursor: Option<(i32, i32)>,

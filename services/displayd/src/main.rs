@@ -66,6 +66,8 @@ const ANSWERED: u64 = 1;
 const SHELL_SERVICE: &[u8] = b"cockpit";
 /// Versão menor servida de `Surface@1`.
 const MINOR: u16 = 1;
+/// A versão menor do `Surface` (1.2: `capturing`).
+const SURFACE_MINOR: u16 = 2;
 /// Corpo do maior pedido (`confirm`: o resumo de 640 bytes) com folga.
 const BODY: usize = 704;
 /// Corpo da maior resposta (`password`).
@@ -249,6 +251,8 @@ struct Server<'a> {
     output: Output,
     /// Há dispositivo de vídeo? Sem ele, `Io`.
     video: bool,
+    /// Há pedido aberto na Faixa?
+    capturing: bool,
     /// Capability recebida que o serviço guarda; as outras são apagadas.
     kept: u64,
 }
@@ -408,6 +412,13 @@ impl Surface for Server<'_> {
             Err(SurfaceError::BadSurface)
         }
     }
+
+    fn capturing(&mut self, ctx: &Contexto) -> Result<bool, SurfaceError> {
+        if !self.is_shell(ctx.badge) {
+            return Err(SurfaceError::Denied);
+        }
+        Ok(self.capturing)
+    }
 }
 
 /// Um pedido copiado para fora do buffer de IPC, que as chamadas feitas para
@@ -551,6 +562,7 @@ impl State {
                         top: STRIP_HEIGHT as u16,
                     },
                     video: self.screen.is_some(),
+                    capturing: self.strip.capturing(),
                     kept: 0,
                 };
                 let done = body.and_then(|corpo| {
@@ -560,8 +572,14 @@ impl State {
                         corpo,
                         caps,
                     };
-                    surface_servidor::despacha_surface(&mut server, MINOR, &call, &mut out, &mut [])
-                        .map(|d| (d.rotulo, d.corpo))
+                    surface_servidor::despacha_surface(
+                        &mut server,
+                        SURFACE_MINOR,
+                        &call,
+                        &mut out,
+                        &mut [],
+                    )
+                    .map(|d| (d.rotulo, d.corpo))
                 });
                 (done, server.kept)
             }

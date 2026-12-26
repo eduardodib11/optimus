@@ -21,7 +21,13 @@
 //   o `displayd` sinaliza o bit 2. Só o dono da superfície com foco recebe.
 // - `focus`: só do `cockpit`. Dá o foco à superfície visível mais alta da
 //   camada; sem nenhuma, `BadSurface`. O clique do usuário também muda o foco.
-package optimus.display @1.1;
+//
+// Surface@1.2 (T-878; ADR 0091, item 3):
+//
+// - `capturing`: só do `cockpit`. `true` enquanto há pedido aberto na Faixa de
+//   Confiança; o `cockpit` para todo o movimento até ele ser respondido. Não
+//   diz de quem é o pedido nem o que ele pede.
+package optimus.display @1.2;
 
 enum SurfaceError : u8 { BadSurface, BadBuffer, Denied, Limit, Io }
 
@@ -38,4 +44,5 @@ interface Surface {
     destroy_surface(surface: u32) -> result<(), SurfaceError>;
     attach_input(ring: handle<MemoryObject>, signal: handle<Notification>) -> result<(), SurfaceError>;
     focus(role: Role) -> result<(), SurfaceError>;
+    capturing() -> result<bool, SurfaceError>;
 }

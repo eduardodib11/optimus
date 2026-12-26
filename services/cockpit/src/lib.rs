@@ -16,6 +16,7 @@ pub mod fontes;
 pub mod formulario;
 pub mod modo;
 pub mod modos;
+pub mod movimento;
 mod nucleo;
 mod paineis;
 pub mod repouso;

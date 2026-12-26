@@ -2306,7 +2306,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     // O cursor do mouse sobre os dois clientes (T-745).
     let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
-    let mut cockpit_walk = CockpitWalk::new(opts.tela);
+    let mut cockpit_walk = CockpitWalk::new(opts.tela, opts.smp);
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
     // As confirmações do `policyd` (T-835).
@@ -2924,6 +2924,8 @@ struct CockpitWalk {
     /// O tamanho da tela. Só em 640x480 os passos vão até o fim; nos outros,
     /// ficam os dois primeiros (a Tarefa da spec e a volta ao Repouso).
     screen: (u16, u16),
+    /// Máquina de um núcleo só: nada se mexe no Repouso.
+    lite: bool,
     step: usize,
     model: cockpit::modo::Cockpit,
     /// Onde o mouse está, na tela, depois do primeiro clique.
@@ -2931,9 +2933,10 @@ struct CockpitWalk {
 }
 
 impl CockpitWalk {
-    fn new(screen: (u16, u16)) -> Self {
+    fn new(screen: (u16, u16), smp: u32) -> Self {
         Self {
             screen,
+            lite: smp <= 1,
             step: 0,
             model: cockpit::modo::Cockpit::default(),
             pointer: None,
@@ -2981,7 +2984,7 @@ impl CockpitWalk {
             2
         };
         let Some(keys) = COCKPIT_STEPS[..steps].get(self.step) else {
-            *shot = Some(Ok(()));
+            *shot = Some(self.check_motion(monitor, &state));
             return;
         };
         for &(key, code) in *keys {
@@ -3002,6 +3005,44 @@ impl CockpitWalk {
             }
             thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// T-878 (ADR 0091, item 3): no Repouso a esfera gira fora do Lite e fica
+    /// parada nele. Compara só o disco dentro da área que se mexe, onde não há
+    /// anel de estado nem texto.
+    fn check_motion(&mut self, monitor: &Path, state: &cockpit::estado::Estado) -> Result {
+        let map = self.settle(state)?;
+        let area = map.movel.ok_or("cockpit: o Repouso não tem o que mexer")?;
+        let (cx, cy) = (
+            i32::midpoint(area.x0, area.x1),
+            i32::midpoint(area.y0, area.y1) + i32::from(STRIP_ROWS),
+        );
+        let raio = (area.x1 - area.x0) / 2 - 2;
+        let disco = |nome: &str| -> Result<Vec<u8>> {
+            let shot = root().join(format!("target/{nome}.ppm"));
+            let _ = fs::remove_file(&shot);
+            monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+            thread::sleep(Duration::from_millis(500));
+            let bytes = fs::read(&shot).map_err(|e| format!("cockpit: sem captura: {e}"))?;
+            let (w, _, pixels) = parse_ppm(&bytes).ok_or("cockpit: captura inválida")?;
+            let dentro = |(i, _): &(usize, &[u8])| {
+                let x = i32::try_from(i % w).unwrap_or(0) - cx;
+                let y = i32::try_from(i / w).unwrap_or(0) - cy;
+                x * x + y * y <= raio * raio
+            };
+            let pixels = pixels.chunks(3).enumerate().filter(dentro);
+            Ok(pixels.flat_map(|(_, p)| p.to_vec()).collect())
+        };
+        let antes = disco("cockpit-antes")?;
+        thread::sleep(Duration::from_millis(1_500));
+        let mexeu = antes != disco("cockpit-depois")?;
+        match (mexeu, self.lite) {
+            (true, false) => println!("xtask: cockpit: a esfera gira"),
+            (false, true) => println!("xtask: cockpit: Lite com a esfera parada"),
+            (true, true) => return Err("cockpit: a esfera se mexeu no Lite".into()),
+            (false, false) => return Err("cockpit: a esfera não girou".into()),
+        }
+        Ok(())
     }
 
     /// Desenha o modelo e guarda a rolagem, como o `cockpit` a cada quadro.
@@ -3071,6 +3112,9 @@ fn check_cockpit_frame(
         .ok_or("cockpit: não desenhou no host")?
         .to_vec();
     let grafico = screen.mapa.grafico;
+    // O que se mexe depende do instante da captura: quem o confere é o
+    // [`check_motion`] (T-878).
+    let animada = screen.mapa.movel;
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
@@ -3114,7 +3158,10 @@ fn check_cockpit_frame(
         let (Ok(x), Ok(y)) = (i32::try_from(i % width), i32::try_from(i / width)) else {
             return false;
         };
-        grafico.is_some_and(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
+        [grafico, animada]
+            .into_iter()
+            .flatten()
+            .any(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
     };
     let shot = root().join("target/cockpit.ppm");
     let mut last = String::from("sem captura");
