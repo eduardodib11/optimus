@@ -5,8 +5,9 @@
 // preenchidos pelo `ai-exec` e não aparecem para o planejador. Toda ferramenta
 // `stored` devolve a origem gravada no campo `origin`.
 //
-// Sistema de arquivos: o `optfs` serve um volume (T-814). O
-// endpoint do `Directory` vale para uma pasta (o badge diz qual, T-816) e os
+// Sistema de arquivos: o `optfs` serve um volume (T-814). O endpoint do
+// `Directory` vem da necessidade `fs:dir:` do manifesto e vale para uma pasta
+// (o badge diz qual; o `optfs` pergunta ao `svcmgr`, T-816). Os
 // caminhos são sempre relativos a ela, com `/` entre os nomes. `""` é a
 // própria pasta. `..`, caminho absoluto e nome vazio são `BadPath`.
 //
@@ -83,7 +84,9 @@ enum FsError : u8 {
     // Sem vaga para mais um arquivo aberto.
     TooMany,
     // Falha de disco ou de integridade.
-    Io
+    Io,
+    // A pasta é `ro`.
+    ReadOnly
 }
 
 struct Stat { is_dir: bool, size: u64 }

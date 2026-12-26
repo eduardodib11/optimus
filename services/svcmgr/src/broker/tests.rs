@@ -530,3 +530,86 @@ fn depende_so_pelo_svc_obrigatorio() {
     assert!(!b.depends_on(3, &[0, 1]));
     assert!(!b.depends_on(1, &[]));
 }
+
+fn grant(b: &Broker, badge: Badge) -> Option<(&str, bool)> {
+    b.folder(badge).map(|f| (f.path, f.write))
+}
+
+/// `optfs` (0) provê o `Directory`; `cli` (1) pede duas pastas e `sem` (2),
+/// nenhuma (ADR 0083, item 2).
+fn arquivos() -> Broker {
+    Broker::new(vec![
+        manifest("optfs", &[], &["optimus.fs.Directory@1.0"]),
+        manifest(
+            "cli",
+            &["fs:dir:/data/ai:rw", "fs:dir:/data/casa/docs:ro"],
+            &[],
+        ),
+        manifest("sem", &[], &[]),
+    ])
+    .expect("corretor")
+}
+
+#[test]
+fn cada_pasta_ganha_um_endpoint_com_o_badge_dela() {
+    let mut b = arquivos();
+    let mut caps = Fake::default();
+    sobe(&mut b, 0, &mut caps);
+    let boot = sobe(&mut b, 1, &mut caps);
+    let folders: Vec<(u16, u32)> = boot
+        .caps
+        .iter()
+        .filter(|c| c.kind == KIND_FS)
+        .map(|c| (c.index, c.name_hash))
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            (0, name_hash("/data/ai")),
+            (1, name_hash("/data/casa/docs"))
+        ]
+    );
+    let sent: Vec<(Rights, Badge)> = caps.sent_to(child(1))[2..]
+        .iter()
+        .map(|&(_, r, b)| (r, b))
+        .collect();
+    let (ai, docs) = (folder_badge(badge(1, 1), 0), folder_badge(badge(1, 1), 1));
+    assert_eq!(sent, [(CLIENT_RIGHTS, ai), (CLIENT_RIGHTS, docs)]);
+    assert_eq!(grant(&b, ai), Some(("ai", true)));
+    assert_eq!(grant(&b, docs), Some(("casa/docs", false)));
+    assert!(b.is_file_server(0) && !b.is_file_server(1));
+    // Badge sem pasta, de uma necessidade que não é `fs:` (a cota) ou que não
+    // existe: nada.
+    for bad in [
+        badge(1, 1),
+        folder_badge(badge(1, 1), 2),
+        folder_badge(badge(1, 1), 9),
+        folder_badge(badge(2, 1), 0),
+        folder_badge(badge(7, 1), 0),
+    ] {
+        assert_eq!(grant(&b, bad), None, "{bad:#x}");
+    }
+    // Instância nova: o badge velho não vale mais.
+    b.retire(1);
+    assert_eq!(grant(&b, ai), None);
+}
+
+#[test]
+fn sem_fs_nao_ha_endpoint() {
+    let mut b = arquivos();
+    let mut caps = Fake::default();
+    sobe(&mut b, 0, &mut caps);
+    let boot = sobe(&mut b, 2, &mut caps);
+    assert!(
+        boot.caps
+            .iter()
+            .all(|c| c.kind != KIND_FS && c.kind != KIND_SVC)
+    );
+    let dir = interface_id(oman::DIRECTORY, 1);
+    let r = b.connect(badge(2, 1), dir, 0, &mut caps);
+    assert_eq!(r, Err(SvcError::NotInManifest));
+    // Quem pede pasta também não ganha o `Directory` por `connect`.
+    let r = b.connect(badge(1, 1), dir, 0, &mut caps);
+    assert_eq!(r, Err(SvcError::NotInManifest));
+    assert!(b.depends_on(1, &[0]) && !b.depends_on(2, &[0]));
+}

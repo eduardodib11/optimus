@@ -39,6 +39,8 @@ pub const KIND_SVC: u8 = 1;
 pub const KIND_MEM: u8 = 2;
 /// `CapDesc.kind` de um recurso de dispositivo de um driver.
 pub const KIND_DEV: u8 = 3;
+/// `CapDesc.kind` de um `fs:`: o endpoint de uma pasta.
+pub const KIND_FS: u8 = 4;
 /// `CapDesc.kind` de um `kernel:`.
 pub const KIND_KERNEL: u8 = 5;
 /// `CapDesc.kind` de um `provide`.
@@ -151,6 +153,16 @@ pub trait Caps {
     fn delete(&mut self, h: Handle) -> Result<(), KError>;
 }
 
+/// Onde fica, no badge de uma pasta, a posição em `needs` mais 1 (ADR 0083,
+/// item 2). Um badge comum tem zero ali.
+pub const FOLDER_SHIFT: u32 = 48;
+
+/// Badge do endpoint da pasta da necessidade `index` de um cliente.
+#[must_use]
+pub const fn folder_badge(client: Badge, index: u16) -> Badge {
+    client | ((index as u64 + 1) << FOLDER_SHIFT)
+}
+
 /// Uma capability do descritor de partida (layout da ADR 0033, 12 bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapDesc {
@@ -193,7 +205,8 @@ pub enum DeliverError {
     NoSuchService,
     /// Duas provisões com o mesmo `interface_id`.
     DuplicateProvider,
-    /// `dev:` ou `fs:` (fora do M3), ou mais de um `mem:quota`.
+    /// `dev:` fora de um driver, `fs:` mal formado, `svc:` do `Directory`, ou
+    /// mais de um `mem:quota`.
     NotSupported,
     /// `mem:pages:` obrigatório sem cota de páginas grandes.
     MissingPages,
@@ -319,6 +332,27 @@ impl Broker {
         self.entry(id).is_some_and(|e| e.provide_ids.contains(&mem))
     }
 
+    /// `id` é o `optfs`: provê `optimus.fs.Directory@1`, o único que pode
+    /// perguntar de que pasta é um badge.
+    #[must_use]
+    pub fn is_file_server(&self, id: u32) -> bool {
+        let dir = interface_id(oman::DIRECTORY, 1);
+        self.entry(id).is_some_and(|e| e.provide_ids.contains(&dir))
+    }
+
+    /// A pasta do badge que o corretor deu (ver [`folder_badge`]), se é da
+    /// instância atual do cliente.
+    #[must_use]
+    pub fn folder(&self, badge: Badge) -> Option<oman::Folder<'_>> {
+        let e = self.entry(u32::try_from(badge & 0xFFFF_FFFF).ok()?)?;
+        if (badge >> 32) & 0xFFFF != u64::from(e.generation) {
+            return None;
+        }
+        let index = usize::try_from((badge >> FOLDER_SHIFT).checked_sub(1)?).ok()?;
+        let need = e.manifest.needs.get(index)?;
+        (need.kind == NeedKind::Fs).then(|| oman::folder(&need.name))?
+    }
+
     /// `id` é o `statd`: provê `optimus.sys.Status@1` e lê o `health`
     /// (T-819).
     #[must_use]
@@ -356,15 +390,16 @@ impl Broker {
         })
     }
 
-    /// Verdadeiro se um `svc:` obrigatório de `id` é provido por um dos
+    /// Verdadeiro se um `svc:` ou `fs:` obrigatório de `id` é provido por um dos
     /// serviços de `absent`.
     #[must_use]
     pub fn depends_on(&self, id: u32, absent: &[u32]) -> bool {
         let needs = self.entry(id).map_or(&[][..], |e| &e.manifest.needs);
         needs
             .iter()
-            .filter(|n| n.kind == NeedKind::Svc && !n.optional)
-            .map(|n| interface_id(&n.name, n.major))
+            .filter(|n| !n.optional)
+            .filter_map(oman::Need::interface)
+            .map(|(name, major, _)| interface_id(name, major))
             .any(|iid| {
                 absent
                     .iter()
@@ -377,6 +412,29 @@ impl Broker {
     pub fn set_running(&mut self, id: u32, running: bool) {
         if let Some(e) = usize::try_from(id).ok().and_then(|i| self.svcs.get_mut(i)) {
             e.running = running;
+        }
+    }
+
+    /// O endpoint da pasta de uma necessidade `fs:`, cunhado do `Directory`
+    /// com o badge dela. `None`: opcional e sem o `optfs`.
+    fn folder_step(
+        &self,
+        need: &oman::Need,
+        client: Badge,
+        index: u16,
+    ) -> Result<Option<Step>, DeliverError> {
+        let folder = oman::folder(&need.name).ok_or(DeliverError::NotSupported)?;
+        match self.provider(interface_id(oman::DIRECTORY, 1)) {
+            Some((p, j)) => Ok(Some(Step::Mint {
+                src: p.roots[j],
+                rights: CLIENT_RIGHTS,
+                badge: folder_badge(client, index),
+                kind: KIND_FS,
+                index,
+                name_hash: name_hash(folder.full),
+            })),
+            None if need.optional => Ok(None),
+            None => Err(DeliverError::NotRunning),
         }
     }
 
@@ -434,10 +492,16 @@ impl Broker {
                 // `dev:` são as regras de `[match]`: o driver recebe os
                 // recursos do nó casado, não uma capability por regra.
                 NeedKind::Dev if devices.is_some() => {}
-                NeedKind::Dev | NeedKind::Fs => return Err(DeliverError::NotSupported),
+                NeedKind::Dev => return Err(DeliverError::NotSupported),
+                NeedKind::Fs => steps.extend(self.folder_step(need, b, index)?),
                 // A política de rede não vira capability: o `netd` a pede
                 // pelo `net_policy` (ADR 0068, item 2).
                 NeedKind::Net => {}
+                // O endpoint das pastas só sai por `fs:`: um `svc:` daria um
+                // badge sem pasta.
+                NeedKind::Svc if need.name == oman::DIRECTORY => {
+                    return Err(DeliverError::NotSupported);
+                }
                 NeedKind::Svc => {
                     let iid = interface_id(&need.name, need.major);
                     match self.provider(iid) {
