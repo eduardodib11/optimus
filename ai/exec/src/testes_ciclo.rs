@@ -52,6 +52,9 @@ struct Falso {
     respostas: BTreeMap<&'static str, VecDeque<Resposta>>,
     /// As chamadas que chegaram às ferramentas: nome e primeiro texto.
     chamadas: Vec<String>,
+    /// Quantas chamadas já tinham saído a cada snapshot pedido. `None`: o
+    /// `optfs` não consegue guardar o estado.
+    retratos: Option<Vec<usize>>,
     /// O que cada geração do planejador e do leitor devolve.
     planos: VecDeque<(u16, String, Fim)>,
     leituras: VecDeque<(String, Fim)>,
@@ -87,6 +90,7 @@ impl Falso {
             auth: 100,
             respostas: BTreeMap::new(),
             chamadas: Vec::new(),
+            retratos: Some(Vec::new()),
             planos: VecDeque::new(),
             leituras: VecDeque::new(),
             sem_modelo: false,
@@ -221,6 +225,12 @@ impl Mundo for Falso {
         let r = self.politica.status(self.agora, 1, auth);
         let esperando = r.map_err(|d| Negativa::Negado(d as u8))?;
         Ok(Bilhete { auth, esperando })
+    }
+
+    fn retrato(&mut self) -> Result<(), Queda> {
+        let retratos = self.retratos.as_mut().ok_or(Queda::Ausente)?;
+        retratos.push(self.chamadas.len());
+        Ok(())
     }
 
     fn chama(
@@ -1001,4 +1011,37 @@ fn um_servico_que_esta_voltando_e_esperado() {
         .roda(comando("files.create(\"n\", \"x\")"));
     assert!(m.texto.contains("o serviço não está disponível"));
     assert!(m.agora <= 4 * SEGUNDO, "{}", m.agora);
+}
+
+#[test]
+fn cada_plano_que_muda_arquivos_pede_um_snapshot_antes_do_primeiro_passo() {
+    let m = Falso::novo()
+        .plano(
+            "let r = files.read(\"nota\") files.create(path: \"b.txt\", text: \"oi\") \
+             files.trash(\"a.txt\")",
+        )
+        .responde("files.read", lido("n", USER))
+        .responde("files.create", vazia())
+        .responde("files.trash", vazia())
+        .roda(Tarefa::Planejar);
+    assert_eq!(m.chamadas.len(), 3, "{:?}", m.chamadas);
+    // Um só, depois da leitura e antes da primeira mudança.
+    assert_eq!(m.retratos, Some(vec![1]));
+
+    let so_le = Falso::novo()
+        .plano("let r = files.read(\"nota\")")
+        .responde("files.read", lido("n", USER))
+        .roda(Tarefa::Planejar);
+    assert_eq!(so_le.retratos, Some(vec![]));
+}
+
+#[test]
+fn sem_como_desfazer_o_passo_nao_acontece() {
+    let mut m = Falso::novo()
+        .plano("files.trash(\"a.txt\")")
+        .responde("files.trash", vazia());
+    m.retratos = None;
+    let m = m.roda(comando("files.trash(\"a.txt\")"));
+    assert_eq!(m.chamadas, [""; 0]);
+    assert!(m.cartao().contains("desfazer"), "{}", m.cartao());
 }

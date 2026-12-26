@@ -75,3 +75,13 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - Pastas também têm origem, a do nome. As que o `optfs` cria (a do manifesto e `.lixeira`) são `System`; as que `trash` e `restore` recriam levam a das originais.
 - A biblioteca não tem como tirar etiqueta: o `files.trust` (R3) fica para a T-845, que também decide com que etiquetas o arquivo confiado fica. Voltar a um snapshot traz o conteúdo e as etiquetas daquele instante.
 - Não há cópia no `optfs`: somar as etiquetas da fonte é de quem copia, que as lê por `origin`.
+
+## Notas de implementação (T-845, 2026-12-26)
+
+- A pasta do usuário é `/data/user`, criada no primeiro uso com origem `System`. Os caminhos de `Files@1` são relativos a ela.
+- O `optfs` atende `Files@1` num endpoint próprio, só para quem tem a necessidade (o `ai-exec`). Antes de um passo R2 ou R3 ele resgata a autorização no `policyd` com o hash do pedido; sem resposta, nega. O `policyd` é opcional no manifesto: sem ele, o `Directory` segue e o R2 e o R3 são negados.
+- `files.trust` (só arquivos) tira `External`, soma `User` e mantém as outras etiquetas.
+- `files.move` ganhou `labels`, para um nome que veio de texto de fora não perder a origem.
+- O desfazer devolve só a pasta do usuário ao snapshot, não o volume, que também guarda a auditoria. Antes de voltar, guarda o estado atual, e o número devolvido desfaz o desfazer. Ficam os 8 últimos snapshots da IA, por no máximo 7 dias. Enquanto um snapshot existir, o desfazer traz de volta até o que `files.delete_forever` apagou.
+- O `ai-exec` tira o snapshot antes do primeiro passo de cada plano que muda arquivos; sem conseguir, o passo falha.
+- Ainda não há comando do usuário que chame o `undo`: a interface fica para outra tarefa.
