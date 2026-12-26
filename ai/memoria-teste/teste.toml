@@ -1,0 +1,20 @@
+# Cliente de teste do `ai-memory` (T-848). Só entra no bootfs do cenário de
+# memória.
+[service]
+name = "memoria-teste"
+binary = "memoria-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = [
+    "mem:quota:3MiB",
+    "kernel:debug",
+    "svc:optimus.memory.Memory@1",
+    "svc:optimus.ai.Recall@1",
+    "svc:optimus.policy.Policy@1",
+]
+provides = []
+
+[limits]
+max_threads = 1

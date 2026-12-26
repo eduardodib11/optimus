@@ -27,6 +27,7 @@ mod conversa;
 mod converter;
 mod cotas;
 mod fs_suite;
+mod memoria;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
@@ -148,6 +149,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
     ("fetchd", "ai/fetchd/src/main.rs", USER_TARGET),
     ("fetch-teste", "ai/fetch-teste/src/main.rs", USER_TARGET),
+    ("ai-memory", "ai/memory/src/main.rs", USER_TARGET),
+    ("memoria-teste", "ai/memoria-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
@@ -205,6 +208,7 @@ const HOST_TESTED: &[&str] = &[
     "oai",
     "oie-roteiro",
     "ai-exec",
+    "ai-memory",
     "ai-planner",
     "ai-router",
     "router-treino",
@@ -373,6 +377,8 @@ enum Bootfs {
     /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
     /// usam, com rede, disco e a Faixa.
     Web,
+    /// O `ai-memory` sobre o `optfs`, com o cliente de teste (T-848).
+    Memory,
 }
 
 impl Bootfs {
@@ -396,6 +402,8 @@ impl Bootfs {
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
+            // Os manifestos entram por `manifests`.
+            Self::Memory => (&["ai-memory", "memoria-teste"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -596,7 +604,8 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "audit" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
+            | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -753,9 +762,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
         | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" | "ai-memory"
+        | "memoria-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -957,6 +965,24 @@ fn so_o_essencial(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     inputs.extend(teste);
 }
 
+/// Nos cenários com o volume, a senha é digitada no console, e o `drvcli`,
+/// que usaria a `data` crua, sai.
+fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+    inputs.push(root().join("services/keyd/console.toml"));
+    inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+    let client = match bootfs {
+        Bootfs::FilesChaos => Some("services/fscli/caos.toml"),
+        Bootfs::Arquivos => Some("services/polcli/arquivista.toml"),
+        Bootfs::Memory => None,
+        _ => Some("services/fscli/teste.toml"),
+    };
+    inputs.extend(client.map(|f| root().join(f)));
+    if bootfs == Bootfs::Memory {
+        inputs.extend(memoria::MANIFESTS.map(|m| root().join("ai").join(m)));
+    }
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -1004,18 +1030,9 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     }
     if matches!(
         bootfs,
-        Bootfs::Files | Bootfs::FilesChaos | Bootfs::Arquivos
+        Bootfs::Files | Bootfs::FilesChaos | Bootfs::Arquivos | Bootfs::Memory
     ) {
-        // A senha é digitada no console, e o `drvcli` usaria a `data` crua.
-        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
-        inputs.push(root().join("services/keyd/console.toml"));
-        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        let client = match bootfs {
-            Bootfs::FilesChaos => "services/fscli/caos.toml",
-            Bootfs::Arquivos => "services/polcli/arquivista.toml",
-            _ => "services/fscli/teste.toml",
-        };
-        inputs.push(root().join(client));
+        com_volume(&mut inputs, bootfs);
     } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
@@ -2510,6 +2527,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::Pages
             | Bootfs::NoPolicy
             | Bootfs::Files
+            | Bootfs::Memory
             | Bootfs::FilesPressure
             | Bootfs::FilesChaos
             | Bootfs::Ai
@@ -4640,6 +4658,9 @@ fn test(opts: &Options) -> Result {
         ai(opts)?;
         oie_real(opts)?;
         ai_exec::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
+        memoria::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

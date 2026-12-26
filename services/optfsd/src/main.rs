@@ -55,7 +55,7 @@ const KIND_KERNEL: u8 = 5;
 const MAX_BODY: usize = 3584;
 /// Maior corpo de uma resposta (`files.search` e `files.read`).
 const MAX_REPLY: usize = 4032;
-/// Versão menor de `optimus.fs` servida (a do `fs.oidl`).
+/// Versão menor de `optimus.fs` servida (a do `fs.oidl` e do manifesto).
 const MINOR: u16 = 2;
 /// Quanto esperar o `svcmgr` dizer de que pasta é um badge.
 const FOLDER_NS: u64 = 500_000_000;

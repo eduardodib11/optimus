@@ -44,6 +44,11 @@
 // `rename` mantém as do objeto; quem copia declara também as da fonte, que
 // `origin` diz. Objeto sem etiqueta é `External`.
 //
+// `drop_ai_snapshots` apaga os snapshots automáticos da IA (nome `ia-…`; ADR
+// 0083, item 5): o `memory.forget` não pode deixar o item num deles (ADR 0087,
+// item 10). Só o dono de `/data/ai` com escrita o chama; os outros levam
+// `ReadOnly`.
+//
 // `list` devolve as entradas a partir da posição `start` que couberem na
 // resposta; resposta vazia quer dizer que a pasta acabou. O `oidlc` ainda não
 // devolve texto nem `vec` de `struct`, então cada entrada vai em bytes: tipo
@@ -146,6 +151,7 @@ interface Directory {
     origin(path: string<1024>) -> result<Origin, FsError>;
     create_labeled(path: string<1024>, labels: Origin) -> result<(), FsError>;
     mkdir_labeled(path: string<1024>, labels: Origin) -> result<(), FsError>;
+    drop_ai_snapshots() -> result<(), FsError>;
 }
 
 interface File {

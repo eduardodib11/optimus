@@ -18,6 +18,7 @@ needs = [
     "svc:optimus.web.Web@1?",
     "svc:optimus.hud.Hud@1?",
     "svc:optimus.fs.Files@1?",
+    "svc:optimus.memory.Memory@1?",
     "svc:optimus.sys.Status@1?",
     "svc:optimus.time.Clock@1?",
 ]

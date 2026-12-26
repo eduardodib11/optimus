@@ -1,0 +1,23 @@
+[package]
+name = "memoria-teste"
+description = "memoria-teste: faz o papel do ai-exec e do planejador diante do ai-memory no cenário de memória (T-848)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "memoria-teste"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+ai-memory = { path = "../memory" }
+oai = { path = "../../lib/oai" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true
