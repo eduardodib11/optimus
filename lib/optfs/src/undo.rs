@@ -23,13 +23,14 @@ use crate::{
 pub const SNAPSHOTS_KEPT: usize = 8;
 /// Por quanto tempo um deles vale.
 pub const SNAPSHOT_TTL_SECS: u64 = 7 * 86_400;
-/// Começo do nome de um snapshot da IA: `ia:<segundos UTC>:<txg>`.
-const PREFIX: &str = "ia:";
+/// Começo do nome de um snapshot da IA: `ia-<segundos UTC>-<txg>`. Quem tem
+/// de apagar o que a IA guardou apaga todos os que começam assim.
+pub const AI_SNAPSHOT: &str = "ia-";
 
 /// Se o snapshot já passou do prazo em `now`. Sem hora, na criação ou agora,
 /// não vence: fica o limite da contagem.
 fn expired(s: &Snap, now: Option<u64>) -> bool {
-    let made = s.name.split(':').nth(1).and_then(|t| t.parse().ok());
+    let made = s.name.split('-').nth(1).and_then(|t| t.parse().ok());
     match (made, now) {
         (Some(made @ 1_u64..), Some(now)) => now.saturating_sub(made) > SNAPSHOT_TTL_SECS,
         _ => false,
@@ -156,7 +157,7 @@ impl Fs {
 impl<IO: BlockIo, H: Sha256> Store<IO, H> {
     pub(crate) fn ai_snapshots(&mut self) -> Result<Vec<Snap>, StoreError> {
         let mut all = self.read(Fs::snapshots)?;
-        all.retain(|s| s.name.starts_with(PREFIX));
+        all.retain(|s| s.name.starts_with(AI_SNAPSHOT));
         Ok(all)
     }
 
@@ -203,7 +204,7 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
         salt: &impl Fn() -> Option<[u8; SALT_LEN]>,
         now: Option<u64>,
     ) -> Result<u64, StoreError> {
-        let name = format!("{PREFIX}{}:{}", now.unwrap_or(0), self.txg() + 1);
+        let name = format!("{AI_SNAPSHOT}{}-{}", now.unwrap_or(0), self.txg() + 1);
         self.write(salt, |fs, tx| fs.snapshot(tx, &name))
     }
 
