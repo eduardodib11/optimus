@@ -222,19 +222,18 @@ impl<'a> Tls<'a> {
         }
     }
 
-    /// Hora de parede do `timed`, em segundos; só vale com o relógio
-    /// sincronizado (ADR 0070, item 9).
+    /// Hora de parede do `timed`, em segundos, sincronizada ou não: o `timed`
+    /// só entrega a que passa do piso da imagem (ADR 0095, item 2).
     fn wall_secs(&mut self) -> Result<i64, TlsError> {
         let clock = self.clock.ok_or(TlsError::ClockUnsynced)?;
         let label = u64::from(crate::interface_id(b"optimus.time.Clock")) << 32;
         let deadline = ostd::time::now_ns().saturating_add(CLOCK_NS);
         let r =
             ipc::call(clock, &Message::new(label, &[]), deadline).map_err(|_| TlsError::Busy)?;
-        match (r.msg.label == osvc::REPLY_OK, r.msg.payload()) {
-            (true, &[unix_ns, _, _, synced, ..]) if synced != 0 => {
-                Ok(unix_ns.cast_signed().div_euclid(1_000_000_000))
-            }
-            (true, _) => Err(TlsError::ClockUnsynced),
+        match (r.msg.label, r.msg.payload()) {
+            (osvc::REPLY_OK, &[unix_ns, ..]) => Ok(unix_ns.cast_signed().div_euclid(1_000_000_000)),
+            // `Unavailable`: sem RTC, ou com ele abaixo do piso.
+            (osvc::REPLY_ERR, _) => Err(TlsError::ClockUnsynced),
             _ => Err(TlsError::Busy),
         }
     }
@@ -278,8 +277,8 @@ impl<'a> Tls<'a> {
             return Err(TlsError::Limit);
         }
         let slot = self.free_slot().ok_or(TlsError::Limit)?;
-        // Sem `pin` a cadeia vale pela hora: sem relógio sincronizado, não
-        // abre (falha fechada, item 9). Com `pin` o relógio não conta.
+        // Sem `pin` a cadeia vale pela hora: sem hora válida, não abre
+        // (falha fechada, ADR 0070, item 9). Com `pin` o relógio não conta.
         let now = if pin.is_some() { 0 } else { self.wall_secs()? };
         let ip_bytes = ip.to_be_bytes();
         let server = if name.is_empty() {
