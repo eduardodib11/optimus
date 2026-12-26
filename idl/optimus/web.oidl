@@ -2,9 +2,15 @@
 // arquivo temporário `EXTERNAL`, que só o `ai-reader` interpreta. Um
 // redirecionamento para outro domínio volta em `redirect` e pede autorização
 // própria.
+//
+// `file` é relativo à pasta do usuário (`/data/casa`): o `fetchd` grava em
+// `web/` dentro dela e apaga os mais antigos (T-852). No redirecionamento,
+// `file` vem vazio e `redirect` traz a URL nova. `auth` é a autorização do
+// `policyd` para exatamente esta URL (ADR 0086). `Storage` quer dizer que a
+// página chegou e não pôde ser gravada (volume trancado, disco cheio).
 package optimus.web @1.0;
 
-enum WebError : u8 { BadUrl, Denied, Resolve, Connect, Tls, Status, TooLarge, BadType, Timeout }
+enum WebError : u8 { BadUrl, Denied, Resolve, Connect, Tls, Status, TooLarge, BadType, Timeout, Storage }
 
 struct WebResult { file: string<255>, redirect: string<2048> }
 
