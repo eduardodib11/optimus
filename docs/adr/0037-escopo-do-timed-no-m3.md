@@ -198,3 +198,9 @@ Mudanças em relação à proposta:
   ADR 0026, e o teste de versão continua em 1.
 - A origem não cita mais a seção 10.4 do SDD (que trata só do `updated`).
 - O comentário da interface `Clock` perde a menção a `time:read`.
+
+## Nota de 2026-12-26 (ADR 0095)
+
+A hora do RTC anterior à data da imagem menos 24 h passa a contar como
+inválida (`Unavailable`). O NTS fica num processo próprio, o `ntsd`, que
+será o cliente do `Admin@1`.

@@ -39,3 +39,7 @@ O SDD pede parser X.509 próprio sob fuzzing, raízes na imagem de sistema e rev
 - **Sem SHA-1.** O `CertID` leva *hashes* do nome e da chave do emissor, quase sempre SHA-1. Como o signatário já foi provado emissor (ou delegado dele), o número de série basta para saber de qual certificado se fala; o `optcrypt` não ganha SHA-1.
 - **Política.** Revogação provada recusa sempre (alerta 44). Resposta que não vale (assinatura errada, vencida, `unknown`, mal formada) conta como ausente: sem `must-staple` nem `OcspPolicy::Require` a conexão segue e o motivo fica em `Client::ocsp()` para o `logd`; com um dos dois, é erro (alerta 113 para resposta inválida e 42 para ausente). Um atacante no caminho poderia só retirar a resposta, então tratar a inválida como ausente não perde nada.
 - **Pin.** O modo `pin` não tem cadeia e não confere revogação.
+
+## Nota de 2026-12-26 (ADR 0095)
+
+No item 4, "a hora do `timed`" inclui a do RTC conferida contra a data da imagem, sem exigir sincronização.
