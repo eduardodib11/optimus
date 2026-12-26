@@ -2,9 +2,10 @@
 //! contratos `Directory` e `File` de `idl/optimus/fs.oidl`, no mesmo
 //! endpoint.
 //!
-//! Na partida pede ao `keyd` a chave do volume, se houver um na partição
-//! (ADR 0093), e monta quando ela chega. Sem volume, sem chave ou enquanto a
-//! senha não é digitada, fica trancado e toda chamada devolve `Locked`.
+//! Na partida pede ao `keyd` a chave do volume (ADR 0093) e monta quando ela
+//! chega; numa partição em branco, pede antes a senha nova e cria o volume
+//! (T-815). Sem volume, sem chave ou enquanto a senha não é digitada, fica
+//! trancado e toda chamada devolve `Locked`.
 
 #![no_std]
 #![no_main]
@@ -34,8 +35,8 @@ ostd::entry!(main);
 
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
-/// Maior corpo de um pedido (`list`: o caminho de 1024 bytes e a posição).
-const MAX_BODY: usize = 1040;
+/// Maior corpo de um pedido (`rename`: dois caminhos de 1024 bytes).
+const MAX_BODY: usize = 2080;
 /// Maior corpo de uma resposta (`list`: 3072 bytes de entradas).
 const MAX_REPLY: usize = 3080;
 /// Quanto esperar o `svcmgr` dizer de que pasta é um badge.
@@ -138,7 +139,7 @@ fn serve(
 
 fn log_state(volume: Option<&mount::Volume>) {
     match volume {
-        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg)),
+        Some(v) => ostd::debug::print_fmt(format_args!("optfs: volume montado (txg {})", v.txg())),
         None => ostd::debug::print("optfs: volume trancado"),
     }
 }
@@ -169,7 +170,7 @@ fn main(start: Start) -> ! {
     let mut server = Server::new(ep, None);
     let e = serve(ep, quota, &mut s, &mut server, &mut pending);
     if let Some(v) = server.volume.take() {
-        v.io.into_inner().release(&mut s.buffer);
+        v.into_io().into_inner().release(&mut s.buffer);
     }
     if let Some(p) = pending.take() {
         p.release(&mut s.buffer);
