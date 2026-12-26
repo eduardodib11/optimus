@@ -35,10 +35,22 @@ pub const MINI: (u16, u16, u16) = (240, 32, 72);
 type Linha = (String, i32, Color);
 
 /// Onde desenhar o cartão da spec, em px da superfície.
-struct Quadro {
-    cartao: Rect,
-    barra: Rect,
-    avanco: i32,
+pub(crate) struct Quadro {
+    pub cartao: Rect,
+    pub barra: Rect,
+    pub avanco: i32,
+}
+
+/// A parte da superfície em que um cartão rola.
+#[derive(Clone, Copy)]
+pub(crate) struct Vista {
+    /// Onde fica o canto da árvore, disposta na origem.
+    pub origem: (i32, i32),
+    /// Acima daqui nada do cartão aparece: a barra de título para aqui.
+    pub teto: i32,
+    /// Onde a vista acaba, e a sobra depois do cartão.
+    pub fundo: i32,
+    pub baixo: i32,
 }
 
 fn hora(e: &Estado) -> String {
@@ -110,6 +122,10 @@ impl Tela {
     /// Desenha o modo de `c` e devolve os pixels `ARGB8888`, linha a linha.
     pub fn desenhar_modo(&mut self, c: &Cockpit, e: &Estado) -> Option<&[u32]> {
         self.mapa = Mapa::default();
+        if self.e_cabine(c) {
+            self.cabine(c, e)?;
+            return Some(&self.pixels);
+        }
         if c.modo == Modo::Repouso {
             return self.desenhar(e);
         }
@@ -221,8 +237,13 @@ impl Tela {
         holo::layout(&mut arvore, &self.face, w, alta);
         let quadro = match (spec, montado) {
             (Some((spec, c)), Some(m)) => {
-                let baixo = self.escala.px(margem + folga);
-                Some((spec, self.rolar(&mut arvore, &m, c, baixo)?))
+                let vista = Vista {
+                    origem: (0, 0),
+                    teto: self.escala.px(DA_FAIXA),
+                    fundo: h,
+                    baixo: self.escala.px(margem + folga),
+                };
+                Some((spec, self.rolar(&mut arvore, &m, c, vista)?))
             }
             _ => None,
         };
@@ -270,30 +291,33 @@ impl Tela {
 
     /// Escolhe quanto rolar a árvore já disposta, desloca-a, anota no mapa
     /// onde ficaram o cartão e as linhas clicáveis e diz onde o desenhar.
-    /// A barra de título para no topo; `baixo` é a sobra depois do cartão.
-    fn rolar(
+    /// A barra de título para no topo da `vista`.
+    pub(crate) fn rolar(
         &mut self,
         arvore: &mut Tree,
         m: &paineis::Montado,
         c: &Cockpit,
-        baixo: i32,
+        vista: Vista,
     ) -> Option<Quadro> {
-        let (barra, corpo) = (arvore.rect(m.barra)?, arvore.rect(m.corpo)?);
-        let h = i32::from(self.altura);
+        let (ox, oy) = vista.origem;
+        let na_tela = |r: Rect| Rect::new(r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy);
+        let barra = na_tela(arvore.rect(m.barra)?);
+        let corpo = na_tela(arvore.rect(m.corpo)?);
+        let (h, baixo) = (vista.fundo, vista.baixo);
         let maximo = (corpo.y1 + baixo - h).max(0);
         let mut rolagem = c.rolagem.clamp(0, maximo);
         if c.seguir_foco {
             let trecho = || m.alvos.iter().filter(|a| a.segue);
-            let rects = |a: &paineis::Alvo| arvore.rect(a.no);
+            let rects = |a: &paineis::Alvo| arvore.rect(a.no).map(na_tela);
             if let Some(y1) = trecho().filter_map(rects).map(|r| r.y1).max() {
                 rolagem = rolagem.max(y1 + baixo - h);
             }
             if let Some(y0) = trecho().filter_map(rects).map(|r| r.y0).min() {
-                rolagem = rolagem.min(y0 - self.escala.px(DA_FAIXA + BARRA + 4));
+                rolagem = rolagem.min(y0 - vista.teto - self.escala.px(BARRA + 4));
             }
             rolagem = rolagem.clamp(0, maximo);
         }
-        let teto = self.escala.px(DA_FAIXA);
+        let teto = vista.teto;
         // O que se vê do cartão, sem o avanço.
         let y0 = (barra.y0 - rolagem).max(teto);
         let inteiro = Rect::new(barra.x0, y0, barra.x1, corpo.y1 - rolagem);
@@ -311,7 +335,7 @@ impl Tela {
                 .alvos
                 .iter()
                 .filter_map(|a| {
-                    let mut r = mover(arvore.rect(a.no)?, -rolagem - avanco);
+                    let mut r = mover(na_tela(arvore.rect(a.no)?), -rolagem - avanco);
                     // O que a barra cobre não se clica.
                     r.y0 = r.y0.max(barra.y1);
                     (!r.is_empty()).then_some((r, a.item?))
@@ -320,9 +344,10 @@ impl Tela {
             rolagem,
             maximo,
             cartao: Some(inteiro),
+            grafico: self.mapa.grafico,
         };
         if let Some(estilo) = arvore.style_mut(arvore.root()) {
-            estilo.offset = (-avanco, -rolagem - avanco);
+            estilo.offset = (ox - avanco, oy - rolagem - avanco);
         }
         Some(Quadro {
             cartao: Rect::new(

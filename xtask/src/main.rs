@@ -3027,6 +3027,7 @@ fn check_cockpit_frame(
         .desenhar_modo(model, state)
         .ok_or("cockpit: não desenhou no host")?
         .to_vec();
+    let grafico = screen.mapa.grafico;
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
@@ -3064,6 +3065,14 @@ fn check_cockpit_frame(
             [r, g, b]
         })
         .collect();
+    // O gráfico de fábrica depende de quando cada leitura chegou: fica fora
+    // da comparação (T-876).
+    let ignorado = |i: usize| {
+        let (Ok(x), Ok(y)) = (i32::try_from(i % width), i32::try_from(i / width)) else {
+            return false;
+        };
+        grafico.is_some_and(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
+    };
     let shot = root().join("target/cockpit.ppm");
     let mut last = String::from("sem captura");
     for _ in 0..2 {
@@ -3077,7 +3086,11 @@ fn check_cockpit_frame(
             continue;
         };
         let pairs = pixels[w * strip * 3..].chunks(3).zip(expected.chunks(3));
-        let wrong = pairs.filter(|(a, b)| a != b).count() + wrong_in_strip(pixels, w, h, None)?;
+        let wrong = pairs
+            .enumerate()
+            .filter(|&(i, (a, b))| a != b && !ignorado(i))
+            .count()
+            + wrong_in_strip(pixels, w, h, None)?;
         if wrong == 0 {
             return Ok(());
         }

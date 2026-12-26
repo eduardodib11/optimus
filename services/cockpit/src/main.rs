@@ -15,6 +15,7 @@ mod hud_servidor;
 mod surface_cliente;
 
 use cockpit::estado::{Estado, Rede};
+use cockpit::fabrica::Saude;
 use cockpit::modo::{Cockpit, Modo, PASSOS_BOOT};
 use cockpit::modos::MINI;
 use cockpit::repouso::Tela;
@@ -295,6 +296,33 @@ fn entrada(ring: &mut Consumer, cockpit: &mut Cockpit, mapa: &Mapa) -> bool {
     mudou
 }
 
+/// Passa a leitura `e` para o `cockpit`; `true` se ela vale um quadro novo.
+fn assimilar(
+    cockpit: &mut Cockpit,
+    estado: &mut Option<Estado>,
+    e: Estado,
+    saude: Saude,
+    cabine: bool,
+) -> bool {
+    // Só o Repouso e a Cabine mostram a carga, que oscila o tempo todo: fora
+    // deles ela não vale um quadro novo.
+    let visivel = |e: Estado| match cockpit.modo {
+        Modo::Repouso => e,
+        _ if cabine => e,
+        _ => Estado { cpu: 0, ..e },
+    };
+    let mut mudou = estado.map(visivel) != Some(visivel(e));
+    *estado = Some(e);
+    let antes = (cockpit.modo, cockpit.saude);
+    let historico = cabine.then(|| cockpit.historico.clone());
+    cockpit.estado(&e);
+    cockpit.saude = saude;
+    mudou |= antes != (cockpit.modo, cockpit.saude);
+    // O gráfico de fábrica anda enquanto as leituras mudarem.
+    mudou |= historico.is_some_and(|h| h != cockpit.historico);
+    mudou
+}
+
 /// Liga a superfície `shell` e a mantém em dia; só volta em erro. `mostrou`
 /// diz se algum quadro chegou à tela.
 fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
@@ -350,17 +378,9 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
         mudou |= hud.ler_fluxos(s, &mut cockpit);
         if now_ns() >= proxima {
             let e = ler(s, &mut statd, boot);
-            // Só o Repouso mostra a carga, que oscila o tempo todo: fora
-            // dele ela não vale um quadro novo.
-            let visivel = |e: Estado| match cockpit.modo {
-                Modo::Repouso => e,
-                _ => Estado { cpu: 0, ..e },
-            };
-            mudou |= estado.map(visivel) != Some(visivel(e));
-            estado = Some(e);
-            let antes = cockpit.modo;
-            cockpit.estado(&e);
-            mudou |= antes != cockpit.modo;
+            let saude = statd.linha.as_ref().map(Saude::ler).unwrap_or_default();
+            let cabine = tela.e_cabine(&cockpit);
+            mudou |= assimilar(&mut cockpit, &mut estado, e, saude, cabine);
             proxima = now_ns().saturating_add(PERIODO_NS);
         }
         // Sem o `ai-exec` (M8), o pedido fica por aqui. Os valores não vão
