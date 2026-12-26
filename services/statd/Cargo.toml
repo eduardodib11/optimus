@@ -1,0 +1,26 @@
+[package]
+name = "statd"
+description = "statd: o estado do sistema, Status@1 e Feed@1 (T-819; ADR 0089), núcleo testado no host."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "statd"
+test = false
+bench = false
+
+[dependencies]
+kabi = { path = "../../kernel/kabi" }
+ohud = { path = "../../lib/ohud" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

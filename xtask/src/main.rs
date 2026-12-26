@@ -70,6 +70,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("svcmgr", "services/svcmgr/src/main.rs", USER_TARGET),
     ("memd", "services/memd/src/main.rs", USER_TARGET),
     ("timed", "services/timed/src/main.rs", USER_TARGET),
+    ("statd", "services/statd/src/main.rs", USER_TARGET),
     ("logd", "services/logd/src/main.rs", USER_TARGET),
     ("pcid", "services/pcid/src/main.rs", USER_TARGET),
     ("acpid", "services/acpid/src/main.rs", USER_TARGET),
@@ -111,6 +112,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ohud", "lib/ohud/src/lib.rs", KERNEL_TARGET),
     ("ohttp", "lib/ohttp/src/lib.rs", KERNEL_TARGET),
     ("ops", "ai/ops/src/lib.rs", KERNEL_TARGET),
+    ("ai-exec", "ai/exec/src/lib.rs", KERNEL_TARGET),
     ("ofont", "lib/ofont/src/lib.rs", KERNEL_TARGET),
     ("otoken", "lib/otoken/src/lib.rs", KERNEL_TARGET),
     ("forge", "lib/forge/src/lib.rs", KERNEL_TARGET),
@@ -153,6 +155,7 @@ const HOST_TESTED: &[&str] = &[
     "opci",
     "svcmgr",
     "timed",
+    "statd",
     "virtio-core",
     "acpid",
     "mktz",
@@ -179,6 +182,7 @@ const HOST_TESTED: &[&str] = &[
     "memcli",
     "oai",
     "oie-roteiro",
+    "ai-exec",
     "ai-planner",
 ];
 
@@ -218,7 +222,10 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: policyd em Running",
     "svcmgr: cockpit em Running",
     "svcmgr: optfs em Running",
-    "svcmgr: 13 serviços em Running",
+    "svcmgr: statd em Running",
+    "svcmgr: 14 serviços em Running",
+    // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
+    "statd: cpu=",
     "svcmgr: serviços encerrados",
     "root: o svcmgr terminou",
     "okernel: root terminou",
@@ -617,14 +624,13 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         "okernel" => &["-C", "code-model=kernel", "-C", "relocation-model=pie"],
         // Binários de usuário: ET_EXEC no endereço de `lib/ostd/user.ld`
         // (o kernel ainda não reloca processos; ASLR de usuário depois).
-        "root" | "hello" | "svcmgr" | "timed" | "logd" | "memd" | "pcid" | "acpid" | "devmgr"
-        | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console" | "virtio-input"
-        | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d" | "ps2mouse" | "drvcli"
-        | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest" | "okfuzz" | "displayd"
-        | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd" | "fscli" | "oie-roteiro"
-        | "oie-teste" | "policyd" | "polcli" | "ai-planner" | "planner-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        "root" | "hello" | "svcmgr" | "timed" | "statd" | "logd" | "memd" | "pcid" | "acpid"
+        | "devmgr" | "drvteste" | "virtio-blk" | "virtio-rng" | "virtio-console"
+        | "virtio-input" | "virtio-net" | "virtio-gpu" | "rtcd" | "inputd" | "i8042d"
+        | "ps2mouse" | "drvcli" | "keyd" | "storaged" | "netd" | "netcli" | "tlsd" | "utest"
+        | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
+        | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "polcli" | "ai-planner"
+        | "planner-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -698,7 +704,7 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 80 MiB), de onde saem também os 60 MiB do `svcmgr`: perto de 20 MiB o
+/// de 80 MiB), de onde saem também os 61 MiB do `svcmgr`: perto de 20 MiB o
 /// boot já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
@@ -721,6 +727,7 @@ const BOOTFS: &[(&str, &str)] = &[
     ("hello", "hello"),
     ("svcmgr", "svcmgr"),
     ("timed", "timed"),
+    ("statd", "statd"),
     ("logd", "logd"),
     ("memd", "memd"),
     ("pcid", "pcid"),
@@ -5485,7 +5492,9 @@ mod tests {
                   info  [7376636d] svcmgr: policyd em Running\r\n\
                   info  [7376636d] svcmgr: cockpit em Running\r\n\
                   info  [7376636d] svcmgr: optfs em Running\r\n\
-                  info  [7376636d] svcmgr: 13 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: statd em Running\r\n\
+                  info  [7376636d] svcmgr: 14 serviços em Running\r\n\
+                  info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\
                   info  okernel: root terminou\r\n";

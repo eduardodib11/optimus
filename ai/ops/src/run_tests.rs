@@ -12,6 +12,7 @@ use super::*;
 /// 2026-12-25.
 const TODAY: i32 = 20_812;
 const ENV: Env = Env {
+    world: Labels::NONE,
     context: Labels::USER,
     today: TODAY,
 };
@@ -35,6 +36,7 @@ struct Script {
     answers: BTreeMap<&'static str, Value>,
     fail: Option<(&'static str, Labels)>,
     seen: Vec<Seen>,
+    bound: Vec<(String, Labels)>,
 }
 
 fn see(step: &Step<'_>) -> Seen {
@@ -81,6 +83,10 @@ impl Host for Script {
         }
         Ok(self.answers.get(step.tool).cloned())
     }
+
+    fn bound(&mut self, name: &str, value: &Value) {
+        self.bound.push((name.to_string(), value.labels()));
+    }
 }
 
 type End = Result<(), Stopped<&'static str>>;
@@ -125,6 +131,54 @@ fn files(items: Vec<Value>) -> (&'static str, Value) {
 
 fn args(seen: &[Seen]) -> Vec<&str> {
     seen.iter().map(|s| s.args.as_str()).collect()
+}
+
+/// Quem conta ao planejador o que o plano já tem usa o nome e a origem daqui.
+#[test]
+fn the_host_sees_each_step_result_with_its_name_and_final_labels() {
+    let src = plan(
+        "let c = \"x\"
+         let l = files.list(\"\")
+         if l.len() > 0 { let s = status.get() }",
+    );
+    let p = load(src.as_bytes(), CATALOG).unwrap();
+    let mut host = Script {
+        answers: BTreeMap::from([
+            files(Vec::from([file("a", Labels::EXTERNAL)])),
+            ("status.get", text("s", Labels::NONE)),
+        ]),
+        ..Script::default()
+    };
+    // `status.get` devolve um registro: o valor torto não chega a ter nome.
+    assert!(run(&p, CATALOG, ENV, &mut host).is_err());
+    let all = WRITTEN.union(Labels::LOCAL).union(Labels::EXTERNAL);
+    assert_eq!(host.bound, [("l".to_string(), all)]);
+}
+
+/// O que dado externo mudou num plano o seguinte lê sem etiqueta: a marca passa
+/// de um para o outro.
+#[test]
+fn what_external_data_changed_carries_over_to_the_next_plan() {
+    let first = |labels| {
+        let body = "let f = files.list(\"\")
+                    if f.len() > 1 { files.trash(\"a\") }
+                    status.get()";
+        let answers = [
+            files(Vec::from([file("a", labels)])),
+            ("status.get", text("torto", Labels::NONE)),
+        ];
+        run_with(body, ENV, &answers).0.expect_err(body).world
+    };
+    let next = |world| {
+        let body = "let f = files.list(\"\") if f.len() > 0 { files.trash(\"b\") }";
+        let answers = [files(Vec::from([file("b", Labels::LOCAL)]))];
+        let env = Env { world, ..ENV };
+        let (end, seen) = run_with(body, env, &answers);
+        end.unwrap_or_else(|e| panic!("{e}"));
+        seen[1].context.contains(Labels::EXTERNAL)
+    };
+    assert!(!next(first(Labels::LOCAL)));
+    assert!(next(first(Labels::EXTERNAL)));
 }
 
 #[test]

@@ -79,6 +79,7 @@ fn rotulos() {
         Method::NetPolicy,
         Method::NetDns,
         Method::Instance,
+        Method::Health,
         Method::Folder,
     ] {
         assert_eq!(method_of(label(m)), Some(m));
@@ -89,8 +90,16 @@ fn rotulos() {
     assert_eq!(label(Method::NetPolicy) >> 16 & 0xFFFF, 4);
     assert_eq!(label(Method::NetDns) >> 16 & 0xFFFF, 5);
     assert_eq!(label(Method::Instance) >> 16 & 0xFFFF, 6);
-    assert_eq!(label(Method::Folder) >> 16 & 0xFFFF, 7);
-    assert_eq!(method_of(label(Method::Ready) | 8 << 16), None);
+    assert_eq!(label(Method::Health) >> 16 & 0xFFFF, 7);
+    let health = Health {
+        restarted: 3,
+        dma_faults: 1,
+    };
+    let mut b = [0u8; MAX_SHORT_BYTES];
+    let n = encode_health(health, &mut b).unwrap();
+    assert_eq!(decode_health(&b[..n]), Ok(health));
+    assert_eq!(label(Method::Folder) >> 16 & 0xFFFF, 8);
+    assert_eq!(method_of(label(Method::Ready) | 9 << 16), None);
     let mut b = [0u8; MAX_FOLDER_BYTES];
     let n = encode_folder_request(3 << 48 | 9, &mut b).unwrap();
     assert_eq!(decode_folder_request(&b[..n]), Ok(3 << 48 | 9));

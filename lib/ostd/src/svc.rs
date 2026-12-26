@@ -242,6 +242,28 @@ impl Session {
         crate::cap::info(self.control).map(|i| i.badge)
     }
 
+    /// `health()` (1.7): o que o `svcmgr` conta para o `statd`. Só quem provê
+    /// `optimus.sys.Status` recebe.
+    ///
+    /// # Errors
+    ///
+    /// `AccessDenied` se o `svcmgr` recusou; os da chamada IPC.
+    pub fn health_until(&mut self, until: u64) -> Result<osvc::Health, Error> {
+        let mut body = [0u8; osvc::MAX_SHORT_BYTES];
+        let (label, m) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::Health),
+            &[],
+            &mut body,
+            until,
+        )?;
+        if label != osvc::REPLY_OK {
+            return Err(Error::AccessDenied);
+        }
+        osvc::decode_health(&body[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
     /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
     /// 0 se não há nenhuma (morreu e não voltou). Com prazo, para quem
     /// pergunta em laço (o `netd` e o `memd`). Só quem provê

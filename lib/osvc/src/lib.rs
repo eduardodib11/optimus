@@ -41,14 +41,17 @@ pub enum Method {
     /// `optimus.net.Socket` ou `optimus.mem.Mem`): a geração da instância viva de `id`, 0 se
     /// não há nenhuma.
     Instance = 10,
-    /// `folder(badge) -> Folder` (1.7; só para quem provê
+    /// `health() -> Health` (1.7; só para quem provê `optimus.sys.Status`):
+    /// serviços reiniciados e faltas de DMA (T-819; ADR 0089, item 3).
+    Health = 11,
+    /// `folder(badge) -> Folder` (1.8; só para quem provê
     /// `optimus.fs.Directory`): a pasta do badge que o `svcmgr` cunhou de uma
     /// necessidade `fs:dir:` (ADR 0083, item 2).
-    Folder = 11,
+    Folder = 12,
 }
 
 /// Versão menor do protocolo.
-pub const MINOR: u16 = 7;
+pub const MINOR: u16 = 8;
 
 /// `SvcError` no fio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +99,8 @@ pub fn label(m: Method) -> u64 {
         Method::NetPolicy => 4,
         Method::NetDns => 5,
         Method::Instance => 6,
-        Method::Folder => 7,
+        Method::Health => 7,
+        Method::Folder => 8,
         _ => 0,
     };
     (u64::from(interface_id()) << 32) | (minor << 16) | m as u64
@@ -121,7 +125,8 @@ pub fn method_of(label: u64) -> Option<Method> {
         8 => Method::NetPolicy,
         9 => Method::NetDns,
         10 => Method::Instance,
-        11 => Method::Folder,
+        11 => Method::Health,
+        12 => Method::Folder,
         _ => return None,
     })
 }
@@ -451,6 +456,43 @@ pub fn decode_folder(body: &[u8]) -> oidl_rt::Result<(bool, &str)> {
     let path = r.string(MAX_FOLDER)?;
     r.finish()?;
     Ok((write, path))
+}
+
+/// Cabeça da resposta de `health`: os dois `u32`.
+const HEALTH_HEAD: usize = 8;
+
+/// O que o `svcmgr` conta para o `statd`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Serviços que partiram mais de uma vez desde o boot.
+    pub restarted: u32,
+    /// Drivers que o `devmgr` parou por falta de DMA (ADR 0051).
+    pub dma_faults: u32,
+}
+
+/// Codifica a resposta de `health` (o pedido é vazio).
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] sem espaço em `out`.
+pub fn encode_health(h: Health, out: &mut [u8]) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, HEALTH_HEAD)?;
+    w.u32(h.restarted)?;
+    w.u32(h.dma_faults)?;
+    Ok(w.finish())
+}
+
+/// Decodifica a resposta de `health`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_health(body: &[u8]) -> oidl_rt::Result<Health> {
+    let mut r = Reader::new(body, HEALTH_HEAD)?;
+    let h = Health {
+        restarted: r.u32()?,
+        dma_faults: r.u32()?,
+    };
+    r.finish()?;
+    Ok(h)
 }
 
 /// Cabeça de `driver(index: u16)`.

@@ -291,6 +291,8 @@ struct Svcmgr<'a> {
     live: Vec<Option<Started>>,
     /// Mortes que o próprio `svcmgr` causou (teste de caos).
     induced: Vec<u32>,
+    /// Drivers parados por falta de DMA, para o `health` (T-819).
+    dma_faults: u32,
     /// O cliente do teste de caos avisou que está gravando.
     escrevendo: bool,
     /// Recursos dos drivers que morreram sozinhos, guardados para o reinício
@@ -671,6 +673,9 @@ impl Svcmgr<'_> {
         if !self.plan.broker.is_device_manager(caller) || !self.plan.drivers.contains(&id) {
             return Err(SvcError::NotInManifest);
         }
+        // O `devmgr` só para um driver quando ele faz DMA fora do domínio. A
+        // falta conta mesmo que ele já tenha morrido.
+        self.dma_faults = self.dma_faults.saturating_add(1);
         let cspace = self
             .started(id)
             .map(|s| s.child.cspace)
@@ -780,6 +785,22 @@ impl Svcmgr<'_> {
             .and_then(|e| core::str::from_utf8(e.data).ok())
             .unwrap_or("");
         match osvc::encode_policy(text, body) {
+            Ok(n) => (osvc::REPLY_OK, n),
+            Err(_) => err(SvcError::Busy, body),
+        }
+    }
+
+    /// Resposta de `health()`: só o `statd` (T-819; ADR 0089, item 3).
+    fn health_answer(&self, id: u32, body: &mut [u8]) -> (u64, usize) {
+        let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
+        if !self.plan.broker.is_status_server(id) {
+            return err(SvcError::NotInManifest, body);
+        }
+        let health = osvc::Health {
+            restarted: self.sup.restarted(),
+            dma_faults: self.dma_faults,
+        };
+        match osvc::encode_health(health, body) {
             Ok(n) => (osvc::REPLY_OK, n),
             Err(_) => err(SvcError::Busy, body),
         }
@@ -947,6 +968,7 @@ impl Svcmgr<'_> {
             (true, Some(Method::NetPolicy)) => self.policy_answer(id, &req[..r.corpo], &mut body),
             (true, Some(Method::Instance)) => self.instance_answer(id, &req[..r.corpo], &mut body),
             (true, Some(Method::NetDns)) => self.dns_answer(id, &mut body),
+            (true, Some(Method::Health)) => self.health_answer(id, &mut body),
             (true, Some(Method::Folder)) => self.folder_answer(id, &req[..r.corpo], &mut body),
             (
                 true,
@@ -1203,6 +1225,7 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
         sup: Supervisor::new(&policies),
         live,
         induced: Vec::new(),
+        dma_faults: 0,
         escrevendo: false,
         kept: Vec::new(),
         kept_quota: Vec::new(),
