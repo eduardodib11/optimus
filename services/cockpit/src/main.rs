@@ -48,7 +48,9 @@ const PERIODO_NS: u64 = 1_000_000_000;
 const FALHAS: u8 = 5;
 /// De quanto em quanto o teclado é lido.
 const TECLADO_NS: u64 = 30_000_000;
-/// De quantos em quantos quadros de animação o pior tempo vai para o registro.
+/// De quantos em quantos quadros de animação os tempos vão para o registro. O
+/// primeiro relato vem antes, para caber na janela dos testes sem aceleração.
+const ANIMA_PRIMEIRO: u32 = 10;
 const ANIMA_RELATO: u32 = 50;
 const MINUTO_NS: i64 = 60_000_000_000;
 
@@ -377,6 +379,7 @@ fn assimilar(
 struct Animacao {
     proximo: u64,
     anterior: u64,
+    relatou: bool,
     quadros: u32,
     desenhos: u64,
     menor_entrega: Option<u64>,
@@ -430,17 +433,23 @@ impl Animacao {
         self.menor_entrega = Some(self.menor_entrega.map_or(entrega, |m| m.min(entrega)));
         self.pior = self.pior.max(entregue.saturating_sub(inicio));
         self.quadros += 1;
-        if self.quadros == ANIMA_RELATO {
+        let alvo = if self.relatou {
+            ANIMA_RELATO
+        } else {
+            ANIMA_PRIMEIRO
+        };
+        if self.quadros == alvo {
             // Para o `bench-cockpit`: o desenho médio e a menor entrega dizem
             // o que o processador gasta; o pior quadro, com a espera do ritmo
             // do `displayd`, o quanto ele demora.
             ostd::debug::print_fmt(format_args!(
                 "cockpit: anima {} {} {}",
-                self.desenhos / u64::from(ANIMA_RELATO) / 1000,
+                self.desenhos / u64::from(alvo) / 1000,
                 self.menor_entrega.unwrap_or(0) / 1000,
                 self.pior / 1000
             ));
             (self.quadros, self.desenhos, self.menor_entrega, self.pior) = (0, 0, None, 0);
+            self.relatou = true;
         }
         Some(())
     }
