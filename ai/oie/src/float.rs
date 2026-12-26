@@ -6,7 +6,7 @@
 //! resultado não depende de onde o vetor está na memória.
 
 use crate::kernels::Chosen;
-use crate::quant::{f32_to_f16, sqrt};
+use crate::quant::{Q8_0_BYTES, Q8_0_LEN, f32_to_f16, sqrt};
 use crate::{Kernels, ShapeError, arch, scalar};
 
 /// Oito valores, a unidade dos blocos.
@@ -114,6 +114,22 @@ impl Kernels {
         in_place(y, 0.0, |y, tail| {
             run!(self, axpy_f16(y, a, if tail { &last } else { x }));
         });
+        Ok(())
+    }
+
+    /// Soma escalada de valores em blocos `Q8_0`, como os do cache KV em 8
+    /// bits: `y += a * x`.
+    ///
+    /// # Errors
+    ///
+    /// [`ShapeError`] se `y` não tem um número inteiro de blocos de 32 ou `x`
+    /// não tem um bloco para cada.
+    pub fn axpy_q80(self, y: &mut [f32], a: f32, x: &[u8]) -> Result<(), ShapeError> {
+        let (y, y_tail) = y.as_chunks_mut::<Q8_0_LEN>();
+        let (x, x_tail) = x.as_chunks::<Q8_0_BYTES>();
+        same(y.len(), x.len())?;
+        same(y_tail.len() + x_tail.len(), 0)?;
+        run!(self, axpy_q80(y, a, x));
         Ok(())
     }
 

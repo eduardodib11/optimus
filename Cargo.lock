@@ -13,6 +13,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-planner"
+version = "0.1.0"
+dependencies = [
+ "catalogo",
+ "oai",
+ "ogbnf",
+ "ops",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -630,6 +643,16 @@ version = "0.1.0"
 dependencies = [
  "odev",
  "opci",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
+name = "planner-teste"
+version = "0.1.0"
+dependencies = [
+ "oai",
  "optcrypt",
  "ostd",
  "osvc",

@@ -1,4 +1,13 @@
 # Roteiro do dublê na imagem de teste (formato em `src/lib.rs`).
+# Planejador (T-843). A autocrítica cita "plano": vem antes de `se plano`.
+se Revise o plano
+diga plano alta\n
+diga plan "organizar" { ui.show("texto", "notas") }
+se organize as notas
+diga plano media\n
+diga plan "organizar" {\n
+diga ui.show("texto", "rascunho")\n
+diga }
 se memória livre
 diga Há 
 diga 12 MiB

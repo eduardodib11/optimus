@@ -72,6 +72,23 @@ impl Q80 {
     };
 }
 
+/// Grava blocos da ativação como os blocos `Q8_0` do GGUF, que o
+/// [`crate::Kernels::mul_q80`] lê: a escala em `F16` e os 32 inteiros.
+pub(crate) fn store_q80(x: &[Q80], out: &mut [u8]) -> Result<(), ShapeError> {
+    if x.len().checked_mul(Q8_0_BYTES) != Some(out.len()) {
+        return Err(ShapeError);
+    }
+    for (x, out) in x.iter().zip(out.as_chunks_mut::<Q8_0_BYTES>().0) {
+        let [low, high] = f32_to_f16(x.d).to_le_bytes();
+        out[0] = low;
+        out[1] = high;
+        for (out, q) in out[2..].iter_mut().zip(x.q) {
+            *out = q.to_le_bytes()[0];
+        }
+    }
+    Ok(())
+}
+
 /// `F16` para `f32`, exato, só com inteiros.
 #[must_use]
 pub fn f16_to_f32(h: u16) -> f32 {
