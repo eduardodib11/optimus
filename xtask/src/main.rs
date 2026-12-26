@@ -22,6 +22,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod cotas;
 mod fs_suite;
 mod modelos;
 mod paginas_grandes;
@@ -760,9 +761,9 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
     Some(elf)
 }
 
-/// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (perto
-/// de 125 MiB), de onde saem também os 99 MiB do `svcmgr`: perto de 20 MiB o
-/// boot já não sobe.
+/// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (170
+/// MiB), de onde saem também os 152 MiB do `svcmgr`: acima de 16,3 MiB o boot
+/// já não sobe.
 const BOOTFS_MAX: u64 = 16 << 20;
 
 /// Falha antes do boot, com o motivo, em vez do `QuotaExceeded` do `svcmgr`.
@@ -955,6 +956,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
+    cotas::confere(&inputs)?;
     // Manifestos de um bootfs anterior não entram neste.
     let _ = fs::remove_dir_all(out.join("manifest"));
     status(

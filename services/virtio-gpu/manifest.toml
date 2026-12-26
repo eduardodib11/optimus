@@ -9,7 +9,7 @@ priority = 120
 restart = "never"
 
 [capabilities]
-needs = ["mem:quota:10MiB", "kernel:debug"]
+needs = ["mem:quota:9MiB", "kernel:debug"]
 provides = ["optimus.display.DisplayDevice@1.0"]
 
 [match]
