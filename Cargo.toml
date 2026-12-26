@@ -48,6 +48,8 @@ members = [
     "ai/memory",
     "ai/memoria-teste",
     "ai/oie",
+    "ai/fetch-teste",
+    "ai/fetchd",
     "services/pcid",
     "services/devmgr",
     "services/drvteste",
@@ -403,6 +405,15 @@ debug = 0
 opt-level = 2
 
 [profile.dev.package.polcli]
+debug = 0
+opt-level = 2
+
+# Só no bootfs do cenário `web` (T-852).
+[profile.dev.package.fetchd]
+debug = 0
+opt-level = 2
+
+[profile.dev.package.fetch-teste]
 debug = 0
 opt-level = 2
 
