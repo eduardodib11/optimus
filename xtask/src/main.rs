@@ -17,14 +17,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, sync::mpsc, thread};
 
 mod ai_exec;
+mod arquivos;
 mod asm_policy;
 mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
 mod conversa;
+mod converter;
 mod cotas;
 mod fs_suite;
+mod memoria;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
@@ -146,6 +149,8 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-exec", "ai/exec/src/main.rs", USER_TARGET),
     ("fetchd", "ai/fetchd/src/main.rs", USER_TARGET),
     ("fetch-teste", "ai/fetch-teste/src/main.rs", USER_TARGET),
+    ("ai-memory", "ai/memory/src/main.rs", USER_TARGET),
+    ("memoria-teste", "ai/memoria-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
@@ -203,6 +208,7 @@ const HOST_TESTED: &[&str] = &[
     "oai",
     "oie-roteiro",
     "ai-exec",
+    "ai-memory",
     "ai-planner",
     "ai-router",
     "router-treino",
@@ -362,12 +368,17 @@ enum Bootfs {
     Policy,
     /// Como o `Policy`, sem o `policyd`.
     NoPolicy,
+    /// As ferramentas de arquivos da IA (T-845): como `Files`, com o
+    /// `arquivista` no lugar do `fscli`.
+    Arquivos,
     /// O `auditd` sobre o `optfs` e o `keyd` de verdade (T-836), com o
     /// `audcli` a gravar.
     Audit,
     /// Busca na internet (T-852): o `fetchd`, o cliente dele e o que eles
     /// usam, com rede, disco e a Faixa.
     Web,
+    /// O `ai-memory` sobre o `optfs`, com o cliente de teste (T-848).
+    Memory,
 }
 
 impl Bootfs {
@@ -391,6 +402,8 @@ impl Bootfs {
             // Os manifestos entram por `manifests`.
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
+            // Os manifestos entram por `manifests`.
+            Self::Memory => (&["ai-memory", "memoria-teste"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -437,6 +450,8 @@ impl Bootfs {
                 &["surfcli/cobre.toml", "surfcli/pedinte.toml"],
             ),
             Self::Password => (&["surfcli-s"], &["surfcli/senha.toml"]),
+            // O manifesto entra por `manifests`.
+            Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
             Self::Policy | Self::NoPolicy => (
@@ -589,7 +604,8 @@ fn parse(args: &[String]) -> Result<Options> {
             | "integration" | "chaos" | "iommu" | "virtio" | "keyd" | "storage" | "crash"
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
-            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "audit" | "ai" | "all" => {
+            | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
+            | "ai" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -746,9 +762,8 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "okfuzz" | "displayd" | "surfcli" | "cockpit" | "hudcli" | "memcli" | "optfsd"
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
         | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
-        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" => {
-            &["-C", "relocation-model=static"]
-        }
+        | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" | "ai-memory"
+        | "memoria-teste" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -822,9 +837,9 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (170
-/// MiB), de onde saem também os 152 MiB do `svcmgr`: acima de 16,3 MiB o boot
-/// já não sobe.
-const BOOTFS_MAX: u64 = 16 << 20;
+/// MiB), de onde saem também os 154 MiB do `svcmgr`: acima de uns 14,3 MiB o
+/// boot já não sobe.
+const BOOTFS_MAX: u64 = 14 << 20;
 
 /// Falha antes do boot, com o motivo, em vez do `QuotaExceeded` do `svcmgr`.
 fn fits_bootfs(len: u64) -> Result {
@@ -950,6 +965,24 @@ fn so_o_essencial(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     inputs.extend(teste);
 }
 
+/// Nos cenários com o volume, a senha é digitada no console, e o `drvcli`,
+/// que usaria a `data` crua, sai.
+fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
+    inputs.push(root().join("services/keyd/console.toml"));
+    inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
+    let client = match bootfs {
+        Bootfs::FilesChaos => Some("services/fscli/caos.toml"),
+        Bootfs::Arquivos => Some("services/polcli/arquivista.toml"),
+        Bootfs::Memory => None,
+        _ => Some("services/fscli/teste.toml"),
+    };
+    inputs.extend(client.map(|f| root().join(f)));
+    if bootfs == Bootfs::Memory {
+        inputs.extend(memoria::MANIFESTS.map(|m| root().join("ai").join(m)));
+    }
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -995,16 +1028,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
         inputs.push(root().join("services/keyd/console.toml"));
     }
-    if matches!(bootfs, Bootfs::Files | Bootfs::FilesChaos) {
-        // Sem tela: a senha é digitada no console.
-        inputs.retain(|p| !p.ends_with("keyd/manifest.toml"));
-        inputs.push(root().join("services/keyd/console.toml"));
-        inputs.retain(|p| !p.ends_with("drvcli/manifest.toml"));
-        let fscli = match bootfs {
-            Bootfs::FilesChaos => "services/fscli/caos.toml",
-            _ => "services/fscli/teste.toml",
-        };
-        inputs.push(root().join(fscli));
+    if matches!(
+        bootfs,
+        Bootfs::Files | Bootfs::FilesChaos | Bootfs::Arquivos | Bootfs::Memory
+    ) {
+        com_volume(&mut inputs, bootfs);
     } else if !clients.is_empty() {
         // O `drvcli` também pinta o quadro do `virtio-gpu` (T-710): fica de
         // fora, para só o `displayd` escrever nele.
@@ -1286,9 +1314,13 @@ fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
     }
     let (_, first, last) = DISK_PARTS[3];
     let pacote = modelos::pacote_sintetico()?;
+    let codificador = modelos::pacote_sintetico_embed()?;
     let volume = modelos::volume(
         (last + 1 - first) * SS as u64 / 4096,
-        &[("sintetico.omdl", &pacote)],
+        &[
+            ("sintetico.omdl", &pacote),
+            ("sintetico-embed.omdl", &codificador),
+        ],
     )?;
     let at = first as usize * SS;
     d[at..at + volume.len()].copy_from_slice(&volume);
@@ -1468,9 +1500,12 @@ const CONSOLE_INPUT: &str = "optimus-entrada\nsenha-de-teste\nsenha-de-teste\ner
 const FS_INPUT: &str = "senha-de-teste\n";
 /// Ao criar o volume (T-815): a senha nova duas vezes e uma para abrir.
 const FS_CREATE_INPUT: &str = "senha-de-teste\nsenha-de-teste\nsenha-de-teste\n";
-/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 3 a 5 = as
+/// Qual entrada o [`ConsoleFeed`] digita: 0 = [`CONSOLE_INPUT`], 3 a 6 = as
 /// dos cenários de arquivos.
 static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
+/// Como o modo 3, mas só depois de o `arquivista` falar com o volume trancado
+/// (T-845).
+const CONSOLE_GATED: u8 = 6;
 /// Senha de teste: não pode aparecer na serial nem ser repetida no console.
 const TEST_PASSWORD: &str = "senha-de-teste";
 
@@ -1496,14 +1531,16 @@ impl ConsoleFeed {
     /// parar, e no cenário com VT-d qualquer dispositivo que o desligamento
     /// largue ligado sem domínio vira falta de DMA.
     fn step(&mut self, serial: &str) {
+        let mode = CONSOLE_MODE.load(Ordering::SeqCst);
         if self.enabled
             && !self.sent
+            && (mode != CONSOLE_GATED || serial.contains("arq: "))
             && serial.contains("virtio-console: texto enviado")
             && let Ok(mut c) =
                 std::os::unix::net::UnixStream::connect(root().join("target/vcon.sock"))
             && c.write_all(
-                match CONSOLE_MODE.load(Ordering::SeqCst) {
-                    3 => FS_INPUT,
+                match mode {
+                    3 | CONSOLE_GATED => FS_INPUT,
                     // Ninguém digita a senha (T-814).
                     4 => "",
                     5 => FS_CREATE_INPUT,
@@ -2443,13 +2480,14 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     // O cursor do mouse sobre os dois clientes (T-745).
     let mut cursor_shot: Option<Result> = None;
     // O passo da troca de modos do Cockpit (T-719).
-    let mut cockpit_walk = CockpitWalk::new(opts.tela);
+    let mut cockpit_walk = CockpitWalk::new(opts.tela, opts.smp);
     // A conversa com o assistente (T-846).
     let mut conversa_walk = conversa::Walk::default();
     // Os pedidos de senha na Faixa (T-818).
     let mut password_walk = senha_faixa::Walk::default();
-    // As confirmações do `policyd` (T-835).
+    // As confirmações do `policyd` (T-835) e as das ferramentas de arquivos.
     let mut policy_walk = politica::Walk::default();
+    let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
     let stdout = child.stdout.take().unwrap();
@@ -2489,6 +2527,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::Pages
             | Bootfs::NoPolicy
             | Bootfs::Files
+            | Bootfs::Memory
             | Bootfs::FilesPressure
             | Bootfs::FilesChaos
             | Bootfs::Ai
@@ -2505,6 +2544,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Conversa => conversa_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
@@ -2515,10 +2555,11 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         }
         // O cockpit redesenha quando o estado muda: só termina depois de uma
         // captura conferida.
-        let shot_missing = (matches!(
+        let waits_shot = matches!(
             opts.bootfs,
-            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Web
-        ) && gpu_shot.is_none())
+            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Arquivos | Bootfs::Web
+        );
+        let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Display && cursor_shot.is_none());
         let frozen = sc.exit.is_none() && seen_all(&raw) && !shot_missing;
@@ -3102,6 +3143,8 @@ struct CockpitWalk {
     /// O tamanho da tela. Só em 640x480 os passos vão até o fim; nos outros,
     /// ficam os dois primeiros (a Tarefa da spec e a volta ao Repouso).
     screen: (u16, u16),
+    /// Máquina de um núcleo só: nada se mexe no Repouso.
+    lite: bool,
     step: usize,
     model: cockpit::modo::Cockpit,
     /// Onde o mouse está, na tela, depois do primeiro clique.
@@ -3109,9 +3152,10 @@ struct CockpitWalk {
 }
 
 impl CockpitWalk {
-    fn new(screen: (u16, u16)) -> Self {
+    fn new(screen: (u16, u16), smp: u32) -> Self {
         Self {
             screen,
+            lite: smp <= 1,
             step: 0,
             model: cockpit::modo::Cockpit::default(),
             pointer: None,
@@ -3159,7 +3203,7 @@ impl CockpitWalk {
             2
         };
         let Some(keys) = COCKPIT_STEPS[..steps].get(self.step) else {
-            *shot = Some(Ok(()));
+            *shot = Some(self.check_motion(monitor, &state));
             return;
         };
         for &(key, code) in *keys {
@@ -3190,6 +3234,44 @@ impl CockpitWalk {
             }
             thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// T-878 (ADR 0091, item 3): no Repouso a esfera gira fora do Lite e fica
+    /// parada nele. Compara só o disco dentro da área que se mexe, onde não há
+    /// anel de estado nem texto.
+    fn check_motion(&mut self, monitor: &Path, state: &cockpit::estado::Estado) -> Result {
+        let map = self.settle(state)?;
+        let area = map.movel.ok_or("cockpit: o Repouso não tem o que mexer")?;
+        let (cx, cy) = (
+            i32::midpoint(area.x0, area.x1),
+            i32::midpoint(area.y0, area.y1) + i32::from(STRIP_ROWS),
+        );
+        let raio = (area.x1 - area.x0) / 2 - 2;
+        let disco = |nome: &str| -> Result<Vec<u8>> {
+            let shot = root().join(format!("target/{nome}.ppm"));
+            let _ = fs::remove_file(&shot);
+            monitor_command(monitor, &format!("screendump {} vgpu", shot.display()));
+            thread::sleep(Duration::from_millis(500));
+            let bytes = fs::read(&shot).map_err(|e| format!("cockpit: sem captura: {e}"))?;
+            let (w, _, pixels) = parse_ppm(&bytes).ok_or("cockpit: captura inválida")?;
+            let dentro = |(i, _): &(usize, &[u8])| {
+                let x = i32::try_from(i % w).unwrap_or(0) - cx;
+                let y = i32::try_from(i / w).unwrap_or(0) - cy;
+                x * x + y * y <= raio * raio
+            };
+            let pixels = pixels.chunks(3).enumerate().filter(dentro);
+            Ok(pixels.flat_map(|(_, p)| p.to_vec()).collect())
+        };
+        let antes = disco("cockpit-antes")?;
+        thread::sleep(Duration::from_millis(1_500));
+        let mexeu = antes != disco("cockpit-depois")?;
+        match (mexeu, self.lite) {
+            (true, false) => println!("xtask: cockpit: a esfera gira"),
+            (false, true) => println!("xtask: cockpit: Lite com a esfera parada"),
+            (true, true) => return Err("cockpit: a esfera se mexeu no Lite".into()),
+            (false, false) => return Err("cockpit: a esfera não girou".into()),
+        }
+        Ok(())
     }
 
     /// Desenha o modelo e guarda a rolagem, como o `cockpit` a cada quadro.
@@ -3250,6 +3332,10 @@ fn check_cockpit_frame(
     state: &cockpit::estado::Estado,
     pointer: Option<(i32, i32)>,
 ) -> Result {
+    // Com a IA ativa a área que se mexe é maior (T-878).
+    let mut model = model.clone();
+    model.atualizar_atividade();
+    let model = &model;
     let strip = usize::from(STRIP_ROWS);
     let (width, height) = (usize::from(size.0), usize::from(size.1));
     let rows = height - strip;
@@ -3259,6 +3345,9 @@ fn check_cockpit_frame(
         .ok_or("cockpit: não desenhou no host")?
         .to_vec();
     let grafico = screen.mapa.grafico;
+    // O que se mexe depende do instante da captura: quem o confere é o
+    // [`check_motion`] (T-878).
+    let animada = screen.mapa.movel;
     if model.modo == cockpit::modo::Modo::Foco {
         let (long, h, short) = cockpit::modos::MINI;
         let w = if model.recolhido { short } else { long };
@@ -3302,7 +3391,10 @@ fn check_cockpit_frame(
         let (Ok(x), Ok(y)) = (i32::try_from(i % width), i32::try_from(i / width)) else {
             return false;
         };
-        grafico.is_some_and(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
+        [grafico, animada]
+            .into_iter()
+            .flatten()
+            .any(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
     };
     let shot = root().join("target/cockpit.ppm");
     let mut last = String::from("sem captura");
@@ -3538,6 +3630,7 @@ fn oie_real(opts: &Options) -> Result {
         name: "IA: Infer@1 no oie",
         markers: &[
             "oie-cliente: volta 1 ok",
+            "oie-cliente: Embed@1 ok",
             "svcmgr: mata: oie voltou",
             "oie-cliente: volta 2 ok",
         ],
@@ -3555,9 +3648,13 @@ fn oie_real(opts: &Options) -> Result {
         ..SCENARIOS[0]
     };
     let serial = boot_scenario(&plain, &sc)?;
-    let cargas = serial.matches("modeld: sintetico carregado").count();
-    if cargas != 1 {
-        return Err(format!("o modeld carregou os pesos {cargas} vezes"));
+    for modelo in ["sintetico", "sintetico-embed"] {
+        let cargas = serial
+            .matches(&format!("modeld: {modelo} carregado"))
+            .count();
+        if cargas != 1 {
+            return Err(format!("o modeld carregou {modelo} {cargas} vezes"));
+        }
     }
     println!("xtask: o oie voltou sem o modeld recarregar os pesos");
     Ok(())
@@ -4603,6 +4700,7 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "fs" | "all") {
         fs_suite::run(opts)?;
+        arquivos::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "web" | "all") {
         web::scenarios(opts)?;
@@ -4611,6 +4709,9 @@ fn test(opts: &Options) -> Result {
         ai(opts)?;
         oie_real(opts)?;
         ai_exec::run(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
+        memoria::run(opts)?;
     }
     if matches!(opts.suite.as_str(), "caos-display" | "all") {
         caos_display(opts)?;

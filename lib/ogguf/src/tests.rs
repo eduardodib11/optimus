@@ -179,6 +179,25 @@ fn false_sizes_are_refused() {
     b.kv("x", array(4, MAX_ARRAY_LEN, &[0; 8]));
     assert_eq!(err(&b), Error::Truncated);
 
+    // Só o array de `u8` passa de `MAX_ARRAY_LEN`, e devolve os bytes.
+    let len = MAX_ARRAY_LEN + 1;
+    let body = vec![7; usize::try_from(len).unwrap()];
+    let mut b = Build::new();
+    b.kv("x", array(0, len, &body));
+    let file = b.file();
+    let x = Gguf::parse(&file).unwrap();
+    let x = x.get("x").and_then(Value::as_array).unwrap();
+    assert_eq!(x.as_bytes(), Some(&body[..]));
+    let mut b = Build::new();
+    b.kv("x", array(1, len, &body));
+    assert_eq!(err(&b), Error::TooLarge);
+    let mut b = Build::new();
+    b.kv("x", array(0, MAX_BYTE_ARRAY_LEN, &[0; 8]));
+    assert_eq!(err(&b), Error::Truncated);
+    let mut b = Build::new();
+    b.kv("x", array(0, MAX_BYTE_ARRAY_LEN + 1, &[0; 8]));
+    assert_eq!(err(&b), Error::TooLarge);
+
     // Dimensões cujo produto estoura, e um tensor maior que o arquivo.
     let mut b = Build::new();
     b.tensor("a", &[1, 1], 1);

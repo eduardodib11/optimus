@@ -1,10 +1,12 @@
 # Manifesto do `oie` (T-827; ADR 0081 e ADR 0084): serve
-# `optimus.ai.Infer@1` com os pesos que o `modeld` entrega. Os caches KV saem
+# `optimus.ai.Infer@1` e `Embed@1` (T-828) com os pesos que o `modeld`
+# entrega. Os caches KV saem
 # das páginas grandes: com as 228 MiB do `modeld`, sobram 62 dos 290 MiB da
 # máquina de 512 MiB, o bastante para o contexto de 4096 tokens do planejador
 # em 8 bits no modelo Lite (59 MiB). A cota comum é a carga do tokenizador
 # dos Granite, que chega a 18 MiB de heap (T-888), mais o binário e as
-# pilhas. Uma thread de cálculo por CPU, até 4.
+# pilhas; os 2 MiB a mais são os buffers do codificador (T-828: 2,6 MiB). Uma
+# thread de cálculo por CPU, até 4.
 [service]
 name = "oie"
 binary = "oied"
@@ -12,8 +14,8 @@ priority = 100
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:20MiB", "mem:pages:62MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
-provides = ["optimus.ai.Infer@1.0"]
+needs = ["mem:quota:22MiB", "mem:pages:62MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
+provides = ["optimus.ai.Infer@1.1", "optimus.ai.Embed@1.1"]
 
 [limits]
 max_threads = 4

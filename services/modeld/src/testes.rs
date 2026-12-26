@@ -80,13 +80,17 @@ fn publica() -> [u8; 32] {
 }
 
 fn pacote(nome: &str, gguf: &[u8], sk: &Secret<32>) -> Vec<u8> {
+    pacote_de("granite", nome, gguf, sk)
+}
+
+fn pacote_de(arch: &str, nome: &str, gguf: &[u8], sk: &Secret<32>) -> Vec<u8> {
     let mut m = [0; omdl::MAX_MANIFEST];
     let n = omdl::Manifest {
         gguf_blake3: optcrypt::blake3::hash(gguf),
         gguf_len: gguf.len() as u64,
         min_ram_mib: 512,
         name: nome,
-        arch: "granite",
+        arch,
         quant: "misto",
         license: "Apache-2.0",
         evals: "",
@@ -131,6 +135,21 @@ fn escolhe_o_maior_e_carrega_o_conteudo_conferido() {
         Ok(())
     })
     .unwrap();
+}
+
+/// O codificador não disputa o lugar do decodificador, nem sendo maior.
+#[test]
+fn separa_o_codificador_do_decodificador() {
+    let a = pacote("decodificador", &gguf(1_000, 1), &chave());
+    let b = pacote_de(crate::CODIFICADOR, "embed", &gguf(2_000, 2), &chave());
+    let mut disco = volume(&[("a.omdl", &a), ("b.omdl", &b)]);
+    let lista = listar(&mut disco);
+    let tipos: Vec<_> = lista
+        .pacotes
+        .iter()
+        .map(crate::Pacote::codificador)
+        .collect();
+    assert_eq!(tipos, [true, false]);
 }
 
 #[test]

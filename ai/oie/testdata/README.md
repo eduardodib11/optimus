@@ -1,4 +1,4 @@
-# Vetores de referência do decodificador do `oie`
+# Vetores de referência do `oie`
 
 Gerados por `gerar.py` com o `llama.cpp` (via `llama-cpp-python` 0.3.38), um token por vez. Não editar à mão.
 Só há números aqui, como pede a ADR 0088, item 4; os modelos saem de `cargo xtask modelos`.
@@ -41,3 +41,17 @@ posição, e o token de maior logit só muda onde a margem em `F16` é menor que
 A diferença do cache em 8 bits fica perto do ruído que a ativação em 8 bits dos pesos `Q4_K` já traz, e contra o
 `llama.cpp` nenhum token muda onde a margem passa de 1. No sintético (`F16` e `Q8_0`) a maior diferença é 1,9e-4 e
 nenhum token muda.
+
+## Codificador de embeddings (T-828)
+
+Gerados por `gerar_embed.py`. Não editar à mão.
+
+- `granite-embedding-97m.txt`: o modelo ONNX oficial da IBM (revisão `d0638e6c9b1f30388df3fd3187951b547c422883`,
+  Apache-2.0) em frases em pt-BR. `T` são os ids do `tokenizers` e a frase em JSON, na ordem consultas, documentos e
+  textos que só conferem o tokenizador; `Q <consulta>`, os documentos do mais perto ao mais longe, como
+  `documento:cosseno`; `N`, quantas consultas e documentos.
+- `sintetico-embed.txt`: o codificador sintético do `xtask` no `llama.cpp` 0.3.38. `T` são ids ao acaso (a frase fica
+  vazia); `V`, o vetor normalizado da sequência.
+
+Medido em 2026-12-26 com o modelo convertido (`Q8_0`, vetor em 8 bits) contra o ONNX: o maior erro de cosseno foi
+0,0077, e só trocaram de lugar documentos cuja diferença na referência é de até 0,01.

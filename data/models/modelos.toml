@@ -1,7 +1,8 @@
 # Modelos do M8 (ADR 0088, item 3). Os arquivos ficam fora do git:
 # `cargo xtask modelos` baixa a revisão fixa, confere o SHA-256 e empacota em
-# `.omdl` em target/modelos/. O Granite Embedding 97M entra com a conversão
-# (T-828). Mudar um modelo pede revisão de licença.
+# `.omdl` em target/modelos/. O Granite Embedding 97M não tem GGUF da IBM: o
+# xtask baixa os arquivos originais e converte (T-828). Mudar um modelo pede
+# revisão de licença.
 
 # Lite
 [[modelo]]
@@ -31,4 +32,19 @@ sha256 = "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5"
 licenca = "Apache-2.0"
 arquitetura = "granite"
 quantizacao = "Q4_K_M"
+ram_minima_mib = 8192
+
+# embeddings (Básico): convertido aqui para GGUF, matrizes em Q8_0
+[[modelo]]
+nome = "granite-embedding-97m"
+conversao = "modern-bert"
+url = "https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883/model.safetensors"
+sha256 = "f3ea88b230492811046145513710e76b4cc8c2ad49e8708da0e7247e548903be"
+tokenizador_url = "https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883/tokenizer.json"
+tokenizador_sha256 = "4f2842d568e2724370aec203652a42ac783c7937f8347a1a2cc7506d71f1582f"
+config_url = "https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2/resolve/d0638e6c9b1f30388df3fd3187951b547c422883/config.json"
+config_sha256 = "de948b0bdc6f356afad7a84b276d8dd7e7fe10fb9add1bb5e610621c28e41ebc"
+licenca = "Apache-2.0"
+arquitetura = "modern-bert"
+quantizacao = "Q8_0"
 ram_minima_mib = 8192

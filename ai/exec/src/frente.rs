@@ -271,7 +271,7 @@ pub fn atende(
             caps: &caps[..n],
         };
         let mut saida = [0u8; 16];
-        if let Some(r) = despacha_exec(&mut f, 0, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_exec(&mut f, 1, &entrada, &mut saida, &mut []) {
             let _ = ipc::responde_corpo(reply, buffer, r.rotulo, &saida[..r.corpo], 0);
         }
         // O anel fica com as duas primeiras; o resto não se acumula.

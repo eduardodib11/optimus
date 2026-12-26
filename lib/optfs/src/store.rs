@@ -70,6 +70,8 @@ pub struct Store<IO: BlockIo, H: Sha256> {
     sb: Superblock,
     writer: Option<Writer>,
     broken: bool,
+    /// Segundos UTC anotados no que muda; 0 sem relógio.
+    now: u64,
     /// Alocador vazio das leituras, que não alocam.
     none: Allocator,
 }
@@ -218,8 +220,14 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
             sb: volume.sb,
             writer: None,
             broken: false,
+            now: 0,
             none: Allocator::new(0),
         }
+    }
+
+    /// A hora, em segundos UTC, das escritas daqui em diante.
+    pub fn set_now(&mut self, secs: u64) {
+        self.now = secs;
     }
 
     /// Txg em vigor.
@@ -286,7 +294,11 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
         // `open` reaprende o piso dos snapshots: o `f` de antes pode ter
         // criado um.
         let opened = Fs::open(&mut tx, self.sb.root, self.name_key);
-        let done = opened.and_then(|mut fs| f(&mut fs, &mut tx).map(|r| (fs.root, r)));
+        let now = self.now;
+        let done = opened.and_then(|mut fs| {
+            fs.now = now;
+            f(&mut fs, &mut tx).map(|r| (fs.root, r))
+        });
         let (root, done) = match done {
             Ok((root, r)) if root != self.sb.root => (root, r),
             // Nada muda: nenhum superbloco alcança o que se gravou.
@@ -399,3 +411,7 @@ mod tests;
 #[cfg(test)]
 #[path = "origin_tests.rs"]
 mod origin_tests;
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod files_tests;

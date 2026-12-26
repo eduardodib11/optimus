@@ -4,12 +4,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::string::ToString;
 use std::vec::Vec;
 
+use ai_memory::fio::Entrada;
+use ai_memory::{Disco, Falha, Memoria, servico};
 use catalogo::Ferramenta;
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie};
 use oai::itens::etiqueta::{AI, EXTERNAL, SYSTEM, USER};
 use oai::servidor::AiError;
 use oidl_rt::Writer;
+use ops::Labels;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
 use crate::ciclo::{Condutor, Pedido, Tarefa};
@@ -39,7 +42,50 @@ enum Faixa {
 
 type Resposta = Result<(u64, Vec<u8>), Queda>;
 
+/// A pasta do `ai-memory` em RAM.
+#[derive(Default)]
+struct Ram {
+    segmentos: BTreeMap<u32, Vec<u8>>,
+    config: Vec<u8>,
+}
+
+impl Disco for Ram {
+    fn segmentos(&mut self) -> Result<Vec<u32>, Falha> {
+        Ok(self.segmentos.keys().copied().collect())
+    }
+    fn le(&mut self, n: u32) -> Result<Vec<u8>, Falha> {
+        self.segmentos.get(&n).cloned().ok_or(Falha::Io)
+    }
+    fn cria(&mut self, n: u32, dados: &[u8]) -> Result<(), Falha> {
+        self.segmentos.insert(n, dados.to_vec());
+        Ok(())
+    }
+    fn acrescenta(&mut self, n: u32, em: usize, dados: &[u8]) -> Result<(), Falha> {
+        let s = self.segmentos.get_mut(&n).ok_or(Falha::Io)?;
+        s.truncate(em);
+        s.extend_from_slice(dados);
+        Ok(())
+    }
+    fn apaga(&mut self, n: u32) -> Result<(), Falha> {
+        self.segmentos.remove(&n).map(drop).ok_or(Falha::Io)
+    }
+    fn le_config(&mut self) -> Result<Vec<u8>, Falha> {
+        Ok(self.config.clone())
+    }
+    fn grava_config(&mut self, dados: &[u8]) -> Result<(), Falha> {
+        self.config = dados.to_vec();
+        Ok(())
+    }
+    fn descarta_snapshots(&mut self) -> Result<(), Falha> {
+        Ok(())
+    }
+}
+
+const HOJE: i64 = 20_812 * 86_400 * 1_000_000_000;
+
 struct Falso {
+    /// As ferramentas `memory.*` e a episódica são o `ai-memory` de verdade.
+    memoria: Memoria<Ram>,
     agora: u64,
     /// O dia, e quantas vezes ainda o `timed` responde.
     hoje: Option<i32>,
@@ -52,6 +98,9 @@ struct Falso {
     respostas: BTreeMap<&'static str, VecDeque<Resposta>>,
     /// As chamadas que chegaram às ferramentas: nome e primeiro texto.
     chamadas: Vec<String>,
+    /// Quantas chamadas já tinham saído a cada snapshot pedido. `None`: o
+    /// `optfs` não consegue guardar o estado.
+    retratos: Option<Vec<usize>>,
     /// O que cada geração do planejador e do leitor devolve.
     planos: VecDeque<(u16, String, Fim)>,
     leituras: VecDeque<(String, Fim)>,
@@ -78,6 +127,7 @@ struct Falso {
 impl Falso {
     fn novo() -> Self {
         Self {
+            memoria: Memoria::abre(Ram::default(), HOJE).ok().unwrap(),
             agora: SEGUNDO,
             hoje: Some(20_812),
             horas: usize::MAX,
@@ -87,6 +137,7 @@ impl Falso {
             auth: 100,
             respostas: BTreeMap::new(),
             chamadas: Vec::new(),
+            retratos: Some(Vec::new()),
             planos: VecDeque::new(),
             leituras: VecDeque::new(),
             sem_modelo: false,
@@ -223,6 +274,12 @@ impl Mundo for Falso {
         Ok(Bilhete { auth, esperando })
     }
 
+    fn retrato(&mut self) -> Result<(), Queda> {
+        let retratos = self.retratos.as_mut().ok_or(Queda::Ausente)?;
+        retratos.push(self.chamadas.len());
+        Ok(())
+    }
+
     fn chama(
         &mut self,
         f: &'static Ferramenta,
@@ -240,6 +297,23 @@ impl Mundo for Falso {
                 .politica
                 .redeem(self.agora, auth, f.nome, &hash, 1, &mut log);
             assert!(vale, "{}: autorização não resgatada", f.nome);
+        }
+        if f.interface == "optimus.memory.Memory@1" {
+            let resgatada = corpo
+                .first_chunk()
+                .filter(|_| f.nome == "memory.forget")
+                .map(|a| u64::from_le_bytes(*a));
+            let chamada = Entrada {
+                rotulo: f.rotulo,
+                badge: 1,
+                corpo,
+                caps: &[],
+            };
+            let mut resposta = [0; 4096];
+            let d = servico::atende(&mut self.memoria, HOJE, resgatada, &chamada, &mut resposta)
+                .expect("uma resposta");
+            saida.extend_from_slice(&resposta[..d.corpo]);
+            return Ok(d.rotulo);
         }
         let fila = self.respostas.get_mut(f.nome);
         let fila = fila.unwrap_or_else(|| panic!("{} não esperada", f.nome));
@@ -310,6 +384,12 @@ impl Mundo for Falso {
         self.aberta.as_ref()?;
         let pronta = self.responde.filter(|_| self.agora >= self.responde_em);
         pronta.map(|r| r.as_bytes().to_vec())
+    }
+
+    fn registra(&mut self, episodio: &str, origem: Labels) {
+        self.memoria
+            .registra(origem.bits(), episodio, HOJE)
+            .unwrap();
     }
 
     fn escreve(&mut self, kind: u16, carga: &[u8]) {
@@ -1001,4 +1081,139 @@ fn um_servico_que_esta_voltando_e_esperado() {
         .roda(comando("files.create(\"n\", \"x\")"));
     assert!(m.texto.contains("o serviço não está disponível"));
     assert!(m.agora <= 4 * SEGUNDO, "{}", m.agora);
+}
+
+// ---- a memória (T-848) ----
+
+fn guardados(m: &Falso) -> Vec<(u8, String)> {
+    let itens = m.memoria.lista();
+    itens
+        .iter()
+        .map(|i| (i.etiquetas, i.texto.clone()))
+        .collect()
+}
+
+#[test]
+fn todo_pedido_vira_episodio_com_o_plano_e_a_resposta() {
+    let m = Falso::novo()
+        .responde("files.create", vazia())
+        .plano("files.create(path: \"b.txt\", text: \"oi\")")
+        .roda(Tarefa::Planejar);
+    let itens = guardados(&m);
+    assert_eq!(itens.len(), 1);
+    let (etiquetas, texto) = &itens[0];
+    assert_ne!(etiquetas & USER, 0);
+    assert_eq!(etiquetas & EXTERNAL, 0);
+    for t in [
+        "Pedido: apague o arquivo a.txt",
+        "Plano: tarefa",
+        "feito",
+        "Resposta: Concluído: tarefa.",
+    ] {
+        assert!(texto.contains(t), "{t}: {texto}");
+    }
+}
+
+#[test]
+fn pedido_que_usa_a_memoria_nao_vira_episodio() {
+    let mut m = Falso::novo().roda(comando("memory.save(text: \"moro em Itajaí\")"));
+    assert_eq!(m.fim().motivo, Motivo::Fim);
+    let itens = guardados(&m);
+    assert_eq!(itens.len(), 1, "só o perfil: {itens:?}");
+    assert_eq!(itens[0].1, "moro em Itajaí");
+
+    m.fins.clear();
+    atende(
+        &mut Condutor::novo(),
+        &mut m,
+        8,
+        comando("let itens = memory.list() ui.show(panel: \"memória\", data: itens)"),
+    );
+    assert_eq!(guardados(&m).len(), 1);
+    for t in ["origem", "moro em Itajaí", "perfil"] {
+        assert!(m.cartao().contains(t), "{t}: {}", m.cartao());
+    }
+}
+
+#[test]
+fn nada_vai_ao_perfil_sem_o_sim() {
+    let plano = "memory.save(text: \"prefere relatório curto\")";
+    let m = Falso::novo().plano(plano).roda(Tarefa::Planejar);
+    assert!(
+        m.specs
+            .iter()
+            .any(|s| s.contains("Quer que eu lembre disto?"))
+    );
+    assert!(
+        m.specs
+            .iter()
+            .any(|s| s.contains("prefere relatório curto"))
+    );
+    assert_eq!(guardados(&m).len(), 1);
+
+    let mut m = Falso::novo().plano(plano);
+    m.responde = Some(r#"{"resposta":"Não"}"#);
+    let m = m.roda(Tarefa::Planejar);
+    assert!(m.chamadas.is_empty(), "{:?}", m.chamadas);
+    assert!(guardados(&m).is_empty());
+}
+
+#[test]
+fn esquecer_apaga_o_item_e_a_conversa() {
+    let mut m = Falso::novo().texto("Seu cofre é o azul.").texto("Pronto.");
+    let mut c = Condutor::novo();
+    atende(&mut c, &mut m, 7, Tarefa::Planejar);
+    let id = m.memoria.lista()[0].id;
+    m.fins.clear();
+    atende(&mut c, &mut m, 8, comando(&format!("memory.forget({id})")));
+    assert_eq!(m.fim().motivo, Motivo::Fim, "{}", m.texto);
+    assert!(guardados(&m).is_empty(), "{:?}", guardados(&m));
+    m.fins.clear();
+    atende(&mut c, &mut m, 9, Tarefa::Planejar);
+    let contexto = registros(m.contextos.last().unwrap());
+    assert!(!format!("{contexto:?}").contains("azul"), "{contexto:?}");
+}
+
+#[test]
+fn cada_plano_que_muda_arquivos_pede_um_snapshot_antes_do_primeiro_passo() {
+    let m = Falso::novo()
+        .plano(
+            "let r = files.read(\"nota\") files.create(path: \"b.txt\", text: \"oi\") \
+             files.trash(\"a.txt\")",
+        )
+        .responde("files.read", lido("n", USER))
+        .responde("files.create", vazia())
+        .responde("files.trash", vazia())
+        .roda(Tarefa::Planejar);
+    assert_eq!(m.chamadas.len(), 3, "{:?}", m.chamadas);
+    // Um só, depois da leitura e antes da primeira mudança.
+    assert_eq!(m.retratos, Some(vec![1]));
+
+    let so_le = Falso::novo()
+        .plano("let r = files.read(\"nota\")")
+        .responde("files.read", lido("n", USER))
+        .roda(Tarefa::Planejar);
+    assert_eq!(so_le.retratos, Some(vec![]));
+}
+
+#[test]
+fn sem_como_desfazer_o_passo_nao_acontece() {
+    let mut m = Falso::novo()
+        .plano("files.trash(\"a.txt\")")
+        .responde("files.trash", vazia());
+    m.retratos = None;
+    let m = m.roda(comando("files.trash(\"a.txt\")"));
+    assert_eq!(m.chamadas, [""; 0]);
+    assert!(m.cartao().contains("desfazer"), "{}", m.cartao());
+}
+
+#[test]
+fn depois_de_um_forget_o_passo_em_arquivos_pede_outro_snapshot() {
+    // O `forget` apaga os snapshots da IA, o deste plano junto.
+    let plano = "files.trash(\"a.txt\") memory.save(text: \"x\") memory.forget(1) \
+                 files.trash(\"b.txt\")";
+    let m = Falso::novo()
+        .responde("files.trash", vazia())
+        .roda(comando(plano));
+    assert_eq!(m.retratos.as_ref().map(Vec::len), Some(2), "{}", m.texto);
 }

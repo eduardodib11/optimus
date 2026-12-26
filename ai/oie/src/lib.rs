@@ -20,6 +20,9 @@
 //! conta por linha ou por bloco, nunca para um laço quente. Os laços quentes
 //! ficam em `asm!`, em [`arch`], o único lugar da crate com `unsafe`.
 //!
+//! O codificador de embeddings (T-828) está em [`EmbedModel`] e [`Embedder`]:
+//! o texto inteiro vira um vetor em 8 bits.
+//!
 //! Nada aqui cria threads: quem chama as empresta por [`Workers`] (ou monta
 //! uma [`Crew`] com as que criou). Um
 //! produto de matriz por vetor é dividido dando a cada thread uma faixa de
@@ -34,6 +37,7 @@ extern crate alloc;
 
 mod arch;
 mod decoder;
+mod encoder;
 mod float;
 mod kernels;
 mod matrix;
@@ -47,6 +51,7 @@ pub use arch::pool::{Crew, Park};
 #[doc(hidden)]
 pub use arch::{Avx2, probe};
 pub use decoder::{Cache, DecodeError, Decoder};
+pub use encoder::{EMBED_SCALE, EMBED_TOKENS, EmbedModel, Embedder};
 pub use float::store_f16;
 pub use kernels::{Kernels, Level, ShapeError};
 pub use model::{KvType, Model, ModelError};

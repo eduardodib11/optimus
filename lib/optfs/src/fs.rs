@@ -19,6 +19,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use optfs_format::{BLOCK_SIZE, BlockPtr, Key, KeyKind, Sha256};
 
+/// Deslocamento do item da hora da última escrita entre os `Xattr` (o 0 é o
+/// da origem).
+const MODIFIED_XATTR: u64 = 1;
 /// Raiz do dataset: sempre o objeto 1.
 pub const ROOT_DIR: u64 = 1;
 pub(crate) const MAX_NAME: usize = 255;
@@ -83,6 +86,8 @@ pub struct Fs {
     /// Chave do hash de nomes (ADR 0053: derivada por volume).
     pub name_key: [u8; 32],
     read_only: bool,
+    /// Segundos UTC gravados no que muda; 0 quando não há relógio.
+    pub(crate) now: u64,
 }
 
 pub(crate) fn key(object: u64, kind: KeyKind, offset: u64) -> Key {
@@ -174,6 +179,7 @@ impl Fs {
             root: BlockPtr::null(),
             name_key,
             read_only: false,
+            now: 0,
         };
         fs.put(tx, key(0, KeyKind::Inode, 0), &(ROOT_DIR + 1).to_le_bytes())?;
         fs.put(
@@ -194,6 +200,7 @@ impl Fs {
             root,
             name_key,
             read_only: false,
+            now: 0,
         }
     }
 
@@ -210,7 +217,7 @@ impl Fs {
         Ok(())
     }
 
-    fn del<IO: BlockIo, H: Sha256>(
+    pub(crate) fn del<IO: BlockIo, H: Sha256>(
         &mut self,
         tx: &mut Tx<'_, IO, H>,
         k: &Key,
@@ -300,6 +307,7 @@ impl Fs {
             &enc_inode(&Inode { kind, size: 0 }),
         )?;
         self.list_entry(tx, dir, name, obj, kind)?;
+        self.touch(tx, obj)?;
         Ok(obj)
     }
 
@@ -475,7 +483,36 @@ impl Fs {
                 size: new_size,
             }),
         )?;
-        Ok(())
+        self.touch(tx, obj)
+    }
+
+    /// Anota em `obj` a hora desta mudança, se há relógio.
+    fn touch<IO: BlockIo, H: Sha256>(
+        &mut self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+    ) -> Result<(), FsError> {
+        if self.now == 0 {
+            return Ok(());
+        }
+        let k = key(obj, KeyKind::Xattr, MODIFIED_XATTR);
+        self.put(tx, k, &self.now.to_le_bytes())
+    }
+
+    /// Segundos UTC da última escrita em `obj`; 0 se não se sabe.
+    ///
+    /// # Errors
+    /// Erros da árvore.
+    pub fn modified<IO: BlockIo, H: Sha256>(
+        &self,
+        tx: &mut Tx<'_, IO, H>,
+        obj: u64,
+    ) -> Result<u64, FsError> {
+        let k = key(obj, KeyKind::Xattr, MODIFIED_XATTR);
+        Ok(match tx.get(&self.root, &k)? {
+            Some(v) => u64_at(&v, 0)?,
+            None => 0,
+        })
     }
 
     /// Grava `bytes` como o conteúdo embutido de `obj`.
@@ -571,7 +608,8 @@ impl Fs {
                 kind: ObjKind::File,
                 size,
             }),
-        )
+        )?;
+        self.touch(tx, obj)
     }
 
     /// Apaga os itens de conteúdo de `obj` a partir do deslocamento `from` e
@@ -633,11 +671,12 @@ impl Fs {
         self.drop_extents(tx, obj, 0)?;
         self.del(tx, &key(obj, KeyKind::Inode, 0))?;
         self.del(tx, &key(obj, KeyKind::Xattr, ORIGIN_XATTR))?;
+        self.del(tx, &key(obj, KeyKind::Xattr, MODIFIED_XATTR))?;
         self.unlist(tx, dir, name)
     }
 
     /// Tira a entrada `name` de `dir`, sem tocar no objeto.
-    fn unlist<IO: BlockIo, H: Sha256>(
+    pub(crate) fn unlist<IO: BlockIo, H: Sha256>(
         &mut self,
         tx: &mut Tx<'_, IO, H>,
         dir: u64,
@@ -654,7 +693,7 @@ impl Fs {
     }
 
     /// Põe a entrada `name` de `obj` em `dir`. O nome já foi conferido.
-    fn list_entry<IO: BlockIo, H: Sha256>(
+    pub(crate) fn list_entry<IO: BlockIo, H: Sha256>(
         &mut self,
         tx: &mut Tx<'_, IO, H>,
         dir: u64,
@@ -845,6 +884,7 @@ impl Fs {
             root: s.root,
             name_key: self.name_key,
             read_only: true,
+            now: 0,
         })
     }
 

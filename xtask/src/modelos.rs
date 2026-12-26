@@ -11,7 +11,7 @@ use std::process::Command;
 use optcrypt::{blake3, secret::Secret, sha256::Sha256};
 use optfs_format::{BlockPtr, Integrity, SUPERBLOCKS, Superblock};
 
-use crate::{HostSha, Result, root, sintetico, status};
+use crate::{HostSha, Result, converter, root, sintetico, status};
 
 /// Semente da chave **de teste** que assina os pacotes (ADR 0084, item 6). A
 /// pública é `omdl::TEST_PUBLIC_KEY`.
@@ -30,6 +30,16 @@ pub struct Modelo {
     pub arquitetura: String,
     pub quantizacao: String,
     pub ram_minima_mib: u32,
+    /// Para o que não vem em GGUF: `url` e `sha256` são os do
+    /// `model.safetensors`, e estes, os arquivos que a conversão pede.
+    pub conversao: Option<Conversao>,
+}
+
+/// Os arquivos além dos pesos que a conversão de um modelo `ModernBERT` pede.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Conversao {
+    pub tokenizador: (String, [u8; 32]),
+    pub config: (String, [u8; 32]),
 }
 
 fn hex32(s: &str) -> Option<[u8; 32]> {
@@ -84,7 +94,22 @@ pub fn ler_lista(texto: &str) -> Result<Vec<Modelo>> {
                 return Err(format!("modelos.toml: nome inválido ou repetido: {nome:?}"));
             }
             vistos.push(nome.clone());
+            let arquivo = |prefixo: &str| -> Result<(String, [u8; 32])> {
+                let sha = campo(&format!("{prefixo}_sha256"))?;
+                let sha = hex32(&sha)
+                    .ok_or_else(|| format!("modelos.toml: sha256 inválido em {nome}"))?;
+                Ok((campo(&format!("{prefixo}_url"))?, sha))
+            };
+            let conversao = match campo("conversao").ok().as_deref() {
+                None => None,
+                Some("modern-bert") => Some(Conversao {
+                    tokenizador: arquivo("tokenizador")?,
+                    config: arquivo("config")?,
+                }),
+                Some(c) => return Err(format!("modelos.toml: conversão desconhecida {c:?}")),
+            };
             Ok(Modelo {
+                conversao,
                 url: campo("url")?,
                 sha256: hex32(&campo("sha256")?)
                     .ok_or_else(|| format!("modelos.toml: sha256 inválido em {nome}"))?,
@@ -193,19 +218,29 @@ pub fn empacotar(
     grava(&assinatura)
 }
 
-/// O `.omdl` do modelo sintético.
+/// O `.omdl` do decodificador sintético.
 pub fn pacote_sintetico() -> Result<Vec<u8>> {
     let gguf = sintetico::gguf(sintetico::SEMENTE);
+    pacote_de_teste(SINTETICO, "granite", &gguf)
+}
+
+/// O `.omdl` do codificador de embeddings sintético.
+pub fn pacote_sintetico_embed() -> Result<Vec<u8>> {
+    let gguf = sintetico::gguf_embed(sintetico::SEMENTE);
+    pacote_de_teste("sintetico-embed", "modern-bert", &gguf)
+}
+
+fn pacote_de_teste(nome: &str, arquitetura: &str, mut gguf: &[u8]) -> Result<Vec<u8>> {
     let ficha = Ficha {
-        nome: SINTETICO,
-        arquitetura: "granite",
+        nome,
+        arquitetura,
         quantizacao: "misto",
         licenca: "Apache-2.0",
         ram_minima_mib: 512,
     };
     let mut saida = Vec::new();
-    let conferido = conferir(&mut gguf.as_slice(), None)?;
-    empacotar(&ficha, &conferido, &mut gguf.as_slice(), &mut saida)?;
+    let conferido = conferir(&mut &*gguf, None)?;
+    empacotar(&ficha, &conferido, &mut gguf, &mut saida)?;
     Ok(saida)
 }
 
@@ -272,29 +307,52 @@ pub fn volume(blocos: u64, arquivos: &[(&str, &[u8])]) -> Result<Vec<u8>> {
     Ok(io.0)
 }
 
-/// Baixa `m` para `destino`, se ainda não está lá, e confere.
-fn obter(m: &Modelo, destino: &Path) -> Result<Conferido> {
+/// Baixa `url` para `destino`, se ainda não está lá, e confere.
+fn baixar(nome: &str, url: &str, sha256: &[u8; 32], destino: &Path) -> Result<Conferido> {
     let abrir = |p: &Path| File::open(p).map_err(|e| format!("abrindo {}: {e}", p.display()));
     if destino.is_file()
-        && let Ok(c) = conferir(&mut abrir(destino)?, Some(&m.sha256))
+        && let Ok(c) = conferir(&mut abrir(destino)?, Some(sha256))
     {
         return Ok(c);
     }
     let parte = destino.with_extension("parte");
-    println!("xtask: baixando {}", m.url);
+    println!("xtask: baixando {url}");
     status(
         Command::new("curl")
             .args(["--fail", "--location", "--retry", "3", "-C", "-", "-o"])
             .arg(&parte)
-            .arg(&m.url),
+            .arg(url),
     )?;
-    let conferido = conferir(&mut abrir(&parte)?, Some(&m.sha256)).map_err(|e| {
+    let conferido = conferir(&mut abrir(&parte)?, Some(sha256)).map_err(|e| {
         // Sem apagar, a próxima rodada retomaria o arquivo errado.
         let _ = fs::remove_file(&parte);
-        format!("{}: {e}", m.nome)
+        format!("{nome}: {e}")
     })?;
     fs::rename(&parte, destino).map_err(|e| format!("gravando {}: {e}", destino.display()))?;
     Ok(conferido)
+}
+
+/// O GGUF de `m` em `destino`: o baixado ou, com `conversao`, o convertido dos
+/// arquivos baixados.
+fn obter(m: &Modelo, cache: &Path, destino: &Path) -> Result<Conferido> {
+    let Some(c) = &m.conversao else {
+        return baixar(&m.nome, &m.url, &m.sha256, destino);
+    };
+    let arquivo = |sufixo: &str, url: &str, sha: &[u8; 32]| -> Result<Vec<u8>> {
+        let caminho = cache.join(format!("{}.{sufixo}", m.nome));
+        baixar(&m.nome, url, sha, &caminho)?;
+        fs::read(&caminho).map_err(|e| format!("lendo {}: {e}", caminho.display()))
+    };
+    let pesos = arquivo("safetensors", &m.url, &m.sha256)?;
+    let tokenizador = arquivo("tokenizer.json", &c.tokenizador.0, &c.tokenizador.1)?;
+    let config = arquivo("config.json", &c.config.0, &c.config.1)?;
+    let gguf = converter::modern_bert(&converter::Origem {
+        pesos: &pesos,
+        tokenizador: &tokenizador,
+        config: &config,
+    })?;
+    fs::write(destino, &gguf).map_err(|e| format!("gravando {}: {e}", destino.display()))?;
+    conferir(&mut gguf.as_slice(), None)
 }
 
 /// `cargo xtask modelos [--modelo <nome>]...`: sem nomes, todos os da lista e
@@ -326,7 +384,7 @@ pub fn modelos(nomes: &[String]) -> Result {
     }
     for m in lista.iter().filter(|m| quer(&m.nome)) {
         let gguf = cache.join(format!("{}.gguf", m.nome));
-        let conferido = obter(m, &gguf)?;
+        let conferido = obter(m, &cache, &gguf)?;
         let destino = dir.join(format!("{}.omdl", m.nome));
         let ficha = Ficha {
             nome: &m.nome,
@@ -410,7 +468,12 @@ mod tests {
         let nomes: Vec<&str> = lista.iter().map(|m| m.nome.as_str()).collect();
         assert_eq!(
             nomes,
-            ["granite-4.0-350m", "granite-4.0-1b", "granite-4.2-3b"]
+            [
+                "granite-4.0-350m",
+                "granite-4.0-1b",
+                "granite-4.2-3b",
+                "granite-embedding-97m"
+            ]
         );
         // Revisão fixa: nada de `main`.
         assert!(lista.iter().all(|m| !m.url.contains("/resolve/main/")));

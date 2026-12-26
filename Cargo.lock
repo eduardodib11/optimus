@@ -16,6 +16,7 @@ dependencies = [
 name = "ai-exec"
 version = "0.1.0"
 dependencies = [
+ "ai-memory",
  "catalogo",
  "oai",
  "ohud",
@@ -33,9 +34,13 @@ name = "ai-memory"
 version = "0.1.0"
 dependencies = [
  "oai",
+ "oidl-rt",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "ostd",
+ "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -401,6 +406,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoria-teste"
+version = "0.1.0"
+dependencies = [
+ "ai-memory",
+ "oai",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "mkmanifest"
 version = "0.1.0"
 dependencies = [
@@ -717,6 +734,7 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "memd",
  "obcache",
  "oidl-rt",
@@ -726,6 +744,7 @@ dependencies = [
  "optfs-format",
  "ostd",
  "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -791,6 +810,7 @@ dependencies = [
 name = "polcli"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "oidl-rt",
  "optcrypt",
  "ostd",
@@ -1178,5 +1198,6 @@ dependencies = [
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

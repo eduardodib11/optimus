@@ -1,7 +1,8 @@
 //! `oie-cliente` (T-827): usa `optimus.ai.Infer@1` contra o `oie` de
 //! verdade, com o modelo sintético. Os pesos são sorteados, então confere o
 //! protocolo, não o texto: gera, restringe por gramática, cancela e, depois
-//! que o `svcmgr` mata o `oie`, faz tudo de novo.
+//! que o `svcmgr` mata o `oie`, faz tudo de novo. Pede também um vetor ao
+//! `Embed@1` (T-828), antes e depois da queda, que tem de ser o mesmo.
 
 #![no_std]
 #![no_main]
@@ -15,7 +16,7 @@ mod sessao;
 use core::time::Duration;
 
 use oai::anel::{self, Fim, Motivo};
-use oai::cliente::{InferCliente, Papel};
+use oai::cliente::{EmbedCliente, InferCliente, Papel};
 use ostd::ipc::Buffer;
 use ostd::kabi::{Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, object_bytes};
@@ -28,6 +29,10 @@ ostd::entry!(main);
 /// Um anel por volta.
 const ANEL_VA: u64 = 0x30_0000_0000;
 const GRAMATICA_VA: u64 = 0x31_0000_0000;
+const TEXTO_VA: u64 = 0x32_0000_0000;
+const TEXTO: &[u8] = "aquele contrato do galpão".as_bytes();
+/// Valores do vetor do codificador sintético.
+const DIM: usize = 64;
 /// Só aceita um texto longo, para haver o que cancelar.
 const LONGA: &str = "root ::= \"ab\"{200}";
 /// Quanto esperar a queda do `oie` e a volta dele.
@@ -77,6 +82,28 @@ fn gramatica(infer: &InferCliente, buf: &mut Buffer, quota: Handle, sessao: u32)
     let r = infer.gramatica(buf, sessao, envio, len);
     let _ = (ostd::cap::delete(envio), ostd::cap::delete(obj));
     r.ok()?.ok()
+}
+
+/// O vetor de [`TEXTO`] pelo `Embed@1`.
+fn vetor(s: &mut Session, quota: Handle) -> Result<[u8; DIM], &'static str> {
+    let ep = sessao::connect(s, b"optimus.ai.Embed@1").map_err(|_| "sem o Embed")?;
+    let obj = ostd::cap::create(quota, ObjectType::MemoryObject, 4096).map_err(|_| "texto")?;
+    let mapa = Mapping::new(SELF, obj, TEXTO_VA, 4096, ostd::kabi::vm::WRITE);
+    let mut mapa = mapa.map_err(|_| "texto")?;
+    let destino = mapa.bytes_mut().and_then(|b| b.get_mut(..TEXTO.len()));
+    destino.ok_or("texto")?.copy_from_slice(TEXTO);
+    drop(mapa);
+    let envio = ostd::cap::mint(obj, Rights::MAP | Rights::READ, 0, None).map_err(|_| "texto")?;
+    let len = u32::try_from(TEXTO.len()).map_err(|_| "texto")?;
+    let r = EmbedCliente::new(ep).embed(&mut s.buffer, envio, len);
+    let _ = (ostd::cap::delete(envio), ostd::cap::delete(obj));
+    let _ = ostd::cap::delete(ep);
+    let r = r.map_err(|_| "embed")?.map_err(|_| "embed recusado")?;
+    let v: [u8; DIM] = r.as_slice().try_into().map_err(|_| "tamanho do vetor")?;
+    if v == [0; DIM] {
+        return Err("vetor nulo");
+    }
+    Ok(v)
 }
 
 /// Abre uma sessão, gera, gera com gramática e cancela. Devolve a sessão.
@@ -132,6 +159,8 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
     let quota = Handle::from_raw(s.boot.quota().ok_or("sem cota")?);
     let (infer, sessao) = volta(s, quota, ANEL_VA)?;
     ostd::debug::print("oie-cliente: volta 1 ok");
+    let antes = vetor(s, quota)?;
+    ostd::debug::print("oie-cliente: Embed@1 ok");
     let ate = ostd::time::now_ns().saturating_add(ESPERA_NS);
     // O `oie` que volta não conhece a sessão; o morto não responde.
     while matches!(infer.cancelar(&mut s.buffer, sessao), Ok(Ok(()))) {
@@ -149,6 +178,9 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
             Err(e) if ostd::time::now_ns() > ate => return Err(e),
             Err(_) => ostd::time::sleep(Duration::from_millis(100)),
         }
+    }
+    if vetor(s, quota)? != antes {
+        return Err("o vetor mudou");
     }
     ostd::debug::print("oie-cliente: volta 2 ok");
     Ok(())

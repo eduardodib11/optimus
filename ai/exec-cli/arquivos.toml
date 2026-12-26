@@ -9,7 +9,7 @@ restart = "always"
 
 [capabilities]
 needs = ["mem:quota:4MiB", "kernel:debug", "svc:optimus.policy.Redeem@1"]
-provides = ["optimus.fs.Files@1.0"]
+provides = ["optimus.fs.Files@1.2"]
 
 [limits]
 max_threads = 1

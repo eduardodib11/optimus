@@ -42,7 +42,7 @@ impl Fixture {
         f
     }
 
-    fn tokenizer(&self, pre: &str) -> Tokenizer {
+    fn tokenizer(&self, pre: &str) -> Tokenizer<'static> {
         let tokens: Vec<&str> = self.tokens.iter().map(String::as_str).collect();
         let merges: Vec<&str> = self.merges.iter().map(String::as_str).collect();
         Tokenizer::new(&Vocab {
@@ -187,7 +187,7 @@ fn build(
     tokens: &[String],
     types: &[i32],
     merges: &[&str],
-) -> Result<Tokenizer, Error> {
+) -> Result<Tokenizer<'static>, Error> {
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
     Tokenizer::new(&Vocab {
         model,
@@ -294,4 +294,41 @@ fn repeated_control_name_means_the_last_id() {
     let t = build("gpt2", "dbrx", &tokens, &types, &[]).unwrap();
     assert_eq!(t.control_id("<|fim|>"), Some(257));
     assert_eq!(t.control_name(256), Some("<|fim|>"));
+}
+
+/// O índice empacotado dá os mesmos ids; cortado ou com bytes a mais, recusa.
+#[test]
+fn packed_index_is_the_same_tokenizer() {
+    let mut tokens = byte_tokens();
+    tokens.extend(["aa".into(), "<|fim|>".into()]);
+    let mut types = vec![NORMAL; 257];
+    types.push(3);
+    let built = build("gpt2", "dbrx", &tokens, &types, &["a a"]).unwrap();
+    let packed = built.pack();
+    let t = Tokenizer::unpack("dbrx", &packed).unwrap();
+    let text = "aaaa é <|fim|>\n";
+    assert_eq!(encode(&t, text), encode(&built, text));
+    assert_eq!(t.len(), built.len());
+    assert_eq!(t.control_id("<|fim|>"), Some(257));
+    assert_eq!(t.pack(), packed);
+    let err = |b: &[u8]| Tokenizer::unpack("dbrx", b).err();
+    for n in 0..packed.len() {
+        assert_eq!(err(&packed[..n]), Some(Error::BadIndex), "{n}");
+    }
+    let mut more = packed.clone();
+    more.push(0);
+    assert_eq!(err(&more), Some(Error::BadIndex));
+}
+
+/// O `ignore_merges` do Granite Embedding: a palavra que é token sai inteira,
+/// e o byte sem token some, como no `tokenizers` sem `unk`.
+#[test]
+fn whole_word_wins_and_unknown_bytes_are_dropped() {
+    let mut tokens = byte_tokens();
+    tokens.remove(usize::from(b'z'));
+    tokens.push("ab".into());
+    let types = vec![NORMAL; tokens.len()];
+    let t = build("gpt2", "granite-embed-multi-97m", &tokens, &types, &[]).unwrap();
+    assert_eq!(encode(&t, "ab"), [255]);
+    assert_eq!(decode(&t, &encode(&t, "azb")), b"ab");
 }
