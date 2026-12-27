@@ -200,8 +200,7 @@ impl Cockpit {
                 Ok(None) => self.tela()?,
                 r => return Err(format!("anel: {r:?}")),
             }
-            let pergunta =
-                self.spec.contains("\"Posso criar?\"") || self.spec.contains("Desfazer \\\"");
+            let pergunta = self.spec.contains("\"Posso criar?\"");
             if !respondido && pergunta {
                 respondido = true;
                 self.responde()?;
@@ -257,14 +256,13 @@ impl Cockpit {
         self.caso("quero uma nota resumida", Fim, Plano, "Concluído: resumir")?;
         self.caso("me diga se está tudo bem", Fim, Texto, "Está tudo bem.")?;
 
-        // O comando fixo do roteador: pergunta e volta o último pedido (T-889).
-        self.spec.clear();
-        self.pede("desfazer")?;
-        let f = self.espera()?;
-        if f.fim.motivo != Fim || !f.texto.starts_with("Desfeito") {
-            return Err(format!("desfazer: {:?} {}", f.fim, f.texto));
-        }
-        ostd::debug::print("exec-cockpit: desfazer: ok");
+        // O comando fixo do roteador (T-889): sem Faixa, nada volta.
+        self.caso(
+            "desfazer",
+            Falha,
+            Texto,
+            "não há como pedir a sua confirmação",
+        )?;
 
         let n = self.pede("quero uma nota demorada")?;
         self.tela()?;

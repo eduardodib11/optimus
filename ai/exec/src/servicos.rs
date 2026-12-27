@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ai_exec::mundo::{
-    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta,
+    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
 };
 use ai_memory::fio::{ID_MEMORY, MemorySettings};
 use ai_memory::servico::{RECORD, SETTINGS};
@@ -61,8 +61,8 @@ const ENVIO_VA: u64 = 0x33_0000_0000;
 
 /// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
 const RETRATO: u64 = 10;
-/// `Files.undo`, ordinal 11.
-const DESFAZ: u64 = 11;
+/// `Files.snapshot_time`, ordinal 13.
+const QUANDO: u64 = 13;
 /// `FilesError.NotFound`, o segundo da lista.
 const SUMIU: u8 = 1;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
@@ -171,7 +171,7 @@ impl Servicos {
         ostd::cap::ntfy_wait(self.ntfy).is_ok()
     }
 
-    /// `Files.snapshot` e `Files.undo`, que não são ferramentas: o rótulo do
+    /// `Files.snapshot` e `Files.snapshot_time`, que não são ferramentas: o rótulo do
     /// contrato (0 é sucesso; 1, um `FilesError`) e o corpo da resposta.
     fn arquivos(&mut self, ordinal: u64, corpo: &[u8]) -> Result<(u64, Option<[u8; 8]>), Queda> {
         let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
@@ -393,12 +393,12 @@ impl Mundo for Servicos {
         }
     }
 
-    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
-        Ok(match self.arquivos(DESFAZ, &id.to_le_bytes())? {
-            (0, _) => Volta::Feita,
-            (1, Some(corpo)) if corpo[0] == SUMIU => Volta::Sumiu,
-            _ => Volta::Recusada,
-        })
+    fn quando(&mut self, id: u64) -> Result<Option<i64>, Queda> {
+        match self.arquivos(QUANDO, &id.to_le_bytes())? {
+            (0, Some(corpo)) => Ok(Some(i64::from_le_bytes(corpo))),
+            (1, Some(corpo)) if corpo[0] == SUMIU => Ok(None),
+            _ => Err(Queda::SemResposta),
+        }
     }
 
     fn chama(

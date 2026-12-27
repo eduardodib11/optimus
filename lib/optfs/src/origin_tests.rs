@@ -15,7 +15,7 @@ use crate::fs::key;
 use crate::sim::Sim;
 use crate::{
     AI, EXTERNAL, FsError, LOCAL, ObjKind, ROOT_DIR, SYSTEM, USER, create, mkdir, remove, rename,
-    resolve, restore, stamp, trash,
+    resolve, restore, seen, stamp, trash,
 };
 
 /// Etiquetas de `path`.
@@ -25,6 +25,16 @@ fn labels(s: &mut Store<Sim, Sha>, path: &str) -> u8 {
         fs.origin(tx, obj)
     })
     .unwrap()
+}
+
+#[test]
+fn quem_le_um_arquivo_do_usuario_leva_dado_local() {
+    assert_eq!(seen(USER), USER | LOCAL);
+    assert_eq!(seen(SYSTEM), SYSTEM | LOCAL);
+    // A página que o `fetchd` baixou, e o arquivo sem origem.
+    assert_eq!(seen(EXTERNAL), EXTERNAL);
+    // A IA juntou texto de fora com outra coisa.
+    assert_eq!(seen(EXTERNAL | AI), EXTERNAL | AI | LOCAL);
 }
 
 /// Etiquetas de cada objeto alcançável a partir da raiz.

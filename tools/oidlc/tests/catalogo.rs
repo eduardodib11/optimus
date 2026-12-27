@@ -50,6 +50,8 @@ fn catalogo_da_imagem_e_o_da_adr_0085() {
         "files.search R0 Stored",
         "files.trash R2 System",
         "files.trust R3 System",
+        // Do `ai-exec`, no "desfazer" do usuário; o planejador não a vê (ADR 0100).
+        "files.undo R3 System",
         "files.write R2 System",
         "memory.forget R2 System",
         "memory.list R0 Stored",

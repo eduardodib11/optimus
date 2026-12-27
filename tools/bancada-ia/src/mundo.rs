@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta};
+use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
 use ai_memory::fio::{Entrada as EntradaMemoria, MemorySettings};
 use ai_memory::{Disco as DiscoMemoria, Falha, Memoria, servico};
 use auditd::acoes::Fim as Passou;
@@ -16,7 +16,7 @@ use ops::Labels;
 use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step};
 
-use crate::arquivos::{Ferramentas, Textos};
+use crate::arquivos::{Ferramentas, Textos, instante};
 use crate::oie::Oie;
 use crate::volume::{Volume, sal};
 use crate::{fio_arquivos, fio_estado, modelos};
@@ -309,7 +309,7 @@ impl Falso {
                     corpo,
                     caps: &[],
                 };
-                let d = fio_arquivos::despacha_files(&mut s, 2, &e, &mut resposta, &mut [])
+                let d = fio_arquivos::despacha_files(&mut s, 3, &e, &mut resposta, &mut [])
                     .ok_or(Queda::SemResposta)?;
                 saida.extend_from_slice(&resposta[..d.corpo]);
                 Ok(d.rotulo)
@@ -512,13 +512,12 @@ impl Mundo for Falso {
             .map_err(|_| Queda::SemResposta)
     }
 
-    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
+    fn quando(&mut self, id: u64) -> Result<Option<i64>, Queda> {
         let agora = Some(self.segundos());
-        let pasta = optfs::files::USER_FOLDER;
-        match self.volume.com(|v| v.ai_undo(sal, agora, id, pasta)) {
-            Ok(_) => Ok(Volta::Feita),
-            Err(optfs::StoreError::Fs(optfs::FsError::NotFound)) => Ok(Volta::Sumiu),
-            Err(_) => Ok(Volta::Recusada),
+        match self.volume.com(|v| v.ai_snapshot_time(agora, id)) {
+            Ok(s) => Ok(Some(instante(s))),
+            Err(optfs::StoreError::Fs(optfs::FsError::NotFound)) => Ok(None),
+            Err(_) => Err(Queda::SemResposta),
         }
     }
 

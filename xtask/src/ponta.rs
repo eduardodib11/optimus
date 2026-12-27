@@ -42,7 +42,8 @@ pub(super) fn manifests(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
 /// Uma pergunta que o passo tem de fazer, na ordem.
 pub(super) enum Pergunta {
     /// Na Faixa, com a tecla da resposta. O texto está por extenso: é o que o
-    /// usuário tem de ler.
+    /// usuário tem de ler. `{hora}` é a de há poucos minutos
+    /// ([`senha_faixa::HORA`]).
     Faixa(&'static str, &'static str),
     /// No Cockpit, onde o `xtask` diz que sim.
     Cockpit,
@@ -75,7 +76,11 @@ pub(super) const PASSOS: [Passo; 6] = [
     // ...e pode ser desfeito.
     Passo {
         pedido: "desfazer",
-        perguntas: &[Cockpit],
+        perguntas: &[Faixa(
+            "Voltar a sua pasta ao que era {hora}. O que mudou depois também volta. Origem: \
+             sistema, você. Risco R3.",
+            "ret",
+        )],
         espera: &["cockpit: fim Fim Plano", "vigia: sumiu notas/semana.txt"],
     },
     // 3. A página passa pelo leitor e volta num painel marcado.

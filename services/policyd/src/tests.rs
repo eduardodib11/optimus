@@ -617,6 +617,29 @@ fn nome_mudado_depois_da_pergunta_perde_o_sim() {
 }
 
 #[test]
+fn desfazer_derruba_o_sim_que_ja_estava_dado() {
+    // O sim ao desfazer sai primeiro e é usado depois da outra pergunta.
+    let body = undo(1_000_000_000);
+    let hash = args_hash(&body).unwrap();
+    let mut c = core();
+    let r = c.authorize(
+        T,
+        &step("files.undo", &body, &[2, 2]),
+        5,
+        &User::NONE,
+        &mut Log::new(),
+    );
+    assert_eq!(r, Ok(Outcome::Confirm(5)));
+    c.answered(T, Ok(()), &mut Log::new());
+    asks(&mut c, 2 * T, "a.txt");
+    assert!(c.redeem(3 * T, 5, "files.undo", &hash, EXEC, &mut Log::new()));
+    assert!(!yes(&mut c, 4 * T, "a.txt"));
+    // Dali em diante, os nomes são os que o usuário pediu de volta.
+    assert!(!asks(&mut c, 5 * T, "a.txt").contains("Aviso"));
+    assert!(yes(&mut c, 5 * T, "a.txt"));
+}
+
+#[test]
 fn nome_parecido_nao_atrapalha() {
     let mut c = core();
     asks(&mut c, T, "d/a.txt");
@@ -841,6 +864,38 @@ fn resumo_de_cada_ferramenta() {
     );
 }
 
+/// O corpo de `files.undo`, com `made` em nanossegundos UTC.
+fn undo(made: i64) -> Vec<u8> {
+    [0u64.to_le_bytes(), 3u64.to_le_bytes(), made.to_le_bytes()].concat()
+}
+
+#[test]
+fn desfazer_mostra_a_hora_do_estado_guardado() {
+    let show = |secs: i64| {
+        let body = undo(secs * 1_000_000_000);
+        let text = summary("files.undo", &body, &[2, 2]).unwrap();
+        let (text, rest) = text
+            .split_once(". O que mudou depois também volta.")
+            .unwrap();
+        assert_eq!(rest, " Origem: sistema. Risco R3.");
+        text.strip_prefix("Voltar a sua pasta ao que era ")
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(show(1_798_380_300), "em 27/12 às 14:05");
+    // 29/02/2028, 01/03/2027 e a virada do ano.
+    assert_eq!(show(1_835_395_199), "em 28/02 às 23:59");
+    assert_eq!(show(1_835_395_200), "em 29/02 às 00:00");
+    assert_eq!(show(1_803_859_200), "em 01/03 às 00:00");
+    assert_eq!(show(1_798_761_600), "em 01/01 às 00:00");
+    assert_eq!(show(0), "antes, sem hora marcada");
+    // Uma hora impossível não se mostra, e não acontece.
+    assert_eq!(
+        summary("files.undo", &undo(-1), &[2, 2]),
+        Err(Denial::NoDisplay)
+    );
+}
+
 #[test]
 fn toda_ferramenta_com_autorizacao_tem_resumo_completo() {
     for f in FERRAMENTAS {
@@ -848,7 +903,10 @@ fn toda_ferramenta_com_autorizacao_tem_resumo_completo() {
             continue;
         }
         let plan = f.params.iter().filter(|p| p.papel == Papel::Plano);
-        let names: Vec<_> = plan.map(|p| p.nome).collect();
+        // O número do snapshot não diz nada ao usuário; o `optfs` confere que
+        // ele é o da hora mostrada.
+        let blind = |nome| (f.nome, nome) == ("files.undo", "snapshot");
+        let names: Vec<_> = plan.map(|p| p.nome).filter(|n| !blind(*n)).collect();
         assert_eq!(summary::shown(f.nome), names, "{}", f.nome);
         assert!(args::max_body(f) <= MAX_ARGS, "{}", f.nome);
         assert!(names.len() <= args::MAX_PARAMS, "{}", f.nome);

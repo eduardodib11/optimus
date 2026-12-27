@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use catalogo::{FERRAMENTAS, Ferramenta, Origem, Papel, Param, Risco, SUFIXO_HORA, Tipo};
+use catalogo::{Ferramenta, Origem, Papel, Param, Risco, SUFIXO_HORA, Tipo};
 use oidl_rt::{Reader, Writer};
 use ojson::Number;
 use ops::{
@@ -85,7 +85,7 @@ impl Ponte {
             },
             effect: tem_efeito(f),
         };
-        Self(FERRAMENTAS.iter().map(ferramenta).collect())
+        Self(catalogo::do_plano().map(ferramenta).collect())
     }
 
     /// O catálogo para o `ops`.

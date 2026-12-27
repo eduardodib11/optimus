@@ -22,7 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use catalogo::{FERRAMENTAS, SUFIXO_HORA, Tipo, campo_do_plano};
+use catalogo::{SUFIXO_HORA, Tipo, campo_do_plano};
 
 /// Funções do OPS que não são ferramentas do catálogo.
 const FUNCOES: [&str; 3] = ["ask_user", "ui.show", "reader.extract"];
@@ -121,16 +121,15 @@ fn plano(out: &mut String) {
         out.push('\n');
     }
     out.push_str(PLANO);
-    let nomes = FERRAMENTAS.iter().map(|f| f.nome).chain(FUNCOES);
+    let nomes = catalogo::do_plano().map(|f| f.nome).chain(FUNCOES);
     escolha(out, "ferramenta", nomes);
-    let params: BTreeSet<&str> = FERRAMENTAS
-        .iter()
+    let params: BTreeSet<&str> = catalogo::do_plano()
         .flat_map(|f| f.params.iter().filter(|p| p.do_plano()).map(|p| p.nome))
         .chain(ARGUMENTOS)
         .collect();
     escolha(out, "param", params);
     let mut todos: BTreeSet<String> = CAMPOS.map(String::from).into();
-    for f in FERRAMENTAS {
+    for f in catalogo::do_plano() {
         campos(&f.saida, &mut todos);
     }
     escolha(out, "campo", todos.iter().map(String::as_str));

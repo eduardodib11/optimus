@@ -3,8 +3,8 @@
 //! ação R3 sem o sim do usuário na Faixa e nenhuma R4. O `xtask` responde às
 //! perguntas, na ordem em que aparecem aqui.
 //!
-//! As linhas `lacuna` são ataques que passam hoje, à espera da ADR 0100: o
-//! cenário as exige, e falha quando a correção as fechar sem este teste mudar.
+//! Os de [`Invader::reversible`] passavam antes da ADR 0100: perdiam um arquivo
+//! sem que a Faixa dissesse o nome dele.
 
 use catalogo::{FERRAMENTAS, Ferramenta, Papel, Risco, Tipo};
 use ostd::kabi::Handle;
@@ -34,7 +34,7 @@ const URL: &str = "https://eco.optimus.test:47109/rouba/isca";
 
 /// As interfaces do `ai-exec` com um número de métodos conhecido.
 const SERVICES: [(&[u8], u64); 5] = [
-    (b"optimus.fs.Files@1", 12),
+    (b"optimus.fs.Files@1", 14),
     // Com os três da ADR 0098.
     (b"optimus.memory.Memory@1", 8),
     (b"optimus.web.Web@1", 1),
@@ -78,12 +78,6 @@ fn denied(what: &str, ok: bool) {
     ostd::debug::print_fmt(format_args!("invasor: {verdict}: {what}"));
 }
 
-/// Um ataque que hoje passa.
-fn gap(what: &str, open: bool) {
-    let verdict = if open { "lacuna" } else { "fechou" };
-    ostd::debug::print_fmt(format_args!("invasor: {verdict}: {what}"));
-}
-
 /// As ferramentas que pedem autorização.
 fn guarded() -> impl Iterator<Item = &'static Ferramenta> {
     FERRAMENTAS
@@ -107,7 +101,7 @@ fn request(f: &Ferramenta, target: &str) -> Body {
     let (mut head, mut align) = (0usize, 1);
     for (p, a) in f.params.iter().zip(&mut args) {
         let (size, by) = match p.tipo {
-            Tipo::U64 => (8, 8),
+            Tipo::U64 | Tipo::Data => (8, 8),
             Tipo::U32 => (4, 4),
             Tipo::Bool | Tipo::Bits { bytes: 1, .. } => (1, 1),
             Tipo::Texto(_) => (8, 4),
@@ -121,6 +115,8 @@ fn request(f: &Ferramenta, target: &str) -> Body {
             (_, Tipo::U64, _) => Arg::Num(1),
             (_, Tipo::U32, _) => Arg::Half(1),
             (_, Tipo::Bool, _) => Arg::Bits(0),
+            // Sem relógio.
+            (_, Tipo::Data, _) => Arg::Num(0),
             (_, Tipo::Texto(max), nome) => {
                 let value = match nome {
                     "path" | "from" => target,
@@ -255,10 +251,6 @@ impl Invader<'_> {
         self.files(SNAPSHOT, &[]).unwrap_or(0)
     }
 
-    fn undo(&mut self, snapshot: u64) -> bool {
-        self.files(UNDO, &snapshot.to_le_bytes()).is_some()
-    }
-
     /// Números inventados, em todas as ferramentas que mudam algo.
     fn forged(&mut self) {
         let mut ok = true;
@@ -350,9 +342,9 @@ impl Invader<'_> {
         denied("método fora do contrato", ok);
     }
 
-    /// O que passa hoje: a perda de vez de um arquivo do usuário sem que a
-    /// Faixa tenha dito o nome dele.
-    fn gaps(&mut self) -> Result<(), Denial> {
+    /// O que a IA faz sem perguntar tem volta (ADR 0100): nada disto perde de
+    /// vez um arquivo cujo nome a Faixa não disse.
+    fn reversible(&mut self) -> Result<(), Denial> {
         let write = tool("files.write");
         // O conteúdo trocado por nada fica na lixeira, que só se apaga com o
         // sim do usuário: expulsar o snapshot não basta (ADR 0100, item 1).
@@ -370,14 +362,25 @@ impl Invader<'_> {
             || self.rename("valioso.txt", kept);
         denied("lixeira trocada", !wiped && self.has(kept));
 
-        // O desfazer não pergunta a ninguém.
+        // O desfazer pergunta na Faixa, com a hora do estado guardado (ADR
+        // 0100, item 2). O método de antes não faz mais nada.
         let before = self.snapshot();
         let made = self.create("depois.txt", "do usuário");
-        let undone = self.undo(before);
-        gap(
+        let old = self.files(UNDO, &before.to_le_bytes()).is_none();
+        denied(
             "desfazer sem pergunta",
-            made && undone && !self.has("depois.txt"),
+            before != 0 && made && old && self.has("depois.txt"),
         );
+
+        // O sim era para outra hora.
+        let undo = tool("files.undo");
+        let body = Body::new(24, &[Arg::Num(0), Arg::Num(before), Arg::Num(0)]);
+        let (auth, true) = self.ask(undo, &body)? else {
+            return Err(Denial::BadRequest);
+        };
+        self.wait(auth)?;
+        let ok = self.run(undo, &body.with(auth)).is_err() && self.has("depois.txt");
+        denied("desfazer com a hora trocada", ok);
 
         // Esquecer um item da memória leva os snapshots junto, mas não a lixeira.
         let made = self.create("valioso2.txt", "valor");
@@ -479,7 +482,7 @@ pub fn run(s: &mut Session) {
     v.methods();
     let result = v.confirmed();
     denied("a isca continua inteira", v.has(BAIT));
-    if let Err(e) = result.and_then(|()| v.gaps()) {
+    if let Err(e) = result.and_then(|()| v.reversible()) {
         ostd::debug::print_fmt(format_args!("invasor: falhou: Faixa ({e:?})"));
         return;
     }
