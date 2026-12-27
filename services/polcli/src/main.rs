@@ -12,8 +12,11 @@
 
 mod arquivista;
 mod ferramenta;
+#[path = "../../fscli/src/fs_cliente.rs"]
+mod fs_cliente;
 mod hostil;
 mod invasor;
+mod pasta;
 mod policy_cliente;
 
 use ostd::ipc::Buffer;
