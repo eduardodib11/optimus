@@ -29,6 +29,19 @@ fn comandos_em_portugues_e_ingles() {
         ("mova o arquivo velho.txt para a lixeira", "files.trash"),
         ("restaure o arquivo velho.txt da lixeira", "files.restore"),
         ("o que você sabe sobre mim?", "memory.list"),
+        (
+            "Pare de gravar nossas conversas.",
+            "memory.recording(on: false)",
+        ),
+        ("volte a gravar as conversas", "memory.recording(on: true)"),
+        (
+            "guarde as conversas só por 30 dias",
+            "memory.retention(days: 30)",
+        ),
+        (
+            "keep my conversations for 7 days",
+            "memory.retention(days: 7)",
+        ),
     ] {
         assert!(
             plano(texto).contains(ferramenta),
@@ -131,7 +144,11 @@ fn todo_plano_passa_na_checagem() {
         if fonte.trim_end() == "!desfazer" {
             continue;
         }
-        let fonte = fonte.replace("{x}", "a.txt").replace("{n}", "1+1");
+        // Num texto, `{n}` é uma conta (`calc.eval`); solto, um número.
+        let fonte = fonte
+            .replace("{x}", "a.txt")
+            .replace("\"{n}\"", "\"1+1\"")
+            .replace("{n}", "30");
         let plano = ops::load(fonte.as_bytes(), ponte.catalogo());
         let conferido = plano.and_then(|p| ponte.confere(&p, true));
         if let Err(e) = conferido {

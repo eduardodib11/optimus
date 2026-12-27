@@ -14,7 +14,8 @@ const ASKED: &str = "arq: pergunta aberta";
 /// resposta. O texto está aqui por extenso: é o que o usuário tem de ler.
 const PROMPTS: [(&str, &str); 3] = [
     (
-        "Apagar de vez, sem volta: \"velhas.txt\". Origem: você. Risco R3.",
+        "Apagar de vez, sem volta: \"velhas.txt\". Aviso: a IA deu este nome há pouco. \
+         Origem: você. Risco R3.",
         "ret",
     ),
     (
@@ -44,6 +45,11 @@ const MARKERS: &[&str] = &[
     "arq: ok: desfazer",
     "arq: ok: refazer",
     "arq: ok: desfazer sem snapshot",
+    "arq: ok: regra e lista do usuario",
+    "arq: ok: open abandonado",
+    "policyd: regras.opl:1: R2 e R3 negados",
+    "arq: ok: regras com defeito",
+    "arq: ok: sem as regras",
     "arq: fim",
 ];
 

@@ -289,7 +289,9 @@ fn serve(
 /// encerra o serviço.
 fn handle(l: &mut Loop<'_>, rec: &Received, files: bool, reply: Handle) -> Result<(), Error> {
     let answer = l.answer(rec, files)?;
-    match ipc::send(reply, &answer, 0) {
+    let sent = ipc::send(reply, &answer, 0);
+    l.svc.settle(sent.is_ok());
+    match sent {
         Ok(()) | Err(Error::PeerClosed) => Ok(()),
         Err(e) => Err(e),
     }

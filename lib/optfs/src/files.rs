@@ -10,7 +10,10 @@ use alloc::vec::Vec;
 
 use optfs_format::Sha256;
 
-use crate::{BlockIo, EXTERNAL, Fs, FsError, ObjKind, TRASH, Tx, create, rename, resolve, stamp};
+use crate::path::in_trash;
+use crate::{
+    BlockIo, EXTERNAL, Fs, FsError, ObjKind, TRASH, Tx, create, rename, resolve, stamp, trash,
+};
 
 /// Pasta do usuário, na raiz do volume: a das ferramentas da IA.
 pub const USER_FOLDER: &str = "user";
@@ -211,10 +214,19 @@ pub fn read_text<IO: BlockIo, H: Sha256>(
     })
 }
 
+/// Recusa um caminho da lixeira: o que está lá só sai por `restore` ou por
+/// `files.delete_forever`, que pergunta (ADR 0100, item 1).
+fn outside_trash(path: &str) -> Result<(), FsError> {
+    if in_trash(path) {
+        return Err(FsError::BadName);
+    }
+    Ok(())
+}
+
 /// Cria `path` com `text`; não sobrescreve.
 ///
 /// # Errors
-/// Como [`create`].
+/// Como [`create`], e [`FsError::BadName`] na lixeira.
 pub fn create_text<IO: BlockIo, H: Sha256>(
     fs: &mut Fs,
     tx: &mut Tx<'_, IO, H>,
@@ -223,16 +235,19 @@ pub fn create_text<IO: BlockIo, H: Sha256>(
     text: &str,
     labels: u8,
 ) -> Result<(), FsError> {
+    outside_trash(path)?;
     let labels = stamp(0, labels);
     let obj = create(fs, tx, root, path, labels)?;
     fs.write(tx, obj, 0, text.as_bytes())
 }
 
 /// Troca o conteúdo do arquivo `path` por `text`. A origem só cresce: a do
-/// conteúdo velho fica junto da nova.
+/// conteúdo velho fica junto da nova. O arquivo antigo vai inteiro para a
+/// lixeira, se tinha conteúdo (ADR 0100, item 1): snapshots expiram, e trocar
+/// texto não pergunta nada.
 ///
 /// # Errors
-/// [`FsError::NotFound`], [`FsError::IsDir`].
+/// [`FsError::NotFound`], [`FsError::IsDir`], [`FsError::BadName`] na lixeira.
 pub fn write_text<IO: BlockIo, H: Sha256>(
     fs: &mut Fs,
     tx: &mut Tx<'_, IO, H>,
@@ -241,16 +256,22 @@ pub fn write_text<IO: BlockIo, H: Sha256>(
     text: &str,
     labels: u8,
 ) -> Result<(), FsError> {
-    let obj = file(fs, tx, root, path)?;
-    fs.truncate(tx, obj, 0)?;
-    fs.write_labeled(tx, obj, 0, text.as_bytes(), stamp(0, labels))
+    outside_trash(path)?;
+    let old = file(fs, tx, root, path)?;
+    let labels = stamp(0, labels);
+    if fs.stat(tx, old)?.size == 0 {
+        return fs.write_labeled(tx, old, 0, text.as_bytes(), labels);
+    }
+    let labels = fs.origin(tx, old)? | labels;
+    trash(fs, tx, root, path)?;
+    create_text(fs, tx, root, path, text, labels)
 }
 
 /// Move `from` para `to`, somando a `labels` de quem escolheu o nome novo:
 /// um nome tirado de texto de fora não volta a valer como do usuário.
 ///
 /// # Errors
-/// Como [`rename`].
+/// Como [`rename`], e [`FsError::BadName`] de ou para a lixeira.
 pub fn move_labeled<IO: BlockIo, H: Sha256>(
     fs: &mut Fs,
     tx: &mut Tx<'_, IO, H>,
@@ -259,6 +280,8 @@ pub fn move_labeled<IO: BlockIo, H: Sha256>(
     to: &str,
     labels: u8,
 ) -> Result<(), FsError> {
+    outside_trash(from)?;
+    outside_trash(to)?;
     rename(fs, tx, root, from, to)?;
     let (obj, _) = resolve(fs, tx, root, to)?;
     fs.add_origin(tx, obj, stamp(0, labels))

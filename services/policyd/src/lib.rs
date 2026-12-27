@@ -15,14 +15,19 @@
 
 mod args;
 pub mod journal;
+mod names;
 mod summary;
+pub mod user;
 
 use args::Args;
 pub use args::args_hash;
 use catalogo::{Ferramenta, Risco};
-use opl::{Decision, Env, Labels, Policy, Request, Risk, Window};
+pub use names::MAX_MOVED;
+use names::{Names, Path};
+use opl::{Decision, Labels, Policy, Request, Risk, Value};
 pub use summary::MAX_SUMMARY;
 use summary::Summary;
+use user::{Lists, Rules, User};
 
 /// Quanto uma autorização vale, contado da decisão.
 pub const TTL_NS: u64 = 60_000_000_000;
@@ -146,6 +151,33 @@ pub trait Audit {
     fn record(&mut self, r: &Record<'_>) -> bool;
 }
 
+/// O que um passo tem com os nomes dos arquivos (ADR 0100, item 3).
+#[derive(Clone, Copy)]
+enum Touch {
+    Nothing,
+    /// Muda o que estes caminhos querem dizer.
+    Renames([Path; 2]),
+    /// O usuário confirma este caminho, perguntado neste instante.
+    Confirms(Path, u64),
+}
+
+impl Touch {
+    fn of(now: u64, tool: &Ferramenta, args: &Args<'_>) -> Self {
+        let path = |name| match args.get(name).map(|a| a.value) {
+            Some(Value::Text(t)) => Some(Path::new(t)),
+            _ => None,
+        };
+        match (tool.nome, path("path"), path("from"), path("to")) {
+            ("files.move", _, Some(from), Some(to)) => Self::Renames([from, to]),
+            ("files.trash" | "files.write", Some(path), ..) => {
+                Self::Renames([path, Path::new(names::TRASH)])
+            }
+            (_, Some(path), ..) if tool.risco == Risco::R3 => Self::Confirms(path, now),
+            _ => Self::Nothing,
+        }
+    }
+}
+
 /// Um passo já conferido.
 #[derive(Clone, Copy)]
 struct Bound {
@@ -155,6 +187,7 @@ struct Bound {
     tool: &'static Ferramenta,
     hash: [u8; 32],
     labels: Labels,
+    touch: Touch,
     /// O que o usuário vê e o que fica no registro.
     summary: Summary,
     log: Summary,
@@ -183,6 +216,7 @@ struct Grant {
     tool: &'static str,
     hash: [u8; 32],
     labels: Labels,
+    touch: Touch,
     until: u64,
 }
 
@@ -213,24 +247,11 @@ pub struct Core<'p> {
     limited: bool,
     /// O último aviso.
     alerted: Option<u64>,
-}
-
-/// As listas do usuário e os contadores chegam com as regras dele, em
-/// `/data/policy`. Até lá a consulta é "talvez", e a regra vale.
-struct NoState;
-
-impl Env for NoState {
-    fn list_contains(&self, _: &str, _: &str, _: bool) -> Option<bool> {
-        None
-    }
-
-    fn rate(&self, _: Window) -> Option<u32> {
-        None
-    }
+    names: Names,
 }
 
 impl<'p> Core<'p> {
-    /// O estado inicial, com as regras `policy`.
+    /// O estado inicial, com as regras de fábrica `policy`.
     #[must_use]
     pub const fn new(policy: Policy<'p>) -> Self {
         Self {
@@ -241,12 +262,13 @@ impl<'p> Core<'p> {
             next: 0,
             limited: false,
             alerted: None,
+            names: Names::new(),
         }
     }
 
-    /// Decide o passo `step`. `auth` é um número sorteado agora pelo gerador
-    /// do kernel (zero: não houve sorteio). A decisão é gravada em `audit`
-    /// antes de a resposta existir.
+    /// Decide o passo `step`, com as regras e listas `user`. `auth` é um
+    /// número sorteado agora pelo gerador do kernel (zero: não houve sorteio).
+    /// A decisão é gravada em `audit` antes de a resposta existir.
     ///
     /// # Errors
     /// O motivo da negativa.
@@ -255,6 +277,7 @@ impl<'p> Core<'p> {
         now: u64,
         step: &Step<'_>,
         auth: u64,
+        user: &User<'_>,
         audit: &mut dyn Audit,
     ) -> Result<Outcome, Denial> {
         let known = catalogo::ferramenta(step.tool);
@@ -288,10 +311,11 @@ impl<'p> Core<'p> {
             tool,
             hash,
             labels: args.taint,
+            touch: Touch::of(now, tool, &args),
             summary: Summary::EMPTY,
             log: Summary::EMPTY,
         };
-        let verdict = self.decide(now, step, &args, &mut bound);
+        let verdict = self.decide(now, step, &args, user, &mut bound);
         if verdict == Err(Denial::Limit) {
             let quiet = |at: u64| now < at.saturating_add(HOUR_NS);
             self.limited |= !self.alerted.is_some_and(quiet);
@@ -326,12 +350,14 @@ impl<'p> Core<'p> {
         verdict
     }
 
-    /// A classe de base e as regras, a mais severa; e se há como atender.
+    /// A classe de base e as regras, a mais severa; e se há como atender. Com
+    /// as regras do usuário sem carregar, nada R2 ou R3 passa (ADR 0099).
     fn decide(
         &self,
         now: u64,
         step: &Step<'_>,
         args: &Args<'_>,
+        user: &User<'_>,
         bound: &mut Bound,
     ) -> Result<Outcome, Denial> {
         let external = args.taint.contains(Labels::EXTERNAL);
@@ -348,28 +374,45 @@ impl<'p> Core<'p> {
             args: args.plan(),
             context: args.context,
         };
-        let decision = base.max(self.policy.evaluate(&request, &NoState));
+        let state = Lists(user.lists);
+        let mine = match user.rules {
+            Rules::Loaded(policy) => Some(policy),
+            Rules::Absent => None,
+            Rules::Broken if matches!(risk, Risk::R0 | Risk::R1) => None,
+            Rules::Broken => return Err(Denial::Rule),
+        };
+        let theirs = mine.map_or(Decision::Allow, |p| p.evaluate(&request, &state));
+        let factory = self.policy.evaluate(&request, &state);
+        let decision = base.max(factory).max(theirs);
         if decision == Decision::Deny {
             return Err(Denial::Rule);
         }
         if decision == Decision::Allow && matches!(risk, Risk::R0 | Risk::R1) {
             return Ok(Outcome::Free);
         }
-        let warns = || self.policy.matches(&request, &NoState).map(|r| r.warn);
+        let hour_ago = now.saturating_sub(HOUR_NS).saturating_add(1);
+        let renamed =
+            matches!(&bound.touch, Touch::Confirms(p, _) if self.names.since(hour_ago, p));
+        let warns = || {
+            let theirs = mine.iter().flat_map(|p| p.matches(&request, &state));
+            let factory = self.policy.matches(&request, &state);
+            let rules = factory.chain(theirs).map(|r| r.warn);
+            rules.chain(renamed.then_some(names::WARNING))
+        };
         let build = |reader| summary::build(bound.tool.nome, name, args, reader, warns);
         let summary = build(summary::Reader::User);
         bound.log = build(summary::Reader::Log).unwrap_or(Summary::EMPTY);
         bound.summary = summary.unwrap_or(Summary::EMPTY);
         // Zero nunca é um número válido, e um repetido trocaria a autorização
         // de outro passo.
-        let used = |auth| {
+        let taken = |auth| {
             self.grants.iter().flatten().any(|g| g.auth == auth)
                 || self.waiting.as_ref().is_some_and(|w| w.step.auth == auth)
         };
         // A confirmação aberta tem a vaga dela guardada.
         let live = self.grants.iter().flatten().filter(|g| now < g.until);
         if bound.auth == 0
-            || used(bound.auth)
+            || taken(bound.auth)
             || live.count() + usize::from(self.open()) >= MAX_GRANTS
         {
             return Err(Denial::Busy);
@@ -503,6 +546,7 @@ impl<'p> Core<'p> {
             tool: step.tool.nome,
             hash: step.hash,
             labels: step.labels,
+            touch: step.touch,
             until: now.saturating_add(TTL_NS),
         });
         Ok(())
@@ -532,7 +576,8 @@ impl<'p> Core<'p> {
     /// O serviço que executa `tool` recebeu a autorização `auth` de `caller`,
     /// com argumentos de hash `hash`: pode agir? `true` uma vez só. Quem erra
     /// qualquer coisa com o número certo também o gasta, e isso vai para o
-    /// registro.
+    /// registro. Um caminho que a IA mudou depois da pergunta já não é o que o
+    /// usuário confirmou.
     pub fn redeem(
         &mut self,
         now: u64,
@@ -549,7 +594,13 @@ impl<'p> Core<'p> {
         let Some(g) = slot.and_then(Option::take) else {
             return false;
         };
-        let ok = now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller;
+        let stale = matches!(&g.touch, Touch::Confirms(p, asked) if self.names.since(*asked, p));
+        let ok = !stale && now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller;
+        if ok && let Touch::Renames(paths) = g.touch {
+            for path in paths {
+                self.names.changed(now, path);
+            }
+        }
         if !ok {
             // Negado de todo jeito: o registro aqui não decide nada.
             audit.record(&Record {

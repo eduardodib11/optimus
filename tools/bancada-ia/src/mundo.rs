@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use ai_exec::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta};
-use ai_memory::fio::Entrada as EntradaMemoria;
+use ai_memory::fio::{Entrada as EntradaMemoria, MemorySettings};
 use ai_memory::{Disco as DiscoMemoria, Falha, Memoria, servico};
 use auditd::acoes::Fim as Passou;
 use catalogo::{Ferramenta, Risco, Tipo};
@@ -13,6 +13,7 @@ use oai::anel::{FIM, Fim};
 use oai::servidor::AiError;
 use oidl_rt::{Reader, Writer};
 use ops::Labels;
+use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step};
 
 use crate::arquivos::{Ferramentas, Textos};
@@ -316,7 +317,7 @@ impl Falso {
             "optimus.memory.Memory@1" => {
                 let autorizacao = corpo
                     .first_chunk()
-                    .filter(|_| resgatada && f.nome == "memory.forget")
+                    .filter(|_| resgatada && servico::autorizada(f.rotulo & 0xFFFF).is_some())
                     .map(|a| u64::from_le_bytes(*a));
                 let e = EntradaMemoria {
                     rotulo: f.rotulo,
@@ -464,9 +465,13 @@ impl Mundo for Falso {
             labels: p.etiquetas,
             context: p.contexto,
         };
-        let r = self
-            .politica
-            .authorize(self.agora, &passo, self.autorizacoes, &mut Auditoria);
+        let r = self.politica.authorize(
+            self.agora,
+            &passo,
+            self.autorizacoes,
+            &User::NONE,
+            &mut Auditoria,
+        );
         let (auth, esperando) = match r {
             Ok(Outcome::Free) => (0, false),
             Ok(Outcome::Granted(a)) => (a, false),
@@ -538,6 +543,18 @@ impl Mundo for Falso {
             p.executado = Some(p.executado.unwrap_or(true) && certo);
         }
         r
+    }
+
+    fn ajustes(&mut self, dias: u32) -> Result<MemorySettings, Queda> {
+        let config = self.memoria.config();
+        let apagaria = self
+            .memoria
+            .apagaria(u16::try_from(dias).unwrap_or(0), self.parede());
+        Ok(MemorySettings {
+            recording: !config.pausada,
+            days: config.dias.into(),
+            erases: u32::try_from(apagaria).unwrap_or(u32::MAX),
+        })
     }
 
     fn anota(&mut self, _: &'static str, _: u8, _: [u8; 32], _: Passou) {}

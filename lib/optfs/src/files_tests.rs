@@ -278,6 +278,61 @@ fn criar_nao_sobrescreve_e_escrever_troca_o_conteudo_somando_a_origem() {
 }
 
 #[test]
+fn escrever_guarda_o_conteudo_antigo_na_lixeira() {
+    let mut s = volume();
+    folder(&mut s, "docs");
+    create(&mut s, "docs/a.txt", "primeiro", USER).unwrap();
+    let root = home(&mut s);
+    let mut write = |text: &str| {
+        change(&mut s, |fs, tx| {
+            write_text(fs, tx, root, "docs/a.txt", text, EXTERNAL)
+        })
+        .unwrap();
+    };
+    write("segundo");
+    write("");
+    // Sem conteúdo, não há o que guardar.
+    write("quarto");
+    assert_eq!(
+        read(&mut s, "docs/a.txt").unwrap(),
+        ("quarto".to_string(), USER | EXTERNAL)
+    );
+    assert_eq!(
+        read(&mut s, ".lixeira/docs/a.txt").unwrap(),
+        ("segundo".to_string(), USER | EXTERNAL)
+    );
+    assert_eq!(
+        read(&mut s, ".lixeira/docs/a.txt~1").unwrap(),
+        ("primeiro".to_string(), USER)
+    );
+    assert_eq!(list(&mut s, ".lixeira/docs").len(), 2);
+}
+
+#[test]
+fn criar_escrever_e_mover_recusam_a_lixeira() {
+    let mut s = volume();
+    create(&mut s, "a.txt", "a", USER).unwrap();
+    create(&mut s, "b.txt", "b", USER).unwrap();
+    let root = home(&mut s);
+    change(&mut s, |fs, tx| trash(fs, tx, root, "a.txt")).unwrap();
+    let recusa = Err(StoreError::Fs(FsError::BadName));
+    let mv = |s: &mut Vol, from: &str, to: &str| {
+        change(s, |fs, tx| move_labeled(fs, tx, root, from, to, USER))
+    };
+    assert_eq!(create(&mut s, ".lixeira/c.txt", "c", USER), recusa);
+    assert_eq!(
+        change(&mut s, |fs, tx| {
+            write_text(fs, tx, root, ".lixeira/a.txt", "", USER)
+        }),
+        recusa
+    );
+    assert_eq!(mv(&mut s, ".lixeira/a.txt", "c.txt"), recusa);
+    assert_eq!(mv(&mut s, ".lixeira", "lixo"), recusa);
+    assert_eq!(mv(&mut s, "b.txt", ".lixeira/a.txt"), recusa);
+    assert_eq!(read(&mut s, ".lixeira/a.txt").unwrap().0, "a");
+}
+
+#[test]
 fn mover_soma_a_origem_de_quem_escolheu_o_nome() {
     let mut s = volume();
     create(&mut s, "a.txt", "a", USER).unwrap();

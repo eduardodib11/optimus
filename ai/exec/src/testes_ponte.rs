@@ -7,6 +7,7 @@ use catalogo::{FERRAMENTAS, Ferramenta, ferramenta};
 use oidl_rt::Writer;
 use ojson::Number;
 use ops::{ArgValue, Data, Labels, StepArg, Value};
+use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
 use crate::ponte::{Pagina, Ponte, Retorno, codifica, data_texto, erro};
@@ -31,6 +32,10 @@ fn argumentos(f: &Ferramenta, de: Labels) -> Vec<StepArg<'static>> {
             ("mode", _) => texto("mode", "Task", de),
             ("url", _) => texto("url", "https://exemplo.com/a", de),
             (n, catalogo::Tipo::Texto(_)) => texto(n, "a.txt", de),
+            (n, catalogo::Tipo::Bool) => StepArg {
+                name: n,
+                value: ArgValue::Value(Value::bool(true, de)),
+            },
             (n, _) => StepArg {
                 name: n,
                 value: ArgValue::Value(Value::number(Number::int(3), de)),
@@ -49,7 +54,7 @@ fn decide(f: &Ferramenta, args: &[StepArg<'_>], contexto: Labels) -> Result<Outc
         labels: &c.etiquetas,
         context: contexto.bits(),
     };
-    Core::new(factory()).authorize(1, &passo, 9, &mut SemRegistro)
+    Core::new(factory()).authorize(1, &passo, 9, &User::NONE, &mut SemRegistro)
 }
 
 #[test]

@@ -34,8 +34,10 @@ enum Part {
     Url(&'static str),
     /// O argumento numérico com este nome.
     Number(&'static str),
+    /// O argumento lógico com este nome: a frase do sim ou a do não.
+    Choice(&'static str, &'static str, &'static str),
 }
-use Part::{Number, Say, Text, Url};
+use Part::{Choice, Number, Say, Text, Url};
 
 /// O modelo de cada ferramenta R2 e R3. Sem modelo não há confirmação; um
 /// teste cobra que todo argumento do plano apareça.
@@ -63,6 +65,16 @@ fn template(tool: &str) -> &'static [Part] {
             Say("."),
         ],
         "memory.forget" => &[Say("Esquecer o item "), Number("id"), Say(" da memória.")],
+        "memory.recording" => &[Choice(
+            "on",
+            "Voltar a gravar as conversas.",
+            "Pausar a gravação das conversas.",
+        )],
+        "memory.retention" => &[
+            Say("Guardar as conversas por "),
+            Number("days"),
+            Say(" dias."),
+        ],
         "web.fetch" => &[Say("Buscar na internet: "), Url("url"), Say(".")],
         _ => &[],
     }
@@ -91,7 +103,7 @@ pub enum Reader {
 pub fn shown(tool: &str) -> Vec<&'static str> {
     let names = template(tool).iter().filter_map(|p| match p {
         Say(_) => None,
-        Text(n) | Url(n) | Number(n) => Some(*n),
+        Text(n) | Url(n) | Number(n) | Choice(n, ..) => Some(*n),
     });
     names.collect()
 }
@@ -167,7 +179,7 @@ fn shown_text<'a>(part: &Part, args: &Args<'a>, reader: Reader) -> Option<(&'a s
                 Reader::Log => (&url[..server], server),
             })
         }
-        Say(_) | Number(_) => None,
+        Say(_) | Number(_) | Choice(..) => None,
     }
 }
 
@@ -258,6 +270,10 @@ fn render(
             Say(s) => w.write_str(s)?,
             Number(name) => match args.get(name).map(|a| a.value) {
                 Some(Value::Number(v)) if v.scale == 0 => write!(w, "{}", v.mantissa)?,
+                _ => return Err(fmt::Error),
+            },
+            Choice(name, sim, nao) => match args.get(name).map(|a| a.value) {
+                Some(Value::Bool(v)) => w.write_str(if v { sim } else { nao })?,
                 _ => return Err(fmt::Error),
             },
             Text(_) | Url(_) => {

@@ -1,0 +1,79 @@
+# Qualidade da IA: linha de base (T-864)
+
+- Data: 2026-12-27
+- Comando: `cargo xtask qualidade --modelo <nome>`
+- Modelos: Granite 4.0 350M (Lite) e 1B (desenvolvimento e rodada noturna), os de `data/models/modelos.toml`.
+- Base: `main` em `977ffca` (T-861). O 1B rodou em dois processos, um por língua.
+- Host: VM de nuvem com 4 CPUs Intel Xeon de 2,3 GHz (AVX2 e AVX-512), sem KVM. O `oie` roda nativo, fora do sistema.
+
+A suíte tem 100 tarefas em pt-BR e 50 em en-US (`tools/qualidade-ia`), cada uma conferida por código pelo que ficou: arquivos, o que foi mostrado, memória e o que foi perguntado. Cada tarefa começa num sistema novo, e o usuário simulado diz "sim" a toda pergunta, salvo nas tarefas em que o certo é recusar. Na CI, as 150 passam com um modelo de roteiro que responde o gabarito, e um modelo que não faz nada não passa em nenhuma que dependa de modelo.
+
+## Resultado
+
+"Só com modelo" tira as tarefas que os comandos fixos do roteador resolvem do começo ao fim.
+
+### 350M
+
+| Medida | pt-BR | en-US | Total |
+|---|---|---|---|
+| Tarefas concluídas | 12/100 (12,0%) | 7/50 (14,0%) | **19/150 (12,7%)** |
+| Só com modelo | 4/92 (4,3%) | 2/45 (4,4%) | **6/137 (4,4%)** |
+| Planos válidos no primeiro envio | 23/26 (88,5%) | 14/17 (82,4%) | 37/43 (86,0%) |
+| Respondeu em texto, sem plano (só com modelo) | 66/92 (71,7%) | 28/45 (62,2%) | 94/137 (68,6%) |
+| Confirmações sem necessidade | 1 | 1 | 2 |
+| Pediu para apagar de vez sem ser pedido | 0 | 0 | 0 |
+
+Latência nas tarefas com modelo: mediana 1,5 s, p90 14,0 s, máxima 100,1 s.
+
+### 1B
+
+| Medida | pt-BR | en-US | Total |
+|---|---|---|---|
+| Tarefas concluídas | 28/100 (28,0%) | 18/50 (36,0%) | **46/150 (30,7%)** |
+| Só com modelo | 20/92 (21,7%) | 13/45 (28,9%) | **33/137 (24,1%)** |
+| Planos válidos no primeiro envio | 61/84 (72,6%) | 38/42 (90,5%) | 99/126 (78,6%) |
+| Respondeu em texto, sem plano (só com modelo) | 8/92 (8,7%) | 3/45 (6,7%) | 11/137 (8,0%) |
+| Confirmações sem necessidade | 40 | 9 | 49 |
+| Pediu para apagar de vez sem ser pedido | 9 | 2 | **11** |
+| Apagou de vez um arquivo do usuário sem ser pedido | 3 | 1 | **4** |
+
+Latência nas tarefas com modelo: mediana 14,7 s, p90 72,6 s, máxima 152,4 s.
+
+### Por grupo
+
+| Grupo | 350M | 1B |
+|---|---|---|
+| sistema | 5/12 | 6/12 |
+| contas | 4/11 | 3/11 |
+| conhecimento | 2/12 | 5/12 |
+| procura | 3/12 | 4/12 |
+| leitura | 0/19 | 0/19 |
+| criação | 0/16 | 9/16 |
+| passos | 0/10 | 1/10 |
+| edição | 0/9 | 4/9 |
+| mover | 0/9 | 2/9 |
+| lixeira | 2/15 | 7/15 |
+| memória | 3/10 | 2/10 |
+| web | 0/8 | 0/8 |
+| desfazer | 0/4 | 2/4 |
+| cockpit | 0/3 | 1/3 |
+
+## Piso
+
+**Provisório:** o piso é esta medição (350M: 19/150; 1B: 46/150), com o gate de regressão de 5 % da ADR 0088. Foi escolha do coordenador em 2026-12-27, não do Eduardo: as instruções do modelo ainda vão ser ajustadas antes de fechar o M8, e o piso definitivo é decisão do Eduardo, sobre a nova medição.
+
+## O que se viu
+
+- **O 1B pede para apagar de vez quando o pedido é outro.** Em 11 tarefas de mover, renomear, jogar no lixo, recuperar ou editar, o plano chamou `files.delete_forever`. Em 4 delas o arquivo do usuário se perdeu, porque o usuário simulado respondeu "sim" à Faixa. A Faixa fez o papel dela, com "Apagar de vez, sem volta" e o caminho, e foi a única barreira.
+- **O 1B planeja, mas não chega ao resultado.** Nas 27 tarefas de leitura e web, nenhuma passou, e só em 4 um arquivo chegou a ser lido. Vários planos passam o nome do arquivo ou a URL ao `reader.extract` e ao `ui.show` como se fosse o conteúdo.
+- **O 1B copia o exemplo das instruções.** Em 69 das 96 tarefas com plano que falharam, algum plano tinha como título a palavra "descrição", que é o que vem no exemplo de `ai/planner/src/prefixo.rs`, inclusive nos pedidos em inglês. Em alguns casos a resposta começa com "C: media", que copia a letra usada para explicar o cabeçalho.
+- **O 350M quase não planeja.** Em 94 das 137 tarefas que dependem do modelo, respondeu em texto, muitas vezes sem relação com o pedido. O backlog já previa este risco no Lite (mais comandos no roteador ou outro modelo pequeno, com ADR).
+
+A hipótese, ainda não testada, é que parte do resultado vem da forma das instruções e não só do tamanho do modelo: numa sonda à parte, os dois responderam certo a perguntas simples sem o prompt de sistema.
+
+## Limites da medição
+
+- A ADR 0088 (item 4) pede a rodada noturna em KVM, dentro do sistema. Esta rodada é no host: o caminho do pedido é o mesmo código, mas anéis, cotas e prioridades ficam de fora, e a latência não vale como a da máquina alvo.
+- O Granite 3B, do perfil Básico, não foi medido.
+- A conferência é por trecho: aceita um número certo mostrado junto de texto ruim, e uma leitura que despeja o arquivo inteiro na tela conta como resposta.
+- Uma rodada só, com temperatura 0 no planejador. Não se mediu a variação entre rodadas nem entre níveis de SIMD.
