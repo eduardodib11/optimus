@@ -167,3 +167,38 @@ fn quem_usa_driver_para_antes_dele() {
     // `inputd` e `logd` não usam driver: ficam para a ordem dos níveis.
     assert_eq!(names, ["virtio-input", "cockpit", "displayd", "virtio-gpu"]);
 }
+
+/// Um ciclo de necessidades opcionais não põe o driver antes de quem o usa: o
+/// `ai-exec` mostra painéis no `cockpit`, que fala com ele pelo `ai-router`.
+#[test]
+fn a_parada_com_ciclo_deixa_o_driver_por_ultimo() {
+    let mut files = Vec::new();
+    for (name, needs, provides) in [
+        ("ai-exec", &["svc:a.Hud@1?"][..], &["a.Exec@1.0"][..]),
+        ("ai-router", &["svc:a.Exec@1?"], &["a.Chat@1.0"]),
+        (
+            "cockpit",
+            &["svc:a.Surface@1", "svc:a.Chat@1?"],
+            &["a.Hud@1.0"],
+        ),
+        ("displayd", &["svc:a.Display@1?"], &["a.Surface@1.0"]),
+        ("virtio-gpu", &["dev:gpu"], &["a.Display@1.0"]),
+    ] {
+        files.push((String::from(name), b"elf".to_vec()));
+        files.push((format!("manifest/{name}.oman"), oman(name, needs, provides)));
+    }
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    let plan = build(&entries).expect("plano");
+    let names: Vec<&str> = plan
+        .stop_first
+        .iter()
+        .map(|&id| plan.broker.manifest(id).expect("manifesto").name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["cockpit", "ai-router", "ai-exec", "displayd", "virtio-gpu"]
+    );
+}

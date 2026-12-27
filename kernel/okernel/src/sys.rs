@@ -355,7 +355,7 @@ fn mem_op(space: &SharedCapSpace, a: [u64; 6], env: &mut dyn Env) -> Result<Valu
     use kabi::mem::{AGE, CACHE, COMMIT, DECOMMIT, HIDE, PUBLISH, PUBLISH_FLAG, ZERO};
     let cap = cap_with(space, a[0], Rights::NONE)?;
     let memory = cap.object.as_memory_object()?;
-    if memory.is_device() {
+    if memory.is_device() || memory.is_boot_image() {
         return Err(Error::NotSupported);
     }
     let [_, op, offset, len, flags, _] = a;

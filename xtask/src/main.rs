@@ -836,10 +836,10 @@ fn loadable_elf(mut elf: Vec<u8>) -> Option<Vec<u8>> {
     Some(elf)
 }
 
-/// Teto do bootfs (T-859). O `root` paga a cópia dele com a cota raiz (170
-/// MiB), de onde saem também os 154 MiB do `svcmgr`: acima de uns 14,3 MiB o
-/// boot já não sobe.
-const BOOTFS_MAX: u64 = 14 << 20;
+/// Teto do bootfs (T-859). A cota raiz não paga mais por ele (ADR 0096); quem
+/// limita é a máquina de 80 MiB do cenário de pressão, onde o optboot tem de
+/// achar páginas seguidas para ele (perto de 18 MiB já não achou).
+const BOOTFS_MAX: u64 = 16 << 20;
 
 /// Falha antes do boot, com o motivo, em vez do `QuotaExceeded` do `svcmgr`.
 fn fits_bootfs(len: u64) -> Result {
@@ -848,7 +848,7 @@ fn fits_bootfs(len: u64) -> Result {
     }
     Err(format!(
         "o bootfs tem {} KiB e o teto é {} KiB: veja o que cresceu antes de mexer no teto \
-         (a cota raiz paga o bootfs e o `svcmgr`)",
+         (a máquina de 80 MiB tem de carregá-lo)",
         len >> 10,
         BOOTFS_MAX >> 10
     ))
@@ -2253,7 +2253,7 @@ const USER_TIMEOUT: Duration = Duration::from_mins(15);
 /// testes passaram é o relatório (`utest: fim: N ok, 0 falharam`).
 ///
 /// `kheap=64` dá ao `utest` uma cota raiz de 56 MiB. Com os 32 MiB padrão a
-/// cota é de 28 MiB, e só a cópia do bootfs de depuração leva uns 6 MiB:
+/// cota era de 28 MiB, e a cópia do bootfs levava uns 6 MiB até a ADR 0096:
 /// `thread.alocacao_repetida` (4 threads, pico de 10 segmentos de 2 MiB)
 /// rodava com ~230 KiB de folga, e qualquer crescimento do bootfs ou das
 /// tabelas de página (que o `vm_unmap` não devolve) virava pânico de memória.
@@ -3494,7 +3494,7 @@ fn trusted_strip(opts: &Options, device: &'static str, markers: &'static [&'stat
 
 /// T-749: o `memd` solta o cache de um cliente quando o kernel avisa que a
 /// memória está acabando. A máquina leva pouca memória para o lastro do
-/// `memcli` (até 40 MiB) bastar. No fim o `memcli` sai com uma região
+/// `memcli` (até 52 MiB) bastar. No fim o `memcli` sai com uma região
 /// registrada, que o `memd` solta em até 1 s (T-855).
 fn memory_pressure(opts: &Options) -> Result {
     let plain = Options {

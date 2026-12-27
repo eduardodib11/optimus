@@ -5,7 +5,8 @@
 - Origem: SDD v1.0, seções 6.1, 6.2, 7.2, 14.2 e T-212
 - Relaciona-se com: ADR 0007 (IPC), ADR 0027, ADR 0028 (aceita), T-210, T-211
 - Alterada por: ADR 0039 (`thread = 0` como "eu mesmo", `CONFIGURE_TLS`; o
-  ciclo da capability da própria thread deixa de existir)
+  ciclo da capability da própria thread deixa de existir), ADR 0096 (o
+  kernel entrega o bootfs original, sem copiar)
 
 ## Contexto
 

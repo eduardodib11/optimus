@@ -87,6 +87,10 @@ pub enum Blocked {
     Notify(Weak<Notification>),
     /// Esperando num futex, com a chave (`futex_wait`; T-348).
     Futex(u64),
+    /// Já fora da fila ou do `Reply`: quem a tirou, noutra CPU, a atende e a
+    /// acorda. Guarda o erro do prazo (ou do encerramento) que vencer nesse
+    /// meio, que [`cancel`] não pode mais aplicar (T-888).
+    Taken(Option<Error>),
 }
 
 /// Estado de IPC de uma thread.
@@ -116,6 +120,10 @@ impl Default for IpcSlot {
     }
 }
 
+/// O que um receptor traz da fila: o `Reply` onde guardar quem chama e se a
+/// resposta pode levar capabilities.
+type Receiving = (Arc<Reply>, bool);
+
 impl IpcSlot {
     /// A thread está numa fila de envio.
     #[must_use]
@@ -127,6 +135,29 @@ impl IpcSlot {
     #[must_use]
     pub const fn receiving(&self) -> bool {
         matches!(self.blocked, Blocked::Recv(..))
+    }
+
+    /// Tira de `Recv` a thread que saiu da fila de receptores, para atendê-la:
+    /// o `Reply` dela e se a resposta pode levar capabilities. `None` se o
+    /// prazo dela venceu antes.
+    fn claim_receiver(&mut self) -> Option<Receiving> {
+        match core::mem::replace(&mut self.blocked, Blocked::Taken(None)) {
+            Blocked::Recv(_, reply, grant) => Some((reply, grant)),
+            other => {
+                self.blocked = other;
+                None
+            }
+        }
+    }
+
+    /// Como [`claim_receiver`](Self::claim_receiver), de quem saiu da fila
+    /// de envio: a mensagem dela.
+    fn claim_sender(&mut self) -> Option<Outgoing> {
+        if !self.sending() {
+            return None;
+        }
+        self.blocked = Blocked::Taken(None);
+        Some(self.out.take().unwrap_or_default())
     }
 
     /// A thread espera uma resposta.
@@ -280,6 +311,10 @@ impl Endpoint {
     /// da do objeto), já que outra CPU pode tirá-la de lá assim que a trava
     /// for solta. Quem acha par não é marcado (T-331).
     ///
+    /// O receptor sai da fila já como [`Blocked::Taken`], com o `Reply` dele:
+    /// o prazo que vencer depois não o tira de quem o atende. Um cujo prazo
+    /// venceu antes, e que ainda não saiu da fila, é pulado (T-888).
+    ///
     /// # Errors
     ///
     /// [`Error::QuotaExceeded`] sem memória para a fila;
@@ -290,13 +325,16 @@ impl Endpoint {
         t: &Arc<Thread>,
         queue: bool,
         mark: impl FnOnce(),
-    ) -> Result<Option<Arc<Thread>>, Error> {
+    ) -> Result<Option<(Arc<Thread>, Receiving)>, Error> {
         let mut q = self.queues.lock();
         if q.closed {
             return Err(Error::PeerClosed);
         }
-        if let Some(r) = q.receivers.pop_front() {
-            return Ok(Some(r));
+        while let Some(r) = q.receivers.pop_front() {
+            let claimed = r.ipc().lock().claim_receiver();
+            if let Some(recv) = claimed {
+                return Ok(Some((r, recv)));
+            }
         }
         if queue {
             push_marked(&mut q.senders, t, mark)?;
@@ -307,7 +345,8 @@ impl Endpoint {
     /// `RecvPart` da spec `Ipc.tla`, num passo só: tira o primeiro
     /// remetente ou, se não houver (e `queue`), põe `t` no fim da fila de
     /// receptores, marcada por `mark`. Ver
-    /// [`Endpoint::pop_receiver_or_push_sender`].
+    /// [`Endpoint::pop_receiver_or_push_sender`]; o remetente também sai como
+    /// [`Blocked::Taken`], com a mensagem dele.
     ///
     /// # Errors
     ///
@@ -317,13 +356,16 @@ impl Endpoint {
         t: &Arc<Thread>,
         queue: bool,
         mark: impl FnOnce(),
-    ) -> Result<Option<Arc<Thread>>, Error> {
+    ) -> Result<Option<(Arc<Thread>, Outgoing)>, Error> {
         let mut q = self.queues.lock();
         if q.closed {
             return Err(Error::PeerClosed);
         }
-        if let Some(s) = q.senders.pop_front() {
-            return Ok(Some(s));
+        while let Some(s) = q.senders.pop_front() {
+            let claimed = s.ipc().lock().claim_sender();
+            if let Some(out) = claimed {
+                return Ok(Some((s, out)));
+            }
         }
         if queue {
             push_marked(&mut q.receivers, t, mark)?;
@@ -430,24 +472,57 @@ impl Reply {
         Ok(())
     }
 
-    /// Consome a resposta: devolve quem espera (uma vez só).
+    /// Consome a resposta: devolve quem espera (uma vez só), já como
+    /// [`Blocked::Taken`]. `None` também se o prazo dela venceu antes, e a
+    /// thread que a cancela ainda não a tirou daqui (T-888).
     pub fn take(&self) -> Option<Caller> {
-        let caller = self.caller.lock().take();
+        let (caller, waits) = {
+            let mut c = self.caller.lock();
+            let caller = c.take();
+            let waits = caller.as_ref().is_some_and(|(t, _)| {
+                let mut slot = t.ipc().lock();
+                let waits = self.awaited_by(&slot);
+                if waits {
+                    slot.blocked = Blocked::Taken(None);
+                }
+                waits
+            });
+            (caller, waits)
+        };
         self.end_donation(None);
-        caller
+        caller.filter(|_| waits)
+    }
+
+    /// Se a thread de `slot` espera a resposta deste `Reply`.
+    fn awaited_by(&self, slot: &IpcSlot) -> bool {
+        matches!(&slot.blocked, Blocked::Reply(r) if core::ptr::eq(r.as_ptr(), self))
     }
 
     /// Caminho rápido de `ipc_reply_recv` (ADR 0058, item 2): consome a
     /// resposta numa trava só, se quem espera está na CPU `cpu`, fora dela
-    /// (a pilha livre), para a troca direta; senão nada muda. `me` é quem
-    /// responde, que costuma ser quem recebeu a doação.
-    pub fn take_on(&self, cpu: u32, me: &Thread) -> Option<Caller> {
+    /// (a pilha livre), para a troca direta; senão nada muda. `answer` a
+    /// atende ali mesmo, com a trava do slot dela na mão, para o prazo não
+    /// vencer no meio (T-888). `me` é quem responde, que costuma ser quem
+    /// recebeu a doação.
+    pub fn take_on(
+        &self,
+        cpu: u32,
+        me: &Thread,
+        answer: impl FnOnce(&mut IpcSlot),
+    ) -> Option<Caller> {
         let mut c = self.caller.lock();
         if !c
             .as_ref()
             .is_some_and(|c| c.0.cpu() == cpu && !c.0.on_cpu())
         {
             return None;
+        }
+        {
+            let mut slot = c.as_ref()?.0.ipc().lock();
+            if !self.awaited_by(&slot) {
+                return None;
+            }
+            answer(&mut slot);
         }
         let caller = c.take();
         drop(c);
@@ -511,7 +586,7 @@ fn close(t: Arc<Thread>, object: *const ()) {
         let here = match &slot.blocked {
             Blocked::Send(ep) | Blocked::Recv(ep, ..) => ep.as_ptr().cast::<()>() == object,
             Blocked::Reply(reply) => reply.as_ptr().cast::<()>() == object,
-            Blocked::Notify(_) | Blocked::Futex(_) | Blocked::None => false,
+            Blocked::Notify(_) | Blocked::Futex(_) | Blocked::Taken(_) | Blocked::None => false,
         };
         if !here {
             return;
@@ -552,11 +627,19 @@ impl Drop for Reply {
 /// Interrompe a espera de IPC de `t` com `why` (prazo vencido): tira-a da
 /// fila ou do `Reply` e solta a mensagem de saída. Falso se `t` não estava
 /// bloqueada por IPC ou futex (já foi atendida, ou espera numa notificação); quem chama a acorda se verdadeiro.
+///
+/// Se outra CPU a atende agora ([`Blocked::Taken`]), também é falso: o erro
+/// fica anotado, e quem a atende o aplica se ela ainda fosse esperar.
 pub fn cancel(t: &Arc<Thread>, why: Error) -> bool {
     let (blocked, out) = {
         let mut slot = t.ipc().lock();
-        if matches!(slot.blocked, Blocked::None | Blocked::Notify(_)) {
-            return false;
+        match &mut slot.blocked {
+            Blocked::None | Blocked::Notify(_) => return false,
+            Blocked::Taken(late) => {
+                *late = Some(why);
+                return false;
+            }
+            _ => {}
         }
         slot.result = Err(why);
         (core::mem::take(&mut slot.blocked), slot.out.take())
@@ -572,6 +655,10 @@ pub fn cancel(t: &Arc<Thread>, why: Error) -> bool {
 pub fn cancel_any(t: &Arc<Thread>) -> bool {
     let (blocked, out) = {
         let mut slot = t.ipc().lock();
+        if let Blocked::Taken(late) = &mut slot.blocked {
+            *late = Some(Error::Cancelled);
+            return false;
+        }
         let blocked = core::mem::take(&mut slot.blocked);
         if matches!(blocked, Blocked::None) {
             return false;
@@ -586,8 +673,8 @@ pub fn cancel_any(t: &Arc<Thread>) -> bool {
 fn unblock(t: &Arc<Thread>, blocked: Blocked, out: Option<Outgoing>) -> bool {
     let removed = match blocked {
         Blocked::Send(ep) | Blocked::Recv(ep, ..) => {
-            // Fora da fila (outra CPU já a tirou e a atende), segue a regra
-            // de sempre do prazo: quem chama a acorda.
+            // Fora da fila (outra CPU a tirou depois do cancelamento, e a
+            // pulou), quem chama ainda a acorda.
             if let Some(ep) = ep.upgrade() {
                 ep.remove(t);
             }
@@ -601,7 +688,7 @@ fn unblock(t: &Arc<Thread>, blocked: Blocked, out: Option<Outgoing>) -> bool {
         }
         Blocked::Notify(n) => n.upgrade().is_some_and(|n| n.remove(t)),
         Blocked::Futex(key) => FUTEXES.remove(key, t),
-        Blocked::None => false,
+        Blocked::Taken(_) | Blocked::None => false,
     };
     // O que a mensagem segura morre fora das travas.
     drop(out);
