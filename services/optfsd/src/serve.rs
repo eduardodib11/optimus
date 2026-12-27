@@ -81,6 +81,8 @@ pub struct Server {
     pub volume: Option<Volume>,
     ep: Handle,
     files: [Option<Open>; MAX_FILES],
+    /// A vaga do `open` do pedido em atendimento.
+    opened: Option<usize>,
     generation: u32,
     grants: Vec<Grant>,
     list: [u8; LIST_BYTES],
@@ -144,6 +146,7 @@ impl Server {
             volume,
             ep,
             files: [const { None }; MAX_FILES],
+            opened: None,
             generation: 0,
             grants: Vec::new(),
             list: [0; LIST_BYTES],
@@ -185,7 +188,8 @@ impl Server {
         let found = read_tx(v, |fs, tx| match resolve(fs, tx, ROOT_DIR, &grant.path) {
             Ok((obj, ObjKind::Dir)) => Ok(Some(obj)),
             Err(Fail::NotFound) => Ok(None),
-            Ok(_) => Err(Fail::NotFound),
+            // Um arquivo no lugar da pasta não é uma pasta que falta.
+            Ok(_) => Err(Fail::NotDir),
             Err(e) => Err(e),
         })?;
         let root = match found {
@@ -201,6 +205,18 @@ impl Server {
         match self.folder(ctx)? {
             (v, root, true) => Ok((v, root)),
             _ => Err(FsError::ReadOnly),
+        }
+    }
+
+    /// A resposta do pedido atendido foi entregue? Um `open` que não chegou a
+    /// quem pediu deixa a vaga: ele desistiu (ou morreu) sem o endpoint, e
+    /// não tem como fechar o arquivo.
+    pub fn settle(&mut self, delivered: bool) {
+        if let Some(slot) = self.opened.take()
+            && !delivered
+            && let Some(f) = self.files[slot].take()
+        {
+            let _ = ostd::cap::delete(f.cap);
         }
     }
 
@@ -266,6 +282,7 @@ impl Directory for Server {
             cap,
             region: None,
         });
+        self.opened = Some(slot);
         Ok(u64::from(cap.raw()))
     }
 

@@ -372,6 +372,7 @@ impl Archivist<'_> {
             && denied(self, "web.txt") == Err(Denial::Rule)
             && denied(self, "outro.txt").is_ok();
         check("regra e lista do usuario", ok);
+        check("open abandonado", pasta.abandoned_opens(self.s, "listas"));
 
         let write = || write_body("web.txt", "tres\n");
         let new = Body::new(20, &[Arg::Bits(USER), path("n.txt"), text("x")]);

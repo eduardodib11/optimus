@@ -36,3 +36,8 @@ Ignorar um arquivo de regras com defeito afrouxaria a política: um `deny` do us
 - O compilador da OPL entra em execução na TCB. Ele passa a escrever num buffer fixo, sem heap, para a cota do `policyd` não crescer 2 MiB.
 - Ninguém grava na pasta ainda. A gravação (regra proposta pela IA, ADR 0086, item 6, e o domínio que entra na lista depois da confirmação, ADR 0090, item 5) é tarefa à parte, com confirmação física.
 - Os contadores de taxa (`rate`) continuam "talvez": a regra que os usa sempre se aplica.
+
+## Notas de implementação (T-883)
+
+- Quem vier a gravar em `/data/policy` tem de trocar cada arquivo de uma vez. O `policyd` lê em vários pedidos, e um arquivo pela metade, ou vazio entre o `truncate` e o `write`, é uma política válida e mais fraca. O `Directory` ainda não troca um arquivo por outro (`rename` não sobrescreve).
+- Um aviso (`warn`) longo demais para a Faixa nega o passo, como qualquer resumo que não cabe (ADR 0086, item 7).
