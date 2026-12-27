@@ -1,10 +1,11 @@
 //! O serviço `ai-memory` (T-848; ADR 0087): `optimus.memory.Memory@1` para o
 //! `ai-exec` e `optimus.ai.Recall@1` para o planejador. A lógica está na
 //! biblioteca ([`ai_memory`]); aqui ficam o IPC, o `optfs` ([`pasta`]), o
-//! resgate no `policyd` e o relógio.
+//! resgate no `policyd`, o relógio e o codificador ([`codificador`]).
 //!
 //! Uma thread. A memória abre no primeiro pedido com o volume destrancado: até
-//! lá, `Memory@1` responde `Locked` e `Recall@1`, `Unavailable`.
+//! lá, `Memory@1` responde `Locked` e `Recall@1`, `Unavailable`. O índice de
+//! significado é feito aos poucos, um item por volta do laço (T-849).
 
 #![no_std]
 #![no_main]
@@ -12,6 +13,7 @@
 
 extern crate alloc;
 
+mod codificador;
 #[path = "../../../services/fscli/src/fs_cliente.rs"]
 mod fs_cliente;
 mod pasta;
@@ -19,7 +21,10 @@ mod pasta;
 mod policy_cliente;
 
 use ai_memory::fio::{Despacho, Entrada, ID_MEMORY};
-use ai_memory::{Erro, Memoria, servico};
+use ai_memory::hnsw::Vetor;
+use ai_memory::vetores::CANARIO;
+use ai_memory::{Erro, Memoria, Passo, servico};
+use alloc::string::ToString;
 use oai::servidor::{self as ai, AiError};
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
@@ -27,6 +32,7 @@ use ostd::rt::Start;
 use ostd::svc::Session;
 use ostd::vm::{Mapping, SELF};
 
+use codificador::{CONSULTA_NS, Codificador, FUNDO_NS, SemVetor};
 use pasta::Pasta;
 use policy_cliente::RedeemCliente;
 
@@ -42,6 +48,9 @@ const BODY: usize = 4096;
 const POLL: u64 = 1;
 /// Quanto esperar no `Memory@1` antes de olhar o `Recall@1`.
 const IDLE_NS: u64 = 50_000_000;
+/// E entre um trabalho do índice e outro: a prioridade é alta, e o trabalho
+/// não pode tomar a CPU dos outros serviços da IA.
+const INDICE_NS: u64 = 5_000_000;
 /// Quanto esperar o `svcmgr` e o `policyd` num resgate.
 const REDEEM_NS: u64 = 10_000_000_000;
 /// Onde o destino do `Recall@1` é mapeado.
@@ -113,9 +122,51 @@ fn resgata(s: &mut Session, corpo: &[u8], badge: u64) -> Option<u64> {
     ok.then_some(auth)
 }
 
+/// O vetor de uma consulta, se o codificador está em dia.
+fn vetor_da_consulta(
+    memoria: &mut Memoria<Pasta>,
+    cod: &mut Codificador,
+    consulta: &str,
+) -> Option<Vetor> {
+    cod.querido = true;
+    if !memoria.conferido() || !cod.pode() {
+        return None;
+    }
+    cod.vetor(&mut memoria.disco().sessao, consulta, CONSULTA_NS)
+        .ok()
+}
+
+/// Um passo do índice de significado; `false` se não houve o que fazer.
+fn indexa(estado: &mut Estado, cod: &mut Codificador) -> bool {
+    let Estado::Aberta(memoria) = estado else {
+        return false;
+    };
+    if !cod.querido || !cod.pode() {
+        return false;
+    }
+    if !memoria.conferido() {
+        if let Ok(v) = cod.vetor(&mut memoria.disco().sessao, CANARIO, FUNDO_NS) {
+            let _ = memoria.confere(&v);
+        }
+        return true;
+    }
+    let (id, texto) = match memoria.passo() {
+        Passo::Nada => return false,
+        Passo::Ligado => return true,
+        Passo::Codificar(id, texto) => (id, texto.to_string()),
+    };
+    match cod.vetor(&mut memoria.disco().sessao, &texto, FUNDO_NS) {
+        Ok(v) => memoria.indexa(id, &v),
+        Err(SemVetor::Texto) => memoria.recusa(id),
+        Err(SemVetor::Codificador) => {}
+    }
+    true
+}
+
 /// Os itens do `Recall@1` no objeto do planejador.
 struct Lembrar<'m> {
     estado: &'m mut Estado,
+    cod: &'m mut Codificador,
 }
 
 impl ai::Recall for Lembrar<'_> {
@@ -132,8 +183,14 @@ impl ai::Recall for Lembrar<'_> {
         };
         let _ = memoria.expira(agora());
         let capacidade = capacidade.min(MAX_LEMBRANCAS);
-        let (bytes, itens, externos) =
-            servico::lembra(memoria, consulta, maximo, capacidade as usize);
+        let vetor = vetor_da_consulta(memoria, self.cod, consulta);
+        let (bytes, itens, externos) = servico::lembra(
+            memoria,
+            consulta,
+            vetor.as_ref(),
+            maximo,
+            capacidade as usize,
+        );
         if !bytes.is_empty() {
             let len = (bytes.len() as u64).next_multiple_of(4096);
             let objeto = Handle::from_raw(u32::try_from(destino).map_err(|_| AiError::BadRequest)?);
@@ -160,6 +217,7 @@ enum Contrato {
 /// Atende um pedido de `ep`, se houver até `until`.
 fn turno(
     estado: Estado,
+    cod: &mut Codificador,
     contrato: Contrato,
     ep: Handle,
     reply: Handle,
@@ -184,7 +242,7 @@ fn turno(
         Ok(len) => {
             let corpo = &corpo[..len];
             let chamada = (rec.msg.label, rec.badge, corpo, &caps[..n.min(4)]);
-            let (novo, feito) = responde(estado, contrato, chamada, &mut saida);
+            let (novo, feito) = responde(estado, cod, contrato, chamada, &mut saida);
             estado = novo;
             feito
         }
@@ -206,6 +264,7 @@ type Chamada<'a> = (u64, u64, &'a [u8], &'a [u64]);
 /// O rótulo e o tamanho da resposta a uma chamada.
 fn responde(
     estado: Estado,
+    cod: &mut Codificador,
     contrato: Contrato,
     (rotulo, badge, corpo, caps): Chamada<'_>,
     saida: &mut [u8],
@@ -221,6 +280,7 @@ fn responde(
             };
             let mut s = Lembrar {
                 estado: &mut estado,
+                cod,
             };
             ai::despacha_recall(&mut s, 2, &e, saida, &mut []).map(|d| (d.rotulo, d.corpo))
         }
@@ -237,7 +297,10 @@ fn responde(
             .then(|| resgata(estado.sessao(), corpo, badge))
             .flatten();
             let d: Option<Despacho> = match &mut estado {
-                Estado::Aberta(m) => servico::atende(m, agora(), resgatada, &e, saida),
+                Estado::Aberta(m) => {
+                    let vetor = servico::consulta(&e).and_then(|q| vetor_da_consulta(m, cod, &q));
+                    servico::atende(m, agora(), resgatada, vetor.as_ref(), &e, saida)
+                }
                 Estado::Fechada(_) => servico::recusa(motivo.unwrap_or(Erro::Io), &e, saida),
             };
             d.map(|d| (d.rotulo, d.corpo))
@@ -278,20 +341,24 @@ fn main(start: Start) -> ! {
         ostd::thread::exit()
     };
     let mut estado = Estado::Fechada(pasta);
+    let mut cod = Codificador::novo(quota);
+    let mut indexando = false;
     loop {
-        let r = turno(estado, Contrato::Recall, recall, reply, POLL);
+        let r = turno(estado, &mut cod, Contrato::Recall, recall, reply, POLL);
         let Ok((novo, ocupado)) = r else {
             ostd::thread::exit()
         };
         let until = if ocupado {
             POLL
         } else {
-            ostd::time::now_ns().saturating_add(IDLE_NS)
+            let espera = if indexando { INDICE_NS } else { IDLE_NS };
+            ostd::time::now_ns().saturating_add(espera)
         };
-        let r = turno(novo, Contrato::Memory, memory, reply, until);
+        let r = turno(novo, &mut cod, Contrato::Memory, memory, reply, until);
         let Ok((novo, _)) = r else {
             ostd::thread::exit()
         };
         estado = novo;
+        indexando = indexa(&mut estado, &mut cod);
     }
 }

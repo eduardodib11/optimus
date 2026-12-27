@@ -1,4 +1,5 @@
-//! T-848: o `ai-memory` sobre o `optfs`, em dois boots. No primeiro, o volume
+//! T-848 e T-849: o `ai-memory` sobre o `optfs`, em dois boots, com um
+//! codificador de mentira. No primeiro, o volume
 //! nasce numa `data` em branco e o `memoria-teste` grava, procura e esquece; no
 //! segundo, o que foi esquecido não volta do disco.
 
@@ -9,8 +10,20 @@ use crate::{
     boot_scenario, build_test,
 };
 
-/// O `ai-memory` e o cliente que só este cenário leva, em `ai/`.
-pub const MANIFESTS: [&str; 2] = ["memory/manifest.toml", "memoria-teste/teste.toml"];
+/// O `ai-memory`, o cliente e o codificador de mentira que só este cenário
+/// leva, em `ai/`.
+pub const MANIFESTS: [&str; 3] = [
+    "memory/manifest.toml",
+    "memoria-teste/teste.toml",
+    "memoria-teste/embed.toml",
+];
+
+const FALHAS: [&str; 4] = [
+    "okernel: FALTA",
+    "PÂNICO",
+    "memoria-teste: falhou",
+    "ai-memory: falhou",
+];
 
 pub fn run(opts: &Options) -> Result {
     let plain = Options {
@@ -25,16 +38,11 @@ pub fn run(opts: &Options) -> Result {
         ..opts.clone()
     };
     build_test(&plain)?;
-    let boot = |name, markers: &'static [&'static str]| {
+    let boot = |name, markers: &'static [&'static str], forbidden: &'static [&'static str]| {
         let sc = Scenario {
             name,
             markers,
-            forbidden: &[
-                "okernel: FALTA",
-                "PÂNICO",
-                "memoria-teste: falhou",
-                "ai-memory: falhou",
-            ],
+            forbidden,
             rounds: None,
             hello: false,
             key: None,
@@ -49,9 +57,11 @@ pub fn run(opts: &Options) -> Result {
             "memória: grava, procura e esquece",
             &[
                 "optfs: volume criado",
+                "memoria-teste: achou pelo significado",
                 "memoria-teste: gravou, achou e esqueceu",
                 "okernel: root terminou",
             ],
+            &FALHAS,
         )?;
         DISK_MODE.store(DISK_KEEP, Ordering::SeqCst);
         CONSOLE_MODE.store(3, Ordering::SeqCst);
@@ -59,8 +69,17 @@ pub fn run(opts: &Options) -> Result {
             "memória: o esquecido não volta depois de reiniciar",
             &[
                 "optfs: volume montado",
+                "memoria-teste: o índice voltou do disco",
                 "memoria-teste: depois de reiniciar, o esquecido não voltou",
                 "okernel: root terminou",
+            ],
+            // O vetor do item vem do disco: nada é codificado de novo.
+            &[
+                "okernel: FALTA",
+                "PÂNICO",
+                "memoria-teste: falhou",
+                "ai-memory: falhou",
+                "embed-teste: codificou o armazém",
             ],
         )
     };

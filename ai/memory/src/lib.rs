@@ -1,5 +1,5 @@
-//! A memória da IA (ADR 0087; T-848): episódica e perfil, busca por palavras e
-//! esquecimento de verdade. Só a lógica: o disco é um [`Disco`], que o serviço
+//! A memória da IA (ADR 0087; T-848 e T-849): episódica e perfil, busca por
+//! palavras e por significado e esquecimento de verdade. Só a lógica: o disco é um [`Disco`], que o serviço
 //! implementa sobre o `optfs` e os testes, sobre um volume simulado.
 //!
 //! Os itens ficam todos na memória do processo, até [`MAX_ITENS`] itens e
@@ -20,16 +20,21 @@ pub mod busca;
 #[path = "memory_servidor.rs"]
 pub mod fio;
 pub mod formato;
+pub mod hnsw;
 pub mod servico;
 #[cfg(test)]
 mod testes;
+pub mod vetores;
 
+use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use oai::itens::{Tipo, etiqueta};
 
 use formato::{CABECA, Item, MAX_FONTE, MAX_TEXTO};
+use hnsw::Vetor;
+use vetores::Indice;
 
 /// Maior segmento: uma regravação cabe numa escrita só.
 pub const MAX_SEGMENTO: usize = 60 * 1024;
@@ -45,6 +50,8 @@ pub const DIAS: u16 = 90;
 /// Maior prazo que se pode pedir.
 pub const MAX_DIAS: u16 = 3650;
 const DIA_NS: i64 = 86_400_000_000_000;
+/// Peso das posições na junção das duas buscas.
+const RRF: u64 = 60;
 
 /// Por que o disco não fez o pedido.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +126,22 @@ pub trait Disco {
     /// # Errors
     /// [`Falha`].
     fn grava_config(&mut self, dados: &[u8]) -> Result<(), Falha>;
+    /// Até `max` bytes do arquivo do índice a partir de `em`; vazio se não há
+    /// arquivo ou ele acabou.
+    ///
+    /// # Errors
+    /// [`Falha`].
+    fn le_indice(&mut self, em: usize, max: usize) -> Result<Vec<u8>, Falha>;
+    /// Grava no arquivo do índice a partir de `em`, criando-o se preciso.
+    ///
+    /// # Errors
+    /// [`Falha`].
+    fn grava_indice(&mut self, em: usize, dados: &[u8]) -> Result<(), Falha>;
+    /// Apaga o arquivo do índice, se houver.
+    ///
+    /// # Errors
+    /// [`Falha`].
+    fn apaga_indice(&mut self) -> Result<(), Falha>;
     /// Apaga os snapshots automáticos da IA, que ainda teriam o que se esquece
     /// (ADR 0087, item 10).
     ///
@@ -183,6 +206,20 @@ pub struct Memoria<D: Disco> {
     proximo_seg: u32,
     proximo_id: u64,
     config: Config,
+    indice: Indice,
+    /// Itens que o codificador recusou: ficam só na busca por palavras.
+    sem_vetor: Vec<u64>,
+}
+
+/// O que falta fazer no índice de significado.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Passo<'a> {
+    /// Nada, ou o codificador ainda não foi conferido.
+    Nada,
+    /// Um vetor lido do disco entrou no grafo; pode haver mais.
+    Ligado,
+    /// O texto deste item precisa de um vetor.
+    Codificar(u64, &'a str),
 }
 
 fn peso(i: &Item) -> usize {
@@ -215,6 +252,8 @@ impl<D: Disco> Memoria<D> {
             proximo_seg: 1,
             proximo_id: 1,
             config: Config::default(),
+            indice: Indice::default(),
+            sem_vetor: Vec::new(),
         };
         match memoria.carrega(agora) {
             Ok(()) => Ok(memoria),
@@ -265,6 +304,9 @@ impl<D: Disco> Memoria<D> {
         for n in sujos {
             self.regrava(n, &[])?;
         }
+        let mut ids: Vec<u64> = self.itens.iter().map(|g| g.item.id).collect();
+        ids.sort_unstable();
+        self.indice = Indice::carrega(&mut self.disco, |id| ids.binary_search(&id).is_ok())?;
         self.expira(agora)
     }
 
@@ -321,8 +363,11 @@ impl<D: Disco> Memoria<D> {
         Ok(())
     }
 
-    /// Tira os itens de `ids`, segmento a segmento.
+    /// Tira os itens de `ids`: primeiro os vetores, depois os segmentos.
     fn remove(&mut self, ids: &[u64]) -> Result<(), Erro> {
+        for &id in ids {
+            self.indice.tira(&mut self.disco, id)?;
+        }
         let mut segs: Vec<u32> = self
             .itens
             .iter()
@@ -484,9 +529,52 @@ impl<D: Disco> Memoria<D> {
         itens
     }
 
-    /// Os itens que têm palavra da consulta, do melhor para o pior.
+    /// Confere o codificador de agora pelo vetor de [`vetores::CANARIO`];
+    /// até lá a busca é só por palavras.
+    ///
+    /// # Errors
+    /// [`Erro`] do disco.
+    pub fn confere(&mut self, canario: &Vetor) -> Result<(), Erro> {
+        Ok(self.indice.confere(&mut self.disco, canario)?)
+    }
+
+    /// O codificador já foi conferido: vale fazer o vetor de uma consulta.
     #[must_use]
-    pub fn procura(&self, consulta: &str) -> Vec<&Item> {
+    pub fn conferido(&self) -> bool {
+        self.indice.conferido()
+    }
+
+    /// O próximo trabalho do índice, o item mais novo primeiro.
+    pub fn passo(&mut self) -> Passo<'_> {
+        if !self.indice.conferido() {
+            return Passo::Nada;
+        }
+        if self.indice.liga_um() {
+            return Passo::Ligado;
+        }
+        let falta = self
+            .itens
+            .iter()
+            .rev()
+            .map(|g| &g.item)
+            .find(|i| !self.indice.tem(i.id) && !self.sem_vetor.contains(&i.id));
+        falta.map_or(Passo::Nada, |i| Passo::Codificar(i.id, &i.texto))
+    }
+
+    /// Guarda o vetor de um item, se ele ainda existe.
+    pub fn indexa(&mut self, id: u64, v: &Vetor) {
+        if self.itens.iter().any(|g| g.item.id == id) {
+            self.indice.poe(&mut self.disco, id, v);
+        }
+    }
+
+    /// O codificador não aceita este item: não pede de novo.
+    pub fn recusa(&mut self, id: u64) {
+        self.sem_vetor.push(id);
+    }
+
+    /// Os itens que têm palavra da consulta, do melhor para o pior.
+    fn por_palavras(&self, consulta: &str) -> Vec<&Item> {
         let textos = self.itens.iter().map(|g| g.item.texto.as_str());
         let mut achados: Vec<(u64, &Item)> = busca::notas(consulta, textos)
             .into_iter()
@@ -497,14 +585,40 @@ impl<D: Disco> Memoria<D> {
         achados.into_iter().take(MAX_LISTA).map(|a| a.1).collect()
     }
 
+    /// A busca (ADR 0087, item 8): por palavras e, com o vetor da consulta,
+    /// também por significado. As duas filas se juntam pela posição de cada
+    /// item nelas, do melhor para o pior.
+    #[must_use]
+    pub fn procura(&self, consulta: &str, vetor: Option<&Vetor>) -> Vec<&Item> {
+        let palavras = self.por_palavras(consulta);
+        let parecidos = vetor.map(|v| self.indice.parecidos(v)).unwrap_or_default();
+        if parecidos.is_empty() {
+            return palavras;
+        }
+        let mut notas: BTreeMap<u64, u64> = BTreeMap::new();
+        for fila in [palavras.iter().map(|i| i.id).collect(), parecidos] {
+            for (pos, id) in (0u64..).zip(Vec::<u64>::into_iter(fila)) {
+                *notas.entry(id).or_default() += (1 << 32) / (RRF + pos);
+            }
+        }
+        let mut achados: Vec<(u64, &Item)> = self
+            .itens
+            .iter()
+            .filter_map(|g| notas.get(&g.item.id).map(|&n| (n, &g.item)))
+            .collect();
+        achados.sort_unstable_by_key(|(nota, i)| core::cmp::Reverse((*nota, i.data, i.id)));
+        achados.into_iter().take(MAX_LISTA).map(|a| a.1).collect()
+    }
+
     /// O que o planejador pode lembrar (ADR 0087, item 3): até `max` itens sem
     /// `EXTERNAL`, primeiro os da busca e depois o perfil, que vale para todo
     /// pedido; e quantos itens externos a busca achou e ficaram de fora.
     #[must_use]
-    pub fn lembra(&self, consulta: &str, max: usize) -> (Vec<&Item>, u32) {
+    pub fn lembra(&self, consulta: &str, vetor: Option<&Vetor>, max: usize) -> (Vec<&Item>, u32) {
         let externo = |i: &Item| i.etiquetas & etiqueta::EXTERNAL != 0;
+        let achados = self.procura(consulta, vetor);
         let (fora, mut itens): (Vec<&Item>, Vec<&Item>) =
-            self.procura(consulta).into_iter().partition(|i| externo(i));
+            achados.into_iter().partition(|i| externo(i));
         let perfil = self
             .lista()
             .into_iter()
