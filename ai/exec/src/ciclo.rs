@@ -19,18 +19,18 @@ use oai::contexto::{self, Especie, Registro};
 use ops::{Data, Env, Labels, Plan, Reason, Value};
 
 use crate::executor::{Estado, Execucao, Feito, Parada};
-use crate::mundo::{MAX_EPISODIO, Modelo, Mundo, Queda, Trabalho, Volta, motivo_da_ia};
+use crate::mundo::{MAX_EPISODIO, Modelo, Mundo, Queda, Trabalho, motivo_da_ia};
 use crate::painel::{corta, decimal, id_do_cartao, por_extenso};
-use crate::ponte::{Ponte, data_texto};
+use crate::ponte::{Chamada, Ponte, data_texto};
 
 /// Pedidos que dá para desfazer: os snapshots que o `optfs` guarda
 /// (ADR 0083, item 5).
 const DESFAZIVEIS: usize = 8;
 /// O que o cartão diz quando o pedido pode ser desfeito.
 const VOLTAR: &str = " Para voltar atrás, diga \"desfazer\" na Conversa (F2).";
-/// A ferramenta do registro de um desfazer no `auditd`.
+/// A ferramenta que devolve a pasta; nenhum plano a chama.
 const DESFAZ: &str = "files.undo";
-/// Bytes do pedido na pergunta e na resposta do desfazer.
+/// Bytes do pedido no cartão e na resposta do desfazer.
 const TITULO: usize = 200;
 /// Replanejamentos de um pedido.
 const REPLANOS: usize = 3;
@@ -299,66 +299,93 @@ impl Condutor {
         }
     }
 
-    /// O usuário pediu para desfazer: pergunta antes, porque a pasta inteira
-    /// volta, com o que mudou depois.
+    /// O usuário pediu para desfazer. Quem pergunta é a Faixa, com a hora do
+    /// estado guardado: a pasta inteira volta, com o que mudou depois (ADR
+    /// 0100, item 2).
     fn desfaz<M: Mundo>(&mut self, mundo: &mut M, estado: &mut Estado) -> Desfecho {
+        const SUMIU: &str = "o estado de antes desse pedido não está mais guardado";
         let Some(u) = self.desfaziveis.back() else {
             return Desfecho::dito("Não há ação da IA em arquivos para desfazer.");
         };
-        let questao = format!(
-            "Desfazer \"{}\"?\n\nA sua pasta volta ao que era antes desse pedido. O que \
-             mudou nela depois, mesmo por você, também volta.",
-            u.pedido
-        );
-        let (foto, de_fora) = (u.foto, u.de_fora);
-        let pedido = u.pedido.clone();
+        let (foto, pedido) = (u.foto, u.pedido.clone());
+        let de_onde = if u.de_fora {
+            Labels::USER.union(Labels::EXTERNAL)
+        } else {
+            Labels::USER
+        };
+        let hora = match mundo.quando(foto) {
+            Ok(Some(hora)) => hora,
+            Ok(None) => {
+                self.desfaziveis.pop_back();
+                return Desfecho::falha(SUMIU);
+            }
+            Err(_) => return Desfecho::falha("o serviço de arquivos não está disponível"),
+        };
+        let Some(f) = catalogo::ferramenta(DESFAZ) else {
+            return Desfecho::falha("esta imagem não sabe desfazer");
+        };
+        // `undo_to(auth, snapshot, made)`: três campos de 8 bytes.
+        let corpo = [0, foto, hora.cast_unsigned()].map(u64::to_le_bytes);
+        let mut chamada = Chamada {
+            corpo: corpo.concat(),
+            etiquetas: alloc::vec![Labels::SYSTEM.bits(); 2],
+        };
+        // Antes do número da autorização: é o hash que o `policyd` grava.
+        let pedido_hash = hash(&chamada.corpo);
+        // O cartão leva a espera e o resultado à Tarefa.
+        estado.cartao.plano("desfazer", Confianca::Nenhuma);
+        estado.cartao.passo(&format!("Desfaz: \"{pedido}\""));
         let mut host = Execucao {
             mundo,
             ponte: &self.ponte,
             estado,
         };
-        match host.pergunte(&questao, de_fora) {
-            Ok(true) => {}
-            Ok(false) => return Desfecho::dito("Nada foi desfeito."),
-            Err(f) => return Desfecho::da_parada(&f.error),
-        }
-        // O cartão leva o resultado à Tarefa, onde o usuário respondeu.
-        host.estado.cartao.plano("desfazer", Confianca::Nenhuma);
-        let volta = mundo.desfaz(foto);
-        // O registro da ação, como o de um passo (T-892). O hash é o dos
-        // argumentos do `Files.undo`.
-        let de_onde = if de_fora {
-            Labels::USER.union(Labels::EXTERNAL)
-        } else {
-            Labels::USER
+        let mut saida = Vec::new();
+        let r = host.autoriza(f, de_onde, &chamada).and_then(|auth| {
+            chamada.autoriza(auth);
+            host.liga_e_chama(f, &chamada.corpo, &mut saida)
+        });
+        let r = match r {
+            Ok(r) => r,
+            Err(p) => {
+                host.estado.cartao.situacao(&p.error.to_string());
+                return Desfecho::da_parada(&p.error);
+            }
         };
-        let terminou = match volta {
-            Ok(Volta::Feita) => Passou::Feito,
-            // `FilesError::NotFound` mais um.
-            Ok(Volta::Sumiu) => Passou::Falhou(2),
-            Ok(Volta::Recusada) | Err(Queda::Ausente) => Passou::Falhou(0),
-            Err(Queda::SemResposta) => Passou::Incerto,
-        };
-        let pedido_hash = hash(&foto.to_le_bytes());
-        mundo.anota(DESFAZ, de_onde.bits(), pedido_hash, terminou);
-        match volta {
-            Ok(Volta::Feita) => {
-                self.desfaziveis.pop_back();
+        // Os dois bits de cima do rótulo: 0 é sucesso; 1, um `FilesError`.
+        let (terminou, situacao, desfecho) = match (r.map(|r| r >> 62), saida.first()) {
+            (Ok(0), _) => (
+                Passou::Feito,
+                "feito",
                 Desfecho {
                     forma: Forma::Plano,
                     ..Desfecho::dito(&format!("Desfeito: \"{pedido}\"."))
-                }
-            }
-            Ok(Volta::Sumiu) => {
-                self.desfaziveis.pop_back();
-                Desfecho::falha("o estado de antes desse pedido não está mais guardado")
-            }
-            Ok(Volta::Recusada) => Desfecho::falha("o serviço de arquivos recusou"),
-            Err(Queda::Ausente) => Desfecho::falha("o serviço de arquivos não está disponível"),
-            Err(Queda::SemResposta) => {
-                Desfecho::falha("o serviço de arquivos não respondeu: não sei se a pasta voltou")
-            }
+                },
+            ),
+            // `NotFound`: saiu da fila enquanto a Faixa perguntava.
+            (Ok(1), Some(1)) => (Passou::Falhou(2), "falhou", Desfecho::falha(SUMIU)),
+            (Ok(_), codigo) => (
+                Passou::Falhou(codigo.map_or(0, |c| c.saturating_add(1))),
+                "falhou",
+                Desfecho::falha("o serviço de arquivos recusou"),
+            ),
+            (Err(Queda::Ausente), _) => (
+                Passou::Falhou(0),
+                "falhou",
+                Desfecho::falha("o serviço de arquivos não está disponível"),
+            ),
+            (Err(Queda::SemResposta), _) => (
+                Passou::Incerto,
+                "sem resposta",
+                Desfecho::falha("o serviço de arquivos não respondeu: não sei se a pasta voltou"),
+            ),
+        };
+        host.estado.cartao.situacao(situacao);
+        mundo.anota(DESFAZ, de_onde.bits(), pedido_hash, terminou);
+        if matches!(terminou, Passou::Feito | Passou::Falhou(2)) {
+            self.desfaziveis.pop_back();
         }
+        desfecho
     }
 
     /// Lê e confere um plano; nenhum passo rodou ainda.

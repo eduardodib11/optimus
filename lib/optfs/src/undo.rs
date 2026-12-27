@@ -27,12 +27,17 @@ pub const SNAPSHOT_TTL_SECS: u64 = 7 * 86_400;
 /// de apagar o que a IA guardou apaga todos os que começam assim.
 pub const AI_SNAPSHOT: &str = "ia-";
 
+/// Segundos UTC em que o snapshot da IA foi tirado; 0 se não havia relógio.
+fn made(s: &Snap) -> u64 {
+    let secs = s.name.split('-').nth(1).and_then(|t| t.parse().ok());
+    secs.unwrap_or(0)
+}
+
 /// Se o snapshot já passou do prazo em `now`. Sem hora, na criação ou agora,
 /// não vence: fica o limite da contagem.
 fn expired(s: &Snap, now: Option<u64>) -> bool {
-    let made = s.name.split('-').nth(1).and_then(|t| t.parse().ok());
-    match (made, now) {
-        (Some(made @ 1_u64..), Some(now)) => now.saturating_sub(made) > SNAPSHOT_TTL_SECS,
+    match (made(s), now) {
+        (made @ 1.., Some(now)) => now.saturating_sub(made) > SNAPSHOT_TTL_SECS,
         _ => false,
     }
 }
@@ -208,23 +213,40 @@ impl<IO: BlockIo, H: Sha256> Store<IO, H> {
         self.write(salt, |fs, tx| fs.snapshot(tx, &name))
     }
 
-    /// Devolve a pasta `folder` ao que era no snapshot `id`. Antes guarda o
-    /// estado atual e devolve o número dele: desfazer também se desfaz.
+    /// O snapshot `id` da IA, se ainda vale.
+    fn ai_target(&mut self, now: Option<u64>, id: u64) -> Result<Snap, StoreError> {
+        let mut all = self.ai_snapshots()?.into_iter();
+        let found = all.find(|s| s.id == id && !expired(s, now));
+        Ok(found.ok_or(FsError::NotFound)?)
+    }
+
+    /// Quando o snapshot `id` foi tirado, em segundos UTC; 0 se não havia
+    /// relógio.
     ///
     /// # Errors
     /// [`FsError::NotFound`] se `id` não é um snapshot da IA que ainda vale.
+    pub fn ai_snapshot_time(&mut self, now: Option<u64>, id: u64) -> Result<u64, StoreError> {
+        self.ai_target(now, id).map(|s| made(&s))
+    }
+
+    /// Devolve a pasta `folder` ao que era no snapshot `id`, tirado em `at`: a
+    /// hora é o que o usuário leu na pergunta (ADR 0100, item 2). Antes guarda
+    /// o estado atual e devolve o número dele: desfazer também se desfaz.
+    ///
+    /// # Errors
+    /// [`FsError::NotFound`] se `id` não é um snapshot da IA que ainda vale, ou
+    /// é de outra hora.
     pub fn ai_undo(
         &mut self,
         salt: impl Fn() -> Option<[u8; SALT_LEN]>,
         now: Option<u64>,
-        id: u64,
+        (id, at): (u64, u64),
         folder: &str,
     ) -> Result<u64, StoreError> {
-        let target = self
-            .ai_snapshots()?
-            .into_iter()
-            .find(|s| s.id == id && !expired(s, now))
-            .ok_or(FsError::NotFound)?;
+        let target = self.ai_target(now, id)?;
+        if made(&target) != at {
+            return Err(FsError::NotFound.into());
+        }
         self.prune(&salt, now, SNAPSHOTS_KEPT - 1, Some(id))?;
         let back = self.take_snapshot(&salt, now)?;
         self.write(&salt, |fs, tx| {

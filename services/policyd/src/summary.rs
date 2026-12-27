@@ -34,8 +34,10 @@ enum Part {
     Url(&'static str),
     /// O argumento numérico com este nome.
     Number(&'static str),
+    /// O instante com este nome, na hora do relógio da Faixa.
+    Moment(&'static str),
 }
-use Part::{Number, Say, Text, Url};
+use Part::{Moment, Number, Say, Text, Url};
 
 /// O modelo de cada ferramenta R2 e R3. Sem modelo não há confirmação; um
 /// teste cobra que todo argumento do plano apareça.
@@ -54,6 +56,11 @@ fn template(tool: &str) -> &'static [Part] {
             Say("Passar a confiar em arquivo de fora: "),
             Text("path"),
             Say("."),
+        ],
+        "files.undo" => &[
+            Say("Voltar a sua pasta ao que era "),
+            Moment("made"),
+            Say(". O que mudou depois também volta."),
         ],
         "files.write" => &[
             Say("Trocar o conteúdo de "),
@@ -91,7 +98,7 @@ pub enum Reader {
 pub fn shown(tool: &str) -> Vec<&'static str> {
     let names = template(tool).iter().filter_map(|p| match p {
         Say(_) => None,
-        Text(n) | Url(n) | Number(n) => Some(*n),
+        Text(n) | Url(n) | Number(n) | Moment(n) => Some(*n),
     });
     names.collect()
 }
@@ -167,7 +174,7 @@ fn shown_text<'a>(part: &Part, args: &Args<'a>, reader: Reader) -> Option<(&'a s
                 Reader::Log => (&url[..server], server),
             })
         }
-        Say(_) | Number(_) => None,
+        Say(_) | Number(_) | Moment(_) => None,
     }
 }
 
@@ -241,6 +248,25 @@ fn put(w: &mut dyn Write, text: &str, keep: impl Fn(usize, usize) -> bool) -> fm
     Ok(())
 }
 
+/// Escreve um instante, em segundos UTC, como a Faixa mostra a hora. Zero é
+/// sem relógio.
+fn moment(w: &mut dyn Write, secs: i64) -> fmt::Result {
+    let secs = match u64::try_from(secs) {
+        Ok(0) => return w.write_str("antes, sem hora marcada"),
+        secs => secs.map_err(|_| fmt::Error)?,
+    };
+    let (days, minute) = (secs / 86_400, secs % 86_400 / 60);
+    // Calendário civil a partir de 0000-03-01, em eras de 400 anos.
+    let doe = (days + 719_468) % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let (hour, minute) = (minute / 60, minute % 60);
+    write!(w, "em {day:02}/{month:02} às {hour:02}:{minute:02}")
+}
+
 /// Escreve o resumo com `rooms` caracteres para cada texto; sem eles, só o
 /// que é fixo (e as aspas).
 fn render(
@@ -258,6 +284,10 @@ fn render(
             Say(s) => w.write_str(s)?,
             Number(name) => match args.get(name).map(|a| a.value) {
                 Some(Value::Number(v)) if v.scale == 0 => write!(w, "{}", v.mantissa)?,
+                _ => return Err(fmt::Error),
+            },
+            Moment(name) => match args.get(name).map(|a| a.value) {
+                Some(Value::Number(v)) if v.scale == 0 => moment(w, v.mantissa)?,
                 _ => return Err(fmt::Error),
             },
             Text(_) | Url(_) => {

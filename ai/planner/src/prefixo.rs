@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use catalogo::{FERRAMENTAS, Param, SUFIXO_HORA, Tipo, campo_do_plano};
+use catalogo::{Param, SUFIXO_HORA, Tipo, campo_do_plano};
 
 use crate::BYTES_POR_TOKEN;
 
@@ -76,7 +76,7 @@ fn tipo(t: &Tipo, fundo: u8, out: &mut String) {
 #[must_use]
 pub fn catalogo() -> String {
     let mut out = String::new();
-    for f in FERRAMENTAS {
+    for f in catalogo::do_plano() {
         let _ = write!(out, "{}(", f.nome);
         let params: Vec<&Param> = f.params.iter().filter(|p| p.do_plano()).collect();
         for (i, p) in params.iter().enumerate() {

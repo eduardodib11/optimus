@@ -16,7 +16,7 @@ pub(super) const MANIFESTS: [&str; 7] = [
 
 /// O que os planos mudam, uma vez cada: nenhuma queda repete um passo. O
 /// `arquivos` só escreve isto na serial.
-const FEITOS: [&str; 8] = [
+const FEITOS: [&str; 7] = [
     "criou notas/a.txt",
     "criou notas/b.txt",
     "jogou fora notas/a.txt",
@@ -24,7 +24,6 @@ const FEITOS: [&str; 8] = [
     "criou resumo.txt",
     "criou cai.txt",
     "criou morre.txt",
-    "desfez 1",
 ];
 
 /// Plano válido executa; plano inválido não executa nenhum passo; queda no meio,

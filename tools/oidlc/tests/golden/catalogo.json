@@ -537,6 +537,53 @@
       }
     },
     {
+      "nome": "files.undo",
+      "descricao": "Volta a pasta do usuário a um estado guardado",
+      "risco": "R3",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "snapshot": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 18446744073709551615
+          },
+          "made": {
+            "tipo": "integer",
+            "descricao": "nanossegundos desde 1970-01-01 UTC"
+          }
+        },
+        "obrigatorios": [
+          "snapshot",
+          "made"
+        ],
+        "adicionais": false
+      },
+      "saida": {
+        "tipo": "integer",
+        "minimo": 0,
+        "maximo": 18446744073709551615
+      },
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "AlreadyExists",
+          "NotDirectory",
+          "TooLarge",
+          "Denied",
+          "Io",
+          "BadPath",
+          "IsDirectory",
+          "NotEmpty",
+          "NotText",
+          "NoSpace"
+        ]
+      }
+    },
+    {
       "nome": "files.write",
       "descricao": "Troca o conteúdo de um arquivo",
       "risco": "R2",

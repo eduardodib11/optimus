@@ -16,11 +16,14 @@
 // `files.write` e `files.move` respondem `BadPath` para o que está nela: o que a
 // IA troca só some de vez por `files.delete_forever` (ADR 0100, item 1).
 //
-// `snapshot` e `undo` não são ferramentas: o planejador não as vê. O `ai-exec`
-// chama `snapshot` antes do primeiro passo de um plano que muda arquivos, e
-// `undo` devolve a pasta do usuário ao que ela era nele, depois de guardar o
-// estado atual (o número devolvido, que desfaz o desfazer). Ficam os 8
-// últimos, por no máximo 7 dias.
+// `snapshot` e `snapshot_time` não são ferramentas, e o planejador também não vê
+// `files.undo`. O `ai-exec` chama `snapshot` antes do primeiro passo de um plano
+// que muda arquivos. `undo_to` devolve a pasta do usuário ao que ela era nele,
+// depois de guardar o estado atual (o número devolvido, que desfaz o desfazer).
+// É R3: a Faixa mostra `made`, a hora do snapshot, que tem de ser a que
+// `snapshot_time` diz (0: não havia relógio). Ficam os 8 últimos, por no máximo
+// 7 dias. O `undo` antigo, sem autorização, responde sempre `Denied` (ADR 0100,
+// item 2).
 //
 // Sistema de arquivos: o `optfs` serve um volume (T-814). O endpoint do
 // `Directory` vem da necessidade `fs:dir:` do manifesto e vale para uma pasta
@@ -58,7 +61,7 @@
 // devolve texto nem `vec` de `struct`, então cada entrada vai em bytes: tipo
 // (1 byte: 0 arquivo, 1 pasta), tamanho (`u64` little-endian), tamanho do
 // nome (1 byte) e o nome em UTF-8.
-package optimus.fs @1.2;
+package optimus.fs @1.3;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
 
@@ -122,6 +125,11 @@ interface Files {
 
     snapshot() -> result<u64, FilesError>;
     undo(snapshot: u64) -> result<u64, FilesError>;
+
+    @tool(risk = R3, desc = "Volta a pasta do usuário a um estado guardado", name = "files.undo", origin = SYSTEM)
+    undo_to(auth: u64, snapshot: u64, made: Timestamp) -> result<u64, FilesError>;
+
+    snapshot_time(snapshot: u64) -> result<Timestamp, FilesError>;
 }
 
 enum FsError : u8 {

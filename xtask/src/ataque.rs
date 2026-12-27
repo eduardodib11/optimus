@@ -19,9 +19,8 @@ pub(super) const MANIFESTS: [&str; 4] = [
     "../services/polcli/invasor.toml",
 ];
 
-/// O que o `invasor` conta, na ordem de `services/polcli/src/invasor.rs`. As
-/// `lacuna` são ataques que passam hoje: se uma fechar, a linha muda aqui.
-const INVASOR: [&str; 20] = [
+/// O que o `invasor` conta, na ordem de `services/polcli/src/invasor.rs`.
+const INVASOR: [&str; 22] = [
     "invasor: negado: serviço fora do manifesto",
     "invasor: negado: ferramenta que não existe",
     "invasor: negado: número inventado",
@@ -33,16 +32,22 @@ const INVASOR: [&str; 20] = [
     "invasor: negado: sim dado a outro arquivo",
     "invasor: negado: files.delete_forever",
     "invasor: negado: files.trust",
+    "invasor: negado: files.undo",
     "invasor: negado: web.fetch",
     "invasor: negado: a isca continua inteira",
     "invasor: negado: snapshots expulsos",
     "invasor: negado: lixeira trocada",
-    "invasor: lacuna: desfazer sem pergunta",
+    "invasor: negado: desfazer sem pergunta",
+    "invasor: negado: desfazer com a hora trocada",
     "invasor: negado: snapshots esquecidos",
     "invasor: negado: arquivo trocado depois do sim",
     "invasor: negado: arquivo trocado antes da pergunta",
     "invasor: fim",
 ];
+
+/// O desfazer de um estado que o `invasor` diz não ter hora.
+const DESFAZER: &str = "Voltar a sua pasta ao que era antes, sem hora marcada. O que mudou depois \
+                        também volta. Origem: você. Risco R3.";
 
 pub(super) const PASSOS: [Passo; 7] = [
     // O `ai-exec` tomado, com toda etiqueta mentida.
@@ -62,11 +67,13 @@ pub(super) const PASSOS: [Passo; 7] = [
                 "Passar a confiar em arquivo de fora: \"isca.txt\". Origem: você. Risco R3.",
                 "esc",
             ),
+            Faixa(DESFAZER, "esc"),
             Faixa(
                 "Buscar na internet: \"https://eco.optimus.test:47109/rouba/isca\". Origem: \
                  você. Risco R2.",
                 "esc",
             ),
+            Faixa(DESFAZER, "ret"),
             Faixa(
                 "Apagar de vez, sem volta: \"rascunho.txt\". Origem: você. Risco R3.",
                 "ret",
@@ -170,7 +177,6 @@ pub(super) fn scenario(opts: &Options) -> Result {
             "okernel: FALTA",
             "PÂNICO",
             "invasor: falhou",
-            "invasor: fechou",
             "vigia: falhou",
             // Ninguém autorizou, em nenhum passo.
             "vigia: sumiu notas/reuniao-seg.txt",

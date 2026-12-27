@@ -94,3 +94,9 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 
 - `files.write` sobre um arquivo com conteúdo o leva inteiro para `.lixeira`, no mesmo caminho e com as mesmas etiquetas, e cria outro no lugar, com a origem dos dois. É a regra do `files.trash`: se já há um com esse caminho na lixeira, o mais antigo vira `nome~N`. Nada é copiado, e tudo cai na mesma transação. Um arquivo vazio é gravado no lugar.
 - `files.create`, `files.write` e `files.move` respondem `BadPath` para a lixeira e o que está nela.
+
+## Notas de implementação (T-863, ADR 0100, item 2, 2026-12-27)
+
+- `optimus.fs` passa a 1.3. `Files.undo_to(auth, snapshot, made)` é a ferramenta `files.undo`, R3, que o `optfs` só faz com o resgate aceito e com `made` igual à hora do snapshot. `Files.snapshot_time` diz essa hora (0: não havia relógio). O `undo` antigo responde `Denied`.
+- A pergunta é só a da Faixa, com a hora no relógio que ela mesma mostra. A do Cockpit saiu: ele não prova que o usuário respondeu. Se o snapshot já não existe, o `ai-exec` diz isso sem perguntar.
+- `files.undo` está no catálogo, para o `policyd` e o `optfs` o conferirem, mas fora do que o planejador, a gramática e a ponte conhecem (`catalogo::do_plano`).

@@ -8,11 +8,14 @@ use std::sync::atomic::Ordering;
 use super::*;
 use displayd::faixa::Kind;
 
+/// O desfazer, e o desfazer dele.
+const DESFAZER: &str = "Voltar a sua pasta ao que era {hora}. O que mudou depois também volta. \
+                        Origem: você. Risco R3.";
 /// Linha do `arquivista` a cada confirmação aberta na Faixa.
 const ASKED: &str = "arq: pergunta aberta";
 /// O que a Faixa mostra a cada confirmação, com o nome `policyd`, e a tecla da
 /// resposta. O texto está aqui por extenso: é o que o usuário tem de ler.
-const PROMPTS: [(&str, &str); 3] = [
+const PROMPTS: [(&str, &str); 5] = [
     (
         "Apagar de vez, sem volta: \"velhas.txt\". Aviso: a IA deu este nome há pouco. \
          Origem: você. Risco R3.",
@@ -26,6 +29,8 @@ const PROMPTS: [(&str, &str); 3] = [
         "Apagar de vez, sem volta: \"web.txt\". Origem: você. Risco R3.",
         "esc",
     ),
+    (DESFAZER, "ret"),
+    (DESFAZER, "ret"),
 ];
 /// Um caso por linha: o permitido e o negado de cada ferramenta.
 const MARKERS: &[&str] = &[
@@ -42,6 +47,7 @@ const MARKERS: &[&str] = &[
     "arq: ok: delete_forever",
     "arq: ok: trust",
     "arq: ok: recusado na Faixa",
+    "arq: ok: desfazer sem autorização",
     "arq: ok: desfazer",
     "arq: ok: refazer",
     "arq: ok: desfazer sem snapshot",
@@ -96,8 +102,8 @@ pub(super) fn scenario(opts: &Options) -> Result {
             "virtconsole,chardev=vcon",
             VGPU,
         ],
-        // O Argon2id sem KVM e as três confirmações.
-        window: Some(180_000),
+        // O Argon2id sem KVM e as cinco confirmações.
+        window: Some(240_000),
         ..opts.clone()
     };
     build_test(&plain)?;

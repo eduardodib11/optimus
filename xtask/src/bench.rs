@@ -313,7 +313,7 @@ pub fn meta() -> Meta {
 
 /// `AAAA-MM-DD` (UTC) de `secs` desde 1970 (algoritmo `civil_from_days`
 /// de Howard Hinnant).
-fn civil_date(secs: u64) -> String {
+pub(super) fn civil_date(secs: u64) -> String {
     let z = i64::try_from(secs / 86_400).unwrap_or(0) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

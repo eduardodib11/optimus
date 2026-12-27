@@ -19,7 +19,7 @@ use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
 use crate::ciclo::{Condutor, Pedido, Tarefa};
 use crate::executor::{ESPERA, PRAZO};
-use crate::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta};
+use crate::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
 
 const SEGUNDO: u64 = 1_000_000_000;
 
@@ -95,6 +95,7 @@ impl Disco for Ram {
 
 const HOJE: i64 = 20_812 * 86_400 * 1_000_000_000;
 
+#[allow(clippy::struct_excessive_bools)]
 struct Falso {
     /// As ferramentas `memory.*` e a episódica são o `ai-memory` de verdade.
     memoria: Memoria<Ram>,
@@ -105,6 +106,8 @@ struct Falso {
     politica: Core<'static>,
     auditoria: bool,
     faixa: Faixa,
+    /// O que a Faixa mostrou.
+    resumos: Vec<String>,
     auth: u64,
     /// O que cada ferramenta responde, na ordem; a última se repete.
     respostas: BTreeMap<&'static str, VecDeque<Resposta>>,
@@ -119,9 +122,10 @@ struct Falso {
     retratos: Option<Vec<usize>>,
     /// Quantas vezes o `retrato` acha o serviço de arquivos fora do ar.
     retrato_fora: usize,
-    /// Os snapshots que o `Files.undo` recebeu, e o que ele responde.
-    desfeitos: Vec<u64>,
-    volta: Volta,
+    /// O `optfs` já descartou os snapshots.
+    sumiram: bool,
+    /// Os snapshots, com a hora, que o `files.undo` recebeu.
+    desfeitos: Vec<(u64, i64)>,
     /// O que cada geração do planejador e do leitor devolve.
     planos: VecDeque<(u16, String, Fim)>,
     leituras: VecDeque<(String, Fim)>,
@@ -155,6 +159,7 @@ impl Falso {
             politica: Core::new(factory()),
             auditoria: true,
             faixa: Faixa::Aceita,
+            resumos: Vec::new(),
             auth: 100,
             respostas: BTreeMap::new(),
             chamadas: Vec::new(),
@@ -162,8 +167,8 @@ impl Falso {
             pedido: [0; 32],
             retratos: Some(Vec::new()),
             retrato_fora: 0,
+            sumiram: false,
             desfeitos: Vec::new(),
-            volta: Volta::Feita,
             planos: VecDeque::new(),
             leituras: VecDeque::new(),
             sem_modelo: false,
@@ -239,6 +244,11 @@ fn atende(c: &mut Condutor, m: &mut Falso, numero: u32, tarefa: Tarefa) {
     );
 }
 
+/// 27/12/2026, 14:05, e um minuto a mais para cada snapshot depois do 101.
+fn hora_do_retrato(id: u64) -> i64 {
+    (1_798_380_300 + 60 * (i64::try_from(id).unwrap() - 101)) * 1_000_000_000
+}
+
 fn comando(corpo: &str) -> Tarefa {
     Tarefa::Plano(format!("plan \"tarefa\" {{ {corpo} }}"))
 }
@@ -284,6 +294,10 @@ impl Mundo for Falso {
             Outcome::Granted(a) => (a, false),
             Outcome::Confirm(a) => (a, true),
         };
+        if esperando {
+            let resumo = self.politica.summary().unwrap().to_string();
+            self.resumos.push(resumo);
+        }
         Ok(Bilhete { auth, esperando })
     }
 
@@ -301,9 +315,8 @@ impl Mundo for Falso {
         Ok(Bilhete { auth, esperando })
     }
 
-    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
-        self.desfeitos.push(id);
-        Ok(self.volta)
+    fn quando(&mut self, id: u64) -> Result<Option<i64>, Queda> {
+        Ok((!self.sumiram).then_some(hora_do_retrato(id)))
     }
 
     fn retrato(&mut self) -> Result<u64, Queda> {
@@ -324,8 +337,11 @@ impl Mundo for Falso {
     ) -> Result<u64, Queda> {
         self.chamadas
             .push(format!("{} {}", f.nome, primeiro_texto(f, corpo)));
-        // Como o serviço de verdade: sem resgate não há ação.
-        if matches!(f.risco, catalogo::Risco::R2 | catalogo::Risco::R3) {
+        // Como o serviço de verdade: sem resgate não há ação. Se a chamada não
+        // sai, a autorização ainda vale.
+        let fila = self.respostas.get(f.nome).and_then(VecDeque::front);
+        let saiu = !matches!(fila, Some(Err(Queda::Ausente)));
+        if saiu && matches!(f.risco, catalogo::Risco::R2 | catalogo::Risco::R3) {
             let auth = u64::from_le_bytes(corpo[..8].try_into().unwrap());
             let hash = policyd::args_hash(corpo).unwrap();
             let mut log = Registra(true);
@@ -333,6 +349,14 @@ impl Mundo for Falso {
                 .politica
                 .redeem(self.agora, auth, f.nome, &hash, 1, &mut log);
             assert!(vale, "{}: autorização não resgatada", f.nome);
+        }
+        if f.nome == "files.undo" {
+            let numero = |i: usize| corpo[i..i + 8].try_into().unwrap();
+            let feito = (
+                u64::from_le_bytes(numero(8)),
+                i64::from_le_bytes(numero(16)),
+            );
+            self.desfeitos.push(feito);
         }
         if f.interface == "optimus.memory.Memory@1" {
             let resgatada = corpo
@@ -1307,11 +1331,12 @@ fn o_snapshot_espera_o_servico_de_arquivos_que_esta_voltando() {
 }
 
 #[test]
-fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
+fn desfazer_pergunta_na_faixa_e_volta_um_pedido_por_vez() {
     let mut c = Condutor::novo();
     let mut m = Falso::novo()
         .responde("files.create", vazia())
-        .responde("files.list", vazia());
+        .responde("files.list", vazia())
+        .responde("files.undo", vazia());
     let desfaz = |c: &mut Condutor, m: &mut Falso| {
         m.texto.clear();
         m.fins.clear();
@@ -1334,32 +1359,71 @@ fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
     );
     pede(&mut c, &mut m, "let l = files.list(folder: \"\")");
 
-    m.responde = Some(r#"{"resposta":"Não"}"#);
-    assert_eq!(desfaz(&mut c, &mut m), "Nada foi desfeito.");
-    assert!(m.desfeitos.is_empty());
-    m.responde = Some(r#"{"resposta":"Sim"}"#);
+    // Quem pergunta é a Faixa, e não o Cockpit (ADR 0100, item 2).
+    m.faixa = Faixa::Recusa;
+    assert!(desfaz(&mut c, &mut m).contains("você não autorizou"));
+    assert!(m.desfeitos.is_empty() && m.aberta.is_none());
+    let faixa = "Voltar a sua pasta ao que era em 27/12 às 14:06. O que mudou depois também \
+                 volta. Origem: sistema, você. Risco R3.";
+    assert_eq!(m.resumos, [faixa]);
+    m.faixa = Faixa::Aceita;
     assert!(desfaz(&mut c, &mut m).starts_with("Desfeito"));
     assert_eq!((m.fim().motivo, m.fim().forma), (Motivo::Fim, Forma::Plano));
     assert!(m.cartao().contains("Desfeito"), "{}", m.cartao());
-    m.volta = Volta::Sumiu;
-    assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
-    assert_eq!(m.desfeitos, [102, 101]);
-    // Cada volta tentada fica no `auditd`; o "Não" não (T-892).
-    let voltas: Vec<_> = m
-        .registros
-        .iter()
-        .filter(|r| r.0 == "files.undo")
-        .map(|r| (r.1, r.2))
-        .collect();
-    let id = |n: u64| optcrypt::blake3::hash(&n.to_le_bytes());
+    let hora = hora_do_retrato(102);
+    assert_eq!(m.desfeitos, [(102, hora)]);
+    // A volta tentada fica no `auditd`, com o hash que o `policyd` gravou.
+    let voltas = m.registros.iter().filter(|r| r.0 == "files.undo");
+    let corpo = [0, 102, hora.cast_unsigned()].map(u64::to_le_bytes);
+    let esperado = optcrypt::blake3::hash(&corpo.concat());
     assert_eq!(
-        voltas,
-        [
-            (id(102), auditd::acoes::Fim::Feito),
-            (id(101), auditd::acoes::Fim::Falhou(2))
-        ]
+        voltas.map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+        [(esperado, Desfecho::Feito)]
     );
+    // Sem o snapshot, nem pergunta.
+    m.sumiram = true;
+    assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
+    assert_eq!((m.resumos.len(), m.desfeitos.len()), (2, 1));
     assert!(desfaz(&mut c, &mut m).starts_with("Não há ação"));
+}
+
+#[test]
+fn desfazer_que_falha_diz_por_que_e_fica_registrado() {
+    for (resposta, motivo, fim) in [
+        (erro(1), "não está mais guardado", Desfecho::Falhou(2)),
+        (erro(6), "recusou", Desfecho::Falhou(7)),
+        (
+            Err(Queda::Ausente),
+            "não está disponível",
+            Desfecho::Falhou(0),
+        ),
+        (
+            Err(Queda::SemResposta),
+            "não sei se a pasta",
+            Desfecho::Incerto,
+        ),
+    ] {
+        let mut c = Condutor::novo();
+        let mut m = Falso::novo()
+            .responde("files.create", vazia())
+            .responde("files.undo", resposta);
+        atende(&mut c, &mut m, 1, comando("files.create(\"a\", \"x\")"));
+        m.texto.clear();
+        m.fins.clear();
+        atende(&mut c, &mut m, 2, Tarefa::Desfazer);
+        assert!(m.texto.contains(motivo), "{}", m.texto);
+        assert_eq!(
+            m.registros.last().map(|r| (r.0, r.2)),
+            Some(("files.undo", fim))
+        );
+    }
+}
+
+#[test]
+fn um_plano_nao_chama_o_desfazer() {
+    let m = Falso::novo().roda(comando("files.undo(1, 0)"));
+    assert!(m.chamadas.is_empty(), "{:?}", m.chamadas);
+    assert_eq!(m.fim().motivo, Motivo::Falha);
 }
 
 #[test]
