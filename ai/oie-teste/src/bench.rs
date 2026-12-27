@@ -27,9 +27,15 @@ ostd::entry!(main);
 const ANEL_VA: u64 = 0x30_0000_0000;
 /// As instruções e o catálogo, como o planejador mandará.
 const SISTEMA: &str = include_str!("../bench-prompt.txt");
-const PERGUNTAS: [&str; 2] = [
+/// A primeira conversa é a fria; as outras cinco reaproveitam o prefixo, e o
+/// `xtask` usa a mediana delas: uma amostra só variava mais que o gate de 5 %.
+const PERGUNTAS: [&str; 6] = [
     "Explique com detalhes, em vários parágrafos, o que um sistema operacional faz.",
     "Conte de um até cinquenta, por extenso, um número por linha.",
+    "Descreva, passo a passo, como um computador liga até mostrar a tela.",
+    "Liste vinte animais brasileiros e diga onde cada um deles vive.",
+    "Escreva uma história curta sobre um farol e o guarda que cuida dele.",
+    "Ensine uma receita de pão caseiro, com os ingredientes e o preparo.",
 ];
 /// Tokens gerados em cada conversa.
 const LIMITE: u32 = 64;

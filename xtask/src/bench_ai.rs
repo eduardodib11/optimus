@@ -80,11 +80,20 @@ pub fn manifestos(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     inputs.push(dir.join(cliente));
 }
 
+/// As conversas do `oie-bench`: a fria e as que reaproveitam o prefixo.
+const CONVERSAS: usize = 6;
+
+/// A do meio; com quantidade par, a de cima.
+fn mediana(mut v: Vec<u64>) -> u64 {
+    v.sort_unstable();
+    v.get(v.len() / 2).copied().unwrap_or(0)
+}
+
 /// O que o convidado e o kernel dizem.
 #[derive(Debug, PartialEq, Eq)]
 struct Medidas {
     /// Por conversa: primeiro token (µs), geração (µs) e tokens gerados.
-    conversas: [(u64, u64, u64); 2],
+    conversas: [(u64, u64, u64); CONVERSAS],
     /// Memória comum: total e menor livre (KiB).
     total_kib: u64,
     livre_kib: u64,
@@ -117,8 +126,12 @@ fn ler(serial: &str) -> Result<Medidas> {
         .filter_map(|l| numero(l, "oie: cache "))
         .map(blocos)
         .sum();
+    let mut conversas = [(0, 0, 0); CONVERSAS];
+    for (n, c) in conversas.iter_mut().enumerate() {
+        *c = conversa(n)?;
+    }
     Ok(Medidas {
-        conversas: [conversa(0)?, conversa(1)?],
+        conversas,
         total_kib: pede("total_kib=")?,
         livre_kib: pede("livre_minima_kib=")?,
         reserva_mib: pede("okernel: reserva de ")?,
@@ -136,20 +149,28 @@ impl Medidas {
         comum + self.pesos_mib + self.cache_mib
     }
 
-    /// Em centésimos: o primeiro token já saiu, então conta um a menos.
-    fn tokens_s_x100(&self, n: usize) -> u64 {
-        let (_, us, tokens) = self.conversas[n];
-        (tokens.saturating_sub(1) * 100_000_000)
-            .checked_div(us)
-            .unwrap_or(0)
+    /// Mediana das conversas com o prefixo reaproveitado, em centésimos: o
+    /// primeiro token já saiu, então conta um a menos.
+    fn tokens_s_x100(&self) -> u64 {
+        let de_cada = self.conversas[1..].iter().map(|&(_, us, tokens)| {
+            (tokens.saturating_sub(1) * 100_000_000)
+                .checked_div(us)
+                .unwrap_or(0)
+        });
+        mediana(de_cada.collect())
+    }
+
+    /// Mediana do primeiro token com o prefixo reaproveitado.
+    fn primeiro_ms(&self) -> u64 {
+        mediana(self.conversas[1..].iter().map(|c| c.0 / 1000).collect())
     }
 }
 
 /// `(nome, valor, maior é melhor)`.
 fn metricas(m: &Medidas, p: &Perfil) -> Vec<(String, u64)> {
     vec![
-        ("tokens_s_x100".into(), m.tokens_s_x100(1)),
-        ("primeiro_token_ms".into(), m.conversas[1].0 / 1000),
+        ("tokens_s_x100".into(), m.tokens_s_x100()),
+        ("primeiro_token_ms".into(), m.primeiro_ms()),
         ("primeiro_token_frio_ms".into(), m.conversas[0].0 / 1000),
         ("pico_mib".into(), m.pico_mib(p.ram_mib)),
     ]
@@ -180,8 +201,8 @@ fn relatorio(
     tokens_prompt: usize,
 ) -> String {
     let marca = |ok: bool| if ok { "dentro" } else { "**fora**" };
-    let ts = m.tokens_s_x100(1);
-    let primeiro = m.conversas[1].0 / 1000;
+    let ts = m.tokens_s_x100();
+    let primeiro = m.primeiro_ms();
     let pico = m.pico_mib(p.ram_mib);
     let mut md = format!(
         "# Desempenho da IA, perfil {} ({})\n\n\
@@ -242,9 +263,9 @@ fn relatorio(
          | Kernel, firmware e processos | {} |\n\n\
          Reserva de páginas grandes: {} MiB; memória comum gerenciada: {} MiB.\n\n\
          ## Como ler\n\n\
-         A primeira conversa calcula o prefixo inteiro; a segunda, do mesmo \
-         cliente, o reaproveita. Os tokens por segundo são os da segunda. O \
-         AVX-512 não entrou: o protótipo da T-823 empatou com o AVX2 no cache \
+         A primeira conversa calcula o prefixo inteiro; as cinco seguintes, do \
+         mesmo cliente, o reaproveitam. O primeiro token e os tokens por \
+         segundo são a mediana dessas cinco. O AVX-512 não entrou: o protótipo da T-823 empatou com o AVX2 no cache \
          e na memória (ADR 0084, item 2). Gate: o pico não pode piorar mais de \
          {GATE_PCT}%; os tempos, o mesmo, só quando a CPU do host é a da base.\n",
         m.pesos_mib,
@@ -349,6 +370,14 @@ mod tests {
         info  oie-bench: c0 geracao_us=2000000 tokens=41\n\
         info  oie-bench: c1 primeiro_us=1500000\n\
         info  oie-bench: c1 geracao_us=4000000 tokens=41\n\
+        info  oie-bench: c2 primeiro_us=1400000\n\
+        info  oie-bench: c2 geracao_us=4000000 tokens=41\n\
+        info  oie-bench: c3 primeiro_us=9000000\n\
+        info  oie-bench: c3 geracao_us=4000000 tokens=41\n\
+        info  oie-bench: c4 primeiro_us=1500000\n\
+        info  oie-bench: c4 geracao_us=4000000 tokens=41\n\
+        info  oie-bench: c5 primeiro_us=1600000\n\
+        info  oie-bench: c5 geracao_us=4000000 tokens=41\n\
         info  oie-bench: total_kib=204800\n\
         info  oie-bench: livre_minima_kib=102400\n";
 
@@ -357,7 +386,8 @@ mod tests {
         let m = ler(SERIAL).unwrap();
         assert_eq!(m.conversas[1], (1_500_000, 4_000_000, 41));
         assert_eq!((m.pesos_mib, m.cache_mib), (226, 60));
-        assert_eq!(m.tokens_s_x100(1), 1000);
+        assert_eq!(m.tokens_s_x100(), 1000);
+        assert_eq!(m.primeiro_ms(), 1500);
         // 512 - 100 livres - 290 de reserva = 122 de memória comum.
         assert_eq!(m.pico_mib(512), 122 + 226 + 60);
         assert!(ler("nada").is_err());
