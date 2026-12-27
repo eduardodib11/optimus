@@ -436,7 +436,7 @@ impl Bootfs {
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
             // Os manifestos entram por `manifests`.
-            Self::Memory => (&["ai-memory", "memoria-teste"], &[]),
+            Self::Memory => (&["ai-memory", "memoria-teste", "embed-teste"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -1034,6 +1034,12 @@ fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     };
     inputs.extend(client.map(|f| root().join(f)));
     if bootfs == Bootfs::Memory {
+        // Quem serve o `Embed@1` é o de mentira (T-849).
+        inputs.retain(|p| {
+            !["oied", "modeld"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
         inputs.extend(memoria::MANIFESTS.map(|m| root().join("ai").join(m)));
     }
 }
@@ -3207,11 +3213,24 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[("esc", 0x01)],
 ];
 
+/// Nas telas maiores, a Cabine (T-877): volta ao Repouso, clica na sugestão
+/// da IA (só o campo muda, nada é enviado), volta, abre a spec, fixa-a com F8
+/// e a vê no Repouso.
+const CABINE_STEPS: &[&[(&str, u16)]] = &[
+    &[],
+    &[("esc", 0x01)],
+    &[("sugestao", 0)],
+    &[("esc", 0x01)],
+    &[("f3", 0x3d)],
+    &[("f8", 0x42)],
+    &[("esc", 0x01)],
+];
+
 /// Onde a troca de modos está; `model` é o mesmo `Cockpit` do convidado,
 /// alimentado com as mesmas teclas, e diz o quadro esperado.
 struct CockpitWalk {
-    /// O tamanho da tela. Só em 640x480 os passos vão até o fim; nos outros,
-    /// ficam os dois primeiros (a Tarefa da spec e a volta ao Repouso).
+    /// O tamanho da tela: em 640x480 os passos são [`COCKPIT_STEPS`]; nas
+    /// outras, [`CABINE_STEPS`].
     screen: (u16, u16),
     /// Máquina de um núcleo só: nada se mexe no Repouso.
     lite: bool,
@@ -3247,6 +3266,7 @@ impl CockpitWalk {
                 Ok(spec) => self.model.mostrar(spec),
                 Err(e) => *shot = Some(Err(format!("spec de teste inválida: {e:?}"))),
             }
+            self.model.sugerir(hud_dados::SUGESTAO);
         }
         if nome != self.model.modo.nome() {
             return;
@@ -3268,17 +3288,18 @@ impl CockpitWalk {
         println!("xtask: cockpit: {nome} conferido ({})", state.linha());
         self.step += 1;
         let steps = if self.screen == (640, 480) {
-            COCKPIT_STEPS.len()
+            COCKPIT_STEPS
         } else {
-            2
+            CABINE_STEPS
         };
-        let Some(keys) = COCKPIT_STEPS[..steps].get(self.step) else {
+        let Some(keys) = steps.get(self.step) else {
             *shot = Some(self.check_motion(monitor, &state));
             return;
         };
         for &(key, code) in *keys {
-            if key == "clique" {
-                if let Err(e) = self.click(monitor, usize::from(code), &state) {
+            if key == "clique" || key == "sugestao" {
+                let item = (key == "clique").then_some(usize::from(code));
+                if let Err(e) = self.click(monitor, item, &state) {
                     *shot = Some(Err(e));
                     return;
                 }
@@ -3355,14 +3376,23 @@ impl CockpitWalk {
         Ok(screen.mapa)
     }
 
-    /// Leva o mouse ao meio da linha do item `item` e clica.
-    fn click(&mut self, monitor: &Path, item: usize, state: &cockpit::estado::Estado) -> Result {
+    /// Leva o mouse ao meio da linha do item `item` (ou, sem ele, do botão da
+    /// sugestão da IA) e clica.
+    fn click(
+        &mut self,
+        monitor: &Path,
+        item: Option<usize>,
+        state: &cockpit::estado::Estado,
+    ) -> Result {
+        use cockpit::atalhos::Acao;
         let map = self.settle(state)?;
-        let (r, _) = map
-            .alvos
-            .iter()
-            .find(|a| a.1 == item)
-            .ok_or("cockpit: a spec de teste não tem o item")?;
+        let linha = |i: usize| map.alvos.iter().find(|a| a.1 == i).map(|a| a.0);
+        let sugestao = |b: &&(_, Acao)| matches!(b.1, Acao::Preencher(_));
+        let r = match item {
+            Some(i) => linha(i),
+            None => map.botoes.iter().find(sugestao).map(|b| b.0),
+        }
+        .ok_or("cockpit: falta na tela onde clicar")?;
         let (x, y) = (i32::midpoint(r.x0, r.x1), i32::midpoint(r.y0, r.y1));
         // O `displayd` parte o ponteiro do meio da tela.
         let middle = (i32::from(self.screen.0 / 2), i32::from(self.screen.1 / 2));

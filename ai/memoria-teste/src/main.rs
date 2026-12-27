@@ -1,6 +1,7 @@
 //! `memoria-teste` (T-848): chama o `ai-memory` como o `ai-exec` e o
 //! planejador chamam. No primeiro boot grava, procura e esquece; no segundo
-//! confere que o que foi esquecido não voltou do disco.
+//! confere que o que foi esquecido não voltou do disco. Nos dois, uma busca
+//! sem palavra em comum acha o item pelo significado (T-849).
 
 #![no_std]
 #![no_main]
@@ -47,6 +48,9 @@ const DENIED: u8 = 3;
 const PERFIL: &str = "prefiro o perfil-zqx";
 const EPISODIO: &str = "Pedido: lembrar do relatorio kappa";
 const DE_FORA: &str = "texto de fora sobre o relatorio kappa-externo";
+/// O item achado só pelo significado, e como é procurado.
+const ALUGUEL: &str = "locação do armazém industrial";
+const PAPEL: &str = "aquele contrato do galpão";
 
 struct Memoria {
     ep: Handle,
@@ -146,6 +150,22 @@ fn lembra(s: &mut Session, quota: Handle, consulta: &str) -> Result<u32, &'stati
     Ok(achados.externos)
 }
 
+/// Procura [`PAPEL`] até o índice de significado dar o [`ALUGUEL`]: ele é
+/// feito depois da primeira busca, um item de cada vez.
+fn pelo_significado(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str> {
+    let fim = now_ns().saturating_add(ESPERA_NS);
+    loop {
+        m.procura(s, PAPEL)?;
+        if m.tem(ALUGUEL) {
+            return Ok(());
+        }
+        if now_ns() >= fim {
+            return Err("a busca por significado não achou");
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
 /// A autorização do `policyd` para o `forget` de `id`.
 fn autoriza(s: &mut Session, id: u64) -> Result<u64, &'static str> {
     let ep = sessao::connect(s, b"optimus.policy.Policy@1").map_err(|_| "sem o Policy")?;
@@ -181,6 +201,9 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     if m.tem(PERFIL) {
         return Err("o item esquecido ainda é achado");
     }
+    m.grava(s, SAVE, USER | AI, ALUGUEL)?;
+    pelo_significado(s, m)?;
+    ostd::debug::print("memoria-teste: achou pelo significado");
     ostd::debug::print("memoria-teste: gravou, achou e esqueceu");
     Ok(())
 }
@@ -194,6 +217,8 @@ fn segundo_boot(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str> {
     if !m.tem(EPISODIO) {
         return Err("o episódio não atravessou o reinício");
     }
+    pelo_significado(s, m)?;
+    ostd::debug::print("memoria-teste: o índice voltou do disco");
     ostd::debug::print("memoria-teste: depois de reiniciar, o esquecido não voltou");
     Ok(())
 }

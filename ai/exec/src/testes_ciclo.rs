@@ -77,6 +77,16 @@ impl Disco for Ram {
         self.config = dados.to_vec();
         Ok(())
     }
+    // Sem codificador aqui: o índice fica vazio.
+    fn le_indice(&mut self, _: usize, _: usize) -> Result<Vec<u8>, Falha> {
+        Ok(Vec::new())
+    }
+    fn grava_indice(&mut self, _: usize, _: &[u8]) -> Result<(), Falha> {
+        Ok(())
+    }
+    fn apaga_indice(&mut self) -> Result<(), Falha> {
+        Ok(())
+    }
     fn descarta_snapshots(&mut self) -> Result<(), Falha> {
         Ok(())
     }
@@ -335,8 +345,15 @@ impl Mundo for Falso {
                 caps: &[],
             };
             let mut resposta = [0; 4096];
-            let d = servico::atende(&mut self.memoria, HOJE, resgatada, &chamada, &mut resposta)
-                .expect("uma resposta");
+            let d = servico::atende(
+                &mut self.memoria,
+                HOJE,
+                resgatada,
+                None,
+                &chamada,
+                &mut resposta,
+            )
+            .expect("uma resposta");
             saida.extend_from_slice(&resposta[..d.corpo]);
             return Ok(d.rotulo);
         }

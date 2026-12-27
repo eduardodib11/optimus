@@ -215,6 +215,15 @@ impl Hud for Atende<'_> {
         Ok(())
     }
 
+    fn sugerir(&mut self, _: &Contexto, texto: &str) -> Result<(), HudError> {
+        // Só entra na barra: o clique nela preenche o campo, e o usuário envia.
+        if !self.cockpit.sugerir(texto) {
+            return Err(HudError::BadSpec);
+        }
+        self.mudou = true;
+        Ok(())
+    }
+
     fn fechar(&mut self, _: &Contexto, id: &str) -> Result<(), HudError> {
         if !self.cockpit.fechar(id) {
             return Err(HudError::BadSpec);
@@ -267,18 +276,22 @@ impl Servidor {
         })
     }
 
-    /// Lê os fluxos da spec na tela, um por segundo cada. `true` se algum
-    /// dado mudou.
-    pub fn ler_fluxos(&mut self, s: &mut Session, cockpit: &mut Cockpit) -> bool {
-        let Some(tela) = cockpit
+    /// Lê os fluxos das specs na tela, um por segundo cada: a da Tarefa e, na
+    /// `cabine`, as fixadas. `true` se algum dado mudou.
+    pub fn ler_fluxos(&mut self, s: &mut Session, cockpit: &mut Cockpit, cabine: bool) -> bool {
+        let tarefa = cockpit
             .specs
             .last()
-            .filter(|_| cockpit.modo == Modo::Tarefa)
-        else {
-            return false;
+            .filter(|_| cockpit.modo == Modo::Tarefa);
+        let tarefa = tarefa.map(|s| s.id.clone());
+        let fixados = if cabine {
+            cockpit.fixados.clone()
+        } else {
+            Vec::new()
         };
         let mut mudou = false;
-        for x in self.fluxos.iter_mut().filter(|x| x.spec == tela.id) {
+        let visivel = |spec: &String| tarefa.as_ref() == Some(spec) || fixados.contains(spec);
+        for x in self.fluxos.iter_mut().filter(|x| visivel(&x.spec)) {
             if now_ns() < x.proximo {
                 continue;
             }
@@ -354,7 +367,7 @@ impl Servidor {
                 corpo: &corpo[..len],
                 caps: &caps[..n],
             };
-            hud_servidor::despacha_hud(&mut atende, 0, &pedido, &mut saida, &mut [])
+            hud_servidor::despacha_hud(&mut atende, 1, &pedido, &mut saida, &mut [])
         });
         let (mudou, guardada) = (atende.mudou, atende.guardada);
         for &c in caps[..n].iter().filter(|&&c| Some(c) != guardada) {

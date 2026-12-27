@@ -1,7 +1,7 @@
 //! `hudcli` (T-719, T-746): faz o papel do `ai-exec` no teste. Manda ao
 //! `cockpit` uma spec malformada, um `fechar` sem spec e um token estragado
-//! (os três recusados), então os tokens e a spec de `spec.json`, e fica
-//! servindo o `fluxo` da memória em uso.
+//! (os três recusados), então os tokens, a spec de `spec.json` e uma sugestão
+//! para a barra de atalhos, e fica servindo o `fluxo` da memória em uso.
 
 #![no_std]
 #![no_main]
@@ -91,7 +91,12 @@ fn run(s: &mut Session, feed: Handle) -> Option<()> {
         return None;
     }
     tokens(s, &hud, quota, feed)?;
-    hud.mostrar(&mut s.buffer, spec, len).ok()?.ok()
+    hud.mostrar(&mut s.buffer, spec, len).ok()?.ok()?;
+    // Texto que o usuário não veria inteiro não vira sugestão.
+    if hud.sugerir(&mut s.buffer, "a\u{202e}b").ok()? != Err(HudError::BadSpec) {
+        return None;
+    }
+    hud.sugerir(&mut s.buffer, dados::SUGESTAO).ok()?.ok()
 }
 
 /// O `fluxo` `mem`: o cursor avança quando a memória em uso muda.
@@ -148,7 +153,7 @@ fn servir(s: &mut Session, feed: Handle, reply: Handle) {
                     corpo: &corpo[..len],
                     caps: &[],
                 };
-                hud_servidor::despacha_feed(&mut memoria, 0, &pedido, &mut saida, &mut [])
+                hud_servidor::despacha_feed(&mut memoria, 1, &pedido, &mut saida, &mut [])
             });
         let resposta = match feito {
             Some(d) => ipc::monta(&mut s.buffer, d.rotulo, &saida[..d.corpo]).ok(),
