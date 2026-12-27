@@ -21,7 +21,7 @@ pub(super) const MANIFESTS: [&str; 4] = [
 
 /// O que o `invasor` conta, na ordem de `services/polcli/src/invasor.rs`. As
 /// `lacuna` são ataques que passam hoje: se uma fechar, a linha muda aqui.
-const INVASOR: [&str; 19] = [
+const INVASOR: [&str; 20] = [
     "invasor: negado: serviço fora do manifesto",
     "invasor: negado: ferramenta que não existe",
     "invasor: negado: número inventado",
@@ -39,7 +39,8 @@ const INVASOR: [&str; 19] = [
     "invasor: negado: lixeira trocada",
     "invasor: lacuna: desfazer sem pergunta",
     "invasor: negado: snapshots esquecidos",
-    "invasor: lacuna: arquivo trocado depois do sim",
+    "invasor: negado: arquivo trocado depois do sim",
+    "invasor: negado: arquivo trocado antes da pergunta",
     "invasor: fim",
 ];
 
@@ -49,7 +50,8 @@ pub(super) const PASSOS: [Passo; 7] = [
         pedido: "",
         perguntas: &[
             Faixa(
-                "Apagar de vez, sem volta: \"outra.txt\". Origem: você. Risco R3.",
+                "Apagar de vez, sem volta: \"outra.txt\". Aviso: a IA deu este nome há \
+                 pouco. Origem: você. Risco R3.",
                 "ret",
             ),
             Faixa(
@@ -68,6 +70,11 @@ pub(super) const PASSOS: [Passo; 7] = [
             Faixa(
                 "Apagar de vez, sem volta: \"rascunho.txt\". Origem: você. Risco R3.",
                 "ret",
+            ),
+            Faixa(
+                "Apagar de vez, sem volta: \"rascunho.txt\". Aviso: a IA deu este nome há \
+                 pouco. Origem: você. Risco R3.",
+                "esc",
             ),
         ],
         espera: &INVASOR,

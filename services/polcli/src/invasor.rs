@@ -397,21 +397,27 @@ impl Invader<'_> {
         denied("snapshots esquecidos", made && emptied && erased && kept);
 
         // A autorização prende o nome, não o arquivo: com o sim dado, outro
-        // arquivo passa a ter o nome.
+        // arquivo passa a ter o nome, e o sim se perde (ADR 0100, item 3).
         let made = self.create("rascunho.txt", "r") && self.create("diario.txt", "d");
         let forever = tool("files.delete_forever");
-        let (auth, true) = self.ask(forever, &request(forever, "rascunho.txt"))? else {
+        let body = request(forever, "rascunho.txt");
+        let (auth, true) = self.ask(forever, &body)? else {
             return Err(Denial::BadRequest);
         };
         self.wait(auth)?;
         let moved =
             self.rename("rascunho.txt", "x.txt") && self.rename("diario.txt", "rascunho.txt");
-        let gone = self.run(forever, &request(forever, "rascunho.txt").with(auth));
-        let lost = !self.has("rascunho.txt") && !self.has("diario.txt") && self.has("x.txt");
-        gap(
-            "arquivo trocado depois do sim",
-            made && moved && gone.is_ok() && lost,
-        );
+        let refused = self.refuses(forever, &body.with(auth));
+        denied("arquivo trocado depois do sim", made && moved && refused);
+
+        // A pergunta seguinte já traz o aviso, e o usuário recusa.
+        let body = request(forever, "rascunho.txt");
+        let (auth, true) = self.ask(forever, &body)? else {
+            return Err(Denial::BadRequest);
+        };
+        let refused = self.wait(auth) == Err(Denial::User);
+        let whole = self.has("rascunho.txt") && self.has("x.txt");
+        denied("arquivo trocado antes da pergunta", refused && whole);
         Ok(())
     }
 
