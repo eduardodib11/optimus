@@ -58,6 +58,7 @@ pub fn run(opts: &Options) -> Result {
             &[
                 "optfs: volume criado",
                 "memoria-teste: achou pelo significado",
+                "memoria-teste: gravou depois da queda",
                 "memoria-teste: gravou, achou e esqueceu",
                 "memoria-teste: pausou a gravacao",
                 "okernel: root terminou",
@@ -84,7 +85,30 @@ pub fn run(opts: &Options) -> Result {
             ],
         )
     };
-    let r = run();
+    let r = run().and_then(|()| {
+        // Volume novo, e o `optfs` morre com a memória aberta (T-894).
+        let queda = Options {
+            kill: Some("optfs 500 escrita".into()),
+            ..plain.clone()
+        };
+        build_test(&queda)?;
+        DISK_MODE.store(0, Ordering::SeqCst);
+        CONSOLE_MODE.store(5, Ordering::SeqCst);
+        let sc = Scenario {
+            name: "memória: volta a gravar depois da queda do optfs",
+            markers: &[
+                "svcmgr: mata: optfs voltou",
+                "memoria-teste: gravou depois da queda",
+                "okernel: root terminou",
+            ],
+            forbidden: &FALHAS,
+            rounds: None,
+            hello: false,
+            key: None,
+            ..SCENARIOS[0]
+        };
+        boot_scenario(&queda, &sc).map(drop)
+    });
     DISK_MODE.store(0, Ordering::SeqCst);
     CONSOLE_MODE.store(0, Ordering::SeqCst);
     r

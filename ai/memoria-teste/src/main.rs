@@ -214,6 +214,41 @@ fn autoriza(s: &mut Session, ferramenta: &str, corpo: &[u8]) -> Result<u64, &'st
     Ok(ticket.auth)
 }
 
+/// O que só se grava depois da queda do `optfs`.
+const DEPOIS: &str = "Pedido: lembrar do relatorio omega";
+
+/// Avisa o `svcmgr`, que no cenário da queda mata o `optfs` aqui (T-894), e
+/// grava outra vez: a memória tem de voltar. Sem a queda, grava na hora.
+fn depois_da_queda(s: &mut Session) -> Result<(), &'static str> {
+    let ate = now_ns().saturating_add(200_000_000);
+    let _ = s.connect_svc_until(sessao::hash(b"optimus.test.Escrita@1"), 0, ate);
+    sleep(Duration::from_secs(5));
+    // Menor que o resto do boot, para a falha sair na serial.
+    let fim = now_ns().saturating_add(20_000_000_000);
+    loop {
+        // O `ai-memory` que reiniciou pede uma ligação nova.
+        if let Ok(ep) = sessao::connect(s, b"optimus.memory.Memory@1") {
+            let mut m = Memoria {
+                ep,
+                resposta: [0; 4096],
+                len: 0,
+            };
+            let gravou = m.grava(s, RECORD, USER | SYSTEM, DEPOIS).is_ok()
+                && m.procura(s, "omega").is_ok()
+                && m.tem(DEPOIS);
+            let _ = ostd::cap::delete(ep);
+            if gravou {
+                ostd::debug::print("memoria-teste: gravou depois da queda");
+                return Ok(());
+            }
+        }
+        if now_ns() >= fim {
+            return Err("a memória não voltou a gravar depois da queda");
+        }
+        sleep(Duration::from_millis(500));
+    }
+}
+
 fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), &'static str> {
     m.grava(s, SAVE, USER | AI, PERFIL)?;
     let id = u64::from_le_bytes(*m.resposta.first_chunk().ok_or("sem id")?);
@@ -240,6 +275,7 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     m.grava(s, SAVE, USER | AI, ALUGUEL)?;
     pelo_significado(s, m)?;
     ostd::debug::print("memoria-teste: achou pelo significado");
+    depois_da_queda(s)?;
     ostd::debug::print("memoria-teste: gravou, achou e esqueceu");
     pausa(s, m)?;
     ostd::debug::print("memoria-teste: pausou a gravacao");

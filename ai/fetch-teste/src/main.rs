@@ -170,6 +170,32 @@ impl Teste<'_> {
         );
     }
 
+    /// Avisa o `svcmgr`, que no cenário da queda mata o `optfs` aqui (T-894),
+    /// e busca outra vez: o `fetchd` tem de voltar a gravar. A busca que o
+    /// encontra com a pasta velha falha, e a seguinte pergunta de novo.
+    fn depois_da_queda(&mut self) {
+        let ate = ostd::time::now_ns().saturating_add(200_000_000);
+        let _ = self
+            .s
+            .connect_svc_until(hash(b"optimus.test.Escrita@1"), 0, ate);
+        ostd::time::sleep(core::time::Duration::from_secs(20));
+        // Cada tentativa é um pedido novo: o `policyd` limita as perguntas de um.
+        for numero in 3..6 {
+            let until = ostd::time::now_ns().saturating_add(LIGA_NS);
+            let web = self
+                .s
+                .connect_svc_until(hash(b"optimus.web.Web@1"), 0, until);
+            if let Ok(Ok(web)) = web {
+                self.web = web;
+            }
+            if self.visita(numero, PAGINA).is_ok() {
+                caso("página gravada depois da queda", true);
+                return;
+            }
+        }
+        caso("página gravada depois da queda", false);
+    }
+
     /// O arquivo está na pasta do usuário, é `EXTERNAL` e tem o texto da
     /// página, sem o `script`?
     fn confere(&mut self, pasta: &DirectoryCliente, quota: Handle, r: Busca) -> bool {
@@ -216,7 +242,9 @@ fn run(s: &mut Session) -> Option<()> {
     };
     let web = liga(b"optimus.web.Web@1")?;
     let policy = PolicyCliente::new(liga(b"optimus.policy.Policy@1")?);
-    Teste { s, policy, web }.casos(&pasta, quota);
+    let mut teste = Teste { s, policy, web };
+    teste.casos(&pasta, quota);
+    teste.depois_da_queda();
     Some(())
 }
 
