@@ -18,7 +18,7 @@ use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
 use crate::ciclo::{Condutor, Pedido, Tarefa};
 use crate::executor::{ESPERA, PRAZO};
-use crate::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
+use crate::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta};
 
 const SEGUNDO: u64 = 1_000_000_000;
 
@@ -108,6 +108,9 @@ struct Falso {
     retratos: Option<Vec<usize>>,
     /// Quantas vezes o `retrato` acha o serviço de arquivos fora do ar.
     retrato_fora: usize,
+    /// Os snapshots que o `Files.undo` recebeu, e o que ele responde.
+    desfeitos: Vec<u64>,
+    volta: Volta,
     /// O que cada geração do planejador e do leitor devolve.
     planos: VecDeque<(u16, String, Fim)>,
     leituras: VecDeque<(String, Fim)>,
@@ -148,6 +151,8 @@ impl Falso {
             pedido: [0; 32],
             retratos: Some(Vec::new()),
             retrato_fora: 0,
+            desfeitos: Vec::new(),
+            volta: Volta::Feita,
             planos: VecDeque::new(),
             leituras: VecDeque::new(),
             sem_modelo: false,
@@ -285,14 +290,19 @@ impl Mundo for Falso {
         Ok(Bilhete { auth, esperando })
     }
 
-    fn retrato(&mut self) -> Result<(), Queda> {
+    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
+        self.desfeitos.push(id);
+        Ok(self.volta)
+    }
+
+    fn retrato(&mut self) -> Result<u64, Queda> {
         if self.retrato_fora > 0 {
             self.retrato_fora -= 1;
             return Err(Queda::Ausente);
         }
         let retratos = self.retratos.as_mut().ok_or(Queda::Ausente)?;
         retratos.push(self.chamadas.len());
-        Ok(())
+        Ok(100 + retratos.len() as u64)
     }
 
     fn chama(
@@ -1276,4 +1286,56 @@ fn o_snapshot_espera_o_servico_de_arquivos_que_esta_voltando() {
     let m = m.roda(comando("files.trash(\"a.txt\")"));
     assert_eq!(m.retratos, Some(vec![0]), "{}", m.cartao());
     assert_eq!(m.chamadas.len(), 1, "{:?}", m.chamadas);
+}
+
+#[test]
+fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
+    let mut c = Condutor::novo();
+    let mut m = Falso::novo()
+        .responde("files.create", vazia())
+        .responde("files.list", vazia());
+    let desfaz = |c: &mut Condutor, m: &mut Falso| {
+        m.texto.clear();
+        m.fins.clear();
+        atende(c, m, 9, Tarefa::Desfazer);
+        m.texto.clone()
+    };
+    let pede = |c: &mut Condutor, m: &mut Falso, corpo: &str| {
+        m.fins.clear();
+        atende(c, m, 1, comando(corpo));
+    };
+    assert!(desfaz(&mut c, &mut m).starts_with("Não há ação"));
+
+    pede(&mut c, &mut m, "files.create(\"a\", \"x\")");
+    assert!(m.cartao().contains("desfazer"), "{}", m.cartao());
+    // Dois planos no mesmo pedido voltam de uma vez; um que só lê não conta.
+    pede(
+        &mut c,
+        &mut m,
+        "files.create(\"b\", \"x\") files.create(\"c\", \"x\")",
+    );
+    pede(&mut c, &mut m, "let l = files.list(folder: \"\")");
+
+    m.responde = Some(r#"{"resposta":"Não"}"#);
+    assert_eq!(desfaz(&mut c, &mut m), "Nada foi desfeito.");
+    assert!(m.desfeitos.is_empty());
+    m.responde = Some(r#"{"resposta":"Sim"}"#);
+    assert!(desfaz(&mut c, &mut m).starts_with("Desfeito"));
+    assert_eq!((m.fim().motivo, m.fim().forma), (Motivo::Fim, Forma::Plano));
+    assert!(m.cartao().contains("Desfeito"), "{}", m.cartao());
+    m.volta = Volta::Sumiu;
+    assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
+    assert_eq!(m.desfeitos, [102, 101]);
+    assert!(desfaz(&mut c, &mut m).starts_with("Não há ação"));
+}
+
+#[test]
+fn passo_recusado_nao_deixa_o_que_desfazer() {
+    let mut c = Condutor::novo();
+    let mut m = Falso::novo().responde("files.trash", erro(1));
+    atende(&mut c, &mut m, 1, comando("files.trash(\"a\")"));
+    m.texto.clear();
+    m.fins.clear();
+    atende(&mut c, &mut m, 2, Tarefa::Desfazer);
+    assert!(m.texto.starts_with("Não há ação"), "{}", m.texto);
 }

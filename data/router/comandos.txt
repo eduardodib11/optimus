@@ -130,3 +130,14 @@ plan "o que sei sobre você" {
     let itens = memory.list()
     ui.show(panel: "memória", data: itens)
 }
+
+# Não é um plano: o `ai-exec` desfaz o último pedido que mudou arquivos (T-889).
+[desfazer]
+> (desfazer|desfaca|desfaz)
+> (desfazer|desfaca|desfaz) isso
+> (desfazer|desfaca|desfaz) [a|o] (ultima|ultimo) (acao|tarefa|mudanca|alteracao)
+> (desfazer|desfaca|desfaz) o que (voce|vc) fez
+> undo [that|it]
+> undo [the] last (action|task|change)
+> undo what you did
+!desfazer

@@ -8,7 +8,7 @@ restart = "on-failure"
 
 [capabilities]
 needs = ["mem:quota:3MiB", "kernel:debug", "svc:optimus.ai.Infer@1", "svc:optimus.ai.Recall@1?"]
-provides = ["optimus.ai.Planner@1.1"]
+provides = ["optimus.ai.Planner@1.2"]
 
 [limits]
 max_threads = 1

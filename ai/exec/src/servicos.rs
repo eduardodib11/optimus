@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ai_exec::mundo::{
-    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
+    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta,
 };
 use ai_memory::fio::ID_MEMORY;
 use ai_memory::servico::RECORD;
@@ -61,6 +61,10 @@ const ENVIO_VA: u64 = 0x33_0000_0000;
 
 /// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
 const RETRATO: u64 = 10;
+/// `Files.undo`, ordinal 11.
+const DESFAZ: u64 = 11;
+/// `FilesError.NotFound`, o segundo da lista.
+const SUMIU: u8 = 1;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
 const HUD_MOSTRAR: u64 = 0x6AFB_3683_0000_0002;
 const HUD_FECHAR: u64 = 0x6AFB_3683_0000_0003;
@@ -165,6 +169,20 @@ impl Servicos {
     /// Dorme até a outra thread avisar. Falso se a espera não é mais possível.
     pub fn espera(&self) -> bool {
         ostd::cap::ntfy_wait(self.ntfy).is_ok()
+    }
+
+    /// `Files.snapshot` e `Files.undo`, que não são ferramentas: o rótulo do
+    /// contrato (0 é sucesso; 1, um `FilesError`) e o corpo da resposta.
+    fn arquivos(&mut self, ordinal: u64, corpo: &[u8]) -> Result<(u64, Option<[u8; 8]>), Queda> {
+        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
+        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
+        let mut resposta = [0u8; 8];
+        let buf = &mut self.s.buffer;
+        let rotulo = f.rotulo & !0xFFFF | ordinal;
+        let r = ipc::call_corpo(ep, buf, rotulo, corpo, &mut resposta, ate(FERRAMENTA));
+        apaga(&[ep]);
+        let (rotulo, n) = r.map_err(|_| Queda::SemResposta)?;
+        Ok((rotulo >> 62, (n > 0).then_some(resposta)))
     }
 
     /// O endpoint de `interface`, se o provedor está no ar. Pedido a cada uso:
@@ -368,18 +386,19 @@ impl Mundo for Servicos {
         bilhete(r)
     }
 
-    fn retrato(&mut self) -> Result<(), Queda> {
-        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
-        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
-        let mut resposta = [0u8; 8];
-        let buf = &mut self.s.buffer;
-        let rotulo = f.rotulo & !0xFFFF | RETRATO;
-        let r = ipc::call_corpo(ep, buf, rotulo, &[], &mut resposta, ate(FERRAMENTA));
-        apaga(&[ep]);
-        match r.map_err(|_| Queda::SemResposta)?.0 {
-            0 => Ok(()),
+    fn retrato(&mut self) -> Result<u64, Queda> {
+        match self.arquivos(RETRATO, &[])? {
+            (0, Some(corpo)) => Ok(u64::from_le_bytes(corpo)),
             _ => Err(Queda::SemResposta),
         }
+    }
+
+    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
+        Ok(match self.arquivos(DESFAZ, &id.to_le_bytes())? {
+            (0, _) => Volta::Feita,
+            (1, Some(corpo)) if corpo[0] == SUMIU => Volta::Sumiu,
+            _ => Volta::Recusada,
+        })
     }
 
     fn chama(
