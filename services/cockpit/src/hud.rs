@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cockpit::fontes::Fonte;
+use cockpit::formulario::pergunta_do_assistente;
 use cockpit::modo::{Cockpit, Modo};
 use ohud::token::{self, Snapshot};
 use oidl_rt::Reader;
@@ -17,6 +18,8 @@ use ostd::vm::{Mapping, SELF};
 
 use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_FEED, ID_HUD};
 
+/// O que o `ai-exec` põe no título de um painel com dado externo.
+const MARCA_DE_FORA: &str = "conteúdo de fora";
 /// Onde o objeto do cliente fica mapeado enquanto é copiado.
 const SPEC_VA: u64 = 0x33_0000_0000;
 /// Maior spec (ADR 0077, item 3).
@@ -178,6 +181,16 @@ impl Hud for Atende<'_> {
             .into_iter()
             .filter(|p| spec.sources().contains(&p.nome))
             .collect();
+        // Só o fato, para o `xtask` saber o que está na tela; nada do conteúdo.
+        if pergunta_do_assistente(&id) {
+            ostd::debug::print("cockpit: pergunta do assistente");
+        }
+        if texto
+            .windows(MARCA_DE_FORA.len())
+            .any(|w| w == MARCA_DE_FORA.as_bytes())
+        {
+            ostd::debug::print("cockpit: spec com conteúdo de fora");
+        }
         self.cockpit.mostrar(spec);
         self.fluxos.retain(|x| x.spec != id);
         self.esquecer();
@@ -197,6 +210,15 @@ impl Hud for Atende<'_> {
                     proximo: 0,
                 });
             }
+        }
+        self.mudou = true;
+        Ok(())
+    }
+
+    fn sugerir(&mut self, _: &Contexto, texto: &str) -> Result<(), HudError> {
+        // Só entra na barra: o clique nela preenche o campo, e o usuário envia.
+        if !self.cockpit.sugerir(texto) {
+            return Err(HudError::BadSpec);
         }
         self.mudou = true;
         Ok(())
@@ -254,18 +276,22 @@ impl Servidor {
         })
     }
 
-    /// Lê os fluxos da spec na tela, um por segundo cada. `true` se algum
-    /// dado mudou.
-    pub fn ler_fluxos(&mut self, s: &mut Session, cockpit: &mut Cockpit) -> bool {
-        let Some(tela) = cockpit
+    /// Lê os fluxos das specs na tela, um por segundo cada: a da Tarefa e, na
+    /// `cabine`, as fixadas. `true` se algum dado mudou.
+    pub fn ler_fluxos(&mut self, s: &mut Session, cockpit: &mut Cockpit, cabine: bool) -> bool {
+        let tarefa = cockpit
             .specs
             .last()
-            .filter(|_| cockpit.modo == Modo::Tarefa)
-        else {
-            return false;
+            .filter(|_| cockpit.modo == Modo::Tarefa);
+        let tarefa = tarefa.map(|s| s.id.clone());
+        let fixados = if cabine {
+            cockpit.fixados.clone()
+        } else {
+            Vec::new()
         };
         let mut mudou = false;
-        for x in self.fluxos.iter_mut().filter(|x| x.spec == tela.id) {
+        let visivel = |spec: &String| tarefa.as_ref() == Some(spec) || fixados.contains(spec);
+        for x in self.fluxos.iter_mut().filter(|x| visivel(&x.spec)) {
             if now_ns() < x.proximo {
                 continue;
             }
@@ -341,7 +367,7 @@ impl Servidor {
                 corpo: &corpo[..len],
                 caps: &caps[..n],
             };
-            hud_servidor::despacha_hud(&mut atende, 0, &pedido, &mut saida, &mut [])
+            hud_servidor::despacha_hud(&mut atende, 1, &pedido, &mut saida, &mut [])
         });
         let (mudou, guardada) = (atende.mudou, atende.guardada);
         for &c in caps[..n].iter().filter(|&&c| Some(c) != guardada) {

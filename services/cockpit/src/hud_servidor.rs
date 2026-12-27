@@ -146,6 +146,9 @@ pub fn despacha_feed<S: Feed>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -220,6 +223,8 @@ pub trait Hud {
     fn mostrar(&mut self, ctx: &Contexto, spec: u64, len: u32) -> Result<(), HudError>;
     /// Método `fechar` (ordinal 3).
     fn fechar(&mut self, ctx: &Contexto, id: &str) -> Result<(), HudError>;
+    /// Método `sugerir` (ordinal 4).
+    fn sugerir(&mut self, ctx: &Contexto, texto: &str) -> Result<(), HudError>;
 }
 
 fn pedido_hud_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str, u64, u32), Error> {
@@ -324,6 +329,26 @@ fn resp_err_hud_3(saida: &mut [u8], v: &HudError) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn pedido_hud_4<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str,), Error> {
+    let _ = caps;
+    Ok((r.string(320)?,))
+}
+
+fn resp_ok_hud_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_hud_4(saida: &mut [u8], v: &HudError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Hud`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_hud<S: Hud>(
@@ -339,6 +364,9 @@ pub fn despacha_hud<S: Hud>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 80 {
                 return protocolo(5);
             }
@@ -374,6 +402,9 @@ pub fn despacha_hud<S: Hud>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 72 {
                 return protocolo(5);
             }
@@ -409,6 +440,9 @@ pub fn despacha_hud<S: Hud>(
             }
         }
         2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -444,6 +478,9 @@ pub fn despacha_hud<S: Hud>(
             }
         }
         3 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 264 {
                 return protocolo(5);
             }
@@ -469,6 +506,44 @@ pub fn despacha_hud<S: Hud>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_hud_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 328 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_texto,) = match pedido_hud_4(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.sugerir(&ctx, p_texto) {
+                Ok(()) => match resp_ok_hud_4(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_hud_4(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

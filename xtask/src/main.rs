@@ -33,6 +33,7 @@ mod modelos;
 mod paginas_grandes;
 mod perfil;
 mod politica;
+mod ponta;
 mod senha_faixa;
 mod sintetico;
 mod telas;
@@ -153,6 +154,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-memory", "ai/memory/src/main.rs", USER_TARGET),
     ("memoria-teste", "ai/memoria-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
+    ("vigia", "ai/vigia/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -389,11 +391,15 @@ enum Bootfs {
     Web,
     /// O `ai-memory` sobre o `optfs`, com o cliente de teste (T-848).
     Memory,
+    /// Os cinco casos do M8 (T-861): a imagem de sempre com o dublê do `oie`,
+    /// o volume, a rede e o `vigia`.
+    Ponta,
 }
 
 impl Bootfs {
     /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
     /// de teste, em `services/`.
+    #[allow(clippy::too_many_lines, reason = "uma tabela: um braço por cenário")]
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             Self::Default => (
@@ -436,7 +442,7 @@ impl Bootfs {
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
             // Os manifestos entram por `manifests`.
-            Self::Memory => (&["ai-memory", "memoria-teste"], &[]),
+            Self::Memory => (&["ai-memory", "memoria-teste", "embed-teste"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -488,6 +494,20 @@ impl Bootfs {
             Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
+            Self::Ponta => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                    "oie-roteiro-ponta",
+                    "vigia",
+                ],
+                &[],
+            ),
             Self::Policy | Self::NoPolicy => (
                 &["polcli"],
                 &[
@@ -643,7 +663,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "all" => {
+            | "ai" | "ponta" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -802,7 +822,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
         | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" | "ai-memory"
-        | "memoria-teste" => &["-C", "relocation-model=static"],
+        | "memoria-teste" | "vigia" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -1026,6 +1046,12 @@ fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     };
     inputs.extend(client.map(|f| root().join(f)));
     if bootfs == Bootfs::Memory {
+        // Quem serve o `Embed@1` é o de mentira (T-849).
+        inputs.retain(|p| {
+            !["oied", "modeld"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
         inputs.extend(memoria::MANIFESTS.map(|m| root().join("ai").join(m)));
     }
 }
@@ -1046,13 +1072,16 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
     // Com ele vão o roteador e o executor (T-846).
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa) {
+    if matches!(
+        bootfs,
+        Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Ponta
+    ) {
         let ai = |m| root().join("ai").join(m);
         inputs.extend(["router/manifest.toml", "exec/manifest.toml"].map(ai));
     } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit) {
+    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Ponta) {
         inputs.extend(OUTROS_DE_IA.map(|m| root().join("ai").join(m)));
     }
     if bootfs == Bootfs::Conversa {
@@ -1104,6 +1133,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     bench_ai::manifestos(&mut inputs, bootfs);
     so_o_essencial(&mut inputs, bootfs);
     web::manifests(&mut inputs, bootfs);
+    ponta::manifests(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -2559,6 +2589,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
+    // Os cinco casos do M8 (T-861).
+    let mut ponta_walk = ponta::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2617,6 +2649,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Ponta => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2628,7 +2661,12 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         // captura conferida.
         let waits_shot = matches!(
             opts.bootfs,
-            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Arquivos | Bootfs::Web
+            Bootfs::Cockpit
+                | Bootfs::Conversa
+                | Bootfs::Password
+                | Bootfs::Arquivos
+                | Bootfs::Web
+                | Bootfs::Ponta
         );
         let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
@@ -3208,11 +3246,24 @@ const COCKPIT_STEPS: &[&[(&str, u16)]] = &[
     &[("esc", 0x01)],
 ];
 
+/// Nas telas maiores, a Cabine (T-877): volta ao Repouso, clica na sugestão
+/// da IA (só o campo muda, nada é enviado), volta, abre a spec, fixa-a com F8
+/// e a vê no Repouso.
+const CABINE_STEPS: &[&[(&str, u16)]] = &[
+    &[],
+    &[("esc", 0x01)],
+    &[("sugestao", 0)],
+    &[("esc", 0x01)],
+    &[("f3", 0x3d)],
+    &[("f8", 0x42)],
+    &[("esc", 0x01)],
+];
+
 /// Onde a troca de modos está; `model` é o mesmo `Cockpit` do convidado,
 /// alimentado com as mesmas teclas, e diz o quadro esperado.
 struct CockpitWalk {
-    /// O tamanho da tela. Só em 640x480 os passos vão até o fim; nos outros,
-    /// ficam os dois primeiros (a Tarefa da spec e a volta ao Repouso).
+    /// O tamanho da tela: em 640x480 os passos são [`COCKPIT_STEPS`]; nas
+    /// outras, [`CABINE_STEPS`].
     screen: (u16, u16),
     /// Máquina de um núcleo só: nada se mexe no Repouso.
     lite: bool,
@@ -3248,6 +3299,7 @@ impl CockpitWalk {
                 Ok(spec) => self.model.mostrar(spec),
                 Err(e) => *shot = Some(Err(format!("spec de teste inválida: {e:?}"))),
             }
+            self.model.sugerir(hud_dados::SUGESTAO);
         }
         if nome != self.model.modo.nome() {
             return;
@@ -3269,17 +3321,18 @@ impl CockpitWalk {
         println!("xtask: cockpit: {nome} conferido ({})", state.linha());
         self.step += 1;
         let steps = if self.screen == (640, 480) {
-            COCKPIT_STEPS.len()
+            COCKPIT_STEPS
         } else {
-            2
+            CABINE_STEPS
         };
-        let Some(keys) = COCKPIT_STEPS[..steps].get(self.step) else {
+        let Some(keys) = steps.get(self.step) else {
             *shot = Some(self.check_motion(monitor, &state));
             return;
         };
         for &(key, code) in *keys {
-            if key == "clique" {
-                if let Err(e) = self.click(monitor, usize::from(code), &state) {
+            if key == "clique" || key == "sugestao" {
+                let item = (key == "clique").then_some(usize::from(code));
+                if let Err(e) = self.click(monitor, item, &state) {
                     *shot = Some(Err(e));
                     return;
                 }
@@ -3356,14 +3409,23 @@ impl CockpitWalk {
         Ok(screen.mapa)
     }
 
-    /// Leva o mouse ao meio da linha do item `item` e clica.
-    fn click(&mut self, monitor: &Path, item: usize, state: &cockpit::estado::Estado) -> Result {
+    /// Leva o mouse ao meio da linha do item `item` (ou, sem ele, do botão da
+    /// sugestão da IA) e clica.
+    fn click(
+        &mut self,
+        monitor: &Path,
+        item: Option<usize>,
+        state: &cockpit::estado::Estado,
+    ) -> Result {
+        use cockpit::atalhos::Acao;
         let map = self.settle(state)?;
-        let (r, _) = map
-            .alvos
-            .iter()
-            .find(|a| a.1 == item)
-            .ok_or("cockpit: a spec de teste não tem o item")?;
+        let linha = |i: usize| map.alvos.iter().find(|a| a.1 == i).map(|a| a.0);
+        let sugestao = |b: &&(_, Acao)| matches!(b.1, Acao::Preencher(_));
+        let r = match item {
+            Some(i) => linha(i),
+            None => map.botoes.iter().find(sugestao).map(|b| b.0),
+        }
+        .ok_or("cockpit: falta na tela onde clicar")?;
         let (x, y) = (i32::midpoint(r.x0, r.x1), i32::midpoint(r.y0, r.y1));
         // O `displayd` parte o ponteiro do meio da tela.
         let middle = (i32::from(self.screen.0 / 2), i32::from(self.screen.1 / 2));
@@ -4780,6 +4842,10 @@ fn test(opts: &Options) -> Result {
         ai(opts)?;
         oie_real(opts)?;
         ai_exec::run(opts)?;
+        ponta::scenario(opts)?;
+    }
+    if opts.suite == "ponta" {
+        ponta::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
         memoria::run(opts)?;

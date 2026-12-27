@@ -3,7 +3,7 @@
 // redirecionamento para outro domínio volta em `redirect` e pede autorização
 // própria.
 //
-// `file` é relativo à pasta do usuário (`/data/casa`): o `fetchd` grava em
+// `file` é relativo à pasta do usuário (`/data/user`): o `fetchd` grava em
 // `web/` dentro dela e apaga os mais antigos (T-852). No redirecionamento,
 // `file` vem vazio e `redirect` traz a URL nova. `auth` é a autorização do
 // `policyd` para exatamente esta URL (ADR 0086). `Storage` quer dizer que a

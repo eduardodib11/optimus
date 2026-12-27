@@ -1,0 +1,13 @@
+# O dublê do `oie` com o roteiro do cenário de ponta a ponta (T-861).
+[service]
+name = "oie-roteiro"
+binary = "oie-roteiro-ponta"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug"]
+provides = ["optimus.ai.Infer@1.2"]
+
+[limits]
+max_threads = 1

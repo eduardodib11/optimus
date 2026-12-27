@@ -77,6 +77,16 @@ impl Disco for Ram {
         self.config = dados.to_vec();
         Ok(())
     }
+    // Sem codificador aqui: o índice fica vazio.
+    fn le_indice(&mut self, _: usize, _: usize) -> Result<Vec<u8>, Falha> {
+        Ok(Vec::new())
+    }
+    fn grava_indice(&mut self, _: usize, _: &[u8]) -> Result<(), Falha> {
+        Ok(())
+    }
+    fn apaga_indice(&mut self) -> Result<(), Falha> {
+        Ok(())
+    }
     fn descarta_snapshots(&mut self) -> Result<(), Falha> {
         Ok(())
     }
@@ -335,8 +345,15 @@ impl Mundo for Falso {
                 caps: &[],
             };
             let mut resposta = [0; 4096];
-            let d = servico::atende(&mut self.memoria, HOJE, resgatada, &chamada, &mut resposta)
-                .expect("uma resposta");
+            let d = servico::atende(
+                &mut self.memoria,
+                HOJE,
+                resgatada,
+                None,
+                &chamada,
+                &mut resposta,
+            )
+            .expect("uma resposta");
             saida.extend_from_slice(&resposta[..d.corpo]);
             return Ok(d.rotulo);
         }
@@ -1326,6 +1343,21 @@ fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
     m.volta = Volta::Sumiu;
     assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
     assert_eq!(m.desfeitos, [102, 101]);
+    // Cada volta tentada fica no `auditd`; o "Não" não (T-892).
+    let voltas: Vec<_> = m
+        .registros
+        .iter()
+        .filter(|r| r.0 == "files.undo")
+        .map(|r| (r.1, r.2))
+        .collect();
+    let id = |n: u64| optcrypt::blake3::hash(&n.to_le_bytes());
+    assert_eq!(
+        voltas,
+        [
+            (id(102), auditd::acoes::Fim::Feito),
+            (id(101), auditd::acoes::Fim::Falhou(2))
+        ]
+    );
     assert!(desfaz(&mut c, &mut m).starts_with("Não há ação"));
 }
 

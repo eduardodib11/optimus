@@ -1,0 +1,14 @@
+# O `Embed@1` de mentira do cenário de memória (T-849). Só entra no bootfs
+# dele.
+[service]
+name = "embed-teste"
+binary = "embed-teste"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug"]
+provides = ["optimus.ai.Embed@1.2"]
+
+[limits]
+max_threads = 1

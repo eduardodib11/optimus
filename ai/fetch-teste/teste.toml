@@ -12,7 +12,7 @@ needs = [
   "kernel:debug",
   "svc:optimus.policy.Policy@1?",
   "svc:optimus.web.Web@1",
-  "fs:dir:/data/casa:ro",
+  "fs:dir:/data/user:ro",
 ]
 provides = []
 

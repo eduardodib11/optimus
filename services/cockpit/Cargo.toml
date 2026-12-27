@@ -26,5 +26,9 @@ osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }
 
+[dev-dependencies]
+# Os atalhos de fábrica têm de cair na gramática do roteador (T-877).
+ai-router = { path = "../../ai/router" }
+
 [lints]
 workspace = true

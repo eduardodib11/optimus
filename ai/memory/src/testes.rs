@@ -20,6 +20,8 @@ use optfs::{
 use optfs_format::{BLOCK_SIZE, HeaderAead, KEYSLOT_LEN, MAX_KEYSLOTS, Sha256, VolumeHeader};
 
 use super::*;
+use crate::hnsw::DIM;
+use crate::vetores::REGISTRO;
 
 struct Sha;
 impl Sha256 for Sha {
@@ -206,6 +208,26 @@ impl Disco for Volume {
                 Err(e) => return Err(e),
             };
             fs.write(tx, obj, 0, dados)
+        })
+    }
+    fn le_indice(&mut self, em: usize, max: usize) -> Result<Vec<u8>, Falha> {
+        let tudo = self.le_arquivo("ai/vetores").unwrap_or_default();
+        Ok(tudo.into_iter().skip(em).take(max).collect())
+    }
+    fn grava_indice(&mut self, em: usize, dados: &[u8]) -> Result<(), Falha> {
+        self.muda(|fs, tx| {
+            let obj = match resolve(fs, tx, ROOT_DIR, "ai/vetores") {
+                Ok((o, _)) => o,
+                Err(FsError::NotFound) => create(fs, tx, ROOT_DIR, "ai/vetores", 0)?,
+                Err(e) => return Err(e),
+            };
+            fs.write(tx, obj, em as u64, dados)
+        })
+    }
+    fn apaga_indice(&mut self) -> Result<(), Falha> {
+        self.muda(|fs, tx| match remove(fs, tx, ROOT_DIR, "ai/vetores") {
+            Err(FsError::NotFound) => Ok(()),
+            r => r,
         })
     }
     fn descarta_snapshots(&mut self) -> Result<(), Falha> {
@@ -414,15 +436,15 @@ fn lembrar_nunca_traz_externo_e_conta_o_que_ficou() {
         HOJE,
     )
     .unwrap();
-    let (itens, externos) = m.lembra("contrato do galpão", 8);
+    let (itens, externos) = m.lembra("contrato do galpão", None, 8);
     assert_eq!(
         textos(&itens),
         ["locação do galpão vence em maio", "responda curto"]
     );
     assert_eq!(externos, 2);
     assert!(itens.iter().all(|i| i.etiquetas & etiqueta::EXTERNAL == 0));
-    assert_eq!(m.lembra("galpão", 1).0.len(), 1);
-    assert_eq!(m.procura("apague").len(), 1);
+    assert_eq!(m.lembra("galpão", None, 1).0.len(), 1);
+    assert_eq!(m.procura("apague", None).len(), 1);
 }
 
 #[test]
@@ -506,4 +528,162 @@ fn com_itens_demais_a_episodica_mais_antiga_sai() {
     }
     assert_eq!(m.itens.len(), MAX_ITENS);
     assert!(!m.itens.iter().any(|g| g.item.texto == "00001"));
+}
+
+// O índice de significado (T-849).
+
+/// Um vetor como os do `Embed@1`: norma perto de 160, na direção `eixo`, com
+/// um pouco do eixo `perto`.
+fn vetor(eixo: usize, perto: usize) -> Vetor {
+    let mut v = [0; DIM];
+    v[eixo] = 127;
+    v[perto] += 40;
+    v
+}
+
+/// O codificador de mentira dos testes: o assunto do texto decide o eixo.
+fn codifica(texto: &str) -> Vetor {
+    let assuntos = [
+        ["galpão", "armazém"].as_slice(),
+        &["cenoura", "bolo"],
+        &["férias", "descanso"],
+    ];
+    let eixo = assuntos
+        .iter()
+        .position(|a| a.iter().any(|p| texto.contains(p)));
+    let eixo = eixo.unwrap_or(10 + texto.len() % 300);
+    vetor(eixo, 380)
+}
+
+const ALUGUEL: &str = "locação do armazém industrial";
+const RECEITA: &str = "receita de bolo de cenoura";
+
+/// Faz o trabalho pendente; devolve os textos codificados.
+fn indexa_tudo(m: &mut Memoria<Volume>) -> Vec<String> {
+    let mut feitos = Vec::new();
+    loop {
+        match m.passo() {
+            Passo::Nada => return feitos,
+            Passo::Ligado => {}
+            Passo::Codificar(id, texto) => {
+                let (v, texto) = (codifica(texto), texto.to_string());
+                m.indexa(id, &v);
+                feitos.push(texto);
+            }
+        }
+    }
+}
+
+fn com_dois_itens() -> Memoria<Volume> {
+    let mut m = abre(Volume::novo());
+    for t in [ALUGUEL, RECEITA] {
+        m.guarda(Tipo::Perfil, etiqueta::USER, "pedido", t, HOJE)
+            .unwrap();
+    }
+    m.confere(&vetor(0, 1)).unwrap();
+    assert_eq!(indexa_tudo(&mut m).len(), 2);
+    m
+}
+
+fn procura_galpao(m: &Memoria<Volume>) -> Vec<String> {
+    textos(&m.procura("aquele papel do galpão", Some(&codifica("galpão"))))
+}
+
+#[test]
+fn acha_pelo_significado_sem_palavra_em_comum() {
+    let m = com_dois_itens();
+    assert!(m.procura("aquele papel do galpão", None).is_empty());
+    assert_eq!(procura_galpao(&m), [ALUGUEL]);
+    // O planejador recebe o mesmo.
+    let (itens, _) = m.lembra("papel do galpão", Some(&codifica("galpão")), 1);
+    assert_eq!(textos(&itens), [ALUGUEL]);
+}
+
+#[test]
+fn sem_conferir_o_codificador_a_busca_e_so_por_palavras() {
+    let mut m = abre(Volume::novo());
+    m.guarda(Tipo::Perfil, etiqueta::USER, "pedido", ALUGUEL, HOJE)
+        .unwrap();
+    assert_eq!(m.passo(), Passo::Nada);
+    assert!(procura_galpao(&m).is_empty());
+    assert_eq!(textos(&m.procura("armazém", None)), [ALUGUEL]);
+}
+
+#[test]
+fn o_indice_volta_do_disco_sem_codificar_de_novo() {
+    let mut m = abre(fecha(com_dois_itens()));
+    // Antes de conferir, os vetores lidos não são usados.
+    assert!(procura_galpao(&m).is_empty());
+    m.confere(&vetor(0, 1)).unwrap();
+    assert!(indexa_tudo(&mut m).is_empty());
+    assert_eq!(procura_galpao(&m), [ALUGUEL]);
+}
+
+#[test]
+fn registro_estragado_e_refeito_e_os_outros_ficam() {
+    let mut v = fecha(com_dois_itens());
+    // Um byte trocado no primeiro registro, o do armazém ou o da receita.
+    v.grava_indice(REGISTRO + 100, &[0x55]).unwrap();
+    let mut m = abre(v);
+    // O estragado foi zerado no disco.
+    assert_eq!(
+        m.disco.le_indice(REGISTRO, REGISTRO).unwrap(),
+        [0; REGISTRO]
+    );
+    m.confere(&vetor(0, 1)).unwrap();
+    assert_eq!(indexa_tudo(&mut m).len(), 1);
+    assert_eq!(procura_galpao(&m), [ALUGUEL]);
+}
+
+#[test]
+fn cabecalho_estragado_ou_codificador_trocado_refaz_tudo() {
+    let mut v = fecha(com_dois_itens());
+    v.grava_indice(20, &[0x55]).unwrap();
+    let mut m = abre(v);
+    assert!(m.disco.le_indice(0, 8).unwrap().is_empty());
+    m.confere(&vetor(0, 1)).unwrap();
+    assert_eq!(indexa_tudo(&mut m).len(), 2);
+    let mut m = abre(fecha(m));
+    // Outro codificador dá outro vetor ao mesmo texto.
+    m.confere(&vetor(2, 3)).unwrap();
+    assert_eq!(indexa_tudo(&mut m).len(), 2);
+    assert_eq!(procura_galpao(&m), [ALUGUEL]);
+}
+
+#[test]
+fn esquecer_apaga_o_vetor_do_disco_mesmo_sem_conferir() {
+    let mut m = com_dois_itens();
+    let zerados = |m: &mut Memoria<Volume>| {
+        let d = m.disco.le_indice(REGISTRO, 8 * REGISTRO).unwrap();
+        d.chunks(REGISTRO)
+            .filter(|r| r.iter().all(|&b| b == 0))
+            .count()
+    };
+    assert_eq!(zerados(&mut m), 0);
+    m.disco.snapshot("ia-1");
+    let id = m.procura("armazém", None)[0].id;
+    let mut m = abre(fecha(m));
+    m.esquece(id).unwrap();
+    assert_eq!(zerados(&mut m), 1);
+    assert!(m.disco.snapshots().is_empty());
+    m.confere(&vetor(0, 1)).unwrap();
+    assert!(indexa_tudo(&mut m).is_empty());
+    assert!(procura_galpao(&m).is_empty());
+    // O lugar vago é reaproveitado.
+    m.guarda(Tipo::Perfil, etiqueta::USER, "pedido", ALUGUEL, HOJE)
+        .unwrap();
+    indexa_tudo(&mut m);
+    assert_eq!(zerados(&mut m), 0);
+    assert_eq!(procura_galpao(&m), [ALUGUEL]);
+}
+
+#[test]
+fn item_recusado_pelo_codificador_nao_e_pedido_de_novo() {
+    let mut m = abre(Volume::novo());
+    let id = m
+        .guarda(Tipo::Perfil, etiqueta::USER, "pedido", ALUGUEL, HOJE)
+        .unwrap();
+    m.confere(&vetor(0, 1)).unwrap();
+    m.recusa(id);
+    assert_eq!(m.passo(), Passo::Nada);
 }

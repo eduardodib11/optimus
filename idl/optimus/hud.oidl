@@ -9,8 +9,9 @@
 //
 // `Hud` é a entrega ao `cockpit`: os tokens, um a um, pelo nome local que a
 // spec usa (até 16), depois a spec (JSON, até 64 KiB). Uma spec com o mesmo
-// `id` substitui a anterior; `fechar` a remove.
-package optimus.hud @1.0;
+// `id` substitui a anterior; `fechar` a remove, salvo a que o usuário
+// fixou (T-877).
+package optimus.hud @1.1;
 
 enum HudError : u8 { BadSpec, BadToken, Limit }
 
@@ -23,4 +24,8 @@ interface Hud {
     fluxo(nome: string<64>, feed: handle<Endpoint>) -> result<(), HudError>;
     mostrar(spec: handle<MemoryObject>, len: u32) -> result<(), HudError>;
     fechar(id: string<256>) -> result<(), HudError>;
+    // Desde a 1.1 (T-877; ADR 0091, item 9): uma sugestão da IA para a barra
+    // de atalhos. O clique nela só preenche o campo da Conversa; quem envia é
+    // o usuário. Texto vazio larga as sugestões.
+    sugerir(texto: string<320>) -> result<(), HudError>;
 }

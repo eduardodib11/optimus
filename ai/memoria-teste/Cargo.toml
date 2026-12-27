@@ -1,6 +1,6 @@
 [package]
 name = "memoria-teste"
-description = "memoria-teste: faz o papel do ai-exec e do planejador diante do ai-memory no cenário de memória (T-848)."
+description = "memoria-teste: faz o papel do ai-exec e do planejador diante do ai-memory no cenário de memória (T-848), e o embed-teste, o do codificador (T-849)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,12 @@ license.workspace = true
 [[bin]]
 name = "memoria-teste"
 path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "embed-teste"
+path = "src/embed.rs"
 test = false
 bench = false
 

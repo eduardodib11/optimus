@@ -47,6 +47,14 @@ impl Autor {
     }
 }
 
+/// O que vai na barra de título.
+pub(crate) struct Cabecalho<'a> {
+    pub titulo: &'a str,
+    pub autor: Autor,
+    /// O botão de fixar ou soltar e se o foco está nele (T-877).
+    pub botao: Option<(&'static str, bool)>,
+}
+
 /// Fundo claro pede sombra fraca e o cobre escuro no texto.
 fn claro(t: &Theme) -> bool {
     u32::from(t.background.r) + u32::from(t.background.g) > 256
@@ -201,16 +209,18 @@ pub(crate) struct Rotulos {
     pub titulo_x: i32,
     pub marca: &'static str,
     pub marca_x: i32,
+    /// O botão de fixar ou soltar, antes da marca (T-877).
+    pub botao: Option<(&'static str, Rect)>,
 }
 
 /// Largura, em px, de `texto` no tamanho `tamanho` (px).
-fn largura(fonte: &Face<'_>, texto: &str, tamanho: i32) -> i32 {
+pub(crate) fn largura(fonte: &Face<'_>, texto: &str, tamanho: i32) -> i32 {
     let estilo = forge::Style::new(from_px(tamanho));
     (fonte.measure(texto, estilo) >> 8) + 1
 }
 
 /// `texto`, ou o começo dele com "…", em no máximo `cabe` px.
-fn cortar(fonte: &Face<'_>, texto: &str, tamanho: i32, cabe: i32) -> String {
+pub(crate) fn cortar(fonte: &Face<'_>, texto: &str, tamanho: i32, cabe: i32) -> String {
     let mut s = String::from(texto);
     if largura(fonte, &s, tamanho) <= cabe {
         return s;
@@ -225,13 +235,56 @@ fn cortar(fonte: &Face<'_>, texto: &str, tamanho: i32, cabe: i32) -> String {
     s
 }
 
-/// Arruma o título e a marca na barra `r`. A marca tem o lugar dela primeiro;
-/// o título fica com o que sobra.
-pub(crate) fn rotulos(fonte: &Face<'_>, e: Scale, r: Rect, titulo: &str, autor: Autor) -> Rotulos {
+/// Um botão de `tinta` com cantos redondos; com o `foco`, o contorno de
+/// destaque.
+pub(crate) fn botao(c: &mut Canvas<'_, '_>, t: &Theme, e: Scale, r: Rect, foco: bool) {
+    preencher(c, r, e.px(t.radius).min(e.px(6)), &Paint::Solid(face(t)));
+    borda(c, t, e, r);
+    if foco {
+        let (l, tinta) = (e.px(2).max(2), Paint::Solid(t.accent));
+        c.fill_rect(Rect::new(r.x0, r.y0, r.x1, r.y0 + l), &tinta);
+        c.fill_rect(Rect::new(r.x0, r.y1 - l, r.x1, r.y1), &tinta);
+        c.fill_rect(Rect::new(r.x0, r.y0, r.x0 + l, r.y1), &tinta);
+        c.fill_rect(Rect::new(r.x1 - l, r.y0, r.x1, r.y1), &tinta);
+    }
+}
+
+/// Escreve `texto`, com o começo em `x`, no meio da altura de `r`.
+pub(crate) fn escrever(
+    c: &mut Canvas<'_, '_>,
+    fonte: &mut Face<'_>,
+    r: Rect,
+    x: i32,
+    texto: &str,
+    tamanho: i32,
+    cor: Color,
+) {
+    let estilo = forge::Style::new(from_px(tamanho));
+    let m = fonte.metrics(estilo);
+    let base = from_px(r.y0) + (from_px(r.y1 - r.y0) + m.ascent - m.descent) / 2;
+    fonte.draw(c, from_px(x), base, texto, estilo, &Paint::Solid(cor));
+}
+
+/// Arruma o título, o botão e a marca na barra `r`. A marca tem o lugar dela
+/// primeiro, depois o botão; o título fica com o que sobra.
+pub(crate) fn rotulos(
+    fonte: &Face<'_>,
+    e: Scale,
+    r: Rect,
+    titulo: &str,
+    autor: Autor,
+    botao: Option<&'static str>,
+) -> Rotulos {
     let marca = autor.marca();
     let titulo_x = r.x0 + e.px(RESPIRO);
     let marca_x = r.x1 - e.px(RESPIRO) - largura(fonte, marca, e.px(MARCA));
-    let cabe = marca_x - e.px(RESPIRO) - titulo_x;
+    let botao = botao.map(|b| {
+        let w = largura(fonte, b, e.px(MARCA)) + 2 * e.px(6);
+        let x1 = marca_x - e.px(RESPIRO);
+        (b, Rect::new(x1 - w, r.y0 + e.px(4), x1, r.y1 - e.px(4)))
+    });
+    let ate = botao.map_or(marca_x, |(_, b)| b.x0);
+    let cabe = ate - e.px(RESPIRO) - titulo_x;
     // Sem sequências de espaços, o título não empurra uma palavra para junto
     // da marca.
     let palavras: Vec<&str> = titulo.split_whitespace().collect();
@@ -240,6 +293,7 @@ pub(crate) fn rotulos(fonte: &Face<'_>, e: Scale, r: Rect, titulo: &str, autor: 
         titulo_x,
         marca,
         marca_x,
+        botao,
     }
 }
 
@@ -251,9 +305,13 @@ pub(crate) fn barra(
     t: &Theme,
     e: Scale,
     r: Rect,
-    titulo: &str,
-    autor: Autor,
-) {
+    cabecalho: &Cabecalho<'_>,
+) -> Option<Rect> {
+    let Cabecalho {
+        titulo,
+        autor,
+        botao: botao_da_barra,
+    } = *cabecalho;
     let chapado = t.is_flat();
     let raio = e.px(t.radius);
     // O cartão inteiro começa aqui; o recorte deixa só a barra.
@@ -294,7 +352,7 @@ pub(crate) fn barra(
         let topo = Rect::new(r.x0 + raio, r.y0, fim, r.y0 + e.px(2));
         c.fill_rect(topo, &fio);
     }
-    let q = rotulos(fonte, e, r, titulo, autor);
+    let q = rotulos(fonte, e, r, titulo, autor, botao_da_barra.map(|b| b.0));
     // A divisória deixa a marca fora do lugar do título.
     let x = q.marca_x - e.px(RESPIRO) / 2;
     let risco = Rect::new(x, r.y0 + e.px(6), x + linha, r.y1 - e.px(6));
@@ -304,12 +362,14 @@ pub(crate) fn barra(
         (q.marca, q.marca_x, MARCA, t.text),
     ];
     for (texto, x, tamanho, cor) in textos {
-        let estilo = forge::Style::new(from_px(e.px(tamanho)));
-        let m = fonte.metrics(estilo);
-        let base = from_px(r.y0) + (from_px(r.y1 - r.y0) + m.ascent - m.descent) / 2;
-        fonte.draw(c, from_px(x), base, texto, estilo, &Paint::Solid(cor));
+        escrever(c, fonte, r, x, texto, e.px(tamanho), cor);
+    }
+    if let Some((rotulo, b)) = q.botao {
+        botao(c, t, e, b, botao_da_barra.is_some_and(|b| b.1));
+        escrever(c, fonte, b, b.x0 + e.px(6), rotulo, e.px(MARCA), t.text);
     }
     c.run(&[Command::PopClip]);
+    q.botao.map(|b| b.1)
 }
 
 #[cfg(test)]
@@ -398,21 +458,23 @@ mod tests {
             let e = Scale::new(escala);
             for w in [e.px(160), e.px(300), 612] {
                 let r = Rect::new(8, 8, 8 + w, 8 + e.px(BARRA));
-                let q = rotulos(&fonte, e, r, longo, Autor::Ia);
-                assert_eq!(q.marca, "Feito pela IA");
-                let fim = q.titulo_x + largura(&fonte, &q.titulo, e.px(TITULO));
-                assert!(
-                    q.titulo.is_empty() || fim <= q.marca_x,
-                    "{escala} {w}: {q:?}"
-                );
+                for botao in [None, Some("Soltar")] {
+                    let q = rotulos(&fonte, e, r, longo, Autor::Ia, botao);
+                    assert_eq!(q.marca, "Feito pela IA");
+                    let fim = q.titulo_x + largura(&fonte, &q.titulo, e.px(TITULO));
+                    let ate = q.botao.map_or(q.marca_x, |(_, b)| b.x0);
+                    assert!(q.titulo.is_empty() || fim <= ate, "{escala} {w}: {q:?}");
+                    assert!(q.botao.is_none_or(|(_, b)| b.x1 <= q.marca_x));
+                }
+                let q = rotulos(&fonte, e, r, longo, Autor::Ia, None);
                 assert!(q.marca_x >= r.x0, "{escala} {w}: a marca saiu do cartão");
                 assert!(q.marca_x + largura(&fonte, q.marca, e.px(MARCA)) <= r.x1);
             }
         }
         let r = Rect::new(0, 0, 612, BARRA);
-        let q = rotulos(&fonte, Scale::default(), r, longo, Autor::Ia);
+        let q = rotulos(&fonte, Scale::default(), r, longo, Autor::Ia, None);
         assert!(!q.titulo.contains("  "), "{q:?}");
-        let q = rotulos(&fonte, Scale::default(), r, "Avisos", Autor::Sistema);
+        let q = rotulos(&fonte, Scale::default(), r, "Avisos", Autor::Sistema, None);
         assert_eq!((q.titulo.as_str(), q.marca), ("Avisos", "Sistema"));
     }
 }

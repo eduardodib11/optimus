@@ -1,6 +1,6 @@
 //! [`Disco`] sobre a pasta `/data/ai` do `optfs`: os segmentos são os arquivos
-//! `seg-N`, a configuração é o arquivo `config`, e os bytes passam por uma
-//! região compartilhada.
+//! `seg-N`, a configuração é o arquivo `config`, o índice é o arquivo
+//! `vetores`, e os bytes passam por uma região compartilhada.
 //!
 //! Sem o `optfs` (`PeerClosed`) o processo sai, e o `svcmgr` o põe de volta com
 //! a pasta nova.
@@ -19,6 +19,8 @@ use crate::fs_cliente::{DirectoryCliente, FileCliente, FsError};
 const REGION_VA: u64 = 0x30_0000_0000;
 /// Cabe um segmento inteiro (`MAX_SEGMENTO`) numa escrita.
 const REGION: u32 = 64 * 1024;
+/// O arquivo do índice de significado, ao lado dos segmentos.
+const INDICE: &str = "vetores";
 
 /// A pasta, com a sessão que fala com o `optfs`.
 pub struct Pasta {
@@ -187,6 +189,44 @@ impl Disco for Pasta {
     fn grava_config(&mut self, dados: &[u8]) -> Result<(), Falha> {
         match chamada(self.dir.create(&mut self.sessao.buffer, "config"))? {
             Ok(()) | Err(FsError::Exists) => self.escreve("config", 0, dados),
+            Err(e) => Err(falha(e)),
+        }
+    }
+
+    fn le_indice(&mut self, em: usize, max: usize) -> Result<Vec<u8>, Falha> {
+        match chamada(self.dir.stat(&mut self.sessao.buffer, INDICE))? {
+            Ok(_) => {}
+            Err(FsError::NotFound) => return Ok(Vec::new()),
+            Err(e) => return Err(falha(e)),
+        }
+        self.com_arquivo(INDICE, |s, file, region| {
+            let mut tudo = Vec::new();
+            while tudo.len() < max {
+                let pede = u32::try_from(max - tudo.len())
+                    .unwrap_or(REGION)
+                    .min(REGION);
+                let de = (em + tudo.len()) as u64;
+                let n = pronto(file.read(&mut s.buffer, de, pede))? as usize;
+                if n == 0 {
+                    break;
+                }
+                let bytes = region.bytes().get(..n.min(max - tudo.len()));
+                tudo.extend_from_slice(bytes.ok_or(Falha::Io)?);
+            }
+            Ok(tudo)
+        })
+    }
+
+    fn grava_indice(&mut self, em: usize, dados: &[u8]) -> Result<(), Falha> {
+        match chamada(self.dir.create(&mut self.sessao.buffer, INDICE))? {
+            Ok(()) | Err(FsError::Exists) => self.escreve(INDICE, em as u64, dados),
+            Err(e) => Err(falha(e)),
+        }
+    }
+
+    fn apaga_indice(&mut self) -> Result<(), Falha> {
+        match chamada(self.dir.remove(&mut self.sessao.buffer, INDICE))? {
+            Ok(()) | Err(FsError::NotFound) => Ok(()),
             Err(e) => Err(falha(e)),
         }
     }
