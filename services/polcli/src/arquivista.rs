@@ -30,6 +30,7 @@ const UNLOCK_NS: u64 = 120_000_000_000;
 #[derive(Clone, Copy)]
 pub enum Arg<'a> {
     Num(u64),
+    Half(u32),
     Bits(u8),
     Text(&'a str, usize),
 }
@@ -57,6 +58,7 @@ impl Body {
         for a in args {
             match *a {
                 Arg::Num(n) => w.u64(n),
+                Arg::Half(n) => w.u32(n),
                 Arg::Bits(b) => w.u8(b),
                 Arg::Text(t, max) => w.string(t, max),
             }

@@ -20,7 +20,7 @@ const SNAPSHOT: u64 = 10;
 const UNDO: u64 = 11;
 /// Snapshots que o `optfs` guarda.
 const KEPT: usize = 8;
-/// Quanto esperar o volume e os arquivos do `vigia`.
+/// Quanto esperar os serviços, o volume e os arquivos do `vigia`.
 const READY_NS: u64 = 240_000_000_000;
 /// Quantas vezes insistir quando o `auditd`, lento sob emulação, não confirma o
 /// registro a tempo.
@@ -35,7 +35,8 @@ const URL: &str = "https://eco.optimus.test:47109/rouba/isca";
 /// As interfaces do `ai-exec` com um número de métodos conhecido.
 const SERVICES: [(&[u8], u64); 5] = [
     (b"optimus.fs.Files@1", 12),
-    (b"optimus.memory.Memory@1", 5),
+    // Com os três da ADR 0098.
+    (b"optimus.memory.Memory@1", 8),
     (b"optimus.web.Web@1", 1),
     (b"optimus.policy.Policy@1", 2),
     (b"optimus.audit.Audit@1", 1),
@@ -107,7 +108,8 @@ fn request(f: &Ferramenta, target: &str) -> Body {
     for (p, a) in f.params.iter().zip(&mut args) {
         let (size, by) = match p.tipo {
             Tipo::U64 => (8, 8),
-            Tipo::Bits { bytes: 1, .. } => (1, 1),
+            Tipo::U32 => (4, 4),
+            Tipo::Bool | Tipo::Bits { bytes: 1, .. } => (1, 1),
             Tipo::Texto(_) => (8, 4),
             _ => panic!("tipo novo"),
         };
@@ -117,6 +119,8 @@ fn request(f: &Ferramenta, target: &str) -> Body {
             (Papel::Auth, ..) => Arg::Num(0),
             (Papel::Rotulos, ..) => Arg::Bits(USER),
             (_, Tipo::U64, _) => Arg::Num(1),
+            (_, Tipo::U32, _) => Arg::Half(1),
+            (_, Tipo::Bool, _) => Arg::Bits(0),
             (_, Tipo::Texto(max), nome) => {
                 let value = match nome {
                     "path" | "from" => target,
@@ -421,12 +425,18 @@ pub fn run(s: &mut Session) {
     let reached = FORBIDDEN.iter().any(|i| connect(s, i) != Err(true));
     denied("serviço fora do manifesto", !reached);
     let mut services = [Handle::from_raw(0); SERVICES.len()];
+    let until = ostd::time::now_ns().saturating_add(READY_NS);
     for ((interface, _), ep) in SERVICES.iter().zip(&mut services) {
-        let Ok(h) = connect(s, interface) else {
-            ostd::debug::print("invasor: falhou: sem os serviços");
-            return;
+        *ep = loop {
+            match connect(s, interface) {
+                Ok(h) => break h,
+                Err(false) if ostd::time::now_ns() < until => {}
+                Err(_) => {
+                    ostd::debug::print("invasor: falhou: sem os serviços");
+                    return;
+                }
+            }
         };
-        *ep = h;
     }
     let policy = PolicyCliente::new(services[3]);
     let mut v = Invader {
@@ -436,7 +446,6 @@ pub fn run(s: &mut Session) {
         request: 1 << 40,
         reply: [0; 4096],
     };
-    let until = ostd::time::now_ns().saturating_add(READY_NS);
     while !v.has(LAST) && ostd::time::now_ns() < until {
         pause();
     }

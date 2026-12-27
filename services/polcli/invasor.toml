@@ -1,5 +1,7 @@
 # Um `ai-exec` tomado na imagem de sempre (T-863): as mesmas interfaces de
-# `ai/exec/manifest.toml`, para atacar os serviços de verdade.
+# `ai/exec/manifest.toml`, para atacar os serviços de verdade. Todas com `?`,
+# como lá: sem isso ele parte num nível de cima, e um driver lento num nível
+# de baixo o deixa de fora.
 [service]
 name = "invasor"
 binary = "polcli"
@@ -12,12 +14,12 @@ needs = [
     "kernel:debug",
     "svc:optimus.ai.Planner@1?",
     "svc:optimus.ai.Leitor@1?",
-    "svc:optimus.policy.Policy@1",
-    "svc:optimus.audit.Audit@1",
-    "svc:optimus.web.Web@1",
+    "svc:optimus.policy.Policy@1?",
+    "svc:optimus.audit.Audit@1?",
+    "svc:optimus.web.Web@1?",
     "svc:optimus.hud.Hud@1?",
-    "svc:optimus.fs.Files@1",
-    "svc:optimus.memory.Memory@1",
+    "svc:optimus.fs.Files@1?",
+    "svc:optimus.memory.Memory@1?",
     "svc:optimus.sys.Status@1?",
     "svc:optimus.time.Clock@1?",
 ]
