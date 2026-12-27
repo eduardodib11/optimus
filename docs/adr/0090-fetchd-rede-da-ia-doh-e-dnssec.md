@@ -60,3 +60,6 @@ O DoH e o DNSSEC foram adiados do M6 e do M7. O DNS seguro por DoT já é o padr
 - **Arquivos.** `/data/casa/web/pagina-*.txt`, texto de até 128 KiB, os 16 mais novos. A resposta traz o caminho relativo a `/data/casa`. O erro `Storage` diz que a página chegou e não foi gravada.
 - **Registro.** O `fetchd` não grava a URL no log. A gravação das ações no `auditd` é a T-885.
 
+## Notas de implementação (T-861, pasta da página, 2026-12-27)
+
+- O item **Arquivos** dizia `/data/casa/web`, e as ferramentas de arquivos (ADR 0083) só enxergam a pasta do usuário, `/data/user`: o plano recebia o caminho e `files.read` não achava a página. O `fetchd` passa a gravar em `/data/user/web`, e o caminho da resposta é relativo a `/data/user`. Vale isto no lugar do texto do item.

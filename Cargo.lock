@@ -1101,6 +1101,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vigia"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "virtio-blk"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,21 @@
+[package]
+name = "vigia"
+description = "vigia: prepara a pasta do usuário e conta o que muda nela no cenário de ponta a ponta (T-861)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vigia"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+oidl-rt = { path = "../../lib/oidl-rt" }
+optcrypt = { path = "../../lib/optcrypt" }
+ostd = { path = "../../lib/ostd" }
+osvc = { path = "../../lib/osvc" }
+
+[lints]
+workspace = true

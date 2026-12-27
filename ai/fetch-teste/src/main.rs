@@ -209,7 +209,7 @@ impl Teste<'_> {
 
 fn run(s: &mut Session) -> Option<()> {
     let quota = Handle::from_raw(s.boot.quota()?);
-    let pasta = DirectoryCliente::new(Handle::from_raw(s.boot.folder(hash(b"/data/casa"))?));
+    let pasta = DirectoryCliente::new(Handle::from_raw(s.boot.folder(hash(b"/data/user"))?));
     let mut liga = |interface: &[u8]| {
         let until = ostd::time::now_ns().saturating_add(LIGA_NS);
         s.connect_svc_until(hash(interface), 0, until).ok()?.ok()

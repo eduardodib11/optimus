@@ -12,7 +12,9 @@ restart = "on-failure"
 
 [capabilities]
 needs = [
-  "mem:quota:4MiB",
+  # O heap pede segmentos de 2 MiB: um plano da IA (retrato e escrita com o
+  # `auditd` gravando junto) pede o segundo (T-861).
+  "mem:quota:6MiB",
   "kernel:debug",
   "svc:optimus.storage.Storage@1?",
   "svc:optimus.keyd.Keyring@1?",
