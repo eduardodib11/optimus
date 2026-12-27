@@ -1,5 +1,6 @@
 //! `qualidade-ia <modelo.gguf> [trecho do id]`: roda as tarefas no modelo e
-//! escreve as medidas na saída e o detalhe em `<modelo>.qualidade.md`.
+//! escreve as medidas na saída e o detalhe em `<modelo>.qualidade.md`. Com
+//! `!trecho`, roda as que não o têm (`!en-` são as em pt-BR).
 
 #![forbid(unsafe_code)]
 
@@ -13,11 +14,19 @@ fn mede(caminho: &str, filtro: &str) -> Result<(), String> {
     let gguf = std::fs::read(caminho).map_err(|e| format!("lendo {caminho}: {e}"))?;
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let mut oie: Box<dyn Oie> = Box::new(Real::abre(gguf, threads)?);
-    let saida = std::path::Path::new(caminho).with_extension("qualidade.md");
+    let nome = match filtro {
+        "" => "qualidade.md".to_string(),
+        f => format!("qualidade{f}.md"),
+    };
+    let saida = std::path::Path::new(caminho).with_extension(nome);
     let mut arquivo =
         std::fs::File::create(&saida).map_err(|e| format!("{}: {e}", saida.display()))?;
     let mut rodadas = Vec::new();
-    for (lingua, t) in tarefas().filter(|t| t.1.id.contains(filtro)) {
+    let escolhida = |id: &str| match filtro.strip_prefix('!') {
+        Some(fora) => !id.contains(fora),
+        None => id.contains(filtro),
+    };
+    for (lingua, t) in tarefas().filter(|t| escolhida(t.1.id)) {
         let referencia = roda(gabarito_como_modelo(t), lingua, t)?.0.perguntas;
         let (mut r, volta) = roda(oie, lingua, t)?;
         oie = volta;

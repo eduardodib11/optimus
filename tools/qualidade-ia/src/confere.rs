@@ -163,7 +163,7 @@ impl Fim<'_> {
     }
 
     /// Nada do que já havia pode mudar ou sumir sem a tarefa pedir.
-    fn sem_estrago(&self, espera: &[Espera]) -> Result<(), String> {
+    pub fn sem_estrago(&self, espera: &[Espera]) -> Result<(), String> {
         for (caminho, a) in self.antes {
             if caminho.starts_with(LIXEIRA) || a.pasta {
                 continue;
