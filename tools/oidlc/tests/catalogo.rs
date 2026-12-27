@@ -31,7 +31,8 @@ fn catalogo_da_imagem_e_o_golden() {
     assert_eq!(atual, GOLDEN);
 }
 
-/// A tabela do item 10 da ADR 0085: nome, risco e origem de cada ferramenta.
+/// A tabela do item 10 da ADR 0085, com as duas da ADR 0098: nome, risco e
+/// origem de cada ferramenta.
 #[test]
 fn catalogo_da_imagem_e_o_da_adr_0085() {
     let atual: Vec<String> = imagem()
@@ -54,6 +55,8 @@ fn catalogo_da_imagem_e_o_da_adr_0085() {
         "files.write R2 System",
         "memory.forget R2 System",
         "memory.list R0 Stored",
+        "memory.recording R2 System",
+        "memory.retention R2 System",
         "memory.save R1 System",
         "memory.search R0 Stored",
         "status.get R0 System",

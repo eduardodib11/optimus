@@ -687,3 +687,34 @@ fn item_recusado_pelo_codificador_nao_e_pedido_de_novo() {
     m.recusa(id);
     assert_eq!(m.passo(), Passo::Nada);
 }
+
+#[test]
+fn encurtar_o_prazo_apaga_como_o_esquecimento() {
+    let mut m = abre(Volume::novo());
+    let velho = "conversa de quarenta dias";
+    m.registra(etiqueta::USER, velho, HOJE - 40 * DIA).unwrap();
+    m.registra(etiqueta::USER, "de ontem", HOJE - DIA).unwrap();
+    m.disco.snapshot("ia-plano-1");
+    assert_eq!(m.apagaria(30, HOJE), 1);
+    assert_eq!(m.apagaria(365, HOJE), 0);
+    let curto = Config {
+        pausada: false,
+        dias: 30,
+    };
+    m.configura(curto, HOJE).unwrap();
+    assert_eq!(textos(&m.lista()), ["de ontem"]);
+    assert!(!m.disco.contem(velho));
+}
+
+#[test]
+fn mudar_sem_apagar_guarda_os_snapshots_da_ia() {
+    let mut m = abre(Volume::novo());
+    m.registra(etiqueta::USER, "de ontem", HOJE - DIA).unwrap();
+    m.disco.snapshot("ia-plano-1");
+    let pausa = Config {
+        pausada: true,
+        dias: 30,
+    };
+    m.configura(pausa, HOJE).unwrap();
+    assert_eq!(m.disco.snapshots(), ["ia-plano-1"]);
+}

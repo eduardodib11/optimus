@@ -7,14 +7,14 @@ use alloc::vec::Vec;
 use ai_exec::mundo::{
     Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
 };
-use ai_memory::fio::ID_MEMORY;
-use ai_memory::servico::RECORD;
+use ai_memory::fio::{ID_MEMORY, MemorySettings};
+use ai_memory::servico::{RECORD, SETTINGS};
 use auditd::acoes::{Acao, Fila, Fim};
 use catalogo::Ferramenta;
 use oai::anel;
 use oai::cliente::{self, Esquema, LeitorCliente, PlannerCliente};
 use oai::servidor::AiError;
-use oidl_rt::Writer;
+use oidl_rt::{Reader, Writer};
 use ops::Labels;
 use ostd::ipc;
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
@@ -436,6 +436,32 @@ impl Mundo for Servicos {
         };
         let s = &mut self.s;
         self.registros.grava(acao, |a| envia(s, a));
+    }
+
+    fn ajustes(&mut self, dias: u32) -> Result<MemorySettings, Queda> {
+        let mut corpo = [0; 8];
+        let mut w = Writer::new(&mut corpo, 4).map_err(|_| Queda::Ausente)?;
+        w.u32(dias).map_err(|_| Queda::Ausente)?;
+        let n = w.finish();
+        let ep = self
+            .liga(b"optimus.memory.Memory@1")
+            .ok_or(Queda::Ausente)?;
+        // O método nasceu na versão 1.1 do contrato.
+        let rotulo = (u64::from(ID_MEMORY) << 32) | (1 << 16) | SETTINGS;
+        let mut resposta = [0u8; 16];
+        let buf = &mut self.s.buffer;
+        let r = ipc::call_corpo(ep, buf, rotulo, &corpo[..n], &mut resposta, ate(TELA));
+        apaga(&[ep]);
+        let (rotulo, n) = r.map_err(|_| Queda::SemResposta)?;
+        let mut r = Reader::new(&resposta[..n], 12).map_err(|_| Queda::SemResposta)?;
+        match (rotulo >> 62, r.bool(), r.u32(), r.u32()) {
+            (0, Ok(recording), Ok(days), Ok(erases)) => Ok(MemorySettings {
+                recording,
+                days,
+                erases,
+            }),
+            _ => Err(Queda::SemResposta),
+        }
     }
 
     fn registra(&mut self, episodio: &str, origem: Labels) {

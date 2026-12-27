@@ -9,6 +9,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use ai_memory::MAX_DIAS;
+use ai_memory::fio::MemorySettings;
 use auditd::acoes::Fim as Desfecho;
 use catalogo::Ferramenta;
 use oai::anel::{FIM, Fim, Motivo, TEXTO};
@@ -132,6 +134,9 @@ pub struct Estado {
     /// Algum passo pediu para esquecer: a conversa em RAM também sai, para o
     /// que foi apagado não voltar numa resposta.
     pub esqueceu: bool,
+    /// O plano listou a memória: o `ui.show` diz também se as conversas são
+    /// gravadas e por quanto tempo.
+    listou: bool,
     /// O plano que já pediu o snapshot dos arquivos.
     retratado: Option<u32>,
     /// O snapshot desse plano.
@@ -155,6 +160,7 @@ impl Estado {
             planos: 0,
             usou_memoria: false,
             esqueceu: false,
+            listou: false,
             mudado: Labels::NONE,
             cartao: Cartao::novo(ordem),
             feitos: Vec::new(),
@@ -337,10 +343,14 @@ impl<M: Mundo> Host for Execucao<'_, M> {
         self.estado.ultima = step.tool.to_string();
         self.estado.usou_memoria |= step.tool.starts_with("memory.");
         self.estado.esqueceu |= step.tool == "memory.forget";
+        self.estado.listou |= step.tool == "memory.list";
         self.estado.segue(self.mundo).map_err(limpa)?;
         let alvo = sobre(step);
         let nome = match (step.tool, catalogo::ferramenta(step.tool)) {
             ("ui.show", _) => {
+                if core::mem::take(&mut self.estado.listou) {
+                    self.mostra_ajustes();
+                }
                 if let Some(v) = valor(step, "data") {
                     self.estado.cartao.mostra(texto(step, "panel"), v);
                 }
@@ -396,6 +406,11 @@ impl<M: Mundo> Execucao<'_, M> {
         if f.nome == "memory.save" {
             self.confirma_memoria(step)?;
         }
+        // Pausar e mudar o prazo também pedem o sim (ADR 0098, item 2).
+        let mut apaga = false;
+        if matches!(f.nome, "memory.recording" | "memory.retention") {
+            apaga = self.confirma_ajuste(f, step)?;
+        }
         // Antes do número da autorização: é o hash que o `policyd` grava.
         let pedido = hash(&c.corpo);
         let auth = self.autoriza(f, step.context, &c)?;
@@ -423,7 +438,8 @@ impl<M: Mundo> Execucao<'_, M> {
         }
         // O `forget` descarta os snapshots da IA, o deste plano junto: o
         // próximo passo em arquivos pede outro.
-        if f.nome == "memory.forget" {
+        // Um prazo mais curto também, se apaga alguma conversa.
+        if f.nome == "memory.forget" || apaga {
             self.estado.retratado = None;
             self.estado.desfaz = None;
         }
@@ -629,6 +645,87 @@ impl<M: Mundo> Execucao<'_, M> {
         }
         let motivo = String::from("você não quis que eu guardasse isso");
         Err(limpa(Parada::Encerrado(motivo)))
+    }
+
+    /// Pergunta antes de `memory.recording` e `memory.retention`, dizendo o
+    /// que vale hoje; diz se a mudança apaga conversas. Sem mudança, não há o
+    /// que perguntar.
+    fn confirma_ajuste(&mut self, f: &Ferramenta, step: &Step<'_>) -> Result<bool, Failed<Parada>> {
+        let prazo = f.nome == "memory.retention";
+        let dias = if prazo {
+            let n = match valor(step, "days").map(Value::data) {
+                Some(Data::Number(n)) => painel::decimal(*n).parse::<u16>().ok(),
+                _ => None,
+            };
+            let Some(n) = n.filter(|n| (1..=MAX_DIAS).contains(n)) else {
+                let motivo = format!("o prazo é um número de dias, de 1 a {MAX_DIAS}");
+                return Err(limpa(Parada::Falhou(motivo)));
+            };
+            u32::from(n)
+        } else {
+            0
+        };
+        let ligar = matches!(valor(step, "on").map(Value::data), Some(Data::Bool(true)));
+        let hoje = self.ajustes(dias).map_err(|_| {
+            let motivo = String::from("a memória não respondeu");
+            limpa(Parada::Falhou(motivo))
+        })?;
+        let mudou = if prazo {
+            hoje.days != dias
+        } else {
+            hoje.recording != ligar
+        };
+        if !mudou {
+            return Ok(false);
+        }
+        let d = hoje.days;
+        let questao = if prazo {
+            let apaga = match hoje.erases {
+                0 => String::new(),
+                n => format!(
+                    " Isso apaga agora {n} conversa(s) antiga(s), e o que a IA já fez nos \
+                     arquivos não poderá mais ser desfeito."
+                ),
+            };
+            format!("Guardar as conversas por {dias} dias? Hoje são {d} dias.{apaga}")
+        } else if ligar {
+            format!("Voltar a gravar as conversas? Elas ficam guardadas por {d} dias.")
+        } else {
+            format!(
+                "Pausar a gravação das conversas? O que já está guardado continua lá até \
+                 completar {d} dias."
+            )
+        };
+        let de_fora = step.labels().contains(Labels::EXTERNAL);
+        if self.pergunte(&questao, de_fora)? {
+            return Ok(hoje.erases > 0);
+        }
+        let motivo = String::from("você não quis que eu mudasse isso");
+        Err(limpa(Parada::Encerrado(motivo)))
+    }
+
+    /// O que vale hoje na memória, esperando o serviço que está voltando.
+    fn ajustes(&mut self, dias: u32) -> Result<MemorySettings, Queda> {
+        let ate = self.mundo.agora().saturating_add(VOLTA);
+        loop {
+            let r = self.mundo.ajustes(dias);
+            if r != Err(Queda::Ausente) || self.mundo.agora() >= ate {
+                return r;
+            }
+            self.mundo.dorme(RITMO);
+        }
+    }
+
+    /// A linha do painel "o que você sabe sobre mim?" (ADR 0098, item 5). Sem
+    /// resposta, o painel sai sem ela.
+    fn mostra_ajustes(&mut self) {
+        let Ok(a) = self.ajustes(0) else {
+            return;
+        };
+        let grava = if a.recording { "ligada" } else { "pausada" };
+        let linha = format!("{grava}; guardadas por {} dias", a.days);
+        let v = Value::text(&linha, Labels::SYSTEM);
+        self.estado.cartao.mostra("gravação das conversas", &v);
     }
 
     pub(crate) fn pergunte(

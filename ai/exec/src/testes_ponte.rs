@@ -32,6 +32,10 @@ fn argumentos(f: &Ferramenta, de: Labels) -> Vec<StepArg<'static>> {
             ("mode", _) => texto("mode", "Task", de),
             ("url", _) => texto("url", "https://exemplo.com/a", de),
             (n, catalogo::Tipo::Texto(_)) => texto(n, "a.txt", de),
+            (n, catalogo::Tipo::Bool) => StepArg {
+                name: n,
+                value: ArgValue::Value(Value::bool(true, de)),
+            },
             (n, _) => StepArg {
                 name: n,
                 value: ArgValue::Value(Value::number(Number::int(3), de)),

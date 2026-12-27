@@ -4,6 +4,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use ai_memory::fio::MemorySettings;
+
 use auditd::acoes::Fim;
 use catalogo::Ferramenta;
 use oai::servidor::AiError;
@@ -160,6 +162,13 @@ pub trait Mundo {
         corpo: &[u8],
         saida: &mut Vec<u8>,
     ) -> Result<u64, Queda>;
+    /// `Memory.settings`: o que vale hoje e quantas conversas o prazo de
+    /// `dias` apagaria (ADR 0098).
+    ///
+    /// # Errors
+    ///
+    /// [`Queda`].
+    fn ajustes(&mut self, dias: u32) -> Result<MemorySettings, Queda>;
     /// Grava no `auditd` como terminou o passo que chamou `ferramenta`
     /// (T-885). `hash` é o do corpo com `auth` em zero.
     fn anota(&mut self, ferramenta: &'static str, etiquetas: u8, hash: [u8; 32], fim: Fim);

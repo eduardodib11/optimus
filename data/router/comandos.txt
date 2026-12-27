@@ -131,6 +131,31 @@ plan "o que sei sobre você" {
     ui.show(panel: "memória", data: itens)
 }
 
+# A gravação das conversas e o prazo delas (ADR 0098): o `ai-exec` pergunta
+# antes de mudar.
+[memoria_pausar]
+> (pare|parar|pause|pausar) de (gravar|guardar|salvar) [as|nossas|minhas] conversas
+> (pausa|pausar|pause) a gravacao [das|de] [nossas|minhas] [conversas]
+> (stop|pause) (recording|saving) [my|our] conversations
+plan "pausar a gravação" {
+    memory.recording(on: false)
+}
+
+[memoria_gravar]
+> (volte|voltar) a (gravar|guardar|salvar) [as|nossas|minhas] conversas
+> (retome|retomar) a gravacao [das|de] [nossas|minhas] [conversas]
+> (resume|start) (recording|saving) [my|our] conversations
+plan "voltar a gravar" {
+    memory.recording(on: true)
+}
+
+[memoria_prazo]
+> (guarde|guardar|mantenha|manter) [as|nossas|minhas] conversas [so|apenas] (por|durante) {n} dias
+> keep [my|our] conversations [only] for {n} days
+plan "mudar o prazo das conversas" {
+    memory.retention(days: {n})
+}
+
 # Não é um plano: o `ai-exec` desfaz o último pedido que mudou arquivos (T-889).
 [desfazer]
 > (desfazer|desfaca|desfaz)
