@@ -159,11 +159,15 @@ fn spawn(
     }
 }
 
-/// A cota de `mem:pages:` de `m`, tirada da do `svcmgr` com `SPLIT` (ADR
-/// 0082, item 6). `None` se o manifesto não a pede ou se a pede com `?` e a
-/// reserva não a cobre.
-fn split_pages(m: &oman::Oman, boot: &Boot) -> Result<Option<Handle>, Error> {
-    let Some(need) = m.pages() else {
+/// A cota de `mem:pages:` de `service`, tirada da do `svcmgr` com `SPLIT`
+/// (ADR 0082, item 6). `None` se o manifesto não a pede ou se a pede com `?`
+/// e a reserva não a cobre.
+fn split_pages(
+    service: &str,
+    need: Option<&oman::Need>,
+    boot: &Boot,
+) -> Result<Option<Handle>, Error> {
+    let Some(need) = need else {
         return Ok(None);
     };
     let split = if boot.pages.raw() == 0 {
@@ -173,12 +177,28 @@ fn split_pages(m: &oman::Oman, boot: &Boot) -> Result<Option<Handle>, Error> {
     };
     split.map(Some).or_else(|e| {
         ostd::debug::print_fmt(format_args!(
-            "svcmgr: {}: sem {} MiB em páginas de 2 MiB",
-            m.name,
+            "svcmgr: {service}: sem {} MiB em páginas de 2 MiB",
             need.value >> 20
         ));
         if need.optional { Ok(None) } else { Err(e) }
     })
+}
+
+/// Fica com o perfil de páginas grandes mais alto que a reserva cobre (ADR
+/// 0097, item 2). Quem responde se cabe é o próprio kernel: um `SPLIT` do
+/// tamanho da soma, desfeito em seguida.
+fn choose_profile(plan: &mut Plan, pages: Handle) {
+    let (profile, bytes) = plan.broker.choose_profile(|bytes| {
+        pages.raw() != 0
+            && ostd::cap::create(pages, ObjectType::MemoryQuota, bytes)
+                .map(|probe| drop_quota(Some(probe)))
+                .is_ok()
+    });
+    ostd::debug::print_fmt(format_args!(
+        "svcmgr: perfil {} em páginas de 2 MiB: {} MiB",
+        profile.label(),
+        bytes >> 20
+    ));
 }
 
 fn drop_quota(quota: Option<Handle>) {
@@ -384,18 +404,18 @@ impl Svcmgr<'_> {
         reuse: Option<Handle>,
     ) -> Result<Started, Error> {
         let kept = self.take_pages(id);
-        let manifest = self.plan.broker.manifest(id);
-        let pages = match (kept, manifest) {
-            (Some(h), _) => Some(h),
-            (None, Some(m)) => match split_pages(m, &self.boot) {
+        let pages = if kept.is_some() {
+            kept
+        } else {
+            let need = self.plan.broker.pages(id);
+            match split_pages(name(&self.plan, id), need, &self.boot) {
                 Ok(pages) => pages,
                 Err(e) => {
                     self.without_pages.push(id);
                     drop_quota(reuse);
                     return Err(e);
                 }
-            },
-            (None, None) => None,
+            }
         };
         let started = spawn(
             &mut self.plan,
@@ -1205,7 +1225,8 @@ impl Svcmgr<'_> {
 fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
     let map = map_bootfs(boot.bootfs)?;
     let fs = obfs::Image::parse(map.bytes()).map_err(|_| Error::InvalidArgument)?;
-    let plan = plan(&fs)?;
+    let mut plan = plan(&fs)?;
+    choose_profile(&mut plan, boot.pages);
     // Todos os manifestos, não só os do plano de partida: um driver, que o
     // `devmgr` parte depois, também precisa de lugar em `live` (T-411).
     let mut count = 0u32;

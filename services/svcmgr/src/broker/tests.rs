@@ -526,6 +526,80 @@ fn paginas_grandes_so_para_quem_pede() {
     assert_eq!(tenta(2, Some(PAGES)), Ok(vec![QUOTA_INDEX]));
 }
 
+/// ADR 0097, item 2: um perfil só para a máquina, o mais alto cuja soma
+/// cabe na reserva; o Lite quando nenhum outro cabe.
+#[test]
+fn o_perfil_e_o_mais_alto_que_cabe() {
+    let mut b = Broker::new(vec![
+        manifest(
+            "modeld",
+            &["mem:pages:228MiB", "mem:pages:medio:1092MiB"],
+            &[],
+        ),
+        manifest(
+            "oie",
+            &["mem:pages:62MiB?", "mem:pages:basico:1360MiB?"],
+            &[],
+        ),
+        manifest("timed", &[], &[]),
+    ])
+    .expect("corretor");
+    let mut escolhe = |reserva: u64| {
+        let (perfil, bytes) = b.choose_profile(|bytes| bytes <= reserva << 20);
+        (perfil, bytes >> 20)
+    };
+    assert_eq!(escolhe(8000), (Profile::Basico, 1092 + 1360));
+    assert_eq!(escolhe(2452), (Profile::Basico, 2452));
+    assert_eq!(escolhe(2451), (Profile::Medio, 1092 + 62));
+    assert_eq!(escolhe(1153), (Profile::Lite, 290));
+    // Nem o Lite cabe: fica ele, e cada um recebe ou não como antes.
+    assert_eq!(escolhe(0), (Profile::Lite, 290));
+}
+
+/// Só a cota do perfil escolhido chega, uma vez, e o `?` que vale é o dela.
+#[test]
+fn entrega_as_paginas_do_perfil() {
+    let needs = ["mem:pages:64MiB?", "mem:pages:medio:128MiB"];
+    let mut b = Broker::new(vec![
+        manifest("modeld", &needs, &[]),
+        manifest("oie", &["mem:pages:medio:64MiB"], &[]),
+    ])
+    .expect("corretor");
+    let mut caps = Fake::default();
+    let tenta = |b: &mut Broker, caps: &mut Fake, id, pages| {
+        let quotas = Quotas { pages, ..QUOTAS };
+        let r = b.deliver(id, child(id), CONTROL, quotas, &[], caps);
+        b.retire(id);
+        r.map(|boot| {
+            let mem = boot.caps.iter().filter(|c| c.kind == KIND_MEM);
+            mem.map(|c| c.index).collect::<Vec<u16>>()
+        })
+    };
+    assert_eq!(b.pages(0).map(|n| n.value >> 20), Some(64));
+    assert_eq!(b.pages(1), None);
+    assert_eq!(tenta(&mut b, &mut caps, 0, None), Ok(vec![QUOTA_INDEX]));
+    assert_eq!(
+        tenta(&mut b, &mut caps, 0, Some(PAGES)),
+        Ok(vec![QUOTA_INDEX, 0])
+    );
+    assert_eq!(tenta(&mut b, &mut caps, 1, None), Ok(vec![QUOTA_INDEX]));
+
+    b.choose_profile(|_| true);
+    assert_eq!(b.pages(0).map(|n| n.value >> 20), Some(128));
+    assert_eq!(
+        tenta(&mut b, &mut caps, 0, None),
+        Err(DeliverError::MissingPages)
+    );
+    assert_eq!(
+        tenta(&mut b, &mut caps, 0, Some(PAGES)),
+        Ok(vec![QUOTA_INDEX, 1])
+    );
+    assert_eq!(
+        tenta(&mut b, &mut caps, 1, Some(PAGES)),
+        Ok(vec![QUOTA_INDEX, 0])
+    );
+}
+
 #[test]
 fn depende_so_pelo_svc_obrigatorio() {
     let b = Broker::new(vec![
