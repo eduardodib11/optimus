@@ -5,6 +5,8 @@
 //! na Faixa, ou com redução de movimento, nada se mexe. No Lite o Repouso é
 //! parado e a atividade vai a até 10 quadros por segundo.
 
+use alloc::string::String;
+
 use forge::TURN;
 
 /// Período de um quadro sem tarefa, e de todo quadro no Lite.
@@ -107,6 +109,36 @@ impl Movimento {
     }
 }
 
+/// O que o usuário quer da redução de movimento ao digitar `texto`: ligar
+/// (`true`), desligar, ou `None` se não é um desses comandos. Atendidos pelo
+/// próprio `cockpit` (T-889), com ou sem assistente.
+#[must_use]
+pub fn comando(texto: &str) -> Option<bool> {
+    let dobrado: String = texto
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'ç' => 'c',
+            'ã' => 'a',
+            c => c,
+        })
+        .collect();
+    match dobrado.as_str() {
+        "reduzir movimento"
+        | "reduzir o movimento"
+        | "reduza o movimento"
+        | "ligar reducao de movimento"
+        | "reduce motion" => Some(true),
+        "restaurar movimento"
+        | "voltar o movimento"
+        | "desligar reducao de movimento"
+        | "restore motion" => Some(false),
+        _ => None,
+    }
+}
+
 /// `t` de `ciclo` como fração de uma volta.
 fn angulo(t: u32, ciclo: u32) -> u32 {
     u32::try_from(u64::from(t) * u64::from(TURN) / u64::from(ciclo)).unwrap_or(0)
@@ -148,6 +180,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn comandos_de_reducao_de_movimento() {
+        assert_eq!(comando(" Reduzir movimento. "), Some(true));
+        assert_eq!(comando("Ligar redução de movimento"), Some(true));
+        assert_eq!(comando("desligar redução de movimento"), Some(false));
+        assert_eq!(comando("reduzir movimento do arquivo"), None);
     }
 
     #[test]

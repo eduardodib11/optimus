@@ -93,13 +93,18 @@ fn sem_iommu_devolve_o_fisico_contiguo() {
 }
 
 #[test]
-fn objeto_lazy_e_mmio_recusados() {
+fn objeto_lazy_mmio_e_bootfs_recusados() {
     let quota = MemoryQuota::root(1 << 20);
     let d = DmaDomain::with_unit(&quota, None).unwrap();
     let (_, p) = platform(64);
     let lazy = Arc::new(MemoryObject::new_lazy(&quota, PAGE_SIZE, p).unwrap());
     assert_eq!(
         d.map(&lazy, 0, 0, PAGE_SIZE, false),
+        Err(Error::NotSupported)
+    );
+    let boot = MemoryObject::new_boot_image(&quota, PhysAddr(0x40_0000), PAGE_SIZE, p);
+    assert_eq!(
+        d.map(&Arc::new(boot.unwrap()), 0, 0, PAGE_SIZE, false),
         Err(Error::NotSupported)
     );
     let device = MemoryQuota::device(&quota, 4096).unwrap();

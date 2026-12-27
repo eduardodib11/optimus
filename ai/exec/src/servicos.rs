@@ -5,10 +5,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ai_exec::mundo::{
-    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho,
+    Bilhete, Evento, MAX_EPISODIO, Modelo, Mundo, Negativa, Passo, Queda, Trabalho, Volta,
 };
 use ai_memory::fio::ID_MEMORY;
 use ai_memory::servico::RECORD;
+use auditd::acoes::{Acao, Fila, Fim};
 use catalogo::Ferramenta;
 use oai::anel;
 use oai::cliente::{self, Esquema, LeitorCliente, PlannerCliente};
@@ -22,6 +23,7 @@ use ostd::svc::Session;
 use ostd::sync::Mutex;
 use ostd::vm::{Mapping, SELF};
 
+use crate::envio::envia;
 use crate::frente::Caixa;
 use crate::policy_cliente::{Denial, Origin, PolicyCliente, Ticket};
 use crate::{PAGINA, apaga, hash};
@@ -59,6 +61,10 @@ const ENVIO_VA: u64 = 0x33_0000_0000;
 
 /// `Files.snapshot` (`fs.oidl`, ordinal 10). A versão vem do catálogo.
 const RETRATO: u64 = 10;
+/// `Files.undo`, ordinal 11.
+const DESFAZ: u64 = 11;
+/// `FilesError.NotFound`, o segundo da lista.
+const SUMIU: u8 = 1;
 /// `Hud.mostrar` e `Hud.fechar` (`hud.oidl`).
 const HUD_MOSTRAR: u64 = 0x6AFB_3683_0000_0002;
 const HUD_FECHAR: u64 = 0x6AFB_3683_0000_0003;
@@ -94,6 +100,8 @@ pub struct Servicos {
     pedidos: u64,
     /// O `cockpit` não lê o anel.
     entupido: bool,
+    /// O que o `auditd` ainda não confirmou.
+    registros: Fila,
 }
 
 fn ate(ns: u64) -> u64 {
@@ -136,7 +144,20 @@ impl Servicos {
             ouvindo: None,
             pedidos: 0,
             entupido: false,
+            registros: Fila::new(),
         }
+    }
+
+    /// Há registro esperando o `auditd`?
+    pub const fn deve_registro(&self) -> bool {
+        self.registros.pendente()
+    }
+
+    /// Tenta gravar o que está na fila.
+    pub fn descarrega(&mut self) {
+        let s = &mut self.s;
+        self.registros
+            .descarrega(ostd::time::now_ns(), |a| envia(s, a));
     }
 
     /// Começa um pedido.
@@ -148,6 +169,20 @@ impl Servicos {
     /// Dorme até a outra thread avisar. Falso se a espera não é mais possível.
     pub fn espera(&self) -> bool {
         ostd::cap::ntfy_wait(self.ntfy).is_ok()
+    }
+
+    /// `Files.snapshot` e `Files.undo`, que não são ferramentas: o rótulo do
+    /// contrato (0 é sucesso; 1, um `FilesError`) e o corpo da resposta.
+    fn arquivos(&mut self, ordinal: u64, corpo: &[u8]) -> Result<(u64, Option<[u8; 8]>), Queda> {
+        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
+        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
+        let mut resposta = [0u8; 8];
+        let buf = &mut self.s.buffer;
+        let rotulo = f.rotulo & !0xFFFF | ordinal;
+        let r = ipc::call_corpo(ep, buf, rotulo, corpo, &mut resposta, ate(FERRAMENTA));
+        apaga(&[ep]);
+        let (rotulo, n) = r.map_err(|_| Queda::SemResposta)?;
+        Ok((rotulo >> 62, (n > 0).then_some(resposta)))
     }
 
     /// O endpoint de `interface`, se o provedor está no ar. Pedido a cada uso:
@@ -351,18 +386,19 @@ impl Mundo for Servicos {
         bilhete(r)
     }
 
-    fn retrato(&mut self) -> Result<(), Queda> {
-        let f = catalogo::ferramenta("files.list").ok_or(Queda::Ausente)?;
-        let ep = self.liga(f.interface.as_bytes()).ok_or(Queda::Ausente)?;
-        let mut resposta = [0u8; 8];
-        let buf = &mut self.s.buffer;
-        let rotulo = f.rotulo & !0xFFFF | RETRATO;
-        let r = ipc::call_corpo(ep, buf, rotulo, &[], &mut resposta, ate(FERRAMENTA));
-        apaga(&[ep]);
-        match r.map_err(|_| Queda::SemResposta)?.0 {
-            0 => Ok(()),
+    fn retrato(&mut self) -> Result<u64, Queda> {
+        match self.arquivos(RETRATO, &[])? {
+            (0, Some(corpo)) => Ok(u64::from_le_bytes(corpo)),
             _ => Err(Queda::SemResposta),
         }
+    }
+
+    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda> {
+        Ok(match self.arquivos(DESFAZ, &id.to_le_bytes())? {
+            (0, _) => Volta::Feita,
+            (1, Some(corpo)) if corpo[0] == SUMIU => Volta::Sumiu,
+            _ => Volta::Recusada,
+        })
     }
 
     fn chama(
@@ -385,6 +421,21 @@ impl Mundo for Servicos {
         saida.clear();
         saida.extend_from_slice(&resposta[..n]);
         Ok(rotulo)
+    }
+
+    fn anota(&mut self, ferramenta: &'static str, etiquetas: u8, hash: [u8; 32], fim: Fim) {
+        let acao = Acao {
+            at: ostd::time::now_ns(),
+            caller: self.s.badge().unwrap_or(0),
+            request: self.pedidos,
+            tool: ferramenta,
+            fim,
+            labels: etiquetas,
+            hash,
+            perdidos: 0,
+        };
+        let s = &mut self.s;
+        self.registros.grava(acao, |a| envia(s, a));
     }
 
     fn registra(&mut self, episodio: &str, origem: Labels) {

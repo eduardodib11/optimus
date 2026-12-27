@@ -15,6 +15,7 @@ needs = [
     "svc:optimus.ai.Planner@1?",
     "svc:optimus.ai.Leitor@1?",
     "svc:optimus.policy.Policy@1?",
+    "svc:optimus.audit.Audit@1?",
     "svc:optimus.web.Web@1?",
     "svc:optimus.hud.Hud@1?",
     "svc:optimus.fs.Files@1?",
@@ -22,7 +23,7 @@ needs = [
     "svc:optimus.sys.Status@1?",
     "svc:optimus.time.Clock@1?",
 ]
-provides = ["optimus.ai.Exec@1.1"]
+provides = ["optimus.ai.Exec@1.2"]
 
 [limits]
 max_threads = 2

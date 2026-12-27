@@ -1,5 +1,8 @@
 //! Testes de kernel do bootfs e do `root` (T-211).
 
+use kabi::Rights;
+use kabi::vm::PAGE_SIZE;
+
 use super::{ROOT_NAME, bootfs, load, run_until_exit};
 use crate::kcap::root_quota;
 use crate::ktest::{Outcome, Test};
@@ -11,6 +14,10 @@ pub const TESTS: &[Test] = &[
     Test {
         name: "bootfs.entregue_e_verificado",
         run: entregue,
+    },
+    Test {
+        name: "bootfs.entregue_sem_copia",
+        run: sem_copia,
     },
     Test {
         name: "bootfs.root_inicia_a_partir_do_bootfs",
@@ -85,6 +92,47 @@ fn entregue() -> Outcome {
         fs.len(),
         root.data.len()
     );
+    Ok(())
+}
+
+/// ADR 0096: o processo recebe a imagem original, só de leitura, com o fim
+/// da última página zerado; a cota paga menos de uma página, e soltar o
+/// objeto não devolve frame nenhum ao alocador.
+fn sem_copia() -> Outcome {
+    let quota = root_quota().ok_or("sem cota raiz")?;
+    let used0 = quota.used();
+    let image = bootfs().ok_or("sem bootfs")?;
+    let fs = obfs::Image::parse(image).map_err(|_| "bootfs inválido")?;
+    let root = fs.find(ROOT_NAME).ok_or("sem root")?;
+    let elf = oelf::Elf::parse_user(root.data).map_err(|_| "ELF")?;
+    let p = super::image(&elf)?;
+    let before = (quota.used(), crate::kmem::frame_stats().0);
+    let h = super::boot_image(&p)?;
+    ensure!(quota.used() - before.0 < PAGE_SIZE);
+    {
+        let cap = super::cap(&p.cspace, h)?;
+        ensure!(cap.rights == Rights::READ | Rights::MAP);
+        let mo = cap.object.as_memory_object().map_err(|_| "tipo")?;
+        let pages = (image.len() as u64).div_ceil(PAGE_SIZE);
+        ensure!(mo.pages() == pages && mo.is_boot_image());
+        let first = mo.frame(0).ok_or("frame")?;
+        ensure!(crate::kmem::direct(first) == image.as_ptr().addr() as u64);
+        let used = image.len() % 4096;
+        if used != 0 {
+            let last = crate::kmem::direct(mo.frame(pages - 1).ok_or("frame")?);
+            // SAFETY: a última página da faixa `Bootfs`, no mapa direto e só
+            // lida aqui.
+            let page = unsafe { core::slice::from_raw_parts(last as *const u8, 4096) };
+            ensure!(page[used..].iter().all(|&b| b == 0));
+        }
+    }
+    drop(p.cspace.lock().delete(h));
+    // Os 10 MiB ou mais da imagem não apareceram no alocador.
+    ensure!(crate::kmem::frame_stats().0 <= before.1 + 64);
+    ensure!(quota.used() <= before.0);
+    ensure!(fs.verify().is_ok());
+    drop(p);
+    ensure!(settled(&quota, used0));
     Ok(())
 }
 

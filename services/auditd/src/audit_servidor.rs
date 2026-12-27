@@ -85,10 +85,16 @@ impl Verdict {
     pub const Denied: Verdict = Verdict(3);
     /// Variante `Misused`.
     pub const Misused: Verdict = Verdict(4);
+    /// Variante `Done`.
+    pub const Done: Verdict = Verdict(5);
+    /// Variante `Failed`.
+    pub const Failed: Verdict = Verdict(6);
+    /// Variante `Unknown`.
+    pub const Unknown: Verdict = Verdict(7);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<Verdict> {
         match v {
-            0 | 1 | 2 | 3 | 4 => Some(Verdict(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => Some(Verdict(v)),
             _ => None,
         }
     }
@@ -184,6 +190,9 @@ pub fn despacha_audit<S: Audit>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 792 {
                 return protocolo(5);
             }

@@ -10,7 +10,11 @@
 #![forbid(unsafe_code)]
 
 mod arquivos;
+#[path = "../../../services/policyd/src/audit_cliente.rs"]
+mod audit_cliente;
 mod conexao;
+#[path = "../../../services/auditd/src/envio.rs"]
+mod envio;
 #[path = "../../../services/fscli/src/fs_cliente.rs"]
 mod fs_cliente;
 #[path = "../../../services/netcli/src/netconfig_cliente.rs"]
@@ -21,6 +25,7 @@ mod tls_cliente;
 use alloc::string::String;
 use alloc::vec;
 
+use auditd::acoes::{Acao, Fila, Fim};
 use fetchd::web_servidor::{self as wire, Contexto, Entrada, ID_WEB, WebError, WebResult};
 use fetchd::{Feito, MAX_BODY, MAX_HEAD, MAX_TEXT, TIME_NS, Url, busca, resgate_hash};
 use ostd::ipc::{self, Message};
@@ -38,6 +43,8 @@ ostd::entry!(main);
 const KIND_KERNEL: u8 = 5;
 /// Quanto esperar o `svcmgr` dar um endpoint.
 const LIGA_NS: u64 = 1_000_000_000;
+/// De quanto em quanto tempo tentar gravar um registro que ficou para trás.
+const VOLTA_NS: u64 = 1_000_000_000;
 /// Quanto esperar o `policyd` (mais do que ele leva preso ao `displayd`).
 const REDEEM_NS: u64 = 10_000_000_000;
 /// A pasta do manifesto, onde o texto fica.
@@ -66,6 +73,10 @@ struct Servico {
     hash: [u8; 32],
     arquivo: String,
     destino: String,
+    /// A busca que ainda não foi para o registro.
+    acao: Option<Acao>,
+    /// O que o `auditd` ainda não confirmou.
+    registros: Fila,
 }
 
 /// O endpoint de `interface`, se o provedor está no ar.
@@ -124,7 +135,18 @@ impl wire::Web for Servico {
     fn fetch(&mut self, ctx: &Contexto, auth: u64, url: &str) -> Result<WebResult<'_>, WebError> {
         self.arquivo.clear();
         self.destino.clear();
-        if let Err(e) = self.pagina(auth, ctx.badge, url) {
+        let feito = self.pagina(auth, ctx.badge, url);
+        self.acao = Some(Acao {
+            at: ostd::time::now_ns(),
+            caller: ctx.badge,
+            request: 0,
+            tool: "web.fetch",
+            fim: feito.map_or_else(|e| Fim::Falhou(e.0.saturating_add(1)), |()| Fim::Feito),
+            labels: 0,
+            hash: self.hash,
+            perdidos: 0,
+        });
+        if let Err(e) = feito {
             ostd::debug::print_fmt(format_args!("fetchd: recusado: {}", motivo(e)));
             return Err(e);
         }
@@ -150,15 +172,38 @@ fn motivo(e: WebError) -> &'static str {
     }
 }
 
+impl Servico {
+    /// Grava a busca que terminou e o que ficou para trás.
+    fn registra(&mut self) {
+        let s = &mut self.s;
+        match self.acao.take() {
+            Some(a) => self.registros.grava(a, |a| envio::envia(s, a)),
+            None => self
+                .registros
+                .descarrega(ostd::time::now_ns(), |a| envio::envia(s, a)),
+        }
+    }
+}
+
 /// Atende para sempre.
 fn serve(svc: &mut Servico, ep: Handle) -> Result<(), Error> {
     let reply = ostd::cap::create(svc.quota, ObjectType::Reply, 0)?;
     let mut pedido = vec![0u8; PEDIDO];
     let mut saida = vec![0u8; RESPOSTA];
     loop {
-        let rec = match ipc::recv(ep, reply, 0) {
+        // Com registro na fila, a espera tem prazo para tentar de novo.
+        let ate = if svc.registros.pendente() {
+            ostd::time::now_ns().saturating_add(VOLTA_NS)
+        } else {
+            0
+        };
+        let rec = match ipc::recv(ep, reply, ate) {
             Ok(rec) => rec,
-            Err(Error::PeerClosed | Error::TimedOut) => continue,
+            Err(Error::TimedOut) => {
+                svc.registra();
+                continue;
+            }
+            Err(Error::PeerClosed) => continue,
             Err(e) => return Err(e),
         };
         // Nenhum método recebe capabilities: as que vierem são soltas.
@@ -185,6 +230,8 @@ fn serve(svc: &mut Servico, ep: Handle) -> Result<(), Error> {
             None => Message::new(osvc::REPLY_BAD_MESSAGE, &[]),
         };
         let _ = ipc::send(reply, &resposta, 0);
+        // Depois da resposta: quem pediu não espera o disco do registro.
+        svc.registra();
     }
 }
 
@@ -212,6 +259,8 @@ fn parte(s: Session) -> Result<(), Error> {
         hash: [0; 32],
         arquivo: String::new(),
         destino: String::new(),
+        acao: None,
+        registros: Fila::new(),
     };
     svc.s.ready()?;
     ostd::debug::print("fetchd: pronto");

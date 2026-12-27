@@ -37,8 +37,10 @@ const PARTICAO: &str = "models";
 const PESOS_VA: u64 = 0x40_0000_0000;
 /// Cache de blocos do volume, para a árvore não voltar ao disco.
 const CACHE: usize = 256 << 10;
-/// Quanto esperar o `storaged` subir.
-const ESPERA_NS: u64 = 30_000_000_000;
+/// Quanto esperar o `storaged` subir. Menos que os 30 s que o `ai-exec` dá ao
+/// planejador: sem disco, o usuário lê que não há modelo, e não que ele está
+/// ocupado.
+const ESPERA_NS: u64 = 20_000_000_000;
 const CHAMADA_NS: u64 = 200_000_000;
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
@@ -248,7 +250,7 @@ fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
                     corpo: &corpo[..n],
                     caps: &[],
                 };
-                despacha_model(servico, 1, &entrada, &mut saida, &mut caps_out)
+                despacha_model(servico, 2, &entrada, &mut saida, &mut caps_out)
             });
         let resposta = match feito {
             Some(d) => {

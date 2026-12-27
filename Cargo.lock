@@ -17,6 +17,7 @@ name = "ai-exec"
 version = "0.1.0"
 dependencies = [
  "ai-memory",
+ "auditd",
  "catalogo",
  "oai",
  "ohud",
@@ -246,6 +247,7 @@ dependencies = [
 name = "fetchd"
 version = "0.1.0"
 dependencies = [
+ "auditd",
  "ohttp",
  "oidl-rt",
  "opl",

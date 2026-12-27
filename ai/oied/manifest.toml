@@ -15,7 +15,7 @@ restart = "on-failure"
 
 [capabilities]
 needs = ["mem:quota:22MiB", "mem:pages:62MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
-provides = ["optimus.ai.Infer@1.1", "optimus.ai.Embed@1.1"]
+provides = ["optimus.ai.Infer@1.2", "optimus.ai.Embed@1.2"]
 
 [limits]
 max_threads = 4

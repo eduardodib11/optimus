@@ -322,7 +322,9 @@ impl AddressSpace {
         let size = object.page_size();
         let max = Perms {
             // Pesos nunca viram código (ADR 0082, item 4).
-            exec: max.exec && !object.is_large(),
+            exec: max.exec && !object.is_large() && !object.is_boot_image(),
+            // Nem se grava no bootfs (ADR 0096, item 3).
+            write: max.write && !object.is_boot_image(),
             ..max
         };
         if !perms.within(max) {

@@ -35,7 +35,13 @@ pub enum Destino {
     Conversa,
     /// Precisa do planejador.
     Planejar,
+    /// Desfazer o último pedido que mudou arquivos (T-889). Não é uma
+    /// ferramenta: o planejador não tem como pedir.
+    Desfazer,
 }
+
+/// O corpo do bloco `[desfazer]` de [`COMANDOS`], no lugar de um plano.
+const DESFAZER: &str = "!desfazer\n";
 
 /// A gramática e o modelo prontos para uso.
 pub struct Roteador {
@@ -60,7 +66,11 @@ impl Roteador {
             && let Some(plano) = self.gramatica.casa(texto)
             && plano.len() <= MAX_PLANO
         {
-            return Destino::Plano(plano);
+            return if plano == DESFAZER {
+                Destino::Desfazer
+            } else {
+                Destino::Plano(plano)
+            };
         }
         if self.modelo.conversa(texto) {
             Destino::Conversa

@@ -2,7 +2,7 @@
 //!
 //! O kernel o carrega do bootfs (T-211) e lhe entrega as capabilities
 //! iniciais: a cota raiz em `rdi`, o próprio espaço em `rsi` e, em `rdx`,
-//! a própria thread e uma cópia só de leitura do bootfs (ADR 0029). Nesta
+//! a própria thread e o bootfs, só de leitura (ADRs 0029 e 0096). Nesta
 //! versão ele se anuncia, confere o IPC sem par do outro lado, carrega o
 //! `hello` do bootfs e conversa com ele (T-212): a saudação pelo buffer de
 //! IPC e as idas e voltas que a entrada `hello.rounds` do bootfs pedir
@@ -85,12 +85,13 @@ const SVCMGR_LOG_BADGE: u64 = 0x7376_636d;
 /// 127 MiB com o `oie` (T-827, 24 MiB; o heap do kernel passa a 176 MiB) e
 /// 152 MiB com lugar para os outros serviços do M8 (T-888): o heap fica em
 /// 176 MiB, e a folga do kernel nele (`kcap`), que crescia com o limite, para
-/// em 6 MiB. O `xtask` confere a soma dos manifestos ao montar a imagem e
+/// em 6 MiB;
 /// 154 MiB com o `Embed@1` (T-828: o `oie` vai a 22 MiB pelos buffers do
-/// codificador). A cota raiz, de 170 MiB, paga isto, até 14 MiB de bootfs e o
-/// próprio `root`.
-// Ao subir, rever o `BOOTFS_MAX` do `xtask`: a cota raiz paga os dois (T-859).
-const SVCMGR_QUOTA: u64 = 154 << 20;
+/// codificador); e
+/// 164 MiB sem a cópia do bootfs na cota raiz (ADR 0096). Ela tem 170 MiB e
+/// paga isto e o próprio `root`, que gasta uns 2 MiB. O `xtask` confere a soma
+/// dos manifestos ao montar a imagem.
+const SVCMGR_QUOTA: u64 = 164 << 20;
 /// Prioridade do `svcmgr`: 200, faixa de drivers, por exceção (ADR 0034).
 const SVCMGR_PRIORITY: u8 = 200;
 /// Badge com que o `root` identifica o `svcmgr` no próprio endpoint.

@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use auditd::acoes::Fim as Desfecho;
 use catalogo::Ferramenta;
 use oai::anel::{FIM, Fim, Motivo, TEXTO};
 use ojson::{Parser, Token};
@@ -133,6 +134,11 @@ pub struct Estado {
     pub esqueceu: bool,
     /// O plano que já pediu o snapshot dos arquivos.
     retratado: Option<u32>,
+    /// O snapshot desse plano.
+    retrato: u64,
+    /// O que o usuário desfaz: o primeiro snapshot do pedido depois do qual
+    /// um arquivo mudou (ou pode ter mudado), e se dado de fora decidiu algo.
+    pub desfaz: Option<(u64, bool)>,
     prazo: u64,
     perguntas: u32,
     lidos: usize,
@@ -155,6 +161,8 @@ impl Estado {
             valores: Vec::new(),
             ultima: String::new(),
             retratado: None,
+            retrato: 0,
+            desfaz: None,
             prazo: agora.saturating_add(PRAZO),
             perguntas: 0,
             lidos: 0,
@@ -388,6 +396,8 @@ impl<M: Mundo> Execucao<'_, M> {
         if f.nome == "memory.save" {
             self.confirma_memoria(step)?;
         }
+        // Antes do número da autorização: é o hash que o `policyd` grava.
+        let pedido = hash(&c.corpo);
         let auth = self.autoriza(f, step, &c)?;
         if auth != 0 {
             c.autoriza(auth);
@@ -402,14 +412,27 @@ impl<M: Mundo> Execucao<'_, M> {
         // Antes do primeiro passo de um plano que muda arquivos (ADR 0083,
         // item 5). Sem como desfazer, ele não acontece.
         if f.interface == ARQUIVOS && muda(f) && self.estado.retratado != Some(self.estado.planos) {
-            self.retrata()?;
+            self.estado.retrato = self.retrata()?;
             self.estado.retratado = Some(self.estado.planos);
         }
-        let r = self.chama(f, step, c);
+        let mut desfecho = None;
+        let r = self.chama(f, step, c, &mut desfecho);
+        if let Some(d) = desfecho {
+            let etiquetas = step.labels().union(step.context).bits();
+            self.mundo.anota(f.nome, etiquetas, pedido, d);
+        }
         // O `forget` descarta os snapshots da IA, o deste plano junto: o
         // próximo passo em arquivos pede outro.
         if f.nome == "memory.forget" {
             self.estado.retratado = None;
+            self.estado.desfaz = None;
+        }
+        // Só uma recusa limpa garante que nada mudou.
+        let recusado = matches!(&r, Err(e) if matches!(e.error, Parada::Falhou(_)));
+        if f.interface == ARQUIVOS && muda(f) && !recusado {
+            let de_fora = step.labels().contains(Labels::EXTERNAL);
+            let (foto, antes) = self.estado.desfaz.unwrap_or((self.estado.retrato, false));
+            self.estado.desfaz = Some((foto, antes || de_fora));
         }
         if r.is_ok() && muda(f) {
             self.estado.feitos.push(Feito {
@@ -469,8 +492,15 @@ impl<M: Mundo> Execucao<'_, M> {
         Ok(auth)
     }
 
-    /// Chama a ferramenta, página a página.
-    fn chama(&mut self, f: &'static Ferramenta, step: &Step<'_>, mut c: Chamada) -> Resultado {
+    /// Chama a ferramenta, página a página. `desfecho` fica vazio se nada foi
+    /// tentado.
+    fn chama(
+        &mut self,
+        f: &'static Ferramenta,
+        step: &Step<'_>,
+        mut c: Chamada,
+        desfecho: &mut Option<Desfecho>,
+    ) -> Resultado {
         let efeito = tem_efeito(f);
         let incerto = |motivo: &str| {
             if efeito {
@@ -487,23 +517,39 @@ impl<M: Mundo> Execucao<'_, M> {
             let rotulo = match self.liga_e_chama(f, &c.corpo, &mut saida)? {
                 Ok(r) => r,
                 Err(Queda::Ausente) => {
+                    // Numa página seguinte, as anteriores já aconteceram.
+                    desfecho.get_or_insert(Desfecho::Falhou(0));
                     let motivo = "o serviço não está disponível".to_string();
                     return Err(limpa(Parada::Falhou(motivo)));
                 }
-                Err(Queda::SemResposta) => return Err(incerto("o serviço não respondeu")),
+                Err(Queda::SemResposta) => {
+                    *desfecho = Some(Desfecho::Incerto);
+                    return Err(incerto("o serviço não respondeu"));
+                }
             };
+            *desfecho = Some(match rotulo >> 62 {
+                0 => Desfecho::Feito,
+                _ => Desfecho::Incerto,
+            });
             self.conta(saida.len())?;
             // Os dois bits de cima do rótulo: 0 é sucesso; 1, o erro do contrato.
             let pagina = match rotulo >> 62 {
                 0 => retorno.pagina(&saida),
                 1 => match erro(f, &saida) {
-                    Some(motivo) => return Err(da_ferramenta(motivo)),
+                    Some(motivo) => {
+                        let codigo = saida.first().map_or(0, |e| e.saturating_add(1));
+                        *desfecho = Some(Desfecho::Falhou(codigo));
+                        return Err(da_ferramenta(motivo));
+                    }
                     None => None,
                 },
                 _ => None,
             };
             match pagina {
-                None => return Err(incerto("o serviço deu uma resposta fora do contrato")),
+                None => {
+                    *desfecho = Some(Desfecho::Incerto);
+                    return Err(incerto("o serviço deu uma resposta fora do contrato"));
+                }
                 Some(Pagina::Fim) => return Ok(retorno.valor()),
                 Some(Pagina::Demais) => {
                     let kib = MAX_TEXTO / 1024;
@@ -542,11 +588,11 @@ impl<M: Mundo> Execucao<'_, M> {
 
     /// Pede o snapshot, e espera o serviço de arquivos que está voltando: o
     /// passo ainda não saiu, então pedir de novo não repete nada.
-    fn retrata(&mut self) -> Result<(), Failed<Parada>> {
+    fn retrata(&mut self) -> Result<u64, Failed<Parada>> {
         let ate = self.mundo.agora().saturating_add(VOLTA);
         loop {
-            if self.mundo.retrato().is_ok() {
-                return Ok(());
+            if let Ok(foto) = self.mundo.retrato() {
+                return Ok(foto);
             }
             if self.mundo.agora() >= ate {
                 let motivo = "não consegui guardar o estado para desfazer";
@@ -585,7 +631,11 @@ impl<M: Mundo> Execucao<'_, M> {
         Err(limpa(Parada::Encerrado(motivo)))
     }
 
-    fn pergunte(&mut self, questao: &str, de_fora: bool) -> Result<bool, Failed<Parada>> {
+    pub(crate) fn pergunte(
+        &mut self,
+        questao: &str,
+        de_fora: bool,
+    ) -> Result<bool, Failed<Parada>> {
         self.estado.perguntas += 1;
         let id = format!("pergunta-{}-{}", self.estado.ordem, self.estado.perguntas);
         self.mundo.pergunta(&format!("{id}/{}", painel::FORMULARIO));

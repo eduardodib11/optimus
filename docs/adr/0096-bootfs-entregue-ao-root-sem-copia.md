@@ -40,6 +40,6 @@ O bootfs está duas vezes na RAM. O `optboot` o carrega numa faixa `MemKind::Boo
 
 - Uns 12 MiB a mais, tanto na cota raiz quanto na RAM livre do Lite. Cabe a T-849.
 - Um binário maior no bootfs deixa de tirar cota dos serviços.
-- O teto do bootfs (`BOOTFS_MAX`, 16 MiB no xtask) passa a depender da RAM do cenário de 96 MiB, não mais da cota raiz.
+- O teto do bootfs (`BOOTFS_MAX`, 16 MiB no xtask) passa a depender da RAM da máquina de 80 MiB do cenário de pressão, não mais da cota raiz.
 - É código crítico do kernel: Opus/high, com testes de que o conteúdo é o mesmo, a escrita é recusada, a morte do objeto não devolve os frames e a sobra da última página vem zerada.
 - A frase "o kernel copia a imagem do bootfs" da ADR 0029 deixa de valer.

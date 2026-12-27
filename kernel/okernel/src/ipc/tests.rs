@@ -61,6 +61,11 @@ fn encontro_ou_fila_num_passo() {
     let quota = MemoryQuota::root(1 << 22);
     let ep = Endpoint::new(&quota).unwrap();
     let (a, b, c) = (thread(&quota), thread(&quota), thread(&quota));
+    let reply = Arc::new(Reply::new(&quota).unwrap());
+    let sends = |t: &Arc<Thread>| t.ipc().lock().blocked = Blocked::Send(Weak::new());
+    let receives = |t: &Arc<Thread>| {
+        t.ipc().lock().blocked = Blocked::Recv(Weak::new(), Arc::clone(&reply), true);
+    };
     // Sem par: o remetente entra na fila (ou, sem `queue`, só volta).
     assert!(
         ep.pop_receiver_or_push_sender(&a, false, || {})
@@ -69,37 +74,38 @@ fn encontro_ou_fila_num_passo() {
     );
     assert_eq!(ep.queued(), (0, 0));
     assert!(
-        ep.pop_receiver_or_push_sender(&a, true, || {})
+        ep.pop_receiver_or_push_sender(&a, true, || sends(&a))
             .unwrap()
             .is_none()
     );
     assert_eq!(ep.queued(), (1, 0));
     // O receptor que chega acha o remetente e não entra.
-    let found = ep
-        .pop_sender_or_push_receiver(&b, true, || {})
+    let (found, _) = ep
+        .pop_sender_or_push_receiver(&b, true, || receives(&b))
         .unwrap()
         .unwrap();
     assert!(Arc::ptr_eq(&found, &a));
+    assert!(matches!(a.ipc().lock().blocked, Blocked::Taken(None)));
     assert_eq!(ep.queued(), (0, 0));
     // Sem remetente, o receptor entra; o remetente seguinte o acha.
     assert!(
-        ep.pop_sender_or_push_receiver(&b, true, || {})
+        ep.pop_sender_or_push_receiver(&b, true, || receives(&b))
             .unwrap()
             .is_none()
     );
     assert_eq!(ep.queued(), (0, 1));
-    let found = ep
-        .pop_receiver_or_push_sender(&c, true, || {})
+    let (found, (_, grant)) = ep
+        .pop_receiver_or_push_sender(&c, true, || sends(&c))
         .unwrap()
         .unwrap();
-    assert!(Arc::ptr_eq(&found, &b));
+    assert!(Arc::ptr_eq(&found, &b) && grant);
     assert_eq!(ep.queued(), (0, 0));
 }
 
 #[test]
 fn reply_de_uso_unico() {
     let quota = MemoryQuota::root(1 << 22);
-    let reply = Reply::new(&quota).unwrap();
+    let reply = Arc::new(Reply::new(&quota).unwrap());
     let (a, b) = (thread(&quota), thread(&quota));
     assert!(!reply.pending() && reply.grant().is_none());
     reply.bind(Arc::clone(&a), true).unwrap();
@@ -107,9 +113,13 @@ fn reply_de_uso_unico() {
     assert!(reply.holds(&a) && !reply.holds(&b));
     assert_eq!(reply.grant(), Some(true));
     assert!(!reply.remove(&b));
+    a.ipc().lock().blocked = Blocked::Reply(Arc::downgrade(&reply));
     let (who, grant) = reply.take().unwrap();
     assert!(Arc::ptr_eq(&who, &a) && grant);
     assert!(reply.take().is_none());
+    // O prazo de quem espera já venceu: o `Reply` fica vazio, sem ninguém.
+    reply.bind(Arc::clone(&a), true).unwrap();
+    assert!(reply.take().is_none() && !reply.pending());
     reply.bind(Arc::clone(&b), false).unwrap();
     assert!(reply.remove(&b) && !reply.pending());
 }
