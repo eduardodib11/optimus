@@ -23,7 +23,8 @@ const JANELA: u16 = 32;
 const DONE_NS: u64 = 10_000_000_000;
 /// Intervalo entre as olhadas no anel: dormir, e não ceder a vez, deixa o
 /// `storaged` rodar mesmo com prioridade menor.
-const POLL: Duration = Duration::from_millis(1);
+/// O `modeld` só lê o disco na carga dos pesos (ADR 0101).
+const POLL: Duration = Duration::from_micros(50);
 
 /// Fila aberta na partição.
 pub struct Disk {
