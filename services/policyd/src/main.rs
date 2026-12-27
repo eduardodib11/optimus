@@ -40,7 +40,7 @@ use policy_servidor::{
     Ticket,
 };
 use policyd::journal::{Journal, Sink};
-use policyd::user::{Buffers, Fault, LISTS, User};
+use policyd::user::{Buffers, Fault, LISTS, RULES, User};
 use policyd::{Audit, Core, Outcome, Record, Step, Verdict, factory};
 use trusted_cliente::{Answer, Kind, TrustedCliente};
 
@@ -485,7 +485,17 @@ impl Service {
             Some(dir) => buffers.load(&mut dir.reading(&mut self.session, until)),
             // Só a imagem de teste sem volume parte sem a pasta.
             None if TESTE => (User::NONE, None),
-            None => (User::BROKEN, None),
+            None => {
+                let reason = "sem a pasta /data/policy";
+                (
+                    User::BROKEN,
+                    Some(Fault {
+                        file: RULES,
+                        line: 0,
+                        reason,
+                    }),
+                )
+            }
         };
         // Uma linha por defeito novo, e não uma por pedido.
         if fault != self.fault {
