@@ -59,6 +59,7 @@ pub fn run(opts: &Options) -> Result {
                 "optfs: volume criado",
                 "memoria-teste: achou pelo significado",
                 "memoria-teste: gravou, achou e esqueceu",
+                "memoria-teste: pausou a gravacao",
                 "okernel: root terminou",
             ],
             &FALHAS,

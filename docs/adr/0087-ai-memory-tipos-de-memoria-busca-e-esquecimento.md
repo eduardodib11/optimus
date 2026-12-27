@@ -51,7 +51,7 @@ O SDD pede quatro tipos de memória (episódica, semântica, perfil e procedimen
 - O `Recall@1` devolve, além do que a busca acha, os itens do perfil, sempre sem `EXTERNAL`.
 - "Apagar é apagar": o `forget` pede ao `optfs` que descarte **todos** os snapshots automáticos da IA (`Directory.drop_ai_snapshots`, só para quem tem `/data/ai` com escrita), sem procurar em quais o item está. Snapshot automático da IA é o que tem nome começado por `ia-` (`optfs::AI_SNAPSHOT`); a T-845 tem de criar os dela com esse prefixo. A consequência é que, depois de um `forget`, as ações anteriores da IA em arquivos deixam de poder ser desfeitas.
 - Ainda não há como o usuário criar snapshot, então a pergunta sobre o snapshot dele (item 10) não existe no M8.
-- A biblioteca tem a pausa e o prazo do item 4, mas o catálogo de ferramentas é fixo (ADR 0085) e não há caminho para o usuário mudá-los: falta decidir.
+- A biblioteca tem a pausa e o prazo do item 4, mas o catálogo de ferramentas é fixo (ADR 0085) e o usuário os muda por conversa, com `memory.recording` e `memory.retention` (ADR 0098).
 - O registro do esquecimento no `auditd` é o do `policyd` ao autorizar o `memory.forget`, sem o texto.
 - O painel do item 11 é a tabela do `ui.show`, com o tipo por extenso, a data e a coluna `origem`.
 - A memória guarda até 4096 itens e 2 MiB de texto, para caber na cota do serviço (5 MiB). Cheia, a episódica mais antiga sai antes dos 90 dias.

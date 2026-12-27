@@ -20,7 +20,7 @@ needs = [
     "svc:optimus.policy.Redeem@1?",
     "svc:optimus.ai.Embed@1?",
 ]
-provides = ["optimus.memory.Memory@1.0", "optimus.ai.Recall@1.2"]
+provides = ["optimus.memory.Memory@1.1", "optimus.ai.Recall@1.2"]
 
 [limits]
 max_threads = 1

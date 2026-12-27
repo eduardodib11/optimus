@@ -15,7 +15,7 @@ mod policy_cliente;
 mod sessao;
 
 use ai_memory::fio::ID_MEMORY;
-use ai_memory::servico::RECORD;
+use ai_memory::servico::{RECORD, SETTINGS};
 use oai::cliente::RecallCliente;
 use oai::itens::etiqueta::{AI, EXTERNAL, SYSTEM, USER};
 use oidl_rt::Writer;
@@ -39,6 +39,9 @@ const SEARCH: u64 = 0;
 const LIST: u64 = 1;
 const SAVE: u64 = 2;
 const FORGET: u64 = 3;
+const RECORDING: u64 = 5;
+/// O episódio dito com a gravação pausada: não pode ser guardado.
+const PAUSADO: &str = "Pedido: isto nao fica-wyv";
 
 /// Os códigos de `MemoryError`.
 const LOCKED: u8 = 0;
@@ -128,6 +131,40 @@ fn pedido_de_esquecer(auth: u64, id: u64) -> [u8; 16] {
     b
 }
 
+/// `auth` e `on`, o corpo do `recording`, como o `ai-exec` codifica.
+fn pedido_de_gravar(auth: u64, on: bool) -> Option<[u8; 16]> {
+    let mut b = [0; 16];
+    let mut w = Writer::new(&mut b, 9).ok()?;
+    w.u64(auth).ok()?;
+    w.bool(on).ok()?;
+    Some(b)
+}
+
+/// A gravação está ligada? (`settings`, ADR 0098).
+fn gravando(s: &mut Session, m: &mut Memoria) -> Result<bool, &'static str> {
+    m.chama(s, SETTINGS, &0u64.to_le_bytes())
+        .map_err(|_| "settings")?;
+    Ok(m.resposta[0] != 0)
+}
+
+/// Pausa a gravação, e o que é dito depois não é guardado.
+fn pausa(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str> {
+    let falso = pedido_de_gravar(12_345, false).ok_or("corpo")?;
+    if m.chama(s, RECORDING, &falso) != Err(DENIED) {
+        return Err("recording sem autorização não foi negado");
+    }
+    let pedido = pedido_de_gravar(0, false).ok_or("corpo")?;
+    let auth = autoriza(s, "memory.recording", &pedido)?;
+    let pedido = pedido_de_gravar(auth, false).ok_or("corpo")?;
+    m.chama(s, RECORDING, &pedido).map_err(|_| "recording")?;
+    m.grava(s, RECORD, USER | SYSTEM, PAUSADO)?;
+    m.procura(s, "fica-wyv")?;
+    if m.tem(PAUSADO) || gravando(s, m)? {
+        return Err("pausada, a conversa foi gravada");
+    }
+    Ok(())
+}
+
 /// Os itens que o `Recall@1` devolve para `consulta`, e quantos externos ele
 /// deixou de fora.
 fn lembra(s: &mut Session, quota: Handle, consulta: &str) -> Result<u32, &'static str> {
@@ -166,15 +203,14 @@ fn pelo_significado(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str
     }
 }
 
-/// A autorização do `policyd` para o `forget` de `id`.
-fn autoriza(s: &mut Session, id: u64) -> Result<u64, &'static str> {
+/// A autorização do `policyd` para `ferramenta` com o corpo `corpo` (`auth` 0).
+fn autoriza(s: &mut Session, ferramenta: &str, corpo: &[u8]) -> Result<u64, &'static str> {
     let ep = sessao::connect(s, b"optimus.policy.Policy@1").map_err(|_| "sem o Policy")?;
     let prazo = now_ns().saturating_add(ESPERA_NS);
     let politica = PolicyCliente { ep, prazo };
-    let corpo = pedido_de_esquecer(0, id);
     let contexto = Origin(USER | SYSTEM);
-    let r = politica.authorize(&mut s.buffer, 1, "memory.forget", &corpo, &[USER], contexto);
-    let ticket = r.map_err(|_| "authorize")?.map_err(|_| "forget negado")?;
+    let r = politica.authorize(&mut s.buffer, 1, ferramenta, corpo, &[USER], contexto);
+    let ticket = r.map_err(|_| "authorize")?.map_err(|_| "passo negado")?;
     Ok(ticket.auth)
 }
 
@@ -194,7 +230,7 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     if m.chama(s, FORGET, &pedido_de_esquecer(12_345, id)) != Err(DENIED) {
         return Err("forget sem autorização não foi negado");
     }
-    let auth = autoriza(s, id)?;
+    let auth = autoriza(s, "memory.forget", &pedido_de_esquecer(0, id))?;
     m.chama(s, FORGET, &pedido_de_esquecer(auth, id))
         .map_err(|_| "forget")?;
     m.procura(s, "perfil-zqx")?;
@@ -205,6 +241,8 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     pelo_significado(s, m)?;
     ostd::debug::print("memoria-teste: achou pelo significado");
     ostd::debug::print("memoria-teste: gravou, achou e esqueceu");
+    pausa(s, m)?;
+    ostd::debug::print("memoria-teste: pausou a gravacao");
     Ok(())
 }
 
@@ -218,6 +256,9 @@ fn segundo_boot(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str> {
         return Err("o episódio não atravessou o reinício");
     }
     pelo_significado(s, m)?;
+    if gravando(s, m)? {
+        return Err("a pausa não atravessou o reinício");
+    }
     ostd::debug::print("memoria-teste: o índice voltou do disco");
     ostd::debug::print("memoria-teste: depois de reiniciar, o esquecido não voltou");
     Ok(())
