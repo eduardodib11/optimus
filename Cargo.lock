@@ -100,6 +100,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "bancada-ia"
+version = "0.1.0"
+dependencies = [
+ "ai-exec",
+ "ai-memory",
+ "ai-planner",
+ "ai-reader",
+ "ai-router",
+ "auditd",
+ "catalogo",
+ "oai",
+ "ogguf",
+ "ohud",
+ "oidl-rt",
+ "oie",
+ "oied",
+ "ops",
+ "optcrypt",
+ "optfs",
+ "optfs-format",
+ "policyd",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
