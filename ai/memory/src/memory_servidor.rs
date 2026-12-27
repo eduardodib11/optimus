@@ -191,6 +191,27 @@ fn enc_memory_page<'a>(w: &mut Writer<'_>, v: &MemoryPage<'a>, base: usize) -> R
     Ok(())
 }
 
+/// Struct `MemorySettings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemorySettings {
+    /// Campo `recording`.
+    pub recording: bool,
+    /// Campo `days`.
+    pub days: u32,
+    /// Campo `erases`.
+    pub erases: u32,
+}
+
+fn enc_memory_settings(w: &mut Writer<'_>, v: &MemorySettings, base: usize) -> Result<(), Error> {
+    w.seek(base);
+    w.bool(v.recording)?;
+    w.seek(base + 4);
+    w.u32(v.days)?;
+    w.seek(base + 8);
+    w.u32(v.erases)?;
+    Ok(())
+}
+
 /// Identificador da interface `Memory` (ADR 0033, seção 2).
 pub const ID_MEMORY: u32 = 0x0286A90B;
 
@@ -211,6 +232,12 @@ pub trait Memory {
     fn forget(&mut self, ctx: &Contexto, auth: u64, id: u64) -> Result<(), MemoryError>;
     /// Método `record` (ordinal 4).
     fn record(&mut self, ctx: &Contexto, labels: Origin, text: &str) -> Result<(), MemoryError>;
+    /// Método `recording` (ordinal 5).
+    fn recording(&mut self, ctx: &Contexto, auth: u64, on: bool) -> Result<(), MemoryError>;
+    /// Método `retention` (ordinal 6).
+    fn retention(&mut self, ctx: &Contexto, auth: u64, days: u32) -> Result<(), MemoryError>;
+    /// Método `settings` (ordinal 7).
+    fn settings(&mut self, ctx: &Contexto, days: u32) -> Result<MemorySettings, MemoryError>;
 }
 
 fn pedido_memory_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str, u64), Error> {
@@ -332,6 +359,70 @@ fn resp_err_memory_4(saida: &mut [u8], v: &MemoryError) -> Result<usize, Error> 
     Ok(escritor.finish())
 }
 
+fn pedido_memory_5<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, bool), Error> {
+    let _ = caps;
+    Ok((r.u64()?, r.bool()?))
+}
+
+fn resp_ok_memory_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_memory_5(saida: &mut [u8], v: &MemoryError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_memory_6<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u32), Error> {
+    let _ = caps;
+    Ok((r.u64()?, r.u32()?))
+}
+
+fn resp_ok_memory_6(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_memory_6(saida: &mut [u8], v: &MemoryError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_memory_7<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32,), Error> {
+    let _ = caps;
+    Ok((r.u32()?,))
+}
+
+fn resp_ok_memory_7(saida: &mut [u8], v: &MemorySettings) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 12)?;
+    {
+        let w = &mut escritor;
+        enc_memory_settings(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_memory_7(saida: &mut [u8], v: &MemoryError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Memory`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_memory<S: Memory>(
@@ -347,6 +438,9 @@ pub fn despacha_memory<S: Memory>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 272 {
                 return protocolo(5);
             }
@@ -382,6 +476,9 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -417,6 +514,9 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3088 {
                 return protocolo(5);
             }
@@ -452,6 +552,9 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         3 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 16 {
                 return protocolo(5);
             }
@@ -487,6 +590,9 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         4 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3984 {
                 return protocolo(5);
             }
@@ -512,6 +618,120 @@ pub fn despacha_memory<S: Memory>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_memory_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 16 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 16) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_auth, p_on) = match pedido_memory_5(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.recording(&ctx, p_auth, p_on) {
+                Ok(()) => match resp_ok_memory_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_memory_5(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        6 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 16 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 16) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_auth, p_days) = match pedido_memory_6(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.retention(&ctx, p_auth, p_days) {
+                Ok(()) => match resp_ok_memory_6(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_memory_6(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        7 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 4) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_days,) = match pedido_memory_7(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.settings(&ctx, p_days) {
+                Ok(x) => match resp_ok_memory_7(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_memory_7(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,

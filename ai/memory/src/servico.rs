@@ -8,11 +8,12 @@ use alloc::vec::Vec;
 use oai::itens;
 
 use crate::fio::{
-    self, Contexto, Despacho, Entrada, MemoryError, MemoryItem, MemoryKind, MemoryPage, Origin,
+    self, Contexto, Despacho, Entrada, MemoryError, MemoryItem, MemoryKind, MemoryPage,
+    MemorySettings, Origin,
 };
 use crate::formato::Item;
 use crate::hnsw::Vetor;
-use crate::{Disco, Erro, Memoria, corta};
+use crate::{Config, Disco, Erro, Memoria, corta};
 
 /// Itens de uma página de `list` e `search` (`vec<MemoryItem, 3>`).
 const PAGINA: usize = 3;
@@ -23,8 +24,22 @@ pub const TRECHO: usize = 1024;
 /// De onde vem o que o `memory.save` grava.
 const FONTE_PEDIDO: &str = "pedido";
 
-/// Ordinal de `record`, o único método que não é ferramenta.
+/// Ordinal de `record`, método que não é ferramenta.
 pub const RECORD: u64 = 4;
+/// Ordinal de `settings`, que também não é.
+pub const SETTINGS: u64 = 7;
+
+/// A ferramenta R2 de um ordinal: a chamada leva uma autorização, que o
+/// `policyd` tem de aceitar.
+#[must_use]
+pub const fn autorizada(ordinal: u64) -> Option<&'static str> {
+    match ordinal {
+        3 => Some("memory.forget"),
+        5 => Some("memory.recording"),
+        6 => Some("memory.retention"),
+        _ => None,
+    }
+}
 
 fn erro(e: Erro) -> MemoryError {
     match e {
@@ -93,6 +108,15 @@ impl<D: Disco> fio::Memory for Leitura<'_, D> {
     fn record(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<(), MemoryError> {
         Err(MemoryError::Denied)
     }
+    fn recording(&mut self, _: &Contexto, _: u64, _: bool) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn retention(&mut self, _: &Contexto, _: u64, _: u32) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn settings(&mut self, _: &Contexto, _: u32) -> Result<MemorySettings, MemoryError> {
+        Err(MemoryError::Denied)
+    }
 }
 
 /// Os métodos que mudam a memória.
@@ -102,6 +126,16 @@ struct Escrita<'m, D: Disco> {
     /// A autorização que o `policyd` aceitou para este pedido (ADR 0086, item
     /// 3), se houve.
     resgatada: Option<u64>,
+}
+
+impl<D: Disco> Escrita<'_, D> {
+    fn resgatou(&self, auth: u64) -> Result<(), MemoryError> {
+        if self.resgatada == Some(auth) {
+            Ok(())
+        } else {
+            Err(MemoryError::Denied)
+        }
+    }
 }
 
 impl<D: Disco> fio::Memory for Escrita<'_, D> {
@@ -124,9 +158,7 @@ impl<D: Disco> fio::Memory for Escrita<'_, D> {
             .map_err(erro)
     }
     fn forget(&mut self, _: &Contexto, auth: u64, id: u64) -> Result<(), MemoryError> {
-        if self.resgatada != Some(auth) {
-            return Err(MemoryError::Denied);
-        }
+        self.resgatou(auth)?;
         self.memoria.esquece(id).map_err(erro)
     }
     fn record(&mut self, _: &Contexto, labels: Origin, text: &str) -> Result<(), MemoryError> {
@@ -134,6 +166,33 @@ impl<D: Disco> fio::Memory for Escrita<'_, D> {
             .registra(labels.0, text, self.agora)
             .map(drop)
             .map_err(erro)
+    }
+    fn recording(&mut self, _: &Contexto, auth: u64, on: bool) -> Result<(), MemoryError> {
+        self.resgatou(auth)?;
+        let config = Config {
+            pausada: !on,
+            ..self.memoria.config()
+        };
+        self.memoria.configura(config, self.agora).map_err(erro)
+    }
+    fn retention(&mut self, _: &Contexto, auth: u64, days: u32) -> Result<(), MemoryError> {
+        self.resgatou(auth)?;
+        let dias = u16::try_from(days).map_err(|_| MemoryError::Denied)?;
+        let config = Config {
+            dias,
+            ..self.memoria.config()
+        };
+        self.memoria.configura(config, self.agora).map_err(erro)
+    }
+    fn settings(&mut self, _: &Contexto, days: u32) -> Result<MemorySettings, MemoryError> {
+        self.memoria.expira(self.agora).map_err(erro)?;
+        let config = self.memoria.config();
+        let apaga = u16::try_from(days).map_or(0, |d| self.memoria.apagaria(d, self.agora));
+        Ok(MemorySettings {
+            recording: !config.pausada,
+            days: config.dias.into(),
+            erases: u32::try_from(apaga).unwrap_or(u32::MAX),
+        })
     }
 }
 
@@ -158,6 +217,15 @@ impl fio::Memory for Consulta {
     fn record(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<(), MemoryError> {
         Err(MemoryError::Denied)
     }
+    fn recording(&mut self, _: &Contexto, _: u64, _: bool) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn retention(&mut self, _: &Contexto, _: u64, _: u32) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn settings(&mut self, _: &Contexto, _: u32) -> Result<MemorySettings, MemoryError> {
+        Err(MemoryError::Denied)
+    }
 }
 
 /// O texto que a chamada procura, se ela é um `search`: quem tem o
@@ -170,13 +238,13 @@ pub fn consulta(chamada: &Entrada<'_>) -> Option<String> {
     }
     let mut c = Consulta::default();
     let mut saida = [0; 16];
-    let _ = fio::despacha_memory(&mut c, 0, chamada, &mut saida, &mut []);
+    let _ = fio::despacha_memory(&mut c, 1, chamada, &mut saida, &mut []);
     c.0
 }
 
 /// Atende uma chamada de `Memory@1`; `None` se não há resposta. `resgatada`
-/// é a autorização que o `policyd` aceitou para esta chamada: sem ela, `forget`
-/// é negado.
+/// é a autorização que o `policyd` aceitou para esta chamada: sem ela, o que é
+/// R2 ([`autorizada`]) é negado.
 pub fn atende<D: Disco>(
     memoria: &mut Memoria<D>,
     agora: i64,
@@ -194,20 +262,20 @@ pub fn atende<D: Disco>(
             pagina: Vec::new(),
             vetor,
         };
-        return fio::despacha_memory(&mut s, 0, chamada, saida, &mut []);
+        return fio::despacha_memory(&mut s, 1, chamada, saida, &mut []);
     }
     let mut s = Escrita {
         memoria,
         agora,
         resgatada,
     };
-    fio::despacha_memory(&mut s, 0, chamada, saida, &mut [])
+    fio::despacha_memory(&mut s, 1, chamada, saida, &mut [])
 }
 
 /// Responde `erro` a qualquer chamada: a memória não abriu.
 pub fn recusa(erro_: Erro, chamada: &Entrada<'_>, saida: &mut [u8]) -> Option<Despacho> {
     let mut s = Fechada(erro(erro_));
-    fio::despacha_memory(&mut s, 0, chamada, saida, &mut [])
+    fio::despacha_memory(&mut s, 1, chamada, saida, &mut [])
 }
 
 struct Fechada(MemoryError);
@@ -226,6 +294,15 @@ impl fio::Memory for Fechada {
         Err(self.0)
     }
     fn record(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<(), MemoryError> {
+        Err(self.0)
+    }
+    fn recording(&mut self, _: &Contexto, _: u64, _: bool) -> Result<(), MemoryError> {
+        Err(self.0)
+    }
+    fn retention(&mut self, _: &Contexto, _: u64, _: u32) -> Result<(), MemoryError> {
+        Err(self.0)
+    }
+    fn settings(&mut self, _: &Contexto, _: u32) -> Result<MemorySettings, MemoryError> {
         Err(self.0)
     }
 }

@@ -322,7 +322,9 @@ impl<D: Disco> Memoria<D> {
         self.config
     }
 
-    /// Pausa ou retoma a episódica e muda o prazo dela.
+    /// Pausa ou retoma a episódica e muda o prazo dela. Encurtar o prazo
+    /// apaga como o [`Self::esquece`]: os snapshots da IA também saem (ADR
+    /// 0098, item 4).
     ///
     /// # Errors
     /// [`Erro::Recusado`] fora de 1 a [`MAX_DIAS`] dias, ou do disco.
@@ -330,9 +332,37 @@ impl<D: Disco> Memoria<D> {
         if !(1..=MAX_DIAS).contains(&config.dias) {
             return Err(Erro::Recusado);
         }
+        // O que já venceu pelo prazo de hoje sai antes, sem contar como apagado
+        // pela mudança.
+        self.expira(agora)?;
+        if self.apagaria(config.dias, agora) > 0 {
+            self.disco.descarta_snapshots()?;
+        }
         self.disco.grava_config(&config.grava())?;
         self.config = config;
         self.expira(agora)
+    }
+
+    /// Quantas conversas o prazo de `dias` apagaria agora, além das que o
+    /// prazo de hoje já apaga.
+    #[must_use]
+    pub fn apagaria(&self, dias: u16, agora: i64) -> usize {
+        let hoje = self.vencidos(self.config.dias, agora).len();
+        self.vencidos(dias, agora).len().saturating_sub(hoje)
+    }
+
+    /// A episódica mais velha que `dias`. Sem relógio (`agora` 0) ou sem data,
+    /// nada vence.
+    fn vencidos(&self, dias: u16, agora: i64) -> Vec<u64> {
+        if agora == 0 {
+            return Vec::new();
+        }
+        let limite = agora.saturating_sub(i64::from(dias).saturating_mul(DIA_NS));
+        self.itens
+            .iter()
+            .filter(|g| g.item.tipo == Tipo::Episodica && g.item.data != 0 && g.item.data < limite)
+            .map(|g| g.item.id)
+            .collect()
     }
 
     /// Reescreve o segmento `n` sem os itens de `fora`.
@@ -389,16 +419,7 @@ impl<D: Disco> Memoria<D> {
     /// # Errors
     /// [`Erro`] do disco.
     pub fn expira(&mut self, agora: i64) -> Result<(), Erro> {
-        if agora == 0 {
-            return Ok(());
-        }
-        let limite = agora.saturating_sub(i64::from(self.config.dias).saturating_mul(DIA_NS));
-        let vencidos: Vec<u64> = self
-            .itens
-            .iter()
-            .filter(|g| g.item.tipo == Tipo::Episodica && g.item.data != 0 && g.item.data < limite)
-            .map(|g| g.item.id)
-            .collect();
+        let vencidos = self.vencidos(self.config.dias, agora);
         self.remove(&vencidos)
     }
 
