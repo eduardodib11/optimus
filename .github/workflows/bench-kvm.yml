@@ -85,6 +85,9 @@ jobs:
       - name: IA, velocidade no Lite
         if: always()
         run: cargo xtask bench-ai --profile lite
+      - name: IA, velocidade no Médio
+        if: always()
+        run: cargo xtask bench-ai --profile medio
       - name: IA, velocidade no Básico
         if: always()
         run: cargo xtask bench-ai --profile basic

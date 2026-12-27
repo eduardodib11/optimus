@@ -220,7 +220,7 @@ const HOST_TESTED: &[&str] = &[
     "fetchd",
 ];
 
-const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
+const PROFILES: &[&str] = &["lite", "medio", "basic", "default", "premium", "server"];
 
 /// O `virtio-gpu` dos cenários: uma tela de 640x480, o tamanho que as capturas
 /// conferem. Os maiores ficam em [`telas`].
@@ -357,11 +357,9 @@ enum Bootfs {
     Ai,
     /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
     Oie,
-    /// O `cargo xtask bench-ai` (T-866) no perfil Lite: o mesmo que o `Oie`,
-    /// com o `oie-bench`.
+    /// O `cargo xtask bench-ai` (T-866): o mesmo que o `Oie`, com o
+    /// `oie-bench`.
     BenchAi,
-    /// O `bench-ai` no Básico, com as cotas do 3B.
-    BenchAiBasic,
     /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
     /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
     AiExec,
@@ -459,7 +457,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Oie => (&["oie-cliente"], &[]),
-            Self::BenchAi | Self::BenchAiBasic => (&["oie-bench"], &[]),
+            Self::BenchAi => (&["oie-bench"], &[]),
             Self::AiExec => (
                 &[
                     "oie-roteiro-exec",
@@ -2635,7 +2633,6 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::Ai
             | Bootfs::Oie
             | Bootfs::BenchAi
-            | Bootfs::BenchAiBasic
             | Bootfs::AiExec
             | Bootfs::Audit => {}
             Bootfs::Display => {

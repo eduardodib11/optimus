@@ -26,10 +26,9 @@ struct Perfil {
     mem: &'static str,
     ram_mib: u64,
     smp: u32,
-    /// Tokens por segundo, no mínimo.
-    tokens_s: u64,
-    /// Primeiro token, no máximo.
-    primeiro_ms: u64,
+    /// Tokens por segundo no mínimo e primeiro token no máximo, em ms; o
+    /// Médio é só de desenvolvimento e não tem meta.
+    metas: Option<(u64, u64)>,
     /// Pico de memória, no máximo (só o Lite tem teto).
     pico_mib: Option<u64>,
     prazo: Duration,
@@ -41,10 +40,20 @@ const LITE: Perfil = Perfil {
     mem: "512M",
     ram_mib: 512,
     smp: 1,
-    tokens_s: 3,
-    primeiro_ms: 3000,
+    metas: Some((3, 3000)),
     pico_mib: Some(400),
     prazo: Duration::from_mins(30),
+};
+
+const MEDIO: Perfil = Perfil {
+    nome: "medio",
+    modelo: "granite-4.0-1b",
+    mem: "4G",
+    ram_mib: 4096,
+    smp: 4,
+    metas: None,
+    pico_mib: None,
+    prazo: Duration::from_mins(40),
 };
 
 const BASIC: Perfil = Perfil {
@@ -53,30 +62,22 @@ const BASIC: Perfil = Perfil {
     mem: "8G",
     ram_mib: 8192,
     smp: 4,
-    tokens_s: 8,
-    primeiro_ms: 2000,
+    metas: Some((8, 2000)),
     pico_mib: None,
     prazo: Duration::from_mins(55),
 };
 
 /// Os manifestos dos cenários do `oie` de verdade (T-827 e o bench): os do
-/// `oie`, o do cliente e, no bench do Básico, os do `modeld` e do `oie` com
-/// as cotas do 3B.
+/// `oie` e o do cliente.
 pub fn manifestos(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     let cliente = match bootfs {
         Bootfs::Oie => "real.toml",
-        Bootfs::BenchAi | Bootfs::BenchAiBasic => "bench.toml",
+        Bootfs::BenchAi => "bench.toml",
         _ => return,
     };
     so_os_servicos(inputs, SERVICOS_OIE);
     let dir = root().join("ai/oie-teste");
     inputs.push(dir.join(cliente));
-    if bootfs == Bootfs::BenchAiBasic {
-        inputs
-            .retain(|p| !p.ends_with("modeld/manifest.toml") && !p.ends_with("oied/manifest.toml"));
-        let dir = dir.join("bench-basico");
-        inputs.extend([dir.join("modeld.toml"), dir.join("oied.toml")]);
-    }
 }
 
 /// O que o convidado e o kernel dizem.
@@ -201,19 +202,26 @@ fn relatorio(
         p.ram_mib,
         p.modelo,
     );
-    let _ = writeln!(
-        md,
-        "| Tokens por segundo | {}.{:02} | ≥ {} | {} |",
-        ts / 100,
-        ts % 100,
-        p.tokens_s,
-        marca(ts >= p.tokens_s * 100)
+    let (ts_meta, ts_ok, primeiro_meta, primeiro_ok) = p.metas.map_or_else(
+        || ("sem meta".into(), "", "sem meta".into(), ""),
+        |(t, ms)| {
+            (
+                format!("≥ {t}"),
+                marca(ts >= t * 100),
+                format!("≤ {ms} ms"),
+                marca(primeiro <= ms),
+            )
+        },
     );
     let _ = writeln!(
         md,
-        "| Primeiro token, prefixo reaproveitado | {primeiro} ms | ≤ {} ms | {} |",
-        p.primeiro_ms,
-        marca(primeiro <= p.primeiro_ms)
+        "| Tokens por segundo | {}.{:02} | {ts_meta} | {ts_ok} |",
+        ts / 100,
+        ts % 100
+    );
+    let _ = writeln!(
+        md,
+        "| Primeiro token, prefixo reaproveitado | {primeiro} ms | {primeiro_meta} | {primeiro_ok} |"
     );
     let _ = writeln!(
         md,
@@ -263,10 +271,7 @@ fn medir(opts: &Options, p: &Perfil) -> Result<String> {
     modelos::modelos(&[p.modelo.to_string()])?;
     let pacote = root().join(format!("target/modelos/{}.omdl", p.modelo));
     let plain = Options {
-        bootfs: match p.nome {
-            "basic" => Bootfs::BenchAiBasic,
-            _ => Bootfs::BenchAi,
-        },
+        bootfs: Bootfs::BenchAi,
         release: true,
         mem: p.mem.into(),
         smp: p.smp,
@@ -293,10 +298,11 @@ fn medir(opts: &Options, p: &Perfil) -> Result<String> {
 pub fn bench_ai(opts: &Options) -> Result {
     let p = match opts.profile.as_str() {
         "lite" => &LITE,
+        "medio" => &MEDIO,
         "basic" => &BASIC,
         outro => {
             return Err(format!(
-                "bench-ai: perfil {outro} sem modelo (use lite|basic)"
+                "bench-ai: perfil {outro} sem modelo (use lite|medio|basic)"
             ));
         }
     };
