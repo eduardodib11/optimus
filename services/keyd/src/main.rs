@@ -35,7 +35,7 @@ use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
 use ostd::svc::{Session, SvcError};
-use ostd::sync::Mutex;
+use ostd::sync::{Mutex, block_for};
 
 mod console_cliente;
 mod entropy_cliente;
@@ -79,17 +79,6 @@ fn interface_id(name: &[u8]) -> u32 {
     hash(&full[..name.len() + 2])
 }
 
-/// Bloqueia por `TRY_NS`, para quem tem prioridade menor rodar: com `yield`,
-/// um serviço de boot abaixo de 115 não chegava ao `ready`, e o `pcid` partia
-/// tarde demais para o virtio-rng (T-827). É o prazo de uma trava que a
-/// própria thread segura, só com o futex: o `sleep` e a `Condvar` pedem heap,
-/// que a cota do `keyd` não tem.
-fn pause() {
-    let trava = Mutex::new(());
-    let _minha = trava.lock();
-    let _ = trava.lock_timeout(Duration::from_nanos(TRY_NS));
-}
-
 /// Espera o driver partir: `connect` devolve `NotRunning` até ele chamar `ready`.
 fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
     let iid = interface_id(name);
@@ -102,7 +91,9 @@ fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
             Err(Error::TimedOut) | Ok(Err(_)) => {}
             Err(_) => return None,
         }
-        pause();
+        // Com `yield`, um serviço de boot abaixo de 115 não chegava ao `ready`,
+        // e o `pcid` partia tarde demais para o virtio-rng (T-827).
+        block_for(Duration::from_nanos(TRY_NS));
     }
     None
 }

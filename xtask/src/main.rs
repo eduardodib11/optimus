@@ -262,7 +262,11 @@ const BOOT_MARKERS: &[&str] = &[
     "svcmgr: statd em Running",
     "svcmgr: ai-router em Running",
     "svcmgr: ai-exec em Running",
-    "svcmgr: 19 serviços em Running",
+    "svcmgr: ai-planner em Running",
+    "svcmgr: ai-reader em Running",
+    "svcmgr: ai-memory em Running",
+    "svcmgr: fetchd em Running",
+    "svcmgr: 23 serviços em Running",
     // T-819: o `statd` leu as fontes e publicou o primeiro retrato.
     "statd: cpu=",
     "svcmgr: serviços encerrados",
@@ -386,9 +390,32 @@ impl Bootfs {
     /// de teste, em `services/`.
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
-            Self::Default => (&["cockpit", "ai-router", "ai-exec"], &[]),
+            Self::Default => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                ],
+                &[],
+            ),
             // O `hudcli` entra por `manifests`: a imagem é a de sempre.
-            Self::Cockpit => (&["cockpit", "ai-router", "ai-exec", "hudcli"], &[]),
+            Self::Cockpit => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                    "hudcli",
+                ],
+                &[],
+            ),
             Self::Conversa => (
                 &[
                     "cockpit",
@@ -936,7 +963,7 @@ fn so_os_servicos(inputs: &mut Vec<PathBuf>, nomes: &[&str]) {
 const MANIFESTOS_DE_IA: [&str; 10] = [
     "oie-roteiro/teste.toml",
     "oie-teste/teste.toml",
-    "planner/teste.toml",
+    "planner/manifest.toml",
     "planner-teste/teste.toml",
     "router/manifest.toml",
     "router-teste/cockpit.toml",
@@ -944,6 +971,14 @@ const MANIFESTOS_DE_IA: [&str; 10] = [
     "router-teste/exec.toml",
     "reader/manifest.toml",
     "reader-teste/teste.toml",
+];
+
+/// Os serviços da IA que só a imagem de sempre leva inteiros, em `ai/` (T-888).
+const OUTROS_DE_IA: [&str; 4] = [
+    "planner/manifest.toml",
+    "reader/manifest.toml",
+    "memory/manifest.toml",
+    "fetchd/manifest.toml",
 ];
 
 /// Os cenários de memória e de IA levam só o essencial: a cota do `memcli` não
@@ -1005,8 +1040,11 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
+    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit) {
+        inputs.extend(OUTROS_DE_IA.map(|m| root().join("ai").join(m)));
+    }
     if bootfs == Bootfs::Conversa {
-        // Sem rede: a cota do planejador e do dublê não cabe junto. Sem o
+        // Sem rede, que a conversa não usa. Sem o
         // `drvcli`, que sonda o vídeo sem parar e deixaria a IA sem CPU.
         // O `oie` e o `modeld` saem: quem serve o `Infer@1` é o dublê.
         inputs.retain(|p| {
@@ -3216,8 +3254,8 @@ impl CockpitWalk {
                 monitor_command(monitor, &format!("sendkey {key}"));
                 self.model.tecla(code, true);
                 self.model.tecla(code, false);
-                // Sem o planejador nesta imagem, o `ai-exec` diz que não há
-                // modelo (T-846).
+                // O disco do cenário não tem modelo, e o `ai-exec` diz isso
+                // (T-846).
                 if self.model.conversa.tirar_envio().is_some() {
                     conversa::responde(
                         &mut self.model,
@@ -5902,7 +5940,11 @@ mod tests {
                   info  [7376636d] svcmgr: statd em Running\r\n\
                   info  [7376636d] svcmgr: ai-router em Running\r\n\
                   info  [7376636d] svcmgr: ai-exec em Running\r\n\
-                  info  [7376636d] svcmgr: 19 serviços em Running\r\n\
+                  info  [7376636d] svcmgr: ai-planner em Running\r\n\
+                  info  [7376636d] svcmgr: ai-reader em Running\r\n\
+                  info  [7376636d] svcmgr: ai-memory em Running\r\n\
+                  info  [7376636d] svcmgr: fetchd em Running\r\n\
+                  info  [7376636d] svcmgr: 23 serviços em Running\r\n\
                   info  [7376636d] statd: cpu=1 mem=2 n=0 d=0 f=0 re=0\r\n\
                   info  [7376636d] svcmgr: serviços encerrados\r\n\
                   info  [0] root: o svcmgr terminou\r\n\

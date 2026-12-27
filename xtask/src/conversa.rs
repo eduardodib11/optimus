@@ -12,10 +12,10 @@ use oai::anel::{Confianca, Fim, Forma, Motivo};
 use super::*;
 
 /// Os manifestos a mais do cenário, em `ai/`.
-pub(super) const MANIFESTS: [&str; 2] = ["planner/teste.toml", "oie-roteiro/teste-exec.toml"];
+pub(super) const MANIFESTS: [&str; 2] = ["planner/manifest.toml", "oie-roteiro/teste-exec.toml"];
 
 const RESPOSTA: &str = "Está tudo bem.";
-/// O que o `ai-exec` responde sem o `ai-planner`.
+/// O que o `ai-exec` responde quando o `oie` não tem modelo.
 pub(super) const SEM_MODELO: &str = "Não concluí: o modelo não está disponível (os \
     comandos do sistema continuam funcionando).";
 const PERGUNTA: &str = "Posso seguir?";

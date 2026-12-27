@@ -735,3 +735,13 @@ impl<T> Drop for RwLockWriteGuard<'_, T> {
         futex_wake(&self.lock.state, WAKE_ALL);
     }
 }
+
+/// Bloqueia a thread por `dur` sem usar o heap: é o prazo de uma trava que
+/// ela mesma segura, só com o futex. Para as esperas de partida dos serviços
+/// cuja cota não paga o segmento de heap que o [`crate::time::sleep`] pede; um
+/// laço de `yield_now` no lugar tira a CPU de quem tem prioridade menor.
+pub fn block_for(dur: Duration) {
+    let trava = Mutex::new(());
+    let _minha = trava.lock();
+    let _ = trava.lock_timeout(dur);
+}
