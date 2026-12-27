@@ -40,8 +40,6 @@ ostd::entry!(main);
 
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
-/// Ordinal de `forget`, o que leva autorização.
-const FORGET: u64 = 3;
 /// Maior corpo de um pedido (`record`, 3984 bytes).
 const BODY: usize = 4096;
 /// Prazo já vencido: o `recv` só pega o que está na fila.
@@ -107,8 +105,8 @@ impl Estado {
     }
 }
 
-/// O `policyd` aceita a autorização deste `forget`? Sem ele, não.
-fn resgata(s: &mut Session, corpo: &[u8], badge: u64) -> Option<u64> {
+/// O `policyd` aceita a autorização desta chamada de `ferramenta`? Sem ele, não.
+fn resgata(s: &mut Session, ferramenta: &str, corpo: &[u8], badge: u64) -> Option<u64> {
     let auth = u64::from_le_bytes(*corpo.first_chunk()?);
     let digest = policyd::args_hash(corpo)?;
     let until = ostd::time::now_ns().saturating_add(REDEEM_NS);
@@ -117,7 +115,7 @@ fn resgata(s: &mut Session, corpo: &[u8], badge: u64) -> Option<u64> {
         .ok()?
         .ok()?;
     let cliente = RedeemCliente { ep, prazo: until };
-    let ok = cliente.redeem(&mut s.buffer, auth, "memory.forget", &digest, badge) == Ok(Ok(()));
+    let ok = cliente.redeem(&mut s.buffer, auth, ferramenta, &digest, badge) == Ok(Ok(()));
     let _ = ostd::cap::delete(ep);
     ok.then_some(auth)
 }
@@ -293,11 +291,11 @@ fn responde(
                 corpo,
                 caps: &[],
             };
-            let resgatada = (rotulo >> 32 == u64::from(ID_MEMORY)
-                && rotulo & 0xFFFF == FORGET
-                && matches!(estado, Estado::Aberta(_)))
-            .then(|| resgata(estado.sessao(), corpo, badge))
-            .flatten();
+            let resgatada = servico::autorizada(rotulo & 0xFFFF)
+                .filter(|_| {
+                    rotulo >> 32 == u64::from(ID_MEMORY) && matches!(estado, Estado::Aberta(_))
+                })
+                .and_then(|f| resgata(estado.sessao(), f, corpo, badge));
             let d: Option<Despacho> = match &mut estado {
                 Estado::Aberta(m) => {
                     let vetor = servico::consulta(&e).and_then(|q| vetor_da_consulta(m, cod, &q));

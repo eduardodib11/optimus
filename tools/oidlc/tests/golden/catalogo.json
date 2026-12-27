@@ -707,6 +707,66 @@
       }
     },
     {
+      "nome": "memory.recording",
+      "descricao": "Liga ou pausa a gravação das conversas",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "on": {
+            "tipo": "boolean"
+          }
+        },
+        "obrigatorios": [
+          "on"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
+      "nome": "memory.retention",
+      "descricao": "Muda por quantos dias as conversas ficam guardadas",
+      "risco": "R2",
+      "origem": "SYSTEM",
+      "entrada": {
+        "tipo": "object",
+        "propriedades": {
+          "days": {
+            "tipo": "integer",
+            "minimo": 0,
+            "maximo": 4294967295
+          }
+        },
+        "obrigatorios": [
+          "days"
+        ],
+        "adicionais": false
+      },
+      "saida": null,
+      "erro": {
+        "tipo": "string",
+        "valores": [
+          "Locked",
+          "NotFound",
+          "Full",
+          "Denied",
+          "Io"
+        ]
+      }
+    },
+    {
       "nome": "memory.save",
       "descricao": "Lembra de algo que o usuário afirmou e confirmou",
       "risco": "R1",

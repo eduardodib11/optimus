@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::string::ToString;
 use std::vec::Vec;
 
-use ai_memory::fio::Entrada;
+use ai_memory::fio::{Entrada, MemorySettings};
 use ai_memory::{Disco, Falha, Memoria, servico};
 use auditd::acoes::Fim as Desfecho;
 use catalogo::Ferramenta;
@@ -336,7 +336,7 @@ impl Mundo for Falso {
         if f.interface == "optimus.memory.Memory@1" {
             let resgatada = corpo
                 .first_chunk()
-                .filter(|_| f.nome == "memory.forget")
+                .filter(|_| f.risco == catalogo::Risco::R2)
                 .map(|a| u64::from_le_bytes(*a));
             let chamada = Entrada {
                 rotulo: f.rotulo,
@@ -367,6 +367,18 @@ impl Mundo for Falso {
         let (rotulo, corpo) = r?;
         saida.extend(corpo);
         Ok(rotulo)
+    }
+
+    fn ajustes(&mut self, dias: u32) -> Result<MemorySettings, Queda> {
+        let config = self.memoria.config();
+        let apaga = self
+            .memoria
+            .apagaria(u16::try_from(dias).unwrap_or(0), HOJE);
+        Ok(MemorySettings {
+            recording: !config.pausada,
+            days: config.dias.into(),
+            erases: apaga.try_into().unwrap(),
+        })
     }
 
     fn anota(&mut self, ferramenta: &'static str, _: u8, hash: [u8; 32], fim: Desfecho) {
@@ -1370,4 +1382,57 @@ fn passo_recusado_nao_deixa_o_que_desfazer() {
     m.fins.clear();
     atende(&mut c, &mut m, 2, Tarefa::Desfazer);
     assert!(m.texto.starts_with("Não há ação"), "{}", m.texto);
+}
+
+// ---- pausa e prazo da memória (ADR 0098) ----
+
+fn perguntou(m: &Falso, trecho: &str) -> bool {
+    m.specs.iter().any(|s| s.contains(trecho))
+}
+
+#[test]
+fn pausar_a_gravacao_pede_o_sim() {
+    let m = Falso::novo().roda(comando("memory.recording(on: false)"));
+    assert!(perguntou(&m, "Pausar a gravação das conversas?"));
+    assert!(m.memoria.config().pausada);
+    assert!(guardados(&m).is_empty(), "{:?}", guardados(&m));
+
+    let mut m = Falso::novo();
+    m.responde = Some(r#"{"resposta":"Não"}"#);
+    let m = m.roda(comando("memory.recording(on: false)"));
+    assert!(!m.memoria.config().pausada);
+    assert!(m.chamadas.is_empty(), "{:?}", m.chamadas);
+}
+
+#[test]
+fn o_prazo_novo_diz_quantas_conversas_apaga() {
+    let mut m = Falso::novo();
+    let velha = HOJE - 40 * 86_400 * 1_000_000_000;
+    m.memoria.registra(USER, "conversa velha", velha).unwrap();
+    let m = m.roda(comando("memory.retention(days: 30)"));
+    assert!(perguntou(&m, "por 30 dias? Hoje são 90 dias."));
+    assert!(perguntou(&m, "apaga agora 1 conversa"));
+    assert_eq!(m.memoria.config().dias, 30);
+    assert!(guardados(&m).is_empty(), "{:?}", guardados(&m));
+}
+
+#[test]
+fn prazo_que_nao_existe_nao_pergunta_nem_muda() {
+    for plano in ["memory.retention(days: 0)", "memory.retention(days: 4000)"] {
+        let m = Falso::novo().roda(comando(plano));
+        assert!(!perguntou(&m, "Guardar as conversas"), "{plano}");
+        assert!(m.cartao().contains("1 a 3650"), "{plano}: {}", m.cartao());
+        assert_eq!(m.memoria.config().dias, 90, "{plano}");
+    }
+}
+
+#[test]
+fn o_painel_da_memoria_diz_se_grava_e_por_quanto_tempo() {
+    let plano = "let itens = memory.list() ui.show(panel: \"memória\", data: itens)";
+    let m = Falso::novo().roda(comando(plano));
+    assert!(
+        m.cartao().contains("ligada; guardadas por 90 dias"),
+        "{}",
+        m.cartao()
+    );
 }

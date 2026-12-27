@@ -43,6 +43,7 @@ O `@tool` do OIDL hoje só leva `risk` e `desc`.
     | `ui.mode` | R1 | `cockpit` | `SYSTEM` |
 
     Nomes de arquivo também são texto que alguém escolheu: `files.list` devolve cada nome com a etiqueta do arquivo. `files.create` nunca sobrescreve.
+    A ADR 0098 acrescentou `memory.recording` e `memory.retention`, R2, servidas pelo `ai-memory`, com retorno `SYSTEM`.
 11. **Catálogo fixo na imagem.** O `oidlc` gera, no build, o esquema que o planejador vê, o que o `policyd` usa e a ligação que o `ai-exec` chama. Ferramenta instalada em tempo de execução é assunto do M11.
 
 ## Alternativas consideradas
