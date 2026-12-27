@@ -179,14 +179,23 @@ impl Teste<'_> {
             .s
             .connect_svc_until(hash(b"optimus.test.Escrita@1"), 0, ate);
         ostd::time::sleep(core::time::Duration::from_secs(20));
-        // Cada tentativa é um pedido novo: o `policyd` limita as perguntas de um.
-        for numero in 3..6 {
-            let until = ostd::time::now_ns().saturating_add(LIGA_NS);
-            let web = self
-                .s
-                .connect_svc_until(hash(b"optimus.web.Web@1"), 0, until);
-            if let Ok(Ok(web)) = web {
+        // Cada tentativa é um pedido novo: o `policyd` limita as perguntas de
+        // um. Ele e o `fetchd` reiniciam ao ver a pasta velha, cada um no
+        // pedido que o encontra assim, e a ligação seguinte é outra.
+        for numero in 3..8 {
+            ostd::time::sleep(core::time::Duration::from_secs(2));
+            let mut liga = |interface: &[u8]| {
+                let until = ostd::time::now_ns().saturating_add(LIGA_NS);
+                self.s
+                    .connect_svc_until(hash(interface), 0, until)
+                    .ok()?
+                    .ok()
+            };
+            if let Some(web) = liga(b"optimus.web.Web@1") {
                 self.web = web;
+            }
+            if let Some(ep) = liga(b"optimus.policy.Policy@1") {
+                self.policy = PolicyCliente::new(ep);
             }
             if self.visita(numero, PAGINA).is_ok() {
                 caso("página gravada depois da queda", true);

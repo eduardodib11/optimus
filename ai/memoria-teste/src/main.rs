@@ -215,7 +215,7 @@ fn autoriza(s: &mut Session, ferramenta: &str, corpo: &[u8]) -> Result<u64, &'st
 }
 
 /// O que só se grava depois da queda do `optfs`.
-const DEPOIS: &str = "Pedido: lembrar do relatorio omega";
+const DEPOIS: &str = "prefiro o relatorio omega";
 
 /// Avisa o `svcmgr`, que no cenário da queda mata o `optfs` aqui (T-894), e
 /// grava outra vez: a memória tem de voltar. Sem a queda, grava na hora.
@@ -233,7 +233,8 @@ fn depois_da_queda(s: &mut Session) -> Result<(), &'static str> {
                 resposta: [0; 4096],
                 len: 0,
             };
-            let gravou = m.grava(s, RECORD, USER | SYSTEM, DEPOIS).is_ok()
+            // `save`, e não `record`: a gravação da conversa está pausada.
+            let gravou = m.grava(s, SAVE, USER | AI, DEPOIS).is_ok()
                 && m.procura(s, "omega").is_ok()
                 && m.tem(DEPOIS);
             let _ = ostd::cap::delete(ep);
@@ -275,11 +276,11 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     m.grava(s, SAVE, USER | AI, ALUGUEL)?;
     pelo_significado(s, m)?;
     ostd::debug::print("memoria-teste: achou pelo significado");
-    depois_da_queda(s)?;
     ostd::debug::print("memoria-teste: gravou, achou e esqueceu");
     pausa(s, m)?;
     ostd::debug::print("memoria-teste: pausou a gravacao");
-    Ok(())
+    // Por último: depois da queda, as ligações de antes não servem mais.
+    depois_da_queda(s)
 }
 
 fn segundo_boot(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str> {
