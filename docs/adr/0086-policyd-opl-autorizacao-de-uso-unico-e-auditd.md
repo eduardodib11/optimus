@@ -65,7 +65,7 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - O registro leva um resumo sem conteúdo: não tem o texto de `files.write` e, de uma URL com dado `LOCAL`, só o servidor. O hash dele é o do resgate em R2 e R3 e o do corpo inteiro em R0 e R1.
 - Os tetos contam as perguntas que a Faixa mostrou. A que ela não chegou a mostrar é negada e não conta.
 - As regras de fábrica são `data/policy/fabrica.opl`, compiladas para dentro do binário do `policyd`, que já vai no bootfs com o hash conferido: não há arquivo separado a ler.
-- **Falta, e por ora só endurece:** as regras e listas do usuário e os contadores de taxa da OPL esperam a pasta `/data/policy` (T-816). Até lá uma regra que os consulta sempre se aplica: toda `web.fetch` pede confirmação, por não haver a lista de domínios visitados.
+- **Falta, e por ora só endurece:** os contadores de taxa da OPL. Uma regra que os consulta sempre se aplica. As regras e listas do usuário são lidas desde a T-883 (ADR 0099); como nada grava em `/data/policy`, a lista de domínios visitados está vazia e toda `web.fetch` de um domínio novo pede confirmação.
 
 ## Notas de implementação (T-835, parte 2, 2026-12-25)
 

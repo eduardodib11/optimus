@@ -8,12 +8,19 @@
 //!
 //! Cada decisão vai para o `auditd` antes da resposta (ADR 0086, item 10); o
 //! que não autoriza nada e não pôde ser gravado espera na [`Journal`].
+//!
+//! As regras e listas do usuário são lidas de `/data/policy` a cada
+//! `authorize` (ADR 0099), e só ali: o `optfs` também chama o `policyd`, para
+//! resgatar, e um lendo do outro nessa hora esperariam os prazos vencerem.
 
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]
 
 mod audit_cliente;
+mod folder;
+#[path = "../../fscli/src/fs_cliente.rs"]
+mod fs_cliente;
 #[allow(
     clippy::type_complexity,
     reason = "gerado: a tupla dos parâmetros de `authorize`"
@@ -22,6 +29,7 @@ mod policy_servidor;
 mod trusted_cliente;
 
 use audit_cliente::AuditCliente;
+use folder::PolicyDir;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType};
 use ostd::rt::Start;
@@ -32,6 +40,7 @@ use policy_servidor::{
     Ticket,
 };
 use policyd::journal::{Journal, Sink};
+use policyd::user::{Buffers, Fault, LISTS, User};
 use policyd::{Audit, Core, Outcome, Record, Step, Verdict, factory};
 use trusted_cliente::{Answer, Kind, TrustedCliente};
 
@@ -65,9 +74,13 @@ const AUDIT_NS: u64 = 3_000_000_000;
 /// cada vez, para não atrasar quem pede.
 const FLUSH_NS: u64 = 1_000_000_000;
 const FLUSH_AT_ONCE: usize = 4;
+/// Quanto esperar o `optfs` pelos dois arquivos do usuário.
+const LOAD_NS: u64 = 2_000_000_000;
 
 /// Os registros à espera: no estático, e não na pilha.
 static JOURNAL: Mutex<Journal> = Mutex::new(Journal::new());
+/// Os arquivos do usuário, pelo mesmo motivo.
+static USER_FILES: Mutex<Buffers> = Mutex::new(Buffers::new());
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -246,6 +259,10 @@ struct Service {
     strip: Option<Handle>,
     /// O do `auditd`, ligado no primeiro registro.
     auditd: Option<Handle>,
+    /// A pasta das regras e listas do usuário.
+    folder: Option<PolicyDir>,
+    /// O defeito delas já dito na serial.
+    fault: Option<Fault>,
     /// Quando tentar de novo gravar a fila.
     flush_at: u64,
     /// A pergunta aberta na Faixa.
@@ -460,6 +477,33 @@ impl Service {
     }
 }
 
+impl Service {
+    /// O que é do usuário, lido agora para `buffers`.
+    fn user<'a>(&mut self, buffers: &'a mut Buffers) -> User<'a> {
+        let until = ostd::time::now_ns().saturating_add(LOAD_NS);
+        let (user, fault) = match &mut self.folder {
+            Some(dir) => buffers.load(&mut dir.reading(&mut self.session, until)),
+            // Só a imagem de teste sem volume parte sem a pasta.
+            None if TESTE => (User::NONE, None),
+            None => (User::BROKEN, None),
+        };
+        // Uma linha por defeito novo, e não uma por pedido.
+        if fault != self.fault {
+            self.fault = fault;
+            if let Some(f) = fault {
+                let effect = if f.file == LISTS {
+                    "vale talvez"
+                } else {
+                    "R2 e R3 negados"
+                };
+                ostd::debug::print_fmt(format_args!("policyd: {}:{}: {effect}", f.file, f.line));
+                ostd::debug::print_fmt(format_args!("policyd: {}", f.reason));
+            }
+        }
+        user
+    }
+}
+
 impl wire::Policy for Service {
     fn authorize(
         &mut self,
@@ -483,7 +527,11 @@ impl wire::Policy for Service {
             labels,
             context: context.0,
         };
-        let outcome = self.core.authorize(now, &step, draw(), log!(self));
+        let mut buffers = USER_FILES.lock();
+        let user = self.user(&mut buffers);
+        let now = ostd::time::now_ns();
+        let outcome = self.core.authorize(now, &step, draw(), &user, log!(self));
+        drop(buffers);
         match outcome.map_err(denial)? {
             Outcome::Free => Ok(Ticket {
                 auth: 0,
@@ -565,11 +613,18 @@ fn main(start: Start) -> ! {
         ostd::debug::print("policyd: falhou: descritor sem os endpoints");
         ostd::thread::exit()
     };
+    // O `svcmgr` só parte o `policyd` depois do `optfs`.
+    let folder = session
+        .boot
+        .folder(hash(b"/data/policy"))
+        .and_then(|dir| PolicyDir::new(Handle::from_raw(dir), quota));
     let mut svc = Service {
         session,
         core: Core::new(factory()),
         strip: None,
         auditd: None,
+        folder,
+        fault: None,
         flush_at: 0,
         request: None,
         alert_at: 0,

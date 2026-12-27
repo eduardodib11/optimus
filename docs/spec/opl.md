@@ -73,6 +73,15 @@ Um átomo é verdadeiro, falso ou **talvez**. É talvez quando não dá para con
 
 Um argumento que a ferramenta não tem não é talvez: o átomo sobre ele é **falso**, e portanto `!=`, `not in` e `not` sobre ele são verdadeiros. Para uma regra valer só em uma ferramenta, comece por `tool == "…"`. A OPL não conhece o catálogo: um nome de argumento errado faz a regra nunca casar (ou sempre, se negado), e conferir os nomes cabe a quem carrega a regra.
 
+## Arquivos do usuário
+
+Em `/data/policy` (ADR 0099), lidos a cada pedido, cada um com até 16 KiB:
+
+- `regras.opl`: uma política nesta linguagem;
+- `listas`: uma linha `nome item` para cada item de `user.nome`. Linha vazia ou começada por `//` é ignorada.
+
+Sem o arquivo, não há regras nem itens. Se `regras.opl` existe e não carrega, todo passo R2 e R3 é negado. Se `listas` não carrega ou tem uma linha fora do formato, toda consulta a uma lista é "talvez".
+
 ## Confirmação
 
 Quando várias regras valem, o `policyd` fica com o maior nível e mostra os avisos e os itens de `show` de todas. Sem `level`, `confirm` é `physical`. `show` pede nomes de argumentos e `provenance` no resumo; o texto do resumo continua sendo o do `policyd` (ADR 0086, item 1).

@@ -44,6 +44,10 @@ const MARKERS: &[&str] = &[
     "arq: ok: desfazer",
     "arq: ok: refazer",
     "arq: ok: desfazer sem snapshot",
+    "arq: ok: regra e lista do usuario",
+    "policyd: regras.opl:1: R2 e R3 negados",
+    "arq: ok: regras com defeito",
+    "arq: ok: sem as regras",
     "arq: fim",
 ];
 

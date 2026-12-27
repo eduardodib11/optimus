@@ -8,6 +8,7 @@ use oidl_rt::{Reader, Writer};
 use ostd::kabi::Handle;
 use ostd::svc::Session;
 
+use crate::pasta::Pasta;
 use crate::policy_cliente::{Denial, Origin, PolicyCliente};
 use crate::{connect, pause};
 
@@ -355,6 +356,36 @@ impl Archivist<'_> {
         Ok(())
     }
 
+    /// As regras e listas do usuário (ADR 0099): valem no pedido seguinte, só
+    /// endurecem, e com defeito negam R2 e R3.
+    fn user_rules(&mut self) {
+        let Some(mut pasta) = Pasta::new(self.s) else {
+            check("regras do usuario", false);
+            return;
+        };
+        let rule = "rule \"guardados\" { when tool == \"files.trash\" \
+                    and path in user.guardados then deny }";
+        let written = pasta.write(self.s, "regras.opl", rule)
+            && pasta.write(self.s, "listas", "guardados web.txt\n");
+        let denied = |a: &mut Self, p| a.ask(5, "files.trash", &auth_body(p), 1);
+        let ok = written
+            && denied(self, "web.txt") == Err(Denial::Rule)
+            && denied(self, "outro.txt").is_ok();
+        check("regra e lista do usuario", ok);
+
+        let write = || write_body("web.txt", "tres\n");
+        let new = Body::new(20, &[Arg::Bits(USER), path("n.txt"), text("x")]);
+        let ok = pasta.write(self.s, "regras.opl", "rule \"x\" {")
+            && self.ask(5, "files.write", &write(), 2) == Err(Denial::Rule)
+            && self.ask(5, "files.create", &new, 2).is_ok();
+        check("regras com defeito", ok);
+
+        let ok = pasta.remove(self.s, "regras.opl")
+            && self.allowed("files.write", write(), 2)
+            && self.reads("web.txt", "tres\n");
+        check("sem as regras", ok);
+    }
+
     /// O `u64` de uma resposta de `n` bytes.
     fn number(&self, n: usize) -> Option<u64> {
         let first = self.reply[..n].first_chunk()?;
@@ -402,5 +433,6 @@ pub fn run(s: &mut Session) {
         ostd::debug::print_fmt(format_args!("arq: falhou: Faixa ({e:?})"));
         return;
     }
+    a.user_rules();
     ostd::debug::print("arq: fim");
 }

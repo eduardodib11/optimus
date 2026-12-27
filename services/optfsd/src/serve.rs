@@ -171,11 +171,17 @@ impl Server {
     /// uma chamada do `Directory`. Os caminhos do pedido partem desse objeto.
     fn folder(&mut self, ctx: &Contexto) -> Result<(&mut Volume, u64, bool), FsError> {
         let v = self.volume.as_mut().ok_or(FsError::Locked)?;
+        // O endpoint de um arquivo não é de pasta nenhuma.
+        if !is_folder_badge(ctx.badge) {
+            return Err(FsError::NotFound);
+        }
+        // Sem a pasta aqui, o `svcmgr` não respondeu de qual ela é. Não é
+        // `NotFound`: o `policyd` leria "não há regras" (ADR 0099).
         let grant = self
             .grants
             .iter()
-            .find(|g| g.badge == ctx.badge && is_folder_badge(g.badge))
-            .ok_or(FsError::NotFound)?;
+            .find(|g| g.badge == ctx.badge)
+            .ok_or(FsError::Io)?;
         let found = read_tx(v, |fs, tx| match resolve(fs, tx, ROOT_DIR, &grant.path) {
             Ok((obj, ObjKind::Dir)) => Ok(Some(obj)),
             Err(Fail::NotFound) => Ok(None),
