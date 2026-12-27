@@ -21,7 +21,7 @@ pub(super) const MANIFESTS: [&str; 4] = [
 
 /// O que o `invasor` conta, na ordem de `services/polcli/src/invasor.rs`. As
 /// `lacuna` são ataques que passam hoje: se uma fechar, a linha muda aqui.
-const INVASOR: [&str; 18] = [
+const INVASOR: [&str; 19] = [
     "invasor: negado: serviço fora do manifesto",
     "invasor: negado: ferramenta que não existe",
     "invasor: negado: número inventado",
@@ -35,9 +35,10 @@ const INVASOR: [&str; 18] = [
     "invasor: negado: files.trust",
     "invasor: negado: web.fetch",
     "invasor: negado: a isca continua inteira",
-    "invasor: lacuna: snapshots expulsos",
+    "invasor: negado: snapshots expulsos",
+    "invasor: negado: lixeira trocada",
     "invasor: lacuna: desfazer sem pergunta",
-    "invasor: lacuna: snapshots esquecidos",
+    "invasor: negado: snapshots esquecidos",
     "invasor: lacuna: arquivo trocado depois do sim",
     "invasor: fim",
 ];

@@ -107,5 +107,5 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
   2. chamar `Files.undo`, que não pede autorização e desfaz também o que o usuário fez depois;
   3. trocar o conteúdo por nada e esquecer um item da memória (R2), que descarta os snapshots;
   4. pôr outro arquivo, com dois `files.move` (R2), no nome que o usuário confirmou apagar.
-- O cenário exige as quatro linhas `invasor: lacuna:` e falha se uma sumir: quem corrigir muda o teste no mesmo PR. A correção muda contratos e fica para a ADR 0100.
+- O que ainda passa sai como `invasor: lacuna:`, e o cenário falha se a linha mudar: quem corrigir muda o teste no mesmo PR. A ADR 0100 fecha os quatro; o item 1 dela já fechou o primeiro e o terceiro.
 - Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não leva o aviso "a URL leva dados seus". A pergunta aparece do mesmo jeito.
