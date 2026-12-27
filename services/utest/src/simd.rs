@@ -2,14 +2,18 @@
 //! thread sobrevivem às trocas, não vazam para outra thread e
 //! `simd_reset` os devolve ao estado inicial.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use optcrypt::aes_gcm::{self, AesGcm};
 use optcrypt::secret::Secret;
 use ostd::cap::{create, delete};
 use ostd::ipc::{self, Message};
+use ostd::kabi::sched::CpuMask;
 use ostd::kabi::{Handle, ObjectType, Rights, handle_pair, split_handle_pair};
 use ostd::rt::{Env, Start};
+use ostd::thread::Builder;
 
 use ostd::arch::cpu;
 use ostd::arch::{simd_reset, xmm_read, xmm_write};
@@ -172,43 +176,122 @@ fn sse_in_use() -> Option<bool> {
     cpu::xinuse().map(|x| x & 0b10 != 0)
 }
 
+/// Medições do XINUSE em cada conferência.
+const XINUSE_ROUNDS: usize = 256;
+/// Medições com o bit do SSE ligado que ainda são do hipervisor.
+///
+/// Zerado o estado, o bit pode voltar sem nenhum código do sistema rodar:
+/// num KVM aninhado, toda saída da máquina virtual o religa, com os XMM
+/// ainda zerados (T-895), e a arquitetura permite XINUSE = 1 com o estado
+/// inicial. Medido nos runners: até 0,02 % das leituras logo depois do
+/// `simd_reset` e 0,5 % depois de um `yield`. Um defeito nosso liga o bit
+/// em todas.
+const XINUSE_STRAY: usize = XINUSE_ROUNDS / 4;
+
+/// Em quantas de [`XINUSE_ROUNDS`] medições o SSE está em uso depois de
+/// `op`.
+fn left_in_use(mut op: impl FnMut()) -> usize {
+    (0..XINUSE_ROUNDS)
+        .filter(|_| {
+            op();
+            sse_in_use() != Some(false)
+        })
+        .count()
+}
+
 /// O XINUSE do SSE vale nesta CPU: o `XRSTOR` do `simd_reset` o zera. No
 /// QEMU TCG ele fica ligado sempre.
 fn tracks_sse() -> bool {
-    simd_reset();
-    sse_in_use() == Some(false)
+    left_in_use(simd_reset) < XINUSE_ROUNDS
+}
+
+/// O que a thread limpa de [`troca_com_suja`] viu.
+struct Switched {
+    /// Trocas com o SSE em uso na volta.
+    in_use: usize,
+    /// Trocas com dado nos XMM na volta.
+    leaked: usize,
+}
+
+/// [`XINUSE_ROUNDS`] trocas, na mesma CPU, com uma thread que deixa os XMM
+/// sujos; `None` se a outra thread não rodou.
+fn troca_com_suja() -> Option<Switched> {
+    let turns = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let on_cpu0 = || Builder::new().affinity(CpuMask::only(0));
+    let dirty = {
+        let (turns, stop) = (Arc::clone(&turns), Arc::clone(&stop));
+        on_cpu0().spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                xmm_write(&pattern(0x96));
+                turns.fetch_add(1, Ordering::Relaxed);
+                ostd::thread::yield_now();
+            }
+            simd_reset();
+        })
+    };
+    let clean = on_cpu0().spawn(move || {
+        let limit = deadline();
+        let mut seen = Switched {
+            in_use: 0,
+            leaked: 0,
+        };
+        let mut rounds = 0;
+        while rounds < XINUSE_ROUNDS && ostd::time::now_ns() < limit {
+            let before = turns.load(Ordering::Relaxed);
+            simd_reset();
+            ostd::thread::yield_now();
+            let in_use = sse_in_use() != Some(false);
+            if turns.load(Ordering::Relaxed) == before {
+                continue;
+            }
+            let mut got = [[0xffu8; 16]; 16];
+            xmm_read(&mut got);
+            rounds += 1;
+            seen.in_use += usize::from(in_use);
+            seen.leaked += usize::from(got != [[0u8; 16]; 16]);
+        }
+        stop.store(true, Ordering::Relaxed);
+        (rounds == XINUSE_ROUNDS).then_some(seen)
+    });
+    let seen = clean.ok()?.join().ok()?;
+    dirty.ok()?.join().ok()?;
+    seen
 }
 
 /// `simd_reset` zera os XMM; com XINUSE de verdade (não no TCG), também
-/// zera o bit do SSE, e ele continua zerado depois de uma troca.
+/// zera o bit do SSE, e ele continua zerado depois de uma troca com uma
+/// thread que suja os XMM. O bit se mede muitas vezes, por causa do
+/// hipervisor ([`XINUSE_STRAY`]); os XMM têm de estar certos em todas.
 ///
 /// A thread principal nunca escreveu nos XMM, então eles têm de estar
-/// zerados no começo. O bit do SSE pode já estar ligado ali (visto em KVM
-/// aninhado): é só o rastreio, sem dado de ninguém.
+/// zerados no começo.
 pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
     let mut got = [[0xffu8; 16]; 16];
     xmm_read(&mut got);
     if got != [[0u8; 16]; 16] {
         return Err("a thread principal começou com dado nos XMM");
     }
-    let start = cpu::xinuse();
     let tracked = tracks_sse();
-    let reset = cpu::xinuse();
-    xmm_write(&pattern(0x3c));
-    let dirty = cpu::xinuse();
-    simd_reset();
-    let again = cpu::xinuse();
-    got = [[0xff; 16]; 16];
-    xmm_read(&mut got);
-    ostd::thread::yield_now();
-    let switched = cpu::xinuse();
-    let fresh = ostd::thread::spawn(cpu::xinuse).join().unwrap_or(None);
+    let mut lost = 0;
+    let mut kept = 0;
+    let reset = left_in_use(|| {
+        xmm_write(&pattern(0x3c));
+        lost += usize::from(sse_in_use() == Some(false));
+        simd_reset();
+        xmm_read(&mut got);
+        kept += usize::from(got != [[0u8; 16]; 16]);
+    });
+    let switched = troca_com_suja().ok_or("a thread que suja os XMM não rodou")?;
     ostd::debug::print_fmt(format_args!(
-        "utest: simd: XINUSE {:x?}",
-        [start, reset, dirty, again, switched, fresh].map(|v| v.unwrap_or(u64::MAX))
+        "utest: simd: XINUSE do SSE ligado em {reset} de {XINUSE_ROUNDS} simd_reset e {} de {XINUSE_ROUNDS} trocas",
+        switched.in_use
     ));
-    if got != [[0u8; 16]; 16] {
+    if kept != 0 {
         return Err("simd_reset não zerou os XMM");
+    }
+    if switched.leaked != 0 {
+        return Err("os XMM de outra thread chegaram numa troca");
     }
     if !tracked {
         ostd::debug::print_fmt(format_args!(
@@ -216,13 +299,13 @@ pub fn reset_volta_ao_inicial(_: &Ctx) -> Outcome {
         ));
         return Ok(());
     }
-    if dirty.is_some_and(|x| x & 0b10 == 0) {
+    if lost != 0 {
         return Err("XINUSE do SSE zerado com os XMM sujos");
     }
-    if again.is_some_and(|x| x & 0b10 != 0) {
+    if reset > XINUSE_STRAY {
         return Err("XINUSE do SSE ligado depois do simd_reset");
     }
-    if switched.is_some_and(|x| x & 0b10 != 0) {
+    if switched.in_use > XINUSE_STRAY {
         return Err("XINUSE do SSE ligado depois de uma troca");
     }
     Ok(())
@@ -250,7 +333,6 @@ pub fn aes_gcm_na_imagem(_: &Ctx) -> Outcome {
         return Ok(());
     }
     let tracked = tracks_sse();
-    let sse_init = || !tracked || sse_in_use() == Some(false);
     let mut key = [0u8; 32];
     key.copy_from_slice(&hex(
         "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
@@ -264,9 +346,6 @@ pub fn aes_gcm_na_imagem(_: &Ctx) -> Outcome {
     );
     let mut buf = plain.clone();
     let tag = g.seal(&nonce, &aad, &mut buf);
-    if !sse_init() {
-        return Err("XINUSE do SSE ligado depois do seal");
-    }
     let want = hex(
         "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
     );
@@ -275,13 +354,33 @@ pub fn aes_gcm_na_imagem(_: &Ctx) -> Outcome {
     }
     g.open(&nonce, &aad, &mut buf, &tag)
         .map_err(|_| "open recusou a própria tag")?;
-    if buf != plain || !sse_init() {
-        return Err("open não devolveu o texto ou deixou o SSE sujo");
+    if buf != plain {
+        return Err("open não devolveu o texto");
     }
     let mut regs = [[0xffu8; 16]; 16];
     xmm_read(&mut regs);
     if regs != [[0u8; 16]; 16] {
         return Err("AES-GCM deixou dados nos XMM");
+    }
+    if !tracked {
+        return Ok(());
+    }
+    let mut sealed = Vec::new();
+    let mut tag = tag;
+    if left_in_use(|| {
+        sealed.clone_from(&plain);
+        tag = g.seal(&nonce, &aad, &mut sealed);
+    }) > XINUSE_STRAY
+    {
+        return Err("XINUSE do SSE ligado depois do seal");
+    }
+    let mut opened = true;
+    let in_use = left_in_use(|| {
+        buf.clone_from(&sealed);
+        opened &= g.open(&nonce, &aad, &mut buf, &tag).is_ok();
+    });
+    if !opened || in_use > XINUSE_STRAY {
+        return Err("open recusou a própria tag ou deixou o SSE em uso");
     }
     Ok(())
 }
