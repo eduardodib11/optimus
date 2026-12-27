@@ -107,6 +107,7 @@ members = [
     "ai/router-teste",
     "tools/router-treino",
     "tools/bancada-ia",
+    "tools/qualidade-ia",
     "ai/reader",
     "ai/reader-teste",
     "ai/exec-cli",
@@ -516,4 +517,6 @@ debug = 0
 # A bancada da IA (T-864) roda o modelo de verdade no host: sem otimização,
 # tokenizador, gramática e decodificador são lentos demais.
 [profile.dev.package.bancada-ia]
+opt-level = 2
+[profile.dev.package.qualidade-ia]
 opt-level = 2

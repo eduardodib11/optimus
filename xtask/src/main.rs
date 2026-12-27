@@ -34,6 +34,7 @@ mod paginas_grandes;
 mod perfil;
 mod politica;
 mod ponta;
+mod qualidade;
 mod senha_faixa;
 mod sintetico;
 mod telas;
@@ -216,6 +217,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-router",
     "router-treino",
     "bancada-ia",
+    "qualidade-ia",
     "ai-reader",
     "fetchd",
 ];
@@ -723,6 +725,7 @@ fn main() -> ExitCode {
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
         "modelos" => modelos::modelos(&opts.modelos),
+        "qualidade" => qualidade::qualidade(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
         other => Err(format!("subcomando desconhecido: {other}")),
     });
