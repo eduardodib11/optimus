@@ -515,7 +515,8 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let mut animacao = Animacao::default();
     loop {
         let mut mudou = entrada(&mut teclado, &mut cockpit, &tela.mapa, &mut ultima) || mudou_hud;
-        mudou |= hud.ler_fluxos(s, &mut cockpit);
+        let cabine = tela.e_cabine(&cockpit);
+        mudou |= hud.ler_fluxos(s, &mut cockpit, cabine);
         mudou |= assistente.ler(&mut cockpit.conversa);
         if now_ns() >= proxima {
             let e = ler(s, &mut statd, boot);

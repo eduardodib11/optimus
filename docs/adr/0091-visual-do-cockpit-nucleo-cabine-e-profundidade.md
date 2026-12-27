@@ -133,3 +133,11 @@ Não foi medido: CPU fraca do perfil Lite, hardware real e a entrega em 1280x720
 3. Atalhos que viram pedidos na Conversa, no lugar do dock.
 4. Vidro sem desfoque e profundidade em degraus até haver GPU.
 5. Orçamento de 48 MiB para 1920x1080 a partir do perfil Básico.
+
+## Notas da implementação (T-877)
+
+- **Sugestão da IA.** O item 9 não dizia por onde ela chega. Entrou como `Hud.sugerir(texto)` (`hud.oidl` 1.1): tudo o que vem pelo `Hud@1` é da IA, e a barra só o usa para preencher o campo. O texto tem até 80 caracteres, numa linha, só com letras e sinais que a fonte mostra, para o usuário ler tudo antes de enviar. Nenhum serviço da imagem gera sugestões ainda; o teste usa o `hudcli`.
+- **Teclado.** F8 fixa ou solta a spec na Tarefa; no Repouso e na Conversa, fixa como atalho o pedido do campo (ou o último) e larga o que está com o foco. Tab leva o foco aos botões. O Enter que aciona um botão não envia o campo enquanto não for solto.
+- **Lugares.** Os fixados ocupam primeiro o canto livre da ampla e depois os lugares de fábrica; "Sistema" e "Avisos" cedem por último. No arranjo de 4, com mais de 4 fixados aparecem os 4 últimos.
+- **Fixado.** `fechar` de um fixado é aceito sem efeito, e uma spec nova com o mesmo `id` atualiza o conteúdo sem mudar de modo. Perguntas do `ai-exec` não se fixam. Atalhos e fixados valem até o `cockpit` reiniciar.
+

@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 
 use forge::Rect;
 
+use crate::atalhos::Acao;
+
 /// Deslocamento, em pixels, a partir do qual o aperto vira arrasto.
 const FOLGA: i32 = 4;
 
@@ -30,6 +32,8 @@ pub struct Mapa {
     /// A área que se mexe: nos quadros de animação só ela muda (o `xtask` a
     /// deixa fora da comparação de pixels).
     pub movel: Option<Rect>,
+    /// Os atalhos e os botões de fixar e soltar, na ordem do Tab (T-877).
+    pub botoes: Vec<(Rect, Acao)>,
 }
 
 impl Mapa {
@@ -38,6 +42,13 @@ impl Mapa {
     pub fn item(&self, x: i32, y: i32) -> Option<usize> {
         let dentro = |r: &Rect| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y);
         self.alvos.iter().find(|(r, _)| dentro(r)).map(|a| a.1)
+    }
+
+    /// O botão em (`x`, `y`).
+    #[must_use]
+    pub fn botao(&self, x: i32, y: i32) -> Option<&Acao> {
+        let dentro = |r: &Rect| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y);
+        self.botoes.iter().find(|(r, _)| dentro(r)).map(|a| &a.1)
     }
 }
 

@@ -13,6 +13,7 @@ use forge::{Canvas, Color, Paint, Point, Rect, Target, from_px};
 use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
+use crate::atalhos::{Acao, MAX_FIXADOS};
 use crate::cartao::{self, Autor, BARRA};
 use crate::conversa::{Quem, campo};
 use crate::estado::{Estado, Rede};
@@ -53,6 +54,20 @@ pub(crate) struct Vista {
     /// Onde a vista acaba, e a sobra depois do cartão.
     pub fundo: i32,
     pub baixo: i32,
+}
+
+/// O botão da barra da spec `id` da IA: o rótulo e o que ele faz, se faz.
+pub(crate) fn botao_da_spec(c: &Cockpit, id: &str) -> Option<(&'static str, Option<Acao>)> {
+    let dono = String::from(id);
+    if c.fixado(id) {
+        Some(("Soltar", Some(Acao::Soltar(dono))))
+    } else if !Cockpit::pode_fixar(id) {
+        None
+    } else if c.fixados.len() < MAX_FIXADOS {
+        Some(("Fixar", Some(Acao::Fixar(dono))))
+    } else {
+        Some(("6 fixados", None))
+    }
 }
 
 fn hora(e: &Estado) -> String {
@@ -103,7 +118,7 @@ impl Tela {
                 {
                     por(a, 12, t.text_dim);
                 }
-                por(c.conversa.dica(), 12, t.text_dim);
+                por(c.dica(), 12, t.text_dim);
             }
             Modo::Tarefa => {
                 por("Tarefa", 24, t.accent);
@@ -221,6 +236,7 @@ impl Tela {
         margem: i32,
         spec: Option<(&Spec, &Cockpit)>,
     ) -> Option<()> {
+        let cockpit = spec;
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
         // O cartão deixa lugar para os degraus, a barra dele cola nos painéis
         // e, mesmo avançado, ele não se aproxima da Faixa.
@@ -290,21 +306,27 @@ impl Tela {
             cartao::corpo(&mut c, &self.tema, self.escala, q.cartao, q.avanco);
         }
         holo::paint(&arvore, &mut c, &mut self.face);
-        if let Some((spec, q)) = &quadro {
+        let mut botoes = Vec::new();
+        if let (Some((spec, q)), Some((_, cockpit))) = (&quadro, cockpit) {
             // O que rolou para cima da barra some: entre ela e a Faixa fica só
             // o fundo.
             let fundo = Paint::Solid(self.tema.background);
             c.fill_rect(Rect::new(0, 0, w, q.barra.y0), &fundo);
-            cartao::barra(
+            let botao = botao_da_spec(cockpit, &spec.id);
+            let desenhado = cartao::barra(
                 &mut c,
                 &mut self.face,
                 &self.tema,
                 self.escala,
                 q.barra,
-                &spec.title,
-                // Tudo o que está em `Cockpit::specs` veio por `Hud@1`.
-                Autor::Ia,
+                &cartao::Cabecalho {
+                    titulo: &spec.title,
+                    // Tudo o que está em `Cockpit::specs` veio por `Hud@1`.
+                    autor: Autor::Ia,
+                    botao: botao.as_ref().map(|b| (b.0, false)),
+                },
             );
+            botoes.extend(desenhado.zip(botao.and_then(|b| b.1)));
         }
         // A barra diz que há mais spec e onde se está nela.
         let Mapa {
@@ -317,6 +339,7 @@ impl Tela {
             let r = Rect::new(w - ROLAGEM - 1, y, w - 1, y + barra);
             c.fill_rect(r, &Paint::Solid(self.tema.text_dim));
         }
+        self.mapa.botoes.extend(botoes);
         Some(())
     }
 
@@ -377,6 +400,7 @@ impl Tela {
             cartao: Some(inteiro),
             grafico: self.mapa.grafico,
             movel: self.mapa.movel,
+            botoes: core::mem::take(&mut self.mapa.botoes),
         };
         if let Some(estilo) = arvore.style_mut(arvore.root()) {
             estilo.offset = (ox - avanco, oy - rolagem - avanco);
@@ -550,7 +574,12 @@ mod tests {
         };
         let mut c = Canvas::new(&mut alvo);
         c.clear(t.tema.background);
-        cartao::barra(&mut c, &mut t.face, &t.tema, t.escala, r, titulo, autor);
+        let cabecalho = cartao::Cabecalho {
+            titulo,
+            autor,
+            botao: (autor == Autor::Ia).then_some(("Fixar", false)),
+        };
+        cartao::barra(&mut c, &mut t.face, &t.tema, t.escala, r, &cabecalho);
         pixels
     }
 
