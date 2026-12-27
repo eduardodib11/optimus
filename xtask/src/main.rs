@@ -214,6 +214,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-planner",
     "ai-router",
     "router-treino",
+    "bancada-ia",
     "ai-reader",
     "fetchd",
 ];
