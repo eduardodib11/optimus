@@ -1,0 +1,14 @@
+# Prepara e observa a pasta do usuário no caos do AI Core (T-862). Só entra no
+# bootfs dele.
+[service]
+name = "vigia"
+binary = "vigia-caos"
+priority = 100
+restart = "always"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "fs:dir:/data/user:rw"]
+provides = []
+
+[limits]
+max_threads = 1

@@ -1,0 +1,13 @@
+# O dublê do `oie` com o roteiro do cenário de ponta a ponta (T-861), com reinício: o caos (T-862) mata o `oie`.
+[service]
+name = "oie-roteiro"
+binary = "oie-roteiro-ponta"
+priority = 100
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:1MiB", "kernel:debug"]
+provides = ["optimus.ai.Infer@1.2"]
+
+[limits]
+max_threads = 1

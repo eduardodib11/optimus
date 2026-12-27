@@ -1289,20 +1289,22 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
     {
         s.chaos(rounds);
     }
-    // T-541: `svcmgr.mata` = `<serviço> <atraso em ms> [escrita]`; com
-    // `escrita` o atraso conta do aviso do cliente, não da partida.
-    if let Some((nome, ms, escrita)) =
+    // T-541: `svcmgr.mata` = `<serviço> <atraso em ms> [escrita]`, uma queda
+    // por linha (T-862); com `escrita` o atraso conta do aviso do cliente, não
+    // da partida.
+    let quedas =
         s.fs.find("svcmgr.mata")
             .and_then(|e| core::str::from_utf8(e.data).ok())
-            .and_then(|t| {
-                let mut w = t.split_whitespace();
-                let nome = w.next()?;
-                let ms = w.next()?.parse::<u64>().ok()?;
-                Some((nome, ms, w.next() == Some("escrita")))
-            })
-    {
+            .unwrap_or_default();
+    for (nome, ms, escrita) in quedas.lines().filter_map(|t| {
+        let mut w = t.split_whitespace();
+        let nome = w.next()?;
+        let ms = w.next()?.parse::<u64>().ok()?;
+        Some((nome, ms, w.next() == Some("escrita")))
+    }) {
         if escrita {
             s.esperar_escrita();
+            s.escrevendo = false;
         }
         s.kill_named(nome, ms.saturating_mul(1_000_000));
         // A recuperação dos clientes (prazo de conclusão de 2 s, remontagem e

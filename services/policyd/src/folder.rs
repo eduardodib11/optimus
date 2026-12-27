@@ -21,6 +21,9 @@ pub struct PolicyDir {
     region: Mapping,
     /// A cópia da região que vai em cada `attach`.
     lend: Handle,
+    /// A pasta foi revogada: o `optfs` que a deu morreu, e só outra partida
+    /// traz outra (T-862).
+    pub gone: bool,
 }
 
 impl PolicyDir {
@@ -30,7 +33,12 @@ impl PolicyDir {
         let region = Mapping::new(SELF, object, REGION_VA, size, ostd::kabi::vm::WRITE).ok()?;
         let rights = Rights::MAP | Rights::READ | Rights::WRITE;
         let lend = ostd::cap::mint(object, rights, 0, None).ok()?;
-        Some(Self { dir, region, lend })
+        Some(Self {
+            dir,
+            region,
+            lend,
+            gone: false,
+        })
     }
 
     /// A pasta, para ler até `until`.
@@ -85,7 +93,11 @@ impl Folder for Reading<'_> {
         let ep = match dir.open(&mut self.session.buffer, name) {
             Ok(Ok(ep)) => ep,
             Ok(Err(FsError::NotFound)) => return Ok(None),
-            _ => return Err(Unreadable),
+            Err(e) => {
+                self.dir.gone = e == ostd::kabi::Error::InvalidHandle;
+                return Err(Unreadable);
+            }
+            Ok(Err(_)) => return Err(Unreadable),
         };
         let mut file = FileCliente {
             ep,

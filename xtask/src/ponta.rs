@@ -150,12 +150,12 @@ pub(super) struct Walk {
     respondidas: usize,
 }
 
-fn tecla(monitor: &Path, key: &str, pausa: u64) {
+pub(super) fn tecla(monitor: &Path, key: &str, pausa: u64) {
     monitor_command(monitor, &format!("sendkey {key}"));
     thread::sleep(Duration::from_millis(pausa));
 }
 
-fn digita(monitor: &Path, texto: &str) {
+pub(super) fn digita(monitor: &Path, texto: &str) {
     // A Conversa: o passo anterior deixou o Cockpit na Tarefa.
     tecla(monitor, "f2", 500);
     for c in texto.chars() {

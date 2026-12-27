@@ -54,6 +54,9 @@ pub struct Disk {
     /// O segmento aberto e o endpoint dele.
     file: Option<(u64, Handle)>,
     keyd: Option<Handle>,
+    /// A pasta foi revogada: o `optfs` que a deu morreu, e só outra partida
+    /// traz outra (T-862).
+    pub gone: bool,
 }
 
 impl Disk {
@@ -75,6 +78,7 @@ impl Disk {
             lend,
             file: None,
             keyd: None,
+            gone: false,
         })
     }
 
@@ -182,7 +186,12 @@ impl Backend for Disk {
         loop {
             let page = folder
                 .list(&mut self.session.buffer, "", start)
-                .map_err(|_| Unavailable)?
+                .map_err(|e| {
+                    // Sem pasta no descritor o handle é zero: partir de novo
+                    // não a traria.
+                    self.gone = e == ostd::kabi::Error::InvalidHandle && self.dir.raw() != 0;
+                    Unavailable
+                })?
                 .map_err(|_| Unavailable)?;
             let mut rest = page.as_slice();
             if rest.is_empty() {

@@ -205,17 +205,30 @@ fn handle(c: u64) -> Result<Handle, AiError> {
 impl Servico {
     /// `abrir` e `anexar` no `oie`.
     fn abre(&mut self) -> Result<Sessao, AiError> {
-        if self.infer.is_none() {
-            self.infer = liga(&mut self.s, b"optimus.ai.Infer@1", ESPERA_NS);
-        }
-        let ep = self.infer.ok_or(AiError::Unavailable)?;
+        // A segunda volta cobre o `oie` reiniciado desde o último pedido, como
+        // no `ai-reader` (T-862).
+        let mut volta = 0;
+        let (ep, id) = loop {
+            if self.infer.is_none() {
+                self.infer = liga(&mut self.s, b"optimus.ai.Infer@1", ESPERA_NS);
+            }
+            let ep = self.infer.ok_or(AiError::Unavailable)?;
+            let cli = InferCliente::new(ep);
+            let r = cli.abrir(&mut self.s.buffer, MODELO, CONTEXTO);
+            // Um `oie` vivo e lento não ganha outra sessão.
+            let caiu = matches!(r, Err(e) if e != Error::TimedOut);
+            let id = resposta(r);
+            if id == Err(AiError::Unavailable) {
+                // O `oie` pode ter reiniciado: a ligação velha não serve mais.
+                apaga(&[ep]);
+                self.infer = None;
+            }
+            volta += 1;
+            if !caiu || volta == 2 {
+                break (ep, id);
+            }
+        };
         let cli = InferCliente::new(ep);
-        let id = resposta(cli.abrir(&mut self.s.buffer, MODELO, CONTEXTO));
-        if id == Err(AiError::Unavailable) {
-            // O `oie` pode ter reiniciado: o próximo pedido liga de novo.
-            apaga(&[ep]);
-            self.infer = None;
-        }
         let id = id?;
         let sessao = self.anexa(ep, id);
         if sessao.is_err() {
