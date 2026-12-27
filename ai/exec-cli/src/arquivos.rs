@@ -96,6 +96,13 @@ fn responde(
         saida[..8].copy_from_slice(&1u64.to_le_bytes());
         return (0, 8);
     }
+    // `Files.undo` (ordinal 11): o `xtask` confere qual snapshot voltou.
+    if rotulo_de("files.list").is_some_and(|r| rotulo == r & !0xFFFF | 0x000b) {
+        let id = corpo.first_chunk().map_or(0, |b| u64::from_le_bytes(*b));
+        ostd::debug::print_fmt(format_args!("arquivos: desfez {id}"));
+        saida[..8].copy_from_slice(&2u64.to_le_bytes());
+        return (0, 8);
+    }
     let erro = |e: u8, saida: &mut [u8]| {
         saida[..8].copy_from_slice(&u64::from(e).to_le_bytes());
         (ERRO, 8)

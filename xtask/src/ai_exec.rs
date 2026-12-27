@@ -16,7 +16,7 @@ pub(super) const MANIFESTS: [&str; 7] = [
 
 /// O que os planos mudam, uma vez cada: nenhuma queda repete um passo. O
 /// `arquivos` só escreve isto na serial.
-const FEITOS: [&str; 7] = [
+const FEITOS: [&str; 8] = [
     "criou notas/a.txt",
     "criou notas/b.txt",
     "jogou fora notas/a.txt",
@@ -24,6 +24,7 @@ const FEITOS: [&str; 7] = [
     "criou resumo.txt",
     "criou cai.txt",
     "criou morre.txt",
+    "desfez 1",
 ];
 
 /// Plano válido executa; plano inválido não executa nenhum passo; queda no meio,
@@ -46,6 +47,7 @@ pub(super) fn run(opts: &Options) -> Result {
             "exec-cockpit: quero uma nota com pergunta: ok",
             "exec-cockpit: quero uma nota resumida: ok",
             "exec-cockpit: me diga se está tudo bem: ok",
+            "exec-cockpit: desfazer: ok",
             "exec-cockpit: cancelar: ok",
             "exec-cockpit: quero a nota que derruba tudo: ok",
             "ai-exec: reiniciou, sem retomar pedido",

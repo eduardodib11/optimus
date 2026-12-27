@@ -134,6 +134,11 @@ pub struct Estado {
     pub esqueceu: bool,
     /// O plano que já pediu o snapshot dos arquivos.
     retratado: Option<u32>,
+    /// O snapshot desse plano.
+    retrato: u64,
+    /// O que o usuário desfaz: o primeiro snapshot do pedido depois do qual
+    /// um arquivo mudou (ou pode ter mudado), e se dado de fora decidiu algo.
+    pub desfaz: Option<(u64, bool)>,
     prazo: u64,
     perguntas: u32,
     lidos: usize,
@@ -156,6 +161,8 @@ impl Estado {
             valores: Vec::new(),
             ultima: String::new(),
             retratado: None,
+            retrato: 0,
+            desfaz: None,
             prazo: agora.saturating_add(PRAZO),
             perguntas: 0,
             lidos: 0,
@@ -405,7 +412,7 @@ impl<M: Mundo> Execucao<'_, M> {
         // Antes do primeiro passo de um plano que muda arquivos (ADR 0083,
         // item 5). Sem como desfazer, ele não acontece.
         if f.interface == ARQUIVOS && muda(f) && self.estado.retratado != Some(self.estado.planos) {
-            self.retrata()?;
+            self.estado.retrato = self.retrata()?;
             self.estado.retratado = Some(self.estado.planos);
         }
         let mut desfecho = None;
@@ -418,6 +425,14 @@ impl<M: Mundo> Execucao<'_, M> {
         // próximo passo em arquivos pede outro.
         if f.nome == "memory.forget" {
             self.estado.retratado = None;
+            self.estado.desfaz = None;
+        }
+        // Só uma recusa limpa garante que nada mudou.
+        let recusado = matches!(&r, Err(e) if matches!(e.error, Parada::Falhou(_)));
+        if f.interface == ARQUIVOS && muda(f) && !recusado {
+            let de_fora = step.labels().contains(Labels::EXTERNAL);
+            let (foto, antes) = self.estado.desfaz.unwrap_or((self.estado.retrato, false));
+            self.estado.desfaz = Some((foto, antes || de_fora));
         }
         if r.is_ok() && muda(f) {
             self.estado.feitos.push(Feito {
@@ -573,11 +588,11 @@ impl<M: Mundo> Execucao<'_, M> {
 
     /// Pede o snapshot, e espera o serviço de arquivos que está voltando: o
     /// passo ainda não saiu, então pedir de novo não repete nada.
-    fn retrata(&mut self) -> Result<(), Failed<Parada>> {
+    fn retrata(&mut self) -> Result<u64, Failed<Parada>> {
         let ate = self.mundo.agora().saturating_add(VOLTA);
         loop {
-            if self.mundo.retrato().is_ok() {
-                return Ok(());
+            if let Ok(foto) = self.mundo.retrato() {
+                return Ok(foto);
             }
             if self.mundo.agora() >= ate {
                 let motivo = "não consegui guardar o estado para desfazer";
@@ -616,7 +631,11 @@ impl<M: Mundo> Execucao<'_, M> {
         Err(limpa(Parada::Encerrado(motivo)))
     }
 
-    fn pergunte(&mut self, questao: &str, de_fora: bool) -> Result<bool, Failed<Parada>> {
+    pub(crate) fn pergunte(
+        &mut self,
+        questao: &str,
+        de_fora: bool,
+    ) -> Result<bool, Failed<Parada>> {
         self.estado.perguntas += 1;
         let id = format!("pergunta-{}-{}", self.estado.ordem, self.estado.perguntas);
         self.mundo.pergunta(&format!("{id}/{}", painel::FORMULARIO));

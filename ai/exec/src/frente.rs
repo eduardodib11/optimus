@@ -197,6 +197,10 @@ impl Exec for Frente {
         self.poe(numero, texto, Tarefa::Plano(String::from(plano)))
     }
 
+    fn desfazer(&mut self, _ctx: &Contexto, numero: u32, texto: &str) -> Result<(), AiError> {
+        self.poe(numero, texto, Tarefa::Desfazer)
+    }
+
     fn formulario(
         &mut self,
         _ctx: &Contexto,
@@ -271,7 +275,7 @@ pub fn atende(
             caps: &caps[..n],
         };
         let mut saida = [0u8; 16];
-        if let Some(r) = despacha_exec(&mut f, 1, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_exec(&mut f, 2, &entrada, &mut saida, &mut []) {
             let _ = ipc::responde_corpo(reply, buffer, r.rotulo, &saida[..r.corpo], 0);
         }
         // O anel fica com as duas primeiras; o resto não se acumula.

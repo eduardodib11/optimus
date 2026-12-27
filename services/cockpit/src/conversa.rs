@@ -82,6 +82,13 @@ impl Conversa {
         true
     }
 
+    /// Um comando que o próprio `cockpit` atende: a fala e a resposta, sem
+    /// pedido ao assistente.
+    pub fn local(&mut self, texto: String, resposta: &str) {
+        self.fala(Quem::Voce, texto);
+        self.fala(Quem::Assistente, String::from(resposta));
+    }
+
     /// O texto a mandar ao assistente, uma vez.
     pub const fn tirar_envio(&mut self) -> Option<String> {
         self.a_enviar.take()
