@@ -17,15 +17,17 @@ mod args;
 pub mod journal;
 mod names;
 mod summary;
+pub mod user;
 
 use args::Args;
 pub use args::args_hash;
 use catalogo::{Ferramenta, Risco};
 pub use names::MAX_MOVED;
 use names::{Names, Path};
-use opl::{Decision, Env, Labels, Policy, Request, Risk, Value, Window};
+use opl::{Decision, Labels, Policy, Request, Risk, Value};
 pub use summary::MAX_SUMMARY;
 use summary::Summary;
+use user::{Lists, Rules, User};
 
 /// Quanto uma autorização vale, contado da decisão.
 pub const TTL_NS: u64 = 60_000_000_000;
@@ -248,22 +250,8 @@ pub struct Core<'p> {
     names: Names,
 }
 
-/// As listas do usuário e os contadores chegam com as regras dele, em
-/// `/data/policy`. Até lá a consulta é "talvez", e a regra vale.
-struct NoState;
-
-impl Env for NoState {
-    fn list_contains(&self, _: &str, _: &str, _: bool) -> Option<bool> {
-        None
-    }
-
-    fn rate(&self, _: Window) -> Option<u32> {
-        None
-    }
-}
-
 impl<'p> Core<'p> {
-    /// O estado inicial, com as regras `policy`.
+    /// O estado inicial, com as regras de fábrica `policy`.
     #[must_use]
     pub const fn new(policy: Policy<'p>) -> Self {
         Self {
@@ -278,9 +266,9 @@ impl<'p> Core<'p> {
         }
     }
 
-    /// Decide o passo `step`. `auth` é um número sorteado agora pelo gerador
-    /// do kernel (zero: não houve sorteio). A decisão é gravada em `audit`
-    /// antes de a resposta existir.
+    /// Decide o passo `step`, com as regras e listas `user`. `auth` é um
+    /// número sorteado agora pelo gerador do kernel (zero: não houve sorteio).
+    /// A decisão é gravada em `audit` antes de a resposta existir.
     ///
     /// # Errors
     /// O motivo da negativa.
@@ -289,6 +277,7 @@ impl<'p> Core<'p> {
         now: u64,
         step: &Step<'_>,
         auth: u64,
+        user: &User<'_>,
         audit: &mut dyn Audit,
     ) -> Result<Outcome, Denial> {
         let known = catalogo::ferramenta(step.tool);
@@ -326,7 +315,7 @@ impl<'p> Core<'p> {
             summary: Summary::EMPTY,
             log: Summary::EMPTY,
         };
-        let verdict = self.decide(now, step, &args, &mut bound);
+        let verdict = self.decide(now, step, &args, user, &mut bound);
         if verdict == Err(Denial::Limit) {
             let quiet = |at: u64| now < at.saturating_add(HOUR_NS);
             self.limited |= !self.alerted.is_some_and(quiet);
@@ -361,12 +350,14 @@ impl<'p> Core<'p> {
         verdict
     }
 
-    /// A classe de base e as regras, a mais severa; e se há como atender.
+    /// A classe de base e as regras, a mais severa; e se há como atender. Com
+    /// as regras do usuário sem carregar, nada R2 ou R3 passa (ADR 0099).
     fn decide(
         &self,
         now: u64,
         step: &Step<'_>,
         args: &Args<'_>,
+        user: &User<'_>,
         bound: &mut Bound,
     ) -> Result<Outcome, Denial> {
         let external = args.taint.contains(Labels::EXTERNAL);
@@ -383,7 +374,16 @@ impl<'p> Core<'p> {
             args: args.plan(),
             context: args.context,
         };
-        let decision = base.max(self.policy.evaluate(&request, &NoState));
+        let state = Lists(user.lists);
+        let mine = match user.rules {
+            Rules::Loaded(policy) => Some(policy),
+            Rules::Absent => None,
+            Rules::Broken if matches!(risk, Risk::R0 | Risk::R1) => None,
+            Rules::Broken => return Err(Denial::Rule),
+        };
+        let theirs = mine.map_or(Decision::Allow, |p| p.evaluate(&request, &state));
+        let factory = self.policy.evaluate(&request, &state);
+        let decision = base.max(factory).max(theirs);
         if decision == Decision::Deny {
             return Err(Denial::Rule);
         }
@@ -394,7 +394,9 @@ impl<'p> Core<'p> {
         let renamed =
             matches!(&bound.touch, Touch::Confirms(p, _) if self.names.since(hour_ago, p));
         let warns = || {
-            let rules = self.policy.matches(&request, &NoState).map(|r| r.warn);
+            let theirs = mine.iter().flat_map(|p| p.matches(&request, &state));
+            let factory = self.policy.matches(&request, &state);
+            let rules = factory.chain(theirs).map(|r| r.warn);
             rules.chain(renamed.then_some(names::WARNING))
         };
         let build = |reader| summary::build(bound.tool.nome, name, args, reader, warns);
@@ -403,14 +405,14 @@ impl<'p> Core<'p> {
         bound.summary = summary.unwrap_or(Summary::EMPTY);
         // Zero nunca é um número válido, e um repetido trocaria a autorização
         // de outro passo.
-        let used = |auth| {
+        let taken = |auth| {
             self.grants.iter().flatten().any(|g| g.auth == auth)
                 || self.waiting.as_ref().is_some_and(|w| w.step.auth == auth)
         };
         // A confirmação aberta tem a vaga dela guardada.
         let live = self.grants.iter().flatten().filter(|g| now < g.until);
         if bound.auth == 0
-            || used(bound.auth)
+            || taken(bound.auth)
             || live.count() + usize::from(self.open()) >= MAX_GRANTS
         {
             return Err(Denial::Busy);

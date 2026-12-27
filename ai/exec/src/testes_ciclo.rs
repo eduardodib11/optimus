@@ -14,6 +14,7 @@ use oai::itens::etiqueta::{AI, EXTERNAL, SYSTEM, USER};
 use oai::servidor::AiError;
 use oidl_rt::Writer;
 use ops::Labels;
+use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
 use crate::ciclo::{Condutor, Pedido, Tarefa};
@@ -277,7 +278,7 @@ impl Mundo for Falso {
         let mut log = Registra(self.auditoria);
         let r = self
             .politica
-            .authorize(self.agora, &passo, self.auth, &mut log);
+            .authorize(self.agora, &passo, self.auth, &User::NONE, &mut log);
         let (auth, esperando) = match r.map_err(|d| Negativa::Negado(d as u8))? {
             Outcome::Free => (0, false),
             Outcome::Granted(a) => (a, false),

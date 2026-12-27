@@ -13,6 +13,7 @@ use oai::anel::{FIM, Fim};
 use oai::servidor::AiError;
 use oidl_rt::{Reader, Writer};
 use ops::Labels;
+use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step};
 
 use crate::arquivos::{Ferramentas, Textos};
@@ -464,9 +465,13 @@ impl Mundo for Falso {
             labels: p.etiquetas,
             context: p.contexto,
         };
-        let r = self
-            .politica
-            .authorize(self.agora, &passo, self.autorizacoes, &mut Auditoria);
+        let r = self.politica.authorize(
+            self.agora,
+            &passo,
+            self.autorizacoes,
+            &User::NONE,
+            &mut Auditoria,
+        );
         let (auth, esperando) = match r {
             Ok(Outcome::Free) => (0, false),
             Ok(Outcome::Granted(a)) => (a, false),
