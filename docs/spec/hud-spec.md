@@ -85,6 +85,10 @@ No `fluxo`, `ler(cursor)` devolve o cursor novo em 8 bytes e, se algo mudou desd
 
 Cada componente usa `fonte` assim: `table`, `chart`, `file-grid`, `image` e `media` esperam um `instantaneo`; `metric` e `progress` aceitam `instantaneo` ou `fluxo`.
 
+## Sugestões (`Hud` 1.1)
+
+Fora da spec, quem tem o `Hud@1` pode mandar `sugerir(texto)` (ADR 0091, item 9; T-877): o `cockpit` mostra o texto na barra de atalhos, marcado "IA", e o clique só preenche o campo da Conversa. O texto tem até 80 caracteres, sem quebra de linha nem caractere invisível; fora disso é `BadSpec`. Guardam-se as 2 últimas, até o usuário enviar um pedido; texto vazio as larga.
+
 ## Erros
 
 `ohud::Error` diz *o quê* e *onde no esquema*, nunca devolve texto do documento (o modelo não escolhe o que aparece em log):

@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+pub mod atalhos;
 mod cabine;
 pub mod cartao;
 pub mod conversa;

@@ -106,6 +106,9 @@ fn run(opts: &Options, m: &Machine) -> Result<String> {
             "okernel: FALTA",
             "PÂNICO",
             "cockpit: falhou",
+            // O clique na sugestão da IA só preenche o campo (T-877).
+            "cockpit: pedido",
+            "cockpit: assistente fora",
             "hudcli: falhou",
             "displayd: falhou",
             "virtio-gpu: falhou",
