@@ -1,0 +1,20 @@
+# O `policyd` sem a pasta das regras do usuário, para os cenários do `xtask`
+# sem `optfs` ou sem volume. Só a imagem de teste aceita partir assim: na de
+# sempre, sem a pasta nada R2 ou R3 passa (ADR 0099).
+[service]
+name = "policyd"
+binary = "policyd"
+priority = 140
+restart = "always"
+
+[capabilities]
+needs = [
+  "mem:quota:1MiB",
+  "kernel:debug",
+  "svc:optimus.display.Trusted@1?",
+  "svc:optimus.audit.Audit@1?",
+]
+provides = ["optimus.policy.Policy@1.0", "optimus.policy.Redeem@1.0"]
+
+[limits]
+max_threads = 1

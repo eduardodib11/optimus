@@ -6,6 +6,7 @@
 
 use catalogo::FERRAMENTAS;
 use libfuzzer_sys::fuzz_target;
+use policyd::user::User;
 use policyd::{Audit, Core, MAX_SUMMARY, Outcome, Record, Step, args_hash, factory};
 
 struct Log;
@@ -34,7 +35,7 @@ fuzz_target!(|data: &[u8]| {
         context: *context,
     };
     let mut core = Core::new(factory());
-    match core.authorize(1, &step, 9, &mut Log) {
+    match core.authorize(1, &step, 9, &User::NONE, &mut Log) {
         Ok(Outcome::Confirm(9)) => {
             assert!(!core.summary().expect("há o que mostrar").is_empty());
             core.answered(1, Ok(()), &mut Log);

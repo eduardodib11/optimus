@@ -1,6 +1,7 @@
 //! O pedinte aqui é hostil: cada teste diz como ele tenta passar.
 
 use super::journal::MAX_QUEUE;
+use super::user::{Buffers, Folder, LISTS, MAX_FILE, RULES, Rules, Unreadable};
 use super::*;
 use catalogo::{FERRAMENTAS, Papel, Risco};
 use oidl_rt::Writer;
@@ -88,7 +89,7 @@ fn step<'a>(tool: &'a str, args: &'a [u8], labels: &'a [u8]) -> Step<'a> {
 
 /// Pede `tool` com o número `auth`.
 fn ask(c: &mut Core<'_>, log: &mut Log, auth: u64, s: &Step<'_>) -> Result<Outcome, Denial> {
-    c.authorize(T, s, auth, log)
+    c.authorize(T, s, auth, &User::NONE, log)
 }
 
 fn core() -> Core<'static> {
@@ -455,7 +456,10 @@ fn a_vaga_da_confirmacao_fica_reservada() {
     c.answered(T, Ok(()), &mut log);
     assert!(c.redeem(T, 9, FOREVER, &hash, EXEC, &mut Log::new()));
     // As vencidas devolvem a vaga.
-    assert!(c.authorize(T + TTL_NS, &s, 200, &mut log).is_ok());
+    assert!(
+        c.authorize(T + TTL_NS, &s, 200, &User::NONE, &mut log)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -468,7 +472,7 @@ fn tres_confirmacoes_por_pedido_e_vinte_por_hora() {
         auth += 1;
         let mut s = step(FOREVER, &body, &[USER]);
         (s.request, s.caller) = (request, caller);
-        let r = c.authorize(now, &s, auth, &mut log);
+        let r = c.authorize(now, &s, auth, &User::NONE, &mut log);
         c.answered(now, Err(Denial::User), &mut log);
         r.is_ok()
     };
@@ -494,7 +498,7 @@ fn passar_do_teto_avisa_o_usuario_uma_vez_por_hora() {
     let mut ask = |c: &mut Core<'_>, now, auth, request| {
         let mut s = step(FOREVER, &body, &[USER]);
         s.request = request;
-        let r = c.authorize(now, &s, auth, &mut log);
+        let r = c.authorize(now, &s, auth, &User::NONE, &mut log);
         c.answered(now, Err(Denial::User), &mut log);
         r
     };
@@ -558,6 +562,140 @@ fn numero_que_o_pedinte_nao_recebeu_morre() {
 }
 
 // ---- auditoria ----
+
+// ---- nome que a IA mudou (ADR 0100, item 3) ----
+
+/// A IA move `from` para `to` em `now`: autorizado e resgatado.
+fn moves(c: &mut Core<'_>, now: u64, from: &str, to: &str) {
+    redeems(c, now, "files.move", &two(USER, from, to), &[USER, USER]);
+}
+
+/// Pede e resgata um passo que não espera o usuário.
+fn redeems(c: &mut Core<'_>, now: u64, tool: &str, body: &[u8], labels: &[u8]) {
+    let (log, hash) = (&mut Log::new(), args_hash(body).unwrap());
+    let r = c.authorize(now, &step(tool, body, labels), 77, &User::NONE, log);
+    assert_eq!(r, Ok(Outcome::Granted(77)));
+    assert!(c.redeem(now, 77, tool, &hash, EXEC, log));
+}
+
+/// Pede para apagar `target` em `now`; devolve o que a Faixa mostra.
+fn asks(c: &mut Core<'_>, now: u64, target: &str) -> String {
+    let body = path(target);
+    let s = Step {
+        request: now,
+        ..step("files.delete_forever", &body, &[USER])
+    };
+    let r = c.authorize(now, &s, 9, &User::NONE, &mut Log::new());
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+    c.summary().unwrap().to_owned()
+}
+
+/// O usuário diz sim em `now`, e o `optfs` resgata.
+fn yes(c: &mut Core<'_>, now: u64, target: &str) -> bool {
+    let hash = args_hash(&path(target)).unwrap();
+    c.answered(now, Ok(()), &mut Log::new());
+    c.redeem(now, 9, "files.delete_forever", &hash, EXEC, &mut Log::new())
+}
+
+#[test]
+fn nome_mudado_depois_da_pergunta_perde_o_sim() {
+    for (from, to) in [
+        ("d/a.txt", "x.txt"),
+        ("x.txt", "d/a.txt"),
+        // A pasta de cima, e o que está dentro.
+        ("d", "e"),
+        ("x", "d"),
+        ("x.txt", "d/a.txt/b"),
+    ] {
+        let mut c = core();
+        asks(&mut c, T, "d/a.txt");
+        moves(&mut c, T, from, to);
+        assert!(!yes(&mut c, T, "d/a.txt"), "{from} para {to}");
+        // A autorização se perdeu.
+        assert!(!yes(&mut c, T, "d/a.txt"));
+    }
+}
+
+#[test]
+fn nome_parecido_nao_atrapalha() {
+    let mut c = core();
+    asks(&mut c, T, "d/a.txt");
+    moves(&mut c, T, "d/a.txt2", "d/a");
+    moves(&mut c, T, "d2", "D/a.txt");
+    assert!(yes(&mut c, T, "d/a.txt"));
+}
+
+#[test]
+fn autorizacao_de_mover_guardada_tambem_conta() {
+    let mut c = core();
+    let body = two(USER, "diario.txt", "a.txt");
+    let s = step("files.move", &body, &[USER, USER]);
+    let r = c.authorize(T, &s, 77, &User::NONE, &mut Log::new());
+    assert_eq!(r, Ok(Outcome::Granted(77)));
+    asks(&mut c, 2 * T, "a.txt");
+    let hash = args_hash(&body).unwrap();
+    assert!(c.redeem(3 * T, 77, "files.move", &hash, EXEC, &mut Log::new()));
+    assert!(!yes(&mut c, 4 * T, "a.txt"));
+}
+
+#[test]
+fn o_que_vai_para_a_lixeira_toma_o_nome_de_la() {
+    // O sim era para o `a.txt` velho da lixeira, e a IA põe o novo no lugar.
+    for (tool, body, labels) in [
+        ("files.trash", path("a.txt"), &[USER][..]),
+        ("files.write", write(USER, "a.txt", ""), &[USER, USER][..]),
+    ] {
+        // O que já estava lá com o mesmo nome vira `~1`.
+        for old in [".lixeira/a.txt", ".lixeira/a.txt~1"] {
+            let mut c = core();
+            asks(&mut c, T, old);
+            redeems(&mut c, T, tool, &body, labels);
+            assert!(!yes(&mut c, T, old), "{tool} {old}");
+        }
+    }
+}
+
+#[test]
+fn a_faixa_avisa_do_nome_mudado_na_ultima_hora() {
+    let mut c = core();
+    assert!(!asks(&mut c, T, "a.txt").contains("Aviso"));
+    assert!(yes(&mut c, T, "a.txt"));
+    moves(&mut c, 2 * T, "diario.txt", "a.txt");
+    let shown = asks(&mut c, 3 * T, "a.txt");
+    assert!(
+        shown.contains(" Aviso: a IA deu este nome há pouco."),
+        "{shown}"
+    );
+    // Com o aviso à vista, o sim vale.
+    assert!(yes(&mut c, 3 * T, "a.txt"));
+    assert!(!asks(&mut c, 4 * T, "b.txt").contains("Aviso"));
+    assert!(yes(&mut c, 4 * T, "b.txt"));
+    assert!(!asks(&mut c, 2 * T + HOUR_NS, "a.txt").contains("Aviso"));
+}
+
+#[test]
+fn com_a_lista_cheia_todo_nome_e_suspeito() {
+    let mut c = core();
+    moves(&mut c, T, "diario.txt", "a.txt");
+    for i in 0..MAX_MOVED / 2 {
+        moves(&mut c, 2 * T, &format!("x{i}"), &format!("y{i}"));
+    }
+    assert!(asks(&mut c, 3 * T, "b.txt").contains("Aviso"));
+    for i in 0..MAX_MOVED {
+        moves(&mut c, 4 * T, &format!("x{i}"), &format!("y{i}"));
+    }
+    assert!(!yes(&mut c, 5 * T, "b.txt"));
+    assert!(!asks(&mut c, 4 * T + HOUR_NS, "b.txt").contains("Aviso"));
+}
+
+#[test]
+fn caminho_comprido_e_comparado_pelo_comeco() {
+    let long = format!("{}/fim", "p/".repeat(400));
+    let mut c = core();
+    asks(&mut c, T, &long);
+    moves(&mut c, T, "x", &format!("{}/outro", "p/".repeat(400)));
+    assert!(!yes(&mut c, T, &long));
+}
 
 #[test]
 fn sem_registro_nao_ha_autorizacao() {
@@ -968,8 +1106,187 @@ fn passo_r2_sem_registro_confirmado_e_negado() {
         T,
         &step("files.move", &args, &[USER, USER]),
         77,
+        &User::NONE,
         &mut Down(&mut journal),
     );
     assert_eq!(denied, Err(Denial::NoAudit));
     assert!(!journal.pending(), "o \"autorizado\" não fica para depois");
+}
+
+// ---- regras e listas do usuário (ADR 0099) ----
+
+/// Uma pasta `/data/policy` de mentira; `Err` é um arquivo que não se lê.
+#[derive(Default)]
+struct Pasta {
+    rules: Option<Result<Vec<u8>, Unreadable>>,
+    lists: Option<Result<Vec<u8>, Unreadable>>,
+}
+
+impl Pasta {
+    fn new(rules: &str, lists: &str) -> Self {
+        Self {
+            rules: Some(Ok(rules.into())),
+            lists: Some(Ok(lists.into())),
+        }
+    }
+}
+
+impl Folder for Pasta {
+    fn read(&mut self, name: &str, into: &mut [u8]) -> Result<Option<usize>, Unreadable> {
+        let file = match name {
+            RULES => &self.rules,
+            LISTS => &self.lists,
+            other => panic!("arquivo inesperado: {other}"),
+        };
+        match file {
+            None => Ok(None),
+            Some(Err(e)) => Err(*e),
+            Some(Ok(bytes)) => {
+                let n = bytes.len().min(into.len());
+                into[..n].copy_from_slice(&bytes[..n]);
+                Ok(Some(n))
+            }
+        }
+    }
+}
+
+/// Decide `s` com o que está em `pasta`, e diz o resumo se perguntou.
+fn with_user(mut pasta: Pasta, s: &Step<'_>) -> (Result<Outcome, Denial>, String) {
+    let mut buffers = Box::new(Buffers::new());
+    let (user, _) = buffers.load(&mut pasta);
+    let mut c = core();
+    let r = c.authorize(T, s, 9, &user, &mut Log::new());
+    let summary = c.summary().unwrap_or_default().to_owned();
+    (r, summary)
+}
+
+fn decided(pasta: Pasta, tool: &str, args: &[u8], labels: &[u8]) -> Result<Outcome, Denial> {
+    with_user(pasta, &step(tool, args, labels)).0
+}
+
+#[test]
+fn regra_do_usuario_endurece() {
+    let rules = r#"rule "nada de lixeira" { when tool == "files.trash" then deny }
+rule "pergunta antes de listar" { when tool == "files.list" then confirm }"#;
+    let body = path("a.txt");
+    let r = decided(Pasta::new(rules, ""), "files.trash", &body, &[USER]);
+    assert_eq!(r, Err(Denial::Rule));
+    // Sem a regra, o mesmo passo passa.
+    let r = decided(Pasta::default(), "files.trash", &body, &[USER]);
+    assert_eq!(r, Ok(Outcome::Granted(9)));
+}
+
+#[test]
+fn regra_do_usuario_nao_afrouxa_a_base_nem_a_de_fabrica() {
+    // Só `deny` e `confirm` existem: uma regra que nunca casa não muda nada.
+    let rules = r#"rule "r" { when tool == "nada" then confirm(level: screen) }"#;
+    let body = path("a.txt");
+    let pasta = || Pasta::new(rules, "");
+    let r = decided(pasta(), "files.delete_forever", &body, &[USER]);
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+    let url = path("https://a.example/x");
+    let r = decided(pasta(), "web.fetch", &url, &[USER]);
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn o_aviso_da_regra_do_usuario_aparece_na_faixa() {
+    let rules = r#"rule "r" { when tool == "files.trash" then confirm(warn: "pasta da firma") }"#;
+    let body = path("a.txt");
+    let s = step("files.trash", &body, &[USER]);
+    let (r, summary) = with_user(Pasta::new(rules, ""), &s);
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+    assert!(summary.contains("Aviso: pasta da firma."), "{summary}");
+}
+
+#[test]
+fn dominio_na_lista_nao_pede_a_primeira_visita() {
+    let url = path("https://Docs.Example/x");
+    let fetch = |lists| decided(Pasta::new("", lists), "web.fetch", &url, &[USER]);
+    let known =
+        "// visitados\n\n  known_domains \t docs.example  \r\nknown_domains outro.example\n";
+    assert_eq!(fetch(known), Ok(Outcome::Granted(9)));
+    assert_eq!(fetch(""), Ok(Outcome::Confirm(9)));
+    assert_eq!(
+        fetch("known_domains sub.docs.example\n"),
+        Ok(Outcome::Confirm(9))
+    );
+    // O item de outra lista e o de uma linha comentada não contam.
+    assert_eq!(fetch("trusted docs.example\n"), Ok(Outcome::Confirm(9)));
+    assert_eq!(
+        fetch("//known_domains docs.example\n"),
+        Ok(Outcome::Confirm(9))
+    );
+}
+
+#[test]
+fn lista_que_nao_carrega_vale_talvez() {
+    let url = path("https://docs.example/x");
+    let bad = [
+        Ok(b"known_domains docs.example\nsozinho\n".to_vec()),
+        Ok(b"Known docs.example\n".to_vec()),
+        Ok(vec![0xFF]),
+        Ok(vec![b'/'; MAX_FILE + 1]),
+        Err(Unreadable),
+    ];
+    for lists in bad {
+        let pasta = Pasta {
+            rules: None,
+            lists: Some(lists),
+        };
+        let r = decided(pasta, "web.fetch", &url, &[USER]);
+        assert_eq!(r, Ok(Outcome::Confirm(9)));
+    }
+}
+
+#[test]
+fn regra_que_nao_carrega_nega_r2_e_r3() {
+    let bad = [
+        Ok(b"rule \"r\" { when tool == \"x\" then permit }".to_vec()),
+        Ok(vec![0xFF]),
+        Ok(vec![b' '; MAX_FILE + 1]),
+        Err(Unreadable),
+    ];
+    let (file, url) = (path("a.txt"), path("https://a.example/x"));
+    for rules in bad {
+        let pasta = || Pasta {
+            rules: Some(rules.clone()),
+            lists: None,
+        };
+        for (tool, args) in [
+            ("files.trash", &file),
+            ("files.delete_forever", &file),
+            ("web.fetch", &url),
+        ] {
+            let r = decided(pasta(), tool, args, &[USER]);
+            assert_eq!(r, Err(Denial::Rule), "{tool}");
+        }
+        // R0 e R1 seguem. `files.restore` não tem `auth`.
+        let mut body = [0; 64];
+        let mut w = Writer::new(&mut body, 8).unwrap();
+        w.string("a.txt", 1024).unwrap();
+        let n = w.finish();
+        let r = decided(pasta(), "files.restore", &body[..n], &[USER]);
+        assert_eq!(r, Ok(Outcome::Free));
+    }
+}
+
+#[test]
+fn o_defeito_diz_o_arquivo_e_a_linha() {
+    let mut buffers = Box::new(Buffers::new());
+    let mut pasta = Pasta::new("\nrule \"r\" { when ; }", "sozinho\n");
+    let (user, fault) = buffers.load(&mut pasta);
+    assert!(matches!(user.rules, Rules::Broken));
+    assert!(user.lists.is_none());
+    let fault = fault.unwrap();
+    assert_eq!((fault.file, fault.line), (RULES, 2));
+
+    let mut pasta = Pasta::new("", "// ok\nsozinho\n");
+    let fault = buffers.load(&mut pasta).1.unwrap();
+    assert_eq!((fault.file, fault.line), (LISTS, 2));
+
+    // Depois de consertado, volta a carregar no mesmo buffer.
+    let (user, fault) = buffers.load(&mut Pasta::default());
+    assert!(fault.is_none() && matches!(user.rules, Rules::Absent));
+    assert_eq!(user.lists, Some(""));
 }

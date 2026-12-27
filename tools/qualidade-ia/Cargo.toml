@@ -1,0 +1,16 @@
+[package]
+name = "qualidade-ia"
+description = "Suíte de qualidade da IA: 100 tarefas em pt-BR e 50 em en-US conferidas por código (ADR 0088, item 5; T-864)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+bancada-ia = { path = "../bancada-ia" }
+
+[lints]
+workspace = true

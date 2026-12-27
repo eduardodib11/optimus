@@ -65,7 +65,7 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - O registro leva um resumo sem conteúdo: não tem o texto de `files.write` e, de uma URL com dado `LOCAL`, só o servidor. O hash dele é o do resgate em R2 e R3 e o do corpo inteiro em R0 e R1.
 - Os tetos contam as perguntas que a Faixa mostrou. A que ela não chegou a mostrar é negada e não conta.
 - As regras de fábrica são `data/policy/fabrica.opl`, compiladas para dentro do binário do `policyd`, que já vai no bootfs com o hash conferido: não há arquivo separado a ler.
-- **Falta, e por ora só endurece:** as regras e listas do usuário e os contadores de taxa da OPL esperam a pasta `/data/policy` (T-816). Até lá uma regra que os consulta sempre se aplica: toda `web.fetch` pede confirmação, por não haver a lista de domínios visitados.
+- **Falta, e por ora só endurece:** os contadores de taxa da OPL. Uma regra que os consulta sempre se aplica. As regras e listas do usuário são lidas desde a T-883 (ADR 0099); como nada grava em `/data/policy`, a lista de domínios visitados está vazia e toda `web.fetch` de um domínio novo pede confirmação.
 
 ## Notas de implementação (T-835, parte 2, 2026-12-25)
 
@@ -107,5 +107,12 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
   2. chamar `Files.undo`, que não pede autorização e desfaz também o que o usuário fez depois;
   3. trocar o conteúdo por nada e esquecer um item da memória (R2), que descarta os snapshots;
   4. pôr outro arquivo, com dois `files.move` (R2), no nome que o usuário confirmou apagar.
-- O cenário exige as quatro linhas `invasor: lacuna:` e falha se uma sumir: quem corrigir muda o teste no mesmo PR. A correção muda contratos e fica para a ADR 0100.
+- O que ainda passa sai como `invasor: lacuna:`, e o cenário falha se a linha mudar: quem corrigir muda o teste no mesmo PR. A ADR 0100 fecha os quatro; os itens 1 e 3 dela já fecharam o primeiro, o terceiro e o quarto.
 - Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não leva o aviso "a URL leva dados seus". A pergunta aparece do mesmo jeito.
+
+## Notas de implementação (T-863, ADR 0100, item 3, 2026-12-27)
+
+- O `policyd` anota um caminho quando o serviço **resgata** a autorização, e não quando ela é dada: um `files.move` autorizado antes da pergunta e resgatado depois também conta.
+- Contam o `files.move` (os dois caminhos) e também o `files.trash` e o `files.write`, que levam algo para a lixeira: o que já estava lá com o mesmo caminho vira `nome~N`. Por isso eles valem por toda a `.lixeira`, além do próprio caminho.
+- A lista tem 64 entradas fixas (8,5 KiB). De cada caminho ficam os 118 primeiros bytes; dois mais compridos com esse começo igual contam como o mesmo, o que no máximo nega ou avisa a mais. Se a lista já perdeu uma entrada do período, tudo é tratado como mudado.
+- O aviso ocupa espaço no resumo da Faixa. Com todas as origens e um nome comprido, `files.trust` pode não caber e ser negado (`NoDisplay`), como já acontecia com outros avisos.

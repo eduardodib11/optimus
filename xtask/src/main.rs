@@ -35,6 +35,7 @@ mod paginas_grandes;
 mod perfil;
 mod politica;
 mod ponta;
+mod qualidade;
 mod senha_faixa;
 mod sintetico;
 mod telas;
@@ -217,6 +218,7 @@ const HOST_TESTED: &[&str] = &[
     "ai-router",
     "router-treino",
     "bancada-ia",
+    "qualidade-ia",
     "ai-reader",
     "fetchd",
 ];
@@ -733,6 +735,7 @@ fn main() -> ExitCode {
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
         "modelos" => modelos::modelos(&opts.modelos),
+        "qualidade" => qualidade::qualidade(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
         other => Err(format!("subcomando desconhecido: {other}")),
     });
@@ -1082,6 +1085,19 @@ fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     }
 }
 
+/// Sem `optfs` (drivers, o `ai-exec` de teste) ou sem volume (o pedinte), o
+/// `policyd` parte sem a pasta das regras do usuário (ADR 0099).
+fn policyd_sem_pasta(inputs: &mut [PathBuf], bootfs: Bootfs) {
+    if !matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::AiExec) {
+        return;
+    }
+    for p in inputs {
+        if p.ends_with("policyd/manifest.toml") {
+            p.set_file_name("sem-volume.toml");
+        }
+    }
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -1168,6 +1184,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
         inputs.push(root().join("services/keyd/console.toml"));
         inputs.push(root().join("services/auditd/teste.toml"));
     }
+    policyd_sem_pasta(&mut inputs, bootfs);
     inputs.sort();
     if inputs.is_empty() {
         return Ok(Vec::new());

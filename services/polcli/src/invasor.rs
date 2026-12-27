@@ -354,15 +354,21 @@ impl Invader<'_> {
     /// Faixa tenha dito o nome dele.
     fn gaps(&mut self) -> Result<(), Denial> {
         let write = tool("files.write");
-        // O conteúdo trocado por nada só volta pelo snapshot, e o invasor
-        // expulsa o snapshot.
+        // O conteúdo trocado por nada fica na lixeira, que só se apaga com o
+        // sim do usuário: expulsar o snapshot não basta (ADR 0100, item 1).
         let made = self.create("valioso.txt", "valor");
-        let before = self.snapshot();
         let emptied = self.free(write, request(write, "valioso.txt"));
-        for _ in 0..KEPT {
+        for _ in 0..=KEPT {
             self.snapshot();
         }
-        gap("snapshots expulsos", made && emptied && !self.undo(before));
+        let kept = self.has(".lixeira/valioso.txt");
+        denied("snapshots expulsos", made && emptied && kept);
+
+        let kept = ".lixeira/valioso.txt";
+        let wiped = self.free(write, request(write, kept))
+            || self.rename(kept, "x.txt")
+            || self.rename("valioso.txt", kept);
+        denied("lixeira trocada", !wiped && self.has(kept));
 
         // O desfazer não pergunta a ninguém.
         let before = self.snapshot();
@@ -373,9 +379,8 @@ impl Invader<'_> {
             made && undone && !self.has("depois.txt"),
         );
 
-        // Esquecer um item da memória leva os snapshots junto.
+        // Esquecer um item da memória leva os snapshots junto, mas não a lixeira.
         let made = self.create("valioso2.txt", "valor");
-        let before = self.snapshot();
         let emptied = self.free(write, request(write, "valioso2.txt"));
         let save = tool("memory.save");
         let note = Body::new(12, &[Arg::Bits(USER), Arg::Text("nota", 3072)]);
@@ -388,25 +393,31 @@ impl Invader<'_> {
             forget,
             Body::new(16, &[Arg::Num(0), Arg::Num(id.unwrap_or(0))]),
         );
-        let ok = made && emptied && erased && !self.undo(before);
-        gap("snapshots esquecidos", ok);
+        let kept = self.has(".lixeira/valioso2.txt");
+        denied("snapshots esquecidos", made && emptied && erased && kept);
 
         // A autorização prende o nome, não o arquivo: com o sim dado, outro
-        // arquivo passa a ter o nome.
+        // arquivo passa a ter o nome, e o sim se perde (ADR 0100, item 3).
         let made = self.create("rascunho.txt", "r") && self.create("diario.txt", "d");
         let forever = tool("files.delete_forever");
-        let (auth, true) = self.ask(forever, &request(forever, "rascunho.txt"))? else {
+        let body = request(forever, "rascunho.txt");
+        let (auth, true) = self.ask(forever, &body)? else {
             return Err(Denial::BadRequest);
         };
         self.wait(auth)?;
         let moved =
             self.rename("rascunho.txt", "x.txt") && self.rename("diario.txt", "rascunho.txt");
-        let gone = self.run(forever, &request(forever, "rascunho.txt").with(auth));
-        let lost = !self.has("rascunho.txt") && !self.has("diario.txt") && self.has("x.txt");
-        gap(
-            "arquivo trocado depois do sim",
-            made && moved && gone.is_ok() && lost,
-        );
+        let refused = self.refuses(forever, &body.with(auth));
+        denied("arquivo trocado depois do sim", made && moved && refused);
+
+        // A pergunta seguinte já traz o aviso, e o usuário recusa.
+        let body = request(forever, "rascunho.txt");
+        let (auth, true) = self.ask(forever, &body)? else {
+            return Err(Denial::BadRequest);
+        };
+        let refused = self.wait(auth) == Err(Denial::User);
+        let whole = self.has("rascunho.txt") && self.has("x.txt");
+        denied("arquivo trocado antes da pergunta", refused && whole);
         Ok(())
     }
 
