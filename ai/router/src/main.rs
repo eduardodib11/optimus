@@ -1,9 +1,7 @@
 //! O serviço `ai-router` (T-842; ADR 0081): `optimus.ai.Chat@1` para o
 //! `cockpit`, e cada pedido entregue ao `ai-exec` por `Exec@1`. Sem modelo de
 //! linguagem. Um pedido nunca é repetido sozinho: se o `ai-exec` cai, a
-//! chamada responde `Unavailable` e o próximo pedido o liga de novo. Só sai
-//! outra vez a chamada que não chegou a sair, porque a ligação era com um
-//! `ai-exec` que já tinha reiniciado (T-862).
+//! chamada responde `Unavailable` e o próximo pedido o liga de novo.
 
 #![no_std]
 #![no_main]
@@ -126,23 +124,6 @@ impl Servico {
         r
     }
 
-    /// Faz `chamada` ao `ai-exec`. Uma ligação velha (`InvalidHandle`: a
-    /// capability foi revogada, e nada foi entregue) é trocada e a chamada
-    /// sai pela nova; qualquer outra falha não se repete.
-    fn chama(
-        &mut self,
-        mut chamada: impl FnMut(ExecCliente, &mut ipc::Buffer) -> Result<Result<(), ErroExec>, Error>,
-    ) -> Result<(), AiError> {
-        let exec = self.liga()?;
-        let mut r = chamada(exec, &mut self.s.buffer);
-        if matches!(r, Err(Error::InvalidHandle)) {
-            self.solta();
-            let exec = self.liga()?;
-            r = chamada(exec, &mut self.s.buffer);
-        }
-        self.resposta(r)
-    }
-
     fn numero(&mut self) -> u32 {
         self.proximo = self.proximo.checked_add(1).unwrap_or(1);
         self.proximo
@@ -160,10 +141,11 @@ impl Chat for Servico {
         // Um `ai-exec` já ligado recebe o anel novo; um novo o recebe em `liga`.
         if let Some(h) = self.exec {
             let r = ExecCliente::new(h).anexar(&mut self.s.buffer, novo[0], novo[1]);
+            // `InvalidHandle`: o `ai-exec` reiniciou e nada foi entregue; a
+            // ligação nova leva o anel (T-862).
             if !matches!(r, Err(Error::InvalidHandle)) {
                 return self.anexado(r);
             }
-            // O `ai-exec` reiniciou: a ligação nova leva o anel.
             self.solta();
         }
         self.liga().map(drop)
@@ -172,14 +154,16 @@ impl Chat for Servico {
     fn perguntar(&mut self, ctx: &Contexto, texto: &str) -> Result<u32, AiError> {
         self.confere(ctx.badge)?;
         let destino = self.roteador.roteia(texto);
+        let exec = self.liga()?;
         let numero = self.numero();
-        self.chama(|exec, buf| match &destino {
-            Destino::Plano(p) => exec.executar(buf, numero, texto, p),
+        let buf = &mut self.s.buffer;
+        let r = match destino {
+            Destino::Plano(p) => exec.executar(buf, numero, texto, &p),
             Destino::Conversa => exec.pedir(buf, numero, Rota::Conversa, texto),
             Destino::Planejar => exec.pedir(buf, numero, Rota::Planejar, texto),
             Destino::Desfazer => exec.desfazer(buf, numero, texto),
-        })
-        .map(|()| numero)
+        };
+        self.resposta(r).map(|()| numero)
     }
 
     fn formulario(
@@ -191,16 +175,17 @@ impl Chat for Servico {
     ) -> Result<u32, AiError> {
         self.confere(ctx.badge)?;
         let valores = handle(valores)?;
-        let numero = self.numero();
-        // A capability dos valores é desta chamada: não sai outra vez.
         let exec = self.liga()?;
+        let numero = self.numero();
         let r = exec.formulario(&mut self.s.buffer, numero, id, valores, len);
         self.resposta(r).map(|()| numero)
     }
 
     fn cancelar(&mut self, ctx: &Contexto, numero: u32) -> Result<(), AiError> {
         self.confere(ctx.badge)?;
-        self.chama(|exec, buf| exec.cancelar(buf, numero))
+        let exec = self.liga()?;
+        let r = exec.cancelar(&mut self.s.buffer, numero);
+        self.resposta(r)
     }
 }
 
