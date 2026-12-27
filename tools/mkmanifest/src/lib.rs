@@ -62,7 +62,7 @@ pub enum NeedKind {
     /// Interface de serviço (`svc:`).
     Svc = 1,
     /// Cota de memória: `mem:quota:`, sem nome, ou `mem:pages:`, com o nome
-    /// `pages` (ADR 0082).
+    /// do perfil ([`oman::Profile::need_name`]; ADRs 0082 e 0097).
     Mem = 2,
     /// Dispositivo (`dev:`); as regras de `[match]` de um driver (T-401).
     Dev = 3,
@@ -125,8 +125,6 @@ pub struct Manifest {
     pub provides: Vec<Provide>,
 }
 
-/// Nome da necessidade `mem:pages:` (ADR 0082, item 6).
-const PAGES: &str = "pages";
 /// Bytes de uma página grande.
 const PAGE_BYTES: u64 = 2 << 20;
 
@@ -200,19 +198,16 @@ pub fn parse(src: &str) -> Result<Manifest, Error> {
         provides.push(parse_provide(&name, &item)?);
     }
 
-    let (pages, quotas): (Vec<&Need>, Vec<&Need>) = needs
+    let quotas = needs
         .iter()
-        .filter(|n| n.kind == NeedKind::Mem)
-        .partition(|n| n.name == PAGES);
-    if quotas.len() != 1 {
+        .filter(|n| n.kind == NeedKind::Mem && n.name.is_empty())
+        .count();
+    if quotas != 1 {
         return err(format!(
-            "{name}: exatamente uma cota `mem:quota:` é obrigatória, há {}",
-            quotas.len()
+            "{name}: exatamente uma cota `mem:quota:` é obrigatória, há {quotas}"
         ));
     }
-    if pages.len() > 1 {
-        return err(format!("{name}: mais de uma `mem:pages:`"));
-    }
+    check_pages(&name, &needs)?;
     if needs.len() > MAX_NEEDS
         || provides.len() > MAX_PROVIDES
         || needs.len() + provides.len() > MAX_TOTAL_ENTRIES
@@ -230,6 +225,71 @@ pub fn parse(src: &str) -> Result<Manifest, Error> {
         needs,
         provides,
     })
+}
+
+/// O nome e os bytes de um `mem:quota:<N>` ou `mem:pages:[<perfil>:]<N>`
+/// (`rest` é o que vem depois de `mem:`).
+fn mem_need(service: &str, rest: &str, item: &str) -> Result<(&'static str, u64), Error> {
+    let unknown = || {
+        Error(format!(
+            "{service}: só `mem:quota:` e `mem:pages:` existem: {item:?}"
+        ))
+    };
+    let (class, mut amount) = rest.split_once(':').ok_or_else(unknown)?;
+    let name = match class {
+        "quota" => return Ok(("", size_bytes(amount)?)),
+        oman::PAGES => {
+            let mut profile = oman::Profile::Lite;
+            if let Some((label, rest)) = amount.split_once(':') {
+                profile = oman::Profile::ALL
+                    .into_iter()
+                    .find(|p| p.label() == label)
+                    .ok_or_else(|| {
+                        Error(format!(
+                            "{service}: perfil de `mem:pages:` desconhecido: {item:?}"
+                        ))
+                    })?;
+                amount = rest;
+            }
+            profile.need_name()
+        }
+        _ => return Err(unknown()),
+    };
+    let value = size_bytes(amount)?;
+    if value == 0 || !value.is_multiple_of(PAGE_BYTES) {
+        return err(format!(
+            "{service}: `mem:pages:` pede múltiplo de 2 MiB: {item:?}"
+        ));
+    }
+    Ok((name, value))
+}
+
+/// `mem:pages:` (ADR 0097, item 5): um valor por perfil, sem diminuir de um
+/// perfil para o de cima.
+fn check_pages(service: &str, needs: &[Need]) -> Result<(), Error> {
+    let mut below = 0;
+    for profile in oman::Profile::ALL {
+        let mut declared = needs
+            .iter()
+            .filter(|n| n.kind == NeedKind::Mem && n.name == profile.need_name());
+        let Some(need) = declared.next() else {
+            continue;
+        };
+        if declared.next().is_some() {
+            return err(format!(
+                "{service}: mais de uma `mem:pages:` do perfil {}",
+                profile.label()
+            ));
+        }
+        if need.value < below {
+            return err(format!(
+                "{service}: `mem:pages:{}` menor que o do perfil abaixo",
+                profile.label()
+            ));
+        }
+        below = need.value;
+    }
+    Ok(())
 }
 
 /// Seção `[match]` de um driver (ADR 0042, item 3; T-401): cada regra
@@ -379,20 +439,7 @@ fn parse_need(service: &str, item: &str) -> Result<Need, Error> {
             })
         }
         "mem" => {
-            let (name, value) = match rest.split_once(':') {
-                Some(("quota", amount)) => ("", size_bytes(amount)?),
-                Some((PAGES, amount)) => (PAGES, size_bytes(amount)?),
-                _ => {
-                    return err(format!(
-                        "{service}: só `mem:quota:` e `mem:pages:` existem: {item:?}"
-                    ));
-                }
-            };
-            if name == PAGES && (value == 0 || !value.is_multiple_of(PAGE_BYTES)) {
-                return err(format!(
-                    "{service}: `mem:pages:` pede múltiplo de 2 MiB: {item:?}"
-                ));
-            }
+            let (name, value) = mem_need(service, rest, item)?;
             Ok(Need {
                 name: name.to_owned(),
                 value,
@@ -734,7 +781,7 @@ ipc_rate = 10000
     #[test]
     fn paginas_grandes_em_multiplos_de_2_mib() {
         let m = svc("modeld", &["mem:pages:226MiB"], &[]);
-        let n = m.needs.iter().find(|n| n.name == PAGES).unwrap();
+        let n = m.needs.iter().find(|n| n.name == oman::PAGES).unwrap();
         assert_eq!((n.kind, n.value), (NeedKind::Mem, 226 << 20));
         let com = |s: &str| {
             let quota = "\"mem:quota:8MiB\"";
@@ -752,6 +799,52 @@ ipc_rate = 10000
         }
         // Não substitui a cota do processo.
         assert!(parse(&LOG.replace("mem:quota:8MiB", "mem:pages:8MiB")).is_err());
+    }
+
+    /// ADR 0097: um valor por perfil, com a forma sem perfil valendo como a
+    /// do Lite; repetido, desconhecido ou menor que o de baixo param o build.
+    #[test]
+    fn paginas_grandes_por_perfil() {
+        let com = |s: &str| {
+            let quota = "\"mem:quota:8MiB\"";
+            parse(&LOG.replace(quota, &format!("{quota}, {s}")))
+        };
+        let m =
+            com("\"mem:pages:lite:2MiB?\", \"mem:pages:medio:4MiB?\", \"mem:pages:basico:8MiB?\"")
+                .unwrap();
+        let pages: Vec<(&str, u64, bool)> = m
+            .needs
+            .iter()
+            .filter(|n| n.name.starts_with(oman::PAGES))
+            .map(|n| (n.name.as_str(), n.value >> 20, n.optional))
+            .collect();
+        assert_eq!(
+            pages,
+            [
+                ("pages", 2, true),
+                ("pages:medio", 4, true),
+                ("pages:basico", 8, true)
+            ]
+        );
+        for bom in [
+            "\"mem:pages:2MiB\", \"mem:pages:basico:8MiB\"",
+            "\"mem:pages:medio:4MiB\"",
+            "\"mem:pages:4MiB\", \"mem:pages:medio:4MiB\"",
+        ] {
+            assert!(com(bom).is_ok(), "{bom}");
+        }
+        for ruim in [
+            "\"mem:pages:2MiB\", \"mem:pages:lite:4MiB\"",
+            "\"mem:pages:medio:4MiB\", \"mem:pages:medio:8MiB\"",
+            "\"mem:pages:grande:4MiB\"",
+            "\"mem:pages:medio:3MiB\"",
+            "\"mem:pages:medio:\"",
+            "\"mem:pages:4MiB\", \"mem:pages:medio:2MiB\"",
+            "\"mem:pages:medio:8MiB\", \"mem:pages:basico:4MiB\"",
+            "\"mem:pages:8MiB\", \"mem:pages:basico:4MiB\"",
+        ] {
+            assert!(com(ruim).is_err(), "{ruim}");
+        }
     }
 
     #[test]

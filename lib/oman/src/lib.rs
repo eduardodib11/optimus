@@ -48,7 +48,7 @@ pub enum NeedKind {
     /// Interface de serviço.
     Svc,
     /// Cota de memória: a do processo, sem nome, ou a de páginas grandes, com
-    /// o nome [`PAGES`].
+    /// o nome de um [`Profile`].
     Mem,
     /// Dispositivo.
     Dev,
@@ -61,8 +61,46 @@ pub enum NeedKind {
     Net,
 }
 
-/// Nome da necessidade `mem:pages:` (ADR 0082, item 6).
+/// Nome da necessidade `mem:pages:` (ADR 0082, item 6); é também o do perfil
+/// Lite, e o começo dos nomes dos demais.
 pub const PAGES: &str = "pages";
+
+/// Perfil de máquina de `mem:pages:` (ADR 0097), do menor ao maior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Profile {
+    /// 512 MiB.
+    Lite,
+    /// 4 GiB.
+    Medio,
+    /// 8 GiB.
+    Basico,
+}
+
+impl Profile {
+    /// Todos, do menor ao maior.
+    pub const ALL: [Self; 3] = [Self::Lite, Self::Medio, Self::Basico];
+
+    /// Como o manifesto o escreve em `mem:pages:<perfil>:`, e o log também.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lite => "lite",
+            Self::Medio => "medio",
+            Self::Basico => "basico",
+        }
+    }
+
+    /// O nome da necessidade no formato `OMAN`: o do Lite é [`PAGES`], o
+    /// mesmo da forma sem perfil.
+    #[must_use]
+    pub const fn need_name(self) -> &'static str {
+        match self {
+            Self::Lite => PAGES,
+            Self::Medio => "pages:medio",
+            Self::Basico => "pages:basico",
+        }
+    }
+}
 
 /// A interface que serve as pastas das necessidades `fs:dir:` (ADR 0083,
 /// item 2), de versão 1.
@@ -153,10 +191,21 @@ impl Need {
         }
     }
 
-    /// É a cota de páginas grandes (`mem:pages:`)?
+    /// O perfil desta necessidade, se é uma de `mem:pages:`.
+    #[must_use]
+    pub fn profile(&self) -> Option<Profile> {
+        if self.kind != NeedKind::Mem {
+            return None;
+        }
+        Profile::ALL
+            .into_iter()
+            .find(|p| p.need_name() == self.name)
+    }
+
+    /// É uma cota de páginas grandes (`mem:pages:`)?
     #[must_use]
     pub fn is_pages(&self) -> bool {
-        self.kind == NeedKind::Mem && self.name == PAGES
+        self.profile().is_some()
     }
 }
 
@@ -204,10 +253,18 @@ impl Oman {
             .map_or(0, |n| n.value)
     }
 
-    /// A necessidade `mem:pages:`, se houver.
+    /// A necessidade `mem:pages:` que vale numa máquina de `profile`, com a
+    /// posição dela em `needs`: a desse perfil ou, se falta, a do perfil
+    /// abaixo (ADR 0097, item 1).
     #[must_use]
-    pub fn pages(&self) -> Option<&Need> {
-        self.needs.iter().find(|n| n.is_pages())
+    pub fn pages(&self, profile: Profile) -> Option<(usize, &Need)> {
+        self.needs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| Some((n.profile()?, i, n)))
+            .filter(|&(p, ..)| p <= profile)
+            .max_by_key(|&(p, ..)| p)
+            .map(|(_, i, n)| (i, n))
     }
 }
 
@@ -310,7 +367,10 @@ pub fn parse(b: &[u8]) -> Result<Oman, Error> {
         }
         reserved_zero(b, at + 6, 2)?;
         let name = text_at(b, at + 8)?;
-        if kind == NeedKind::Mem && !name.is_empty() && name != PAGES {
+        if kind == NeedKind::Mem
+            && !name.is_empty()
+            && !Profile::ALL.iter().any(|p| p.need_name() == name)
+        {
             return Err(Error::Format);
         }
         needs.push(Need {
@@ -448,11 +508,14 @@ mod tests {
     fn paginas_grandes_ao_lado_da_cota() {
         let m = manifest("modeld", &["mem:pages:226MiB?"], &[]);
         assert_eq!(m.quota_bytes(), 4 << 20);
-        let p = m.pages().expect("mem:pages");
+        let (_, p) = m.pages(Profile::Lite).expect("mem:pages");
         assert!(p.optional && p.is_pages());
         assert_eq!(p.value, 226 << 20);
         let sem = manifest("a", &[], &[]);
-        assert_eq!((sem.quota_bytes(), sem.pages()), (4 << 20, None));
+        assert_eq!(
+            (sem.quota_bytes(), sem.pages(Profile::Basico)),
+            (4 << 20, None)
+        );
         // Outro nome em `mem:` não passa pelo leitor.
         let src = "[service]\nname = \"a\"\nbinary = \"svc/a\"\npriority = 130\nrestart = \"never\"\n\
              [capabilities]\nneeds = [\"mem:quota:4MiB\", \"mem:pages:2MiB\"]\nprovides = []\n[limits]\nmax_threads = 2\n";
@@ -461,6 +524,21 @@ mod tests {
         let at = bytes.windows(5).position(|w| w == b"pages").unwrap();
         bytes[at] = b'q';
         assert_eq!(parse(&bytes), Err(Error::Format));
+    }
+
+    /// ADR 0097, item 1: perfil que falta usa o valor do perfil abaixo.
+    #[test]
+    fn paginas_grandes_do_perfil_ou_do_de_baixo() {
+        let valor = |m: &Oman, p| m.pages(p).map(|(i, n)| (i, n.value >> 20));
+        let m = manifest("modeld", &["mem:pages:2MiB", "mem:pages:basico:8MiB"], &[]);
+        assert_eq!(m.quota_bytes(), 4 << 20);
+        assert_eq!(valor(&m, Profile::Lite), Some((0, 2)));
+        assert_eq!(valor(&m, Profile::Medio), Some((0, 2)));
+        assert_eq!(valor(&m, Profile::Basico), Some((1, 8)));
+        // Sem valor no Lite, a máquina Lite não dá nada ao serviço.
+        let m = manifest("oie", &["mem:pages:medio:4MiB"], &[]);
+        assert_eq!(valor(&m, Profile::Lite), None);
+        assert_eq!(valor(&m, Profile::Basico), Some((0, 4)));
     }
 
     #[test]
