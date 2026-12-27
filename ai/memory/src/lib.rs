@@ -1,6 +1,7 @@
 //! A memória da IA (ADR 0087; T-848 e T-849): episódica e perfil, busca por
-//! palavras e por significado e esquecimento de verdade. Só a lógica: o disco é um [`Disco`], que o serviço
-//! implementa sobre o `optfs` e os testes, sobre um volume simulado.
+//! palavras e por significado e esquecimento de verdade. Só a lógica: o disco
+//! é um [`Disco`], que o serviço implementa sobre o `optfs` e os testes, sobre
+//! um volume simulado.
 //!
 //! Os itens ficam todos na memória do processo, até [`MAX_ITENS`] itens e
 //! [`MAX_TOTAL`] bytes de texto; passando disso, a episódica mais antiga sai

@@ -145,8 +145,10 @@ fn indexa(estado: &mut Estado, cod: &mut Codificador) -> bool {
         return false;
     }
     if !memoria.conferido() {
-        if let Ok(v) = cod.vetor(&mut memoria.disco().sessao, CANARIO, FUNDO_NS) {
-            let _ = memoria.confere(&v);
+        // Sem o canário ou sem onde gravar o cabeçalho, só mais tarde.
+        let v = cod.vetor(&mut memoria.disco().sessao, CANARIO, FUNDO_NS);
+        if !v.is_ok_and(|v| memoria.confere(&v).is_ok()) {
+            cod.falhou();
         }
         return true;
     }

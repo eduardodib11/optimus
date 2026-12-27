@@ -61,7 +61,8 @@ impl Codificador {
         ostd::time::now_ns() >= self.ate
     }
 
-    fn falhou(&mut self) -> SemVetor {
+    /// Adia a próxima tentativa.
+    pub fn falhou(&mut self) -> SemVetor {
         self.pausa = (self.pausa * 2).clamp(PAUSA_NS, PAUSA_MAX_NS);
         self.ate = ostd::time::now_ns().saturating_add(self.pausa);
         SemVetor::Codificador
