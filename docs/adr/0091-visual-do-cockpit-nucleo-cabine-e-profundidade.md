@@ -141,3 +141,6 @@ Não foi medido: CPU fraca do perfil Lite, hardware real e a entrega em 1280x720
 - **Lugares.** Os fixados ocupam primeiro o canto livre da ampla e depois os lugares de fábrica; "Sistema" e "Avisos" cedem por último. No arranjo de 4, com mais de 4 fixados aparecem os 4 últimos.
 - **Fixado.** `fechar` de um fixado é aceito sem efeito, e uma spec nova com o mesmo `id` atualiza o conteúdo sem mudar de modo. Perguntas do `ai-exec` não se fixam. Atalhos e fixados valem até o `cockpit` reiniciar.
 
+## Notas da implementação (T-893)
+
+- **Quadro de animação.** Os 33,3 ms do item 12 cobram o desenho e a entrega, sem a espera pela vez do `displayd`. Ele compõe a cada 33,3 ms no máximo, e um quadro apresentado logo depois de outra composição (o cursor, por exemplo) espera até um período inteiro. O `bench-cockpit` soma o pior desenho à menor entrega.

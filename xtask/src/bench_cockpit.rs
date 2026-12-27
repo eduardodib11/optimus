@@ -282,6 +282,8 @@ struct Custo {
     entrega: Option<u64>,
     /// Da animação, se houve: desenho médio, menor entrega e pior quadro.
     animacao: Option<(u64, u64, u64)>,
+    /// O pior desenho de um quadro de animação.
+    pior_desenho: u64,
     /// Se animou sem pedido em curso.
     animou_parado: bool,
     /// Segmentos de 2 MiB de heap.
@@ -315,7 +317,8 @@ fn custo(serial: &str) -> Custo {
                 }
             }
         } else if let Some((_, r)) = l.split_once("cockpit: anima ") {
-            if let [desenho, entrega, pior] = numeros(r)[..] {
+            if let [desenho, entrega, pior, pior_desenho] = numeros(r)[..] {
+                c.pior_desenho = c.pior_desenho.max(pior_desenho);
                 let (d, e, p) = c.animacao.unwrap_or((0, entrega, 0));
                 c.animacao = Some((d.max(desenho), e.min(entrega), p.max(pior)));
                 c.animou_parado |= !ocupado;
@@ -349,7 +352,8 @@ fn memoria_maxima((w, _): (u16, u16), smp: u32) -> u64 {
 fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
     let mut md = String::from(
         "\n## Orçamentos da ADR 0091, item 12\n\n\
-         Animação: desenho médio, menor entrega e pior quadro. Repouso por \
+         Animação: desenho médio, menor entrega e pior quadro (com a espera do \
+         `displayd`; o orçamento cobra o pior desenho mais a menor entrega). Repouso por \
          segundo: o processador, sem as esperas (10 quadros de animação e um \
          inteiro).\n\n\
          | Tela | CPUs | Troca (desenho) | Animação | Repouso por segundo | Memória |\n\
@@ -381,7 +385,10 @@ fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
             }
         };
         teto("troca de modo", c.troca, TROCA_US);
-        teto("animação", c.animacao.map_or(0, |a| a.2), ANIMACAO_US);
+        // O pior desenho mais a menor entrega: a espera pela vez do
+        // `displayd`, de até um período inteiro, não é custo do quadro.
+        let pior = c.animacao.map_or(0, |a| c.pior_desenho + a.1);
+        teto("animação", pior, ANIMACAO_US);
         // O processador no Repouso: 10% a partir do Básico; no Lite nada anima.
         if *smp > 1 {
             teto("Repouso por segundo", repouso, REPOUSO_US);
@@ -448,7 +455,7 @@ mod tests {
         let serial = "cockpit: quadro boot 900000 1 2\n\
                       cockpit: quadro repouso 20000 5000 4\n\
                       cockpit: quadro tarefa 60000 5000 4\n\
-                      cockpit: anima 4000 1000 20000\n\
+                      cockpit: anima 4000 1000 36000 20000\n\
                       displayd: heap 1\n";
         assert_eq!(
             custo(serial),
@@ -456,7 +463,8 @@ mod tests {
                 troca: 60000,
                 repouso: 20000,
                 entrega: Some(5000),
-                animacao: Some((4000, 1000, 20000)),
+                animacao: Some((4000, 1000, 36000)),
+                pior_desenho: 20000,
                 animou_parado: true,
                 heap_cockpit: 4,
                 heap_displayd: 1,
@@ -472,11 +480,12 @@ mod tests {
             orcamentos(&maquina(1, &ocupado)).1.is_empty(),
             "Lite ocupado"
         );
-        let depois = format!("{ocupado}cockpit: anima 4000 1000 20000\n");
+        let depois = format!("{ocupado}cockpit: anima 4000 1000 36000 20000\n");
         assert_eq!(orcamentos(&maquina(1, &depois)).1.len(), 1, "Lite parado");
-        let lento = serial.replace("anima 4000", "anima 40000");
+        // O pior quadro acima de 33,3 ms só pela espera passa; o desenho, não.
+        let lento = serial.replace("36000 20000", "36000 33000");
         assert_eq!(orcamentos(&maquina(2, &lento)).1.len(), 1);
-        let demorado = serial.replace("20000\n", "40000\n");
+        let demorado = serial.replace("tarefa 60000", "tarefa 160000");
         assert_eq!(orcamentos(&maquina(2, &demorado)).1.len(), 1);
     }
 
