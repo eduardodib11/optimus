@@ -47,6 +47,7 @@ members = [
     "ai/catalogo",
     "ai/memory",
     "ai/memoria-teste",
+    "ai/vigia",
     "ai/oie",
     "ai/fetch-teste",
     "ai/fetchd",
@@ -502,6 +503,11 @@ opt-level = 2
 
 [profile.dev.package.exec-cli]
 debug = 0
+
+# Só no bootfs do cenário de ponta a ponta (T-861).
+[profile.dev.package.vigia]
+debug = 0
+opt-level = 2
 
 [profile.dev.package.reader-teste]
 debug = 0

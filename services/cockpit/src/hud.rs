@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use cockpit::fontes::Fonte;
+use cockpit::formulario::pergunta_do_assistente;
 use cockpit::modo::{Cockpit, Modo};
 use ohud::token::{self, Snapshot};
 use oidl_rt::Reader;
@@ -17,6 +18,8 @@ use ostd::vm::{Mapping, SELF};
 
 use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_FEED, ID_HUD};
 
+/// O que o `ai-exec` põe no título de um painel com dado externo.
+const MARCA_DE_FORA: &str = "conteúdo de fora";
 /// Onde o objeto do cliente fica mapeado enquanto é copiado.
 const SPEC_VA: u64 = 0x33_0000_0000;
 /// Maior spec (ADR 0077, item 3).
@@ -178,6 +181,16 @@ impl Hud for Atende<'_> {
             .into_iter()
             .filter(|p| spec.sources().contains(&p.nome))
             .collect();
+        // Só o fato, para o `xtask` saber o que está na tela; nada do conteúdo.
+        if pergunta_do_assistente(&id) {
+            ostd::debug::print("cockpit: pergunta do assistente");
+        }
+        if texto
+            .windows(MARCA_DE_FORA.len())
+            .any(|w| w == MARCA_DE_FORA.as_bytes())
+        {
+            ostd::debug::print("cockpit: spec com conteúdo de fora");
+        }
         self.cockpit.mostrar(spec);
         self.fluxos.retain(|x| x.spec != id);
         self.esquecer();

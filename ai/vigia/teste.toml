@@ -1,0 +1,14 @@
+# Prepara e observa a pasta do usuário no cenário de ponta a ponta (T-861). Só
+# entra no bootfs dele.
+[service]
+name = "vigia"
+binary = "vigia"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = ["mem:quota:4MiB", "kernel:debug", "fs:dir:/data/user:rw"]
+provides = []
+
+[limits]
+max_threads = 1

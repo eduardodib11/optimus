@@ -32,6 +32,7 @@ mod modelos;
 mod paginas_grandes;
 mod perfil;
 mod politica;
+mod ponta;
 mod senha_faixa;
 mod sintetico;
 mod telas;
@@ -152,6 +153,7 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("ai-memory", "ai/memory/src/main.rs", USER_TARGET),
     ("memoria-teste", "ai/memoria-teste/src/main.rs", USER_TARGET),
     ("exec-cli", "ai/exec-cli/src/cockpit.rs", USER_TARGET),
+    ("vigia", "ai/vigia/src/main.rs", USER_TARGET),
     ("okfuzz", "fuzz/okfuzz/src/main.rs", USER_TARGET),
 ];
 
@@ -383,11 +385,15 @@ enum Bootfs {
     Web,
     /// O `ai-memory` sobre o `optfs`, com o cliente de teste (T-848).
     Memory,
+    /// Os cinco casos do M8 (T-861): a imagem de sempre com o dublê do `oie`,
+    /// o volume, a rede e o `vigia`.
+    Ponta,
 }
 
 impl Bootfs {
     /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
     /// de teste, em `services/`.
+    #[allow(clippy::too_many_lines, reason = "uma tabela: um braço por cenário")]
     const fn clients(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             Self::Default => (
@@ -481,6 +487,20 @@ impl Bootfs {
             Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
+            Self::Ponta => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                    "oie-roteiro-ponta",
+                    "vigia",
+                ],
+                &[],
+            ),
             Self::Policy | Self::NoPolicy => (
                 &["polcli"],
                 &[
@@ -632,7 +652,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "all" => {
+            | "ai" | "ponta" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -790,7 +810,7 @@ fn rustc_flags(package: &str) -> &'static [&'static str] {
         | "fscli" | "oie-roteiro" | "oie-teste" | "policyd" | "auditd" | "polcli" | "modeld"
         | "oied" | "ai-planner" | "planner-teste" | "ai-router" | "router-teste" | "ai-reader"
         | "reader-teste" | "ai-exec" | "exec-cli" | "fetchd" | "fetch-teste" | "ai-memory"
-        | "memoria-teste" => &["-C", "relocation-model=static"],
+        | "memoria-teste" | "vigia" => &["-C", "relocation-model=static"],
         _ => &[],
     }
 }
@@ -1034,13 +1054,16 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
     // Com ele vão o roteador e o executor (T-846).
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa) {
+    if matches!(
+        bootfs,
+        Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Ponta
+    ) {
         let ai = |m| root().join("ai").join(m);
         inputs.extend(["router/manifest.toml", "exec/manifest.toml"].map(ai));
     } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit) {
+    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Ponta) {
         inputs.extend(OUTROS_DE_IA.map(|m| root().join("ai").join(m)));
     }
     if bootfs == Bootfs::Conversa {
@@ -1095,6 +1118,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     }
     so_o_essencial(&mut inputs, bootfs);
     web::manifests(&mut inputs, bootfs);
+    ponta::manifests(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -2528,6 +2552,8 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
+    // Os cinco casos do M8 (T-861).
+    let mut ponta_walk = ponta::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2584,6 +2610,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Ponta => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2595,7 +2622,12 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         // captura conferida.
         let waits_shot = matches!(
             opts.bootfs,
-            Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Password | Bootfs::Arquivos | Bootfs::Web
+            Bootfs::Cockpit
+                | Bootfs::Conversa
+                | Bootfs::Password
+                | Bootfs::Arquivos
+                | Bootfs::Web
+                | Bootfs::Ponta
         );
         let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
@@ -4747,6 +4779,10 @@ fn test(opts: &Options) -> Result {
         ai(opts)?;
         oie_real(opts)?;
         ai_exec::run(opts)?;
+        ponta::scenario(opts)?;
+    }
+    if opts.suite == "ponta" {
+        ponta::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
         memoria::run(opts)?;

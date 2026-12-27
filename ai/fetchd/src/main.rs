@@ -1,7 +1,7 @@
 //! `fetchd` (T-852; ADR 0090): serve `optimus.web.Web@1`, uma busca de cada
 //! vez. Cada uma resgata a autorização do `policyd` para aquela URL exata,
 //! vai pelo `tlsd` (o `netd` resolve o nome e barra o endereço interno) e
-//! grava o texto em `/data/casa/web`, que o `optfs` marca `EXTERNAL`.
+//! grava o texto em `/data/user/web`, que o `optfs` marca `EXTERNAL`.
 //!
 //! A URL não vai ao log: ela pode levar dado do usuário.
 
@@ -48,7 +48,7 @@ const VOLTA_NS: u64 = 1_000_000_000;
 /// Quanto esperar o `policyd` (mais do que ele leva preso ao `displayd`).
 const REDEEM_NS: u64 = 10_000_000_000;
 /// A pasta do manifesto, onde o texto fica.
-const PASTA: &[u8] = b"/data/casa/web";
+const PASTA: &[u8] = b"/data/user/web";
 /// Maior corpo de pedido (`auth`, `url` de 2048) e de resposta.
 const PEDIDO: usize = 2080;
 const RESPOSTA: usize = 2336;
