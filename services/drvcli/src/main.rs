@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::cast_possible_truncation)]
 
+use core::time::Duration;
+
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
 use ostd::ring::{Consumer, Producer};
 use ostd::rt::Start;
@@ -70,14 +72,10 @@ fn avisar_escrita(s: &mut Session) {
     let _ = s.connect_svc_until(interface_id(b"optimus.test.Escrita"), 0, until);
 }
 
-/// Pausa entre as tentativas: cede a vez até passar `TRY_NS`. Não usa
-/// notificação nem timer: uma thread parada numa notificação da própria
-/// tabela não morre no desligamento do `svcmgr` e prenderia a cota (ADR 0029).
+/// Pausa entre as tentativas. Bloqueia, em vez de ceder a vez num laço, que
+/// tiraria a CPU dos serviços da IA.
 fn pause() {
-    let until = ostd::time::now_ns().saturating_add(TRY_NS);
-    while ostd::time::now_ns() < until {
-        ostd::thread::yield_now();
-    }
+    ostd::sync::block_for(Duration::from_nanos(TRY_NS));
 }
 
 /// Espera o driver partir: `connect` devolve `NotRunning` até ele chamar

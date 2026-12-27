@@ -1,7 +1,6 @@
 # `fetchd` (T-852; ADR 0090): a rede da IA, o único do AI Core com `NetAccess`.
 # Só HTTPS na porta 443, a qualquer nome público: endereço interno o `netd` não
-# alcança pelo `*`. Grava o texto em `/data/casa/web`, sempre `EXTERNAL`. Entra
-# na imagem junto com o `ai-exec` (T-846).
+# alcança pelo `*`. Grava o texto em `/data/casa/web`, sempre `EXTERNAL`.
 [service]
 name = "fetchd"
 binary = "fetchd"

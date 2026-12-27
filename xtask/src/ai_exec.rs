@@ -9,7 +9,7 @@ pub(super) const MANIFESTS: [&str; 7] = [
     "exec-cli/cockpit.toml",
     "exec-cli/arquivos.toml",
     "oie-roteiro/teste-exec.toml",
-    "planner/teste.toml",
+    "planner/manifest.toml",
     "reader/manifest.toml",
     "router/manifest.toml",
 ];

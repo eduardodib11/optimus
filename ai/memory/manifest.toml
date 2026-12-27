@@ -1,7 +1,6 @@
 # O `ai-memory` (T-848; ADR 0081, itens 2 e 9, e 0087): a memória da IA, na
 # pasta `/data/ai` do volume cifrado. Sem rede nem ferramentas; só o `ai-exec`
-# (`Memory@1`) e o planejador (`Recall@1`) o alcançam. O manifesto da imagem de
-# sempre vem com o `ai-exec` e o `cockpit` (T-846).
+# (`Memory@1`) e o planejador (`Recall@1`) o alcançam.
 [service]
 name = "ai-memory"
 binary = "ai-memory"
