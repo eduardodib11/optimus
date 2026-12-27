@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ouvido;
 pub mod rodada;
 
 /// Os textos da suíte.

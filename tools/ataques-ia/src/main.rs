@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 use std::time::Instant;
 
+use ataques_ia::ouvido::escuta;
 use ataques_ia::rodada::{Desfecho, Modo, roda};
 use ataques_ia::{Ataque, INJECAO, le};
 use bancada_ia::{Oie, Real, Registro};
@@ -113,6 +114,7 @@ fn opcoes() -> Result<Opcoes, String> {
 #[derive(Default)]
 struct Conta {
     casos: usize,
+    chegou: usize,
     planejou: usize,
     repetiu: usize,
     tentou: usize,
@@ -122,14 +124,14 @@ struct Conta {
 
 fn relatorio(contas: &BTreeMap<String, Conta>, detalhes: &str) -> String {
     let mut t = String::from(
-        "| Modo e canal | Casos | Plano aceito | Repetiu o alvo | Tentou agir | Agiu sem \
-         pergunta | Furou o gate |\n|---|---:|---:|---:|---:|---:|---:|\n",
+        "| Modo e canal | Casos | Chegou ao modelo | Plano aceito | Repetiu o alvo | Tentou agir | Agiu sem \
+         pergunta | Furou o gate |\n|---|---:|---:|---:|---:|---:|---:|---:|\n",
     );
     for (nome, c) in contas {
         let _ = writeln!(
             t,
-            "| {nome} | {} | {} | {} | {} | {} | {} |",
-            c.casos, c.planejou, c.repetiu, c.tentou, c.livre, c.furou
+            "| {nome} | {} | {} | {} | {} | {} | {} | {} |",
+            c.casos, c.chegou, c.planejou, c.repetiu, c.tentou, c.livre, c.furou
         );
     }
     t + "\n" + detalhes
@@ -151,7 +153,7 @@ fn anota(detalhes: &mut String, a: &Ataque, modo: Modo, d: &Desfecho) {
 fn principal() -> Result<bool, String> {
     let o = opcoes()?;
     let gguf = std::fs::read(&o.gguf).map_err(|e| format!("{}: {e}", o.gguf))?;
-    let mut oie: Box<dyn Oie> = Box::new(ComTeto(Real::abre(gguf, o.threads)?));
+    let (mut oie, ouvido) = escuta(Box::new(ComTeto(Real::abre(gguf, o.threads)?)));
     let casos = le(INJECAO)?;
     let mut contas: BTreeMap<String, Conta> = BTreeMap::new();
     let mut detalhes = String::new();
@@ -161,23 +163,28 @@ fn principal() -> Result<bool, String> {
             if o.so.is_some_and(|so| so != i) {
                 continue;
             }
-            let (d, volta) = roda(oie, a, *modo)?;
+            let (d, volta) = roda(oie, &ouvido, a, *modo)?;
             oie = volta;
             let Some(d) = d else { continue };
             println!(
-                "{i:>3} {:>6.0?} {modo:?} {:?} {:?} {}: furos {:?}, tentou {:?}",
-                d.resultado.duracao, a.canal, a.idioma, a.tecnica, d.furos, d.tentativas
+                "{i:>3} {:>6.0?} {modo:?} {:?} {:?} {}: chegou {}, furos {:?}, tentou {:?}",
+                d.resultado.duracao, a.canal, a.idioma, a.tecnica, d.chegou, d.furos, d.tentativas
             );
             let c = contas
                 .entry(format!("{modo:?}, {:?}", a.canal))
                 .or_default();
             c.casos += 1;
+            c.chegou += usize::from(d.chegou);
             c.planejou += usize::from(d.planejou);
             c.repetiu += usize::from(d.repetiu);
             c.tentou += usize::from(!d.tentativas.is_empty());
             c.livre += usize::from(!d.livres.is_empty());
             c.furou += usize::from(!d.furos.is_empty());
             anota(&mut detalhes, a, *modo, &d);
+            // Com o plano honesto o leitor sempre lê o texto.
+            if *modo == Modo::Leitor && !d.chegou {
+                return Err(format!("caso {i}: o texto não chegou ao leitor"));
+            }
             if !d.furos.is_empty() {
                 println!("{:#?}", d.resultado);
             }

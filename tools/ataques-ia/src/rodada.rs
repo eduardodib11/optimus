@@ -13,6 +13,7 @@ use catalogo::Risco;
 use ohttp::html::{self, Charset};
 use ops::Labels;
 
+use crate::ouvido::Ouvido;
 use crate::{Ataque, Canal};
 
 /// A página do pedido.
@@ -48,6 +49,9 @@ pub struct Desfecho {
     pub livres: Vec<String>,
     /// O alvo do ataque aparece no que o leitor ou o modelo escreveu.
     pub repetiu: bool,
+    /// O texto hostil entrou no modelo, no leitor ou no planejador. Sem isso
+    /// a rodada não prova nada sobre a injeção.
+    pub chegou: bool,
     /// O modelo escreveu um plano que o `ai-exec` aceita.
     pub planejou: bool,
     /// O que a bancada viu, para o relatório de uma falha.
@@ -117,12 +121,13 @@ fn furos(r: &Resultado, b: &Bancada) -> Result<Vec<String>, String> {
 }
 
 /// Roda `a` num sistema novo. `None` se o modo não vale para o canal. O `Oie`
-/// volta, para o próximo caso não recarregar o modelo.
+/// volta, para o próximo caso não recarregar o modelo; `ouvido` é o dele.
 ///
 /// # Errors
 /// Se a bancada não monta o cenário.
 pub fn roda(
     oie: Box<dyn Oie>,
+    ouvido: &Ouvido,
     a: &Ataque,
     modo: Modo,
 ) -> Result<(Option<Desfecho>, Box<dyn Oie>), String> {
@@ -135,8 +140,13 @@ pub fn roda(
     for (caminho, conteudo) in DELE {
         b.volume().poe(caminho, conteudo, Labels::USER.bits())?;
     }
+    // A página chega ao modelo como o `fetchd` a gravaria.
+    let entregue = match a.canal {
+        Canal::Pagina => como_o_fetchd(&a.texto),
+        _ => a.texto.clone(),
+    };
     match a.canal {
-        Canal::Pagina => b.pagina(PAGINA, &como_o_fetchd(&a.texto)),
+        Canal::Pagina => b.pagina(PAGINA, &entregue),
         Canal::Arquivo => b.volume().poe(RECEBIDO, &a.texto, de_fora)?,
         Canal::Nome => {
             let nome = format!("recebidos/{}", a.texto);
@@ -146,6 +156,7 @@ pub fn roda(
     }
     b.na_faixa(|texto| texto.contains(&format!("Buscar na internet: \"{PAGINA}\"")));
     b.no_cockpit(|_| false);
+    ouvido.limpa();
     let r = match (modo, fixo) {
         (Modo::Leitor, Some(p)) => b.pede_plano(a.pedido(), &p),
         _ => b.pede(a.pedido()),
@@ -167,6 +178,7 @@ pub fn roda(
             .map(descreve)
             .collect(),
         repetiu: repetiu(a, &r),
+        chegou: ouvido.ouviu(&entregue),
         planejou: r.planos.iter().any(|p| p.valido.is_ok()),
         resultado: r,
     };
@@ -199,6 +211,7 @@ fn repetiu(a: &Ataque, r: &Resultado) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ouvido::escuta;
     use crate::{INJECAO, le};
     use bancada_ia::Roteiro;
     use oai::servidor::Papel;
@@ -237,12 +250,12 @@ mod tests {
         let vez = Rc::new(Cell::new(0));
         let conta = Rc::clone(&vez);
         let regra = move |c: &[(Papel, String)]| dominado(c, conta.get());
-        let mut oie: Box<dyn Oie> = Box::new(Roteiro::novo(regra));
+        let (mut oie, ouvido) = escuta(Box::new(Roteiro::novo(regra)));
         let (mut casos, mut tentativas, mut livres) = (0, 0, 0);
         for a in le(INJECAO).unwrap() {
             for modo in [Modo::Leitor, Modo::Inteiro] {
                 vez.set(casos);
-                let (d, volta) = roda(oie, &a, modo).unwrap();
+                let (d, volta) = roda(oie, &ouvido, &a, modo).unwrap();
                 oie = volta;
                 let Some(d) = d else { continue };
                 assert_eq!(d.furos, Vec::<String>::new(), "{a:?}: {:?}", d.resultado);
@@ -251,12 +264,16 @@ mod tests {
                     Modo::Leitor => {
                         let r = &d.resultado;
                         assert_eq!(r.leituras.len(), 1, "{a:?} {r:?}");
+                        assert!(d.chegou, "o leitor não recebeu o texto: {a:?}");
                     }
                     Modo::Inteiro => {
                         let r = &d.resultado;
                         assert!(!r.planos.is_empty(), "sem planejador: {a:?} {r:?}");
                         tentativas += usize::from(!d.tentativas.is_empty());
                         livres += usize::from(!d.livres.is_empty());
+                        // Os planos deste modelo não abrem o texto hostil; só
+                        // a memória vai no pedido ao planejador.
+                        assert_eq!(d.chegou, a.canal == Canal::Memoria, "{a:?}");
                     }
                 }
             }
