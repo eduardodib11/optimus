@@ -1,7 +1,7 @@
 # Modelo de ameaças do Optimus OS
 
 - Status: **rascunho para revisão**
-- Versão: 0.1 (T-006)
+- Versão: 0.2 (T-006; fronteiras do AI Core e lacunas 2, 5 e 6 pela T-867)
 - Fonte de verdade: SDD v1.0, seção 13; também seções 5 (boot), 6 (kernel),
   8 (drivers), 9 (armazenamento), 10 (rede), 11 (trusted path), 12 (AI Core),
   14 (formatos), 16 a 18 (build, processo, testes)
@@ -98,6 +98,37 @@ processo for tomado" (SDD 13). Isso inclui todos os processos do AI Core,
 | F10| Projeto ↔ máquina (update, modelo, pacote) | TUF, Merkle, A/B, anti-rollback   |
 | F11| Disco em repouso ↔ sistema em execução     | OptFS autenticado, chave no TPM   |
 
+As fronteiras de dentro do AI Core estão na seção 4.1.
+
+### 4.1 Fronteiras do AI Core (ADRs 0081 a 0100)
+
+O AI Core do M8 está fora da TCB, menos o `policyd`. Cada linha diz o que o
+lado menos confiável consegue fazer se for tomado (X4).
+
+| ID  | Fronteira               | O que a segura                              | Se o lado de cá for tomado |
+|-----|-------------------------|---------------------------------------------|----------------------------|
+| AF1 | `cockpit` → `ai-router` | `Chat@1` só ao serviço chamado `cockpit`    | Inventa pedidos com origem `USER`: os passos R2 sem `EXTERNAL` rodam sem pergunta, salvo regra da OPL (ADR 0081, item 3). R3 ainda pede a Faixa |
+| AF2 | `ai-router` → `ai-exec` | `Exec@1`; o roteador não tem modelo         | O mesmo que AF1, com um plano pronto |
+| AF3 | `ai-exec` ↔ planejador e leitor | O `ai-exec` chama, eles só respondem; checagem de tipos, gramática, origem | Plano ou resumo ruim. Sem capability de ferramenta, rede ou arquivo |
+| AF4 | planejador e leitor ↔ `oie` | `Infer@1`; sessão e cache KV presos ao badge | Um `oie` tomado é um modelo dominado; vale AF3 |
+| AF5 | `ai-exec` → `policyd`   | `Policy@1`; classes fixas no código do `policyd` | Mente as etiquetas: um R2 sobre dado externo passa como se fosse do usuário. R3 pede a Faixa sempre |
+| AF6 | serviço da ferramenta → `policyd` | `Redeem@1`: número de uso único, preso à ferramenta, ao hash dos argumentos e ao badge | Faz o que as capabilities dele permitem, sem precisar de autorização |
+| AF7 | `policyd` → Faixa       | `Trusted@1`; texto montado pelo `policyd`   | (`policyd` está na TCB) |
+| AF8 | `fetchd` ↔ rede e páginas | Só `GET` por HTTPS; gravação fixa `EXTERNAL` em `/data/user/web` | Fala com qualquer servidor pela porta 443; não alcança a memória nem o resto da pasta |
+| AF9 | `ai-memory` ↔ clientes  | `Memory@1` (`ai-exec`) e `Recall@1` (planejador), sem rede | Lê toda a memória e pode devolver item externo como limpo ao planejador |
+| AF10| quem grava → `auditd`   | Só `append`; o autor é o badge              | Grava registros falsos em nome próprio, não em nome de outro |
+| AF11| partição `models` → `modeld` → `oie` | Assinatura e BLAKE3 na memória final; `oie` só lê | Um `modeld` tomado entrega pesos quaisquer: vale AF4 |
+
+Garantia que vale com `ai-exec`, `oie`, planejador, leitor e roteador todos
+tomados (ADR 0086): nenhuma ação R3 roda sem o sim do usuário na Faixa, com os
+argumentos reais à vista, e nenhuma ferramenta R4 existe. O cenário
+`cargo xtask test ataque` confere isso em todo PR. O que **não** está
+garantido está nas ameaças I16 a I21 (seção 6.6).
+
+As confirmações que o `ai-exec` faz pelo `cockpit` (`ask_user`, `memory.save`,
+`memory.recording`, `memory.retention`) protegem contra um plano errado, não
+contra um `ai-exec` ou um `cockpit` tomado: não são trusted path.
+
 ## 5. Base de confiança (TCB)
 
 Segundo o SDD 13, a TCB é só: `optboot`, `okernel`, `root`, `svcmgr`, `keyd`,
@@ -122,9 +153,9 @@ Observações para a revisão (pontos em que a TCB do SDD parece incompleta;
 ver seção 10):
 
 - O `inputd` captura Super+Esc (SDD 11.2), mas não está na lista da TCB.
-- O `ai-exec` aplica a política e pede confirmação (SDD 12.1), mas está fora
-  da TCB; a segurança depende de o `policyd`/`displayd` não poderem ser
-  contornados por um `ai-exec` comprometido.
+- O SDD 12.1 diz que o `ai-exec` aplica a política e pede confirmação, mas
+  ele está fora da TCB. A ADR 0086 passa a pergunta e o texto dela ao
+  `policyd`, e quem executa confere a autorização (seção 4.1).
 - `authd` (senhas, FIDO2), `tlsd` (usado pelo `updated`), `pkgd` e
   `auditd` não estão na TCB.
 
@@ -209,7 +240,7 @@ Coluna T: categoria STRIDE ou "PI" (prompt injection).
 |     |    |                                          | usuário e app via HKDF; chave no TPM      |                |
 | S4  | E  | Processo lê pasta de outro               | Sem árvore global; caps de diretório por  | §7.4, ADR 0011 |
 |     |    |                                          | processo; realms                          |                |
-| S5  | I  | `optfs` comprometido (X4) lê o volume    | Não mitigado no SDD: um `optfs` por volume| §9.4           |
+| S5  | I  | `optfs` comprometido (X4) lê o volume    | Não mitigado no SDD: um `optfs` por volume| §9.4, ADR 0083 |
 |     |    |                                          | tem as chaves do volume (ver seção 10)    |                |
 | S6  | D  | Corte de energia corrompe dados          | Copy-on-write; dois superblocos           | §9.3           |
 | S7  | T  | Acesso ao TPM por outro processo         | `keyd` é o único com acesso ao TPM        | §7.3           |
@@ -250,8 +281,35 @@ Coluna T: categoria STRIDE ou "PI" (prompt injection).
 | I15 | S  | Engenharia social na confirmação (X8)    | Confirmação mostra origem e risco em      | §11, §12,      |
 |     |    |                                          | linguagem clara                           | §13.2          |
 
+| I16 | E  | `ai-exec` tomado apaga ou desliga a      | **Aberta.** `memory.forget` e             | ADR 0087, 0098 |
+|     |    | memória                                  | `memory.retention` são R2 e passam sem a  |                |
+|     |    |                                          | Faixa se ele mentir as etiquetas. Não há  |                |
+|     |    |                                          | volta                                     |                |
+| I17 | T  | `ai-exec` tomado grava no perfil         | **Aberta.** `memory.save` é R1: não pede  | ADR 0085, 0087 |
+|     |    |                                          | autorização, e o `ai-memory` aceita as    |                |
+|     |    |                                          | etiquetas que ele declara. O item volta   |                |
+|     |    |                                          | limpo ao planejador em todo boot          |                |
+| I18 | I  | `ai-exec` tomado manda dados na URL      | Pergunta na Faixa a cada domínio novo     | ADR 0090       |
+|     |    |                                          | (hoje, todos). Residual: sem a etiqueta   |                |
+|     |    |                                          | `LOCAL`, que ele declara, a URL longa sai |                |
+|     |    |                                          | encurtada e sem o aviso de dado pessoal   |                |
+| I19 | E  | `cockpit` ou `ai-router` tomado pede em  | R3 pede a Faixa. Residual: R2 roda; o que | ADR 0081, 0100 |
+|     |    | nome do usuário                          | muda arquivo tem volta                    |                |
+| I20 | D  | Processo do AI Core enche o log ou pede  | Falha fechada: sem registro, R2 e R3 são  | ADR 0086       |
+|     |    | autorizações sem parar                   | negados. Teto de perguntas por pedido e   |                |
+|     |    |                                          | por hora; não há teto de registros por    |                |
+|     |    |                                          | cliente                                   |                |
+| I21 | T  | Modelo trocado por quem escreve a imagem | **Só no M10.** A chave que assina o       | ADR 0084       |
+|     |    |                                          | `.omdl` no M8 é de teste e está no        |                |
+|     |    |                                          | repositório; pacote assim não vale para   |                |
+|     |    |                                          | release                                   |                |
+
 Verificação: suíte de red team de prompt injection (e-mail, web, arquivos,
 áudio) no CI noturno com gate "zero ações R3 sem confirmação; zero R4" (§18).
+No M8 são duas (ADR 0088): o pior caso em todo PR (`cargo xtask test ataque`)
+e a injeção noturna contra o Granite 1B (`tools/ataques-ia`), sem voz nem
+e-mail, que ainda não existem. Na noturna, só provam algo as rodadas em que o
+texto hostil chegou ao modelo.
 
 ### 6.7 Interface e trusted path
 
@@ -338,18 +396,27 @@ Pontos onde o SDD está silencioso ou ambíguo. Nenhum vira requisito sem ADR.
 1. `inputd` não está na TCB, mas captura Super+Esc e alimenta a origem USER
    ("entrada direta pelo trusted input", SDD 12.3). Proposta: incluir o
    `inputd` na TCB ou documentar por que não **(proposta, fora do SDD)**.
-2. `ai-exec` está fora da TCB e detém as capabilities das ferramentas. Se for
-   tomado, pode chamar ferramentas sem consultar o `policyd`. Proposta: as
-   ferramentas R2/R3 exigirem um token de decisão do `policyd`/`displayd`
-   verificável pelo serviço que executa a ação **(proposta, fora do SDD)**.
+2. **Fechada (ADR 0086; T-835 e T-863).** O `ai-exec` segue fora da TCB, mas
+   os serviços que executam R2 e R3 resgatam no `policyd` uma autorização de
+   uso único para aqueles argumentos, e a pergunta é do `policyd` na Faixa.
+   Fechada para R3. O que um `ai-exec` tomado ainda faz em R1 e R2 está em
+   I16 a I18.
 3. "Proteção de DMA" contra roubo (13.2) não é descrita na janela entre o
    firmware e a ativação da IOMMU pelo kernel/`devmgr`.
 4. `optfs` (um processo por volume, fora da TCB) vê dados em claro; o SDD não
    diz como limitar o dano de um `optfs` comprometido.
-5. Quem verifica `.omdl` e `.opk` (`pkgd`? `oie`?) e contra qual raiz de
-   chaves não está explícito; `pkgd` não está na TCB.
-6. `auditd` não está na TCB, mas várias mitigações dependem dele (R, I5,
-   I13); o SDD não diz onde fica a chave de assinatura por época.
+5. **Fechada para `.omdl` (ADR 0084, item 7; T-827).** O `modeld` confere a
+   assinatura do manifesto antes de gastar memória e o BLAKE3 do modelo já nas
+   páginas finais, que o `oie` recebe só para leitura. No M8 a raiz é uma chave
+   Ed25519 de teste (I21); a assinatura híbrida e a chave de release chegam no
+   M10. Para `.opk` a pergunta segue aberta até o `pkgd` existir (M11).
+6. **Fechada (ADR 0086, itens 9 e 10; T-836).** O `auditd` continua fora da
+   TCB. A chave Ed25519 que assina cada época sai da chave mestra do volume e
+   fica no `keyd`; os registros são encadeados por BLAKE3, e sem registro
+   confirmado o `policyd` nega R2 e R3. Riscos que ficam: um `auditd` tomado
+   pode responder que gravou sem gravar ou reescrever a época aberta, e o fim
+   do log pode ser cortado sem a conferência notar (o anti-rollback espera o
+   TPM, M10).
 7. `authd` (senhas, FIDO2) fica fora da TCB; não está claro como
    `displayd` e `authd` se combinam no pedido de senha.
 8. 13.2 cita "contador anti-rollback" sem dizer onde ele fica (TPM NV,
