@@ -3,7 +3,10 @@
 # entrega. Os caches KV saem
 # das páginas grandes: com as 228 MiB do `modeld`, sobram 62 dos 290 MiB da
 # máquina de 512 MiB, o bastante para o contexto de 4096 tokens do planejador
-# em 8 bits no modelo Lite (59 MiB). A cota comum é a carga do tokenizador
+# em 8 bits no modelo Lite (59 MiB). O Médio dá quatro sessões de 4096 tokens
+# no 1B (4 x 170 MiB) e o Básico, quatro de 8192 no 3B (1360 MiB) com folga:
+# a soma do Básico tem de passar da reserva de uma máquina de 4 GiB (ADR
+# 0097, notas). A cota comum é a carga do tokenizador
 # dos Granite, que chega a 18 MiB de heap (T-888), mais o binário e as
 # pilhas; os 2 MiB a mais são os buffers do codificador (T-828: 2,6 MiB). Uma
 # thread de cálculo por CPU, até 4.
@@ -14,7 +17,7 @@ priority = 100
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:22MiB", "mem:pages:62MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
+needs = ["mem:quota:22MiB", "mem:pages:62MiB?", "mem:pages:medio:680MiB?", "mem:pages:basico:1792MiB?", "kernel:debug", "svc:optimus.ai.Model@1?"]
 provides = ["optimus.ai.Infer@1.2", "optimus.ai.Embed@1.2"]
 
 [limits]
