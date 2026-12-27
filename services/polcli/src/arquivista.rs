@@ -29,8 +29,9 @@ const UNLOCK_NS: u64 = 120_000_000_000;
 
 /// Um argumento, na ordem do contrato.
 #[derive(Clone, Copy)]
-enum Arg<'a> {
+pub enum Arg<'a> {
     Num(u64),
+    Half(u32),
     Bits(u8),
     Text(&'a str, usize),
 }
@@ -44,7 +45,7 @@ fn text(t: &str) -> Arg<'_> {
 }
 
 /// O corpo de um pedido com a cabeça de `head` bytes.
-struct Body {
+pub struct Body {
     bytes: [u8; 256],
     len: usize,
 }
@@ -52,12 +53,13 @@ struct Body {
 impl Body {
     /// # Panics
     /// Com argumentos que não cabem.
-    fn new(head: usize, args: &[Arg<'_>]) -> Self {
+    pub fn new(head: usize, args: &[Arg<'_>]) -> Self {
         let mut bytes = [0; 256];
         let mut w = Writer::new(&mut bytes, head).expect("cabe");
         for a in args {
             match *a {
                 Arg::Num(n) => w.u64(n),
+                Arg::Half(n) => w.u32(n),
                 Arg::Bits(b) => w.u8(b),
                 Arg::Text(t, max) => w.string(t, max),
             }
@@ -67,12 +69,12 @@ impl Body {
         Self { bytes, len }
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
 
     /// O mesmo pedido R2 ou R3 (`auth` é o primeiro campo) com a autorização.
-    fn with(mut self, auth: u64) -> Self {
+    pub fn with(mut self, auth: u64) -> Self {
         self.bytes[..8].copy_from_slice(&auth.to_le_bytes());
         self
     }

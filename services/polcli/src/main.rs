@@ -1,9 +1,10 @@
 //! `polcli` (T-835): os serviços de teste do `policyd`, um binário para
-//! quatro papéis, pelo nome do manifesto: `hostil` (um `ai-exec` tomado, que
+//! cinco papéis, pelo nome do manifesto: `hostil` (um `ai-exec` tomado, que
 //! tenta executar o que não foi autorizado), `ferramenta` (o serviço que
-//! executa e resgata), `vizinho` (usa a autorização alheia) e `arquivista`
-//! (usa as ferramentas de arquivos do `optfs`, T-845). Só entra no bootfs dos
-//! cenários do `xtask` que os usam.
+//! executa e resgata), `vizinho` (usa a autorização alheia), `arquivista`
+//! (usa as ferramentas de arquivos do `optfs`, T-845) e `invasor` (um `ai-exec`
+//! tomado na imagem de sempre, T-863). Só entra no bootfs dos cenários do
+//! `xtask` que os usam.
 
 #![no_std]
 #![no_main]
@@ -14,6 +15,7 @@ mod ferramenta;
 #[path = "../../fscli/src/fs_cliente.rs"]
 mod fs_cliente;
 mod hostil;
+mod invasor;
 mod pasta;
 mod policy_cliente;
 
@@ -153,6 +155,7 @@ fn main(start: Start) -> ! {
             b"hostil" => hostil::run(&mut s),
             b"vizinho" => vizinho(&mut s),
             b"arquivista" => arquivista::run(&mut s),
+            b"invasor" => invasor::run(&mut s),
             b"ferramenta" => ferramenta::run(&mut s),
             _ => ostd::debug::print("polcli: falhou: sem papel"),
         }

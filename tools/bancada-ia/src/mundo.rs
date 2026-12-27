@@ -465,7 +465,6 @@ impl Mundo for Falso {
             labels: p.etiquetas,
             context: p.contexto,
         };
-        // A bancada não tem /data/policy: só as regras de fábrica.
         let r = self.politica.authorize(
             self.agora,
             &passo,

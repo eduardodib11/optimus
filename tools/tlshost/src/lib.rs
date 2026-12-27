@@ -410,6 +410,8 @@ pub fn handle(
         .and_then(|t| t.split_whitespace().nth(1))
         .unwrap_or("/")
         .to_owned();
+    // O cenário dos ataques (T-863) confere o que nunca foi pedido.
+    eprintln!("tlshost: pedido de {path}");
     let kx = tls
         .conn
         .negotiated_key_exchange_group()
