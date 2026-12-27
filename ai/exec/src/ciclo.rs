@@ -9,16 +9,29 @@ use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use auditd::acoes::Fim as Passou;
+use optcrypt::blake3::hash;
 
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie, Registro};
 use ops::{Data, Env, Labels, Plan, Reason, Value};
 
 use crate::executor::{Estado, Execucao, Feito, Parada};
-use crate::mundo::{Modelo, Mundo, Trabalho, motivo_da_ia};
+use crate::mundo::{MAX_EPISODIO, Modelo, Mundo, Queda, Trabalho, Volta, motivo_da_ia};
 use crate::painel::{corta, decimal, id_do_cartao, por_extenso};
 use crate::ponte::{Ponte, data_texto};
 
+/// Pedidos que dá para desfazer: os snapshots que o `optfs` guarda
+/// (ADR 0083, item 5).
+const DESFAZIVEIS: usize = 8;
+/// O que o cartão diz quando o pedido pode ser desfeito.
+const VOLTAR: &str = " Para voltar atrás, diga \"desfazer\" na Conversa (F2).";
+/// A ferramenta do registro de um desfazer no `auditd`.
+const DESFAZ: &str = "files.undo";
+/// Bytes do pedido na pergunta e na resposta do desfazer.
+const TITULO: usize = 200;
 /// Replanejamentos de um pedido.
 const REPLANOS: usize = 3;
 /// Falas lembradas, e quanto de cada uma.
@@ -44,6 +57,8 @@ pub enum Tarefa {
     Planejar,
     /// O roteador já escreveu o plano.
     Plano(String),
+    /// Desfazer o último pedido que mudou arquivos (T-889).
+    Desfazer,
 }
 
 /// Um pedido do usuário.
@@ -65,11 +80,22 @@ struct Fala {
     origem: Labels,
 }
 
+/// Um pedido que o usuário pode desfazer.
+struct Desfazivel {
+    foto: u64,
+    /// O pedido e o título do cartão podem vir de fora.
+    de_fora: bool,
+    pedido: String,
+}
+
 /// Conduz os pedidos, um por vez.
 pub struct Condutor {
     ponte: Ponte,
     falas: VecDeque<Fala>,
     cartoes: VecDeque<String>,
+    /// Do mais antigo para o mais novo. Só em RAM: um `ai-exec` novo não
+    /// sabe o que o anterior fez.
+    desfaziveis: VecDeque<Desfazivel>,
     /// O número do último pedido, para os nomes no `cockpit`.
     ordem: u32,
 }
@@ -94,6 +120,15 @@ struct Desfecho {
 }
 
 impl Desfecho {
+    /// Um pedido que o próprio `ai-exec` responde.
+    fn dito(resta: &str) -> Self {
+        Self {
+            motivo: Motivo::Fim,
+            resta: String::from(resta),
+            ..Self::falha("")
+        }
+    }
+
     fn falha(motivo: &str) -> Self {
         Self {
             motivo: Motivo::Falha,
@@ -147,6 +182,20 @@ struct Conferido {
     hoje: Option<i32>,
 }
 
+/// O que vai para a memória episódica (ADR 0087, item 4): o pedido, o plano
+/// com o resultado de cada passo e a resposta.
+fn episodio(pedido: &str, estado: &Estado, resposta: &str) -> String {
+    let mut t = format!("Pedido: {}", corta(pedido, FALA));
+    if let Some(titulo) = estado.cartao.titulo() {
+        let _ = write!(t, "\nPlano: {titulo}");
+        for (passo, situacao) in estado.cartao.linhas() {
+            let _ = write!(t, "\n- {passo}: {situacao}");
+        }
+    }
+    let _ = write!(t, "\nResposta: {}", corta(resposta, FALA));
+    corta(&t, MAX_EPISODIO).to_string()
+}
+
 fn origem_de(bits: u8) -> Labels {
     match Labels::from_bits(bits) {
         Some(l) if l != Labels::NONE => l,
@@ -170,6 +219,7 @@ impl Condutor {
             ponte: Ponte::nova(),
             falas: VecDeque::new(),
             cartoes: VecDeque::new(),
+            desfaziveis: VecDeque::new(),
             ordem: vida.wrapping_sub(1) << 16,
         }
     }
@@ -182,6 +232,7 @@ impl Condutor {
         let mut estado = Estado::novo(pedido.numero, self.ordem, agora);
         let d = match &pedido.tarefa {
             Tarefa::Plano(fonte) => self.comando(mundo, &mut estado, fonte),
+            Tarefa::Desfazer => self.desfaz(mundo, &mut estado),
             _ => self.planeja(mundo, &mut estado, pedido),
         };
         if estado.cartao.tem_plano() {
@@ -191,7 +242,8 @@ impl Condutor {
             } else {
                 &d.resta
             };
-            estado.cartao.fecha(certo, resumo);
+            let volta = estado.desfaz.map_or("", |_| VOLTAR);
+            estado.cartao.fecha(certo, &format!("{resumo}{volta}"));
             estado.pinta(mundo, true);
             self.cartoes.push_back(id_do_cartao(self.ordem));
             if self.cartoes.len() > CARTOES
@@ -199,6 +251,20 @@ impl Condutor {
             {
                 mundo.fecha(&velho);
             }
+        }
+        // O `forget` descartou os snapshots de antes dele.
+        if estado.esqueceu {
+            self.desfaziveis.clear();
+        }
+        if let Some((foto, de_fora)) = estado.desfaz {
+            if self.desfaziveis.len() == DESFAZIVEIS {
+                self.desfaziveis.pop_front();
+            }
+            self.desfaziveis.push_back(Desfazivel {
+                foto,
+                de_fora,
+                pedido: corta(&pedido.texto, TITULO).to_string(),
+            });
         }
         if !d.resta.is_empty() {
             let sep = if d.dito.is_empty() { "" } else { "\n\n" };
@@ -215,6 +281,14 @@ impl Condutor {
         };
         mundo.escreve(FIM, &fim.codifica());
         let resposta = if d.dito.is_empty() { d.resta } else { d.dito };
+        if !estado.usou_memoria {
+            let origem = d.origem.union(Labels::USER);
+            mundo.registra(&episodio(&pedido.texto, &estado, &resposta), origem);
+        }
+        if estado.esqueceu {
+            self.falas.clear();
+            return;
+        }
         self.falas.push_back(Fala {
             pedido: corta(&pedido.texto, FALA).to_string(),
             resposta: corta(&resposta, FALA).to_string(),
@@ -222,6 +296,68 @@ impl Condutor {
         });
         if self.falas.len() > FALAS {
             self.falas.pop_front();
+        }
+    }
+
+    /// O usuário pediu para desfazer: pergunta antes, porque a pasta inteira
+    /// volta, com o que mudou depois.
+    fn desfaz<M: Mundo>(&mut self, mundo: &mut M, estado: &mut Estado) -> Desfecho {
+        let Some(u) = self.desfaziveis.back() else {
+            return Desfecho::dito("Não há ação da IA em arquivos para desfazer.");
+        };
+        let questao = format!(
+            "Desfazer \"{}\"?\n\nA sua pasta volta ao que era antes desse pedido. O que \
+             mudou nela depois, mesmo por você, também volta.",
+            u.pedido
+        );
+        let (foto, de_fora) = (u.foto, u.de_fora);
+        let pedido = u.pedido.clone();
+        let mut host = Execucao {
+            mundo,
+            ponte: &self.ponte,
+            estado,
+        };
+        match host.pergunte(&questao, de_fora) {
+            Ok(true) => {}
+            Ok(false) => return Desfecho::dito("Nada foi desfeito."),
+            Err(f) => return Desfecho::da_parada(&f.error),
+        }
+        // O cartão leva o resultado à Tarefa, onde o usuário respondeu.
+        host.estado.cartao.plano("desfazer", Confianca::Nenhuma);
+        let volta = mundo.desfaz(foto);
+        // O registro da ação, como o de um passo (T-892). O hash é o dos
+        // argumentos do `Files.undo`.
+        let de_onde = if de_fora {
+            Labels::USER.union(Labels::EXTERNAL)
+        } else {
+            Labels::USER
+        };
+        let terminou = match volta {
+            Ok(Volta::Feita) => Passou::Feito,
+            // `FilesError::NotFound` mais um.
+            Ok(Volta::Sumiu) => Passou::Falhou(2),
+            Ok(Volta::Recusada) | Err(Queda::Ausente) => Passou::Falhou(0),
+            Err(Queda::SemResposta) => Passou::Incerto,
+        };
+        let pedido_hash = hash(&foto.to_le_bytes());
+        mundo.anota(DESFAZ, de_onde.bits(), pedido_hash, terminou);
+        match volta {
+            Ok(Volta::Feita) => {
+                self.desfaziveis.pop_back();
+                Desfecho {
+                    forma: Forma::Plano,
+                    ..Desfecho::dito(&format!("Desfeito: \"{pedido}\"."))
+                }
+            }
+            Ok(Volta::Sumiu) => {
+                self.desfaziveis.pop_back();
+                Desfecho::falha("o estado de antes desse pedido não está mais guardado")
+            }
+            Ok(Volta::Recusada) => Desfecho::falha("o serviço de arquivos recusou"),
+            Err(Queda::Ausente) => Desfecho::falha("o serviço de arquivos não está disponível"),
+            Err(Queda::SemResposta) => {
+                Desfecho::falha("o serviço de arquivos não respondeu: não sei se a pasta voltou")
+            }
         }
     }
 

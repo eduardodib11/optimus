@@ -158,6 +158,7 @@ impl Chat for Servico {
             Destino::Plano(p) => exec.executar(buf, numero, texto, &p),
             Destino::Conversa => exec.pedir(buf, numero, Rota::Conversa, texto),
             Destino::Planejar => exec.pedir(buf, numero, Rota::Planejar, texto),
+            Destino::Desfazer => exec.desfazer(buf, numero, texto),
         };
         self.resposta(r).map(|()| numero)
     }
@@ -237,7 +238,7 @@ fn main(start: Start) -> ! {
             caps: &caps[..n],
         };
         let mut saida = [0u8; 64];
-        if let Some(r) = despacha_chat(&mut servico, 0, &entrada, &mut saida, &mut []) {
+        if let Some(r) = despacha_chat(&mut servico, 2, &entrada, &mut saida, &mut []) {
             let _ =
                 ipc::responde_corpo(reply, &mut servico.s.buffer, r.rotulo, &saida[..r.corpo], 0);
         }

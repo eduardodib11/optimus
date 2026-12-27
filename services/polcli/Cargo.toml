@@ -1,6 +1,6 @@
 [package]
 name = "polcli"
-description = "polcli: pedinte hostil e ferramenta de teste do policyd (T-835)."
+description = "polcli: serviços de teste do policyd (T-835) e das ferramentas de arquivos (T-845)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ test = false
 bench = false
 
 [dependencies]
+catalogo = { path = "../../ai/catalogo" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }
 ostd = { path = "../../lib/ostd" }

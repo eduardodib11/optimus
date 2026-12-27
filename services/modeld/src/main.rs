@@ -1,7 +1,8 @@
 //! `modeld` (T-827; ADR 0084, item 7): serve `optimus.ai.Model@1`. No
 //! primeiro pedido lê a partição `models` pelo `storaged`, confere o pacote e
 //! copia o GGUF para páginas grandes; depois disso entrega o mesmo objeto, só
-//! com `MAP|READ`. Assim o `oie` que cai volta sem ler o disco de novo.
+//! com `MAP|READ`. Assim o `oie` que cai volta sem ler o disco de novo. O
+//! codificador de embeddings (T-828) vai do mesmo jeito, num objeto à parte.
 
 #![no_std]
 #![no_main]
@@ -36,8 +37,10 @@ const PARTICAO: &str = "models";
 const PESOS_VA: u64 = 0x40_0000_0000;
 /// Cache de blocos do volume, para a árvore não voltar ao disco.
 const CACHE: usize = 256 << 10;
-/// Quanto esperar o `storaged` subir.
-const ESPERA_NS: u64 = 30_000_000_000;
+/// Quanto esperar o `storaged` subir. Menos que os 30 s que o `ai-exec` dá ao
+/// planejador: sem disco, o usuário lê que não há modelo, e não que ele está
+/// ocupado.
+const ESPERA_NS: u64 = 20_000_000_000;
 const CHAMADA_NS: u64 = 200_000_000;
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
@@ -67,6 +70,7 @@ struct Servico {
     s: Session,
     quota: Handle,
     modelo: Option<Carregado>,
+    codificador: Option<Carregado>,
 }
 
 impl Servico {
@@ -99,8 +103,9 @@ impl Servico {
         disco
     }
 
-    /// Carrega o maior modelo que cabe na cota de páginas grandes.
-    fn ler(&mut self) -> Option<Carregado> {
+    /// Carrega o maior modelo do tipo pedido que cabe na cota de páginas
+    /// grandes.
+    fn ler(&mut self, codificador: bool) -> Option<Carregado> {
         let Some(paginas) = self.s.boot.pages().map(Handle::from_raw) else {
             ostd::debug::print("modeld: sem páginas grandes");
             return None;
@@ -115,7 +120,11 @@ impl Servico {
             for (nome, motivo) in &lista.recusados {
                 ostd::debug::print_fmt(format_args!("modeld: {nome}: {motivo}"));
             }
-            Ok(lista.pacotes.iter().find_map(|p| copiar(v, p, paginas)))
+            let mut pacotes = lista.pacotes.iter();
+            Ok(pacotes
+                .by_ref()
+                .filter(|p| p.codificador() == codificador)
+                .find_map(|p| copiar(v, p, paginas)))
         });
         io.into_inner().release(&mut self.s.buffer);
         match lido {
@@ -129,9 +138,19 @@ impl Servico {
 
     fn modelo(&mut self) -> Result<&Carregado, AiError> {
         if self.modelo.is_none() {
-            self.modelo = self.ler();
+            self.modelo = self.ler(false);
         }
         self.modelo.as_ref().ok_or(AiError::Unavailable)
+    }
+
+    fn codificador(&mut self) -> Result<&Carregado, AiError> {
+        if self.codificador.is_none() {
+            // O decodificador tem a vez nas páginas grandes: sem ele não há
+            // assistente, e sem o codificador ainda há a busca por palavra.
+            let _ = self.modelo();
+            self.codificador = self.ler(true);
+        }
+        self.codificador.as_ref().ok_or(AiError::Unavailable)
     }
 }
 
@@ -196,6 +215,14 @@ impl Model for Servico {
     fn obter(&mut self, _: &Contexto) -> Result<u64, AiError> {
         self.modelo().map(|m| u64::from(m.ro.raw()))
     }
+
+    fn info_embed(&mut self, _: &Contexto) -> Result<ModelInfo, AiError> {
+        self.codificador().map(|m| m.info)
+    }
+
+    fn obter_embed(&mut self, _: &Contexto) -> Result<u64, AiError> {
+        self.codificador().map(|m| u64::from(m.ro.raw()))
+    }
 }
 
 /// Atende `Model` em `ep` até o endpoint ser revogado.
@@ -223,7 +250,7 @@ fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
                     corpo: &corpo[..n],
                     caps: &[],
                 };
-                despacha_model(servico, 0, &entrada, &mut saida, &mut caps_out)
+                despacha_model(servico, 2, &entrada, &mut saida, &mut caps_out)
             });
         let resposta = match feito {
             Some(d) => {
@@ -272,6 +299,7 @@ fn main(start: Start) -> ! {
         s,
         quota,
         modelo: None,
+        codificador: None,
     };
     let e = servir(ep, reply, &mut servico);
     ostd::debug::print_fmt(format_args!("modeld: fim {e:?}"));

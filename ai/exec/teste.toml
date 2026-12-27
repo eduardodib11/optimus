@@ -1,7 +1,7 @@
 # O `ai-exec` (T-841; ADR 0081, itens 2 e 9) no cenário de execução do `xtask`:
-# conduz os pedidos do `ai-router`. Sem rede, arquivos nem a Faixa. Toda
+# conduz os pedidos do `ai-router`. Sem rede nem a Faixa. Toda
 # dependência é opcional: sem um serviço, só o passo que precisa dele falha. O
-# manifesto da imagem de sempre vem com o `oie` (T-827) e o `cockpit` (T-846).
+# da imagem de sempre é o `manifest.toml`.
 [service]
 name = "ai-exec"
 binary = "ai-exec"
@@ -15,13 +15,15 @@ needs = [
     "svc:optimus.ai.Planner@1?",
     "svc:optimus.ai.Leitor@1?",
     "svc:optimus.policy.Policy@1?",
+    "svc:optimus.audit.Audit@1?",
     "svc:optimus.web.Web@1?",
     "svc:optimus.hud.Hud@1?",
     "svc:optimus.fs.Files@1?",
+    "svc:optimus.memory.Memory@1?",
     "svc:optimus.sys.Status@1?",
     "svc:optimus.time.Clock@1?",
 ]
-provides = ["optimus.ai.Exec@1.0"]
+provides = ["optimus.ai.Exec@1.2"]
 
 [limits]
 max_threads = 2

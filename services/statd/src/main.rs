@@ -238,7 +238,7 @@ fn atender(s: &mut Session, estado: &mut Estado, rec: &ipc::Received, reply: Han
                     corpo: &corpo[..len],
                     caps: &[],
                 };
-                let d = hud_servidor::despacha_feed(estado, 0, &pedido, &mut saida, &mut [])?;
+                let d = hud_servidor::despacha_feed(estado, 1, &pedido, &mut saida, &mut [])?;
                 Some((d.rotulo, d.corpo))
             }
         });

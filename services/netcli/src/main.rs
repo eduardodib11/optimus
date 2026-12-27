@@ -25,7 +25,9 @@
 //!    (47111);
 //! 6. a recusa de um destino fora da política (o `tlsd` aplica o `NetAccess`
 //!    do cliente, não o dele);
-//! 7. a falha fechada da cadeia sem hora sincronizada (`ClockUnsynced`).
+//! 7. a cadeia sem `pin`: com a hora do RTC (ADR 0095) ela chega à
+//!    conferência e o certificado de teste é recusado; sem hora válida,
+//!    `ClockUnsynced`.
 
 #![no_std]
 #![no_main]
@@ -84,6 +86,7 @@ const TLS_PIN: &str = "d950f1cd6bdafb1e3d60db6bb49087c1d72b03471132221a57a0d9ce8
 const TLS_EV_CONNECTED: u8 = 1;
 const TLS_EV_CLOSED: u8 = 2;
 const TLS_EV_ERROR: u8 = 3;
+const TLS_ERR_CERT: u8 = 3;
 const TLS_ERR_TLS12_ONLY: u8 = 5;
 const TLS_ERR_NO_COMMON: u8 = 6;
 /// O handshake no QEMU sem aceleração leva alguns segundos.
@@ -738,6 +741,34 @@ fn tls_refused(ctx: &mut Ctx, port: u16, want: u8, slot: u64) -> Result<(), &'st
     }
 }
 
+/// Sem `pin` a cadeia vale pela hora de parede, e a CA de teste não está
+/// nas raízes do sistema: nada conecta. O `xtask` confere qual das duas
+/// recusas veio, conforme o RTC do cenário (ADR 0095).
+fn tls_chain(ctx: &mut Ctx) -> Result<(), &'static str> {
+    let cadeia = Alvo {
+        port: TLS_PORT,
+        name: TLS_NAME,
+        pin: "",
+        slot: 4,
+    };
+    match tls_open(ctx, &cadeia)? {
+        // Sem hora: falha fechada, sem tráfego.
+        Err(e) if e == tls_cliente::TlsError::ClockUnsynced => {
+            ostd::debug::print("netcli: tls: sem hora confiável, ClockUnsynced");
+            Ok(())
+        }
+        Ok(mut c) => match tls_event(&mut c) {
+            Some((TLS_EV_ERROR, TLS_ERR_CERT)) => {
+                ostd::debug::print("netcli: tls: cadeia conferida, certificado recusado");
+                let _ = ctx.tls.close(&mut ctx.sess.buffer, c.id);
+                Ok(())
+            }
+            _ => Err("cadeia de CA desconhecida foi aceita"),
+        },
+        Err(_) => Err("open sem pin recusado por outro motivo"),
+    }
+}
+
 fn tls_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
     tls_get(ctx)?;
     tls_refused(ctx, TLS_PORT + 1, TLS_ERR_TLS12_ONLY, 1)?;
@@ -757,20 +788,7 @@ fn tls_tests(ctx: &mut Ctx) -> Result<(), &'static str> {
         }
         _ => return Err("destino fora da política não foi negado"),
     }
-    // Sem `pin` a cadeia vale pela hora, e o relógio não está sincronizado
-    // (não há NTP no M6): falha fechada, sem tráfego.
-    let cadeia = Alvo {
-        port: TLS_PORT,
-        name: TLS_NAME,
-        pin: "",
-        slot: 4,
-    };
-    match tls_open(ctx, &cadeia)? {
-        Err(e) if e == tls_cliente::TlsError::ClockUnsynced => {
-            ostd::debug::print("netcli: tls: sem hora confiável, ClockUnsynced");
-        }
-        _ => return Err("cadeia sem relógio sincronizado foi aceita"),
-    }
+    tls_chain(ctx)?;
     dot_tests(ctx)
 }
 

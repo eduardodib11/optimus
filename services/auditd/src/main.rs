@@ -165,7 +165,7 @@ impl Service {
                     corpo: &body[..n],
                     caps: &[],
                 };
-                wire::despacha_audit(self, 0, &call, &mut out, &mut [])
+                wire::despacha_audit(self, 1, &call, &mut out, &mut [])
             }
             Err(_) => None,
         };

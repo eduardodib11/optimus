@@ -13,12 +13,15 @@ use forge::{Canvas, Color, Paint, Point, Rect, Target, from_px};
 use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
+use crate::atalhos::{Acao, MAX_FIXADOS};
 use crate::cartao::{self, Autor, BARRA};
+use crate::conversa::{Quem, campo};
 use crate::estado::{Estado, Rede};
 use crate::modo::{Cockpit, Modo};
+use crate::movimento::Movimento;
 use crate::nucleo::esfera;
 use crate::paineis;
-use crate::repouso::Tela;
+use crate::repouso::{Movel, Tela};
 use crate::rolagem::Mapa;
 
 /// Largura da barra de rolagem, em px.
@@ -53,6 +56,20 @@ pub(crate) struct Vista {
     pub baixo: i32,
 }
 
+/// O botão da barra da spec `id` da IA: o rótulo e o que ele faz, se faz.
+pub(crate) fn botao_da_spec(c: &Cockpit, id: &str) -> Option<(&'static str, Option<Acao>)> {
+    let dono = String::from(id);
+    if c.fixado(id) {
+        Some(("Soltar", Some(Acao::Soltar(dono))))
+    } else if !Cockpit::pode_fixar(id) {
+        None
+    } else if c.fixados.len() < MAX_FIXADOS {
+        Some(("Fixar", Some(Acao::Fixar(dono))))
+    } else {
+        Some(("6 fixados", None))
+    }
+}
+
 fn hora(e: &Estado) -> String {
     e.minuto.map_or_else(
         || String::from("--:--"),
@@ -61,6 +78,15 @@ fn hora(e: &Estado) -> String {
 }
 
 impl Tela {
+    /// Caracteres por linha e linhas da conversa que cabem na tela.
+    fn medidas_da_conversa(&self) -> (usize, usize) {
+        let logico = |px: u16| usize::from(px) * 100 / usize::from(self.escala.percent());
+        let colunas = (logico(self.largura).saturating_sub(32) / 9).clamp(20, 96);
+        // O título, o campo, a dica e a esfera embaixo.
+        let linhas = (logico(self.altura).saturating_sub(200) / 20).clamp(3, 14);
+        (colunas, linhas)
+    }
+
     /// As linhas do modo.
     fn linhas(&self, c: &Cockpit, e: &Estado) -> Vec<Linha> {
         let t = self.tema;
@@ -75,11 +101,24 @@ impl Tela {
             Modo::Repouso => {}
             Modo::Conversa => {
                 por("Conversa", 24, t.accent);
-                for linha in &c.linhas {
-                    por(&format!("Você: {linha}"), 14, t.text);
+                let (colunas, maximo) = self.medidas_da_conversa();
+                for (quem, linha) in c.conversa.linhas(colunas, maximo) {
+                    let cor = match quem {
+                        Quem::Voce => t.text_dim,
+                        Quem::Assistente => t.text,
+                    };
+                    por(&linha, 14, cor);
                 }
-                por(&format!("> {}_", c.digitado), 14, t.accent_2);
-                por("Sem IA ligada. Esc volta.", 12, t.text_dim);
+                por(&campo(&c.digitado, colunas), 14, t.accent_2);
+                if let Some(a) = c
+                    .movimento
+                    .atividade
+                    .texto()
+                    .filter(|_| c.movimento.reduzido)
+                {
+                    por(a, 12, t.text_dim);
+                }
+                por(c.dica(), 12, t.text_dim);
             }
             Modo::Tarefa => {
                 por("Tarefa", 24, t.accent);
@@ -122,12 +161,13 @@ impl Tela {
     /// Desenha o modo de `c` e devolve os pixels `ARGB8888`, linha a linha.
     pub fn desenhar_modo(&mut self, c: &Cockpit, e: &Estado) -> Option<&[u32]> {
         self.mapa = Mapa::default();
+        self.movel = None;
         if self.e_cabine(c) {
             self.cabine(c, e)?;
             return Some(&self.pixels);
         }
         if c.modo == Modo::Repouso {
-            return self.desenhar(e);
+            return self.repouso(e, c.movimento);
         }
         // O Resgate é um terminal: alinhado à esquerda, sem esfera.
         let terminal = c.modo == Modo::Resgate;
@@ -146,21 +186,27 @@ impl Tela {
         // A esfera fica embaixo; na Conversa, cresce com o que se digita.
         let raio = match c.modo {
             Modo::Boot => Some(16 + 12 * i32::from(c.passo)),
-            Modo::Conversa => Some(24 + i32::try_from(c.digitado.len()).unwrap_or(0) / 2),
+            Modo::Conversa => Some(24 + i32::try_from(c.digitado.len().min(32)).unwrap_or(0) / 2),
             _ => None,
         };
         if let Some(raio) = raio {
             let (w, h) = (i32::from(self.largura), i32::from(self.altura));
             let raio = self.escala.px(raio);
-            let mut alvo = Target {
-                pixels: &mut self.pixels,
-                width: w,
-                height: h,
-                stride: usize::from(self.largura),
-            };
-            let mut canvas = Canvas::new(&mut alvo);
             let centro = Point::new(from_px(w / 2), from_px(h - raio - self.escala.px(12)));
-            esfera(&mut canvas, &self.tema, centro, from_px(raio));
+            // A esfera do Boot tem o seu passo, e não gira.
+            if c.modo == Modo::Boot {
+                let mut alvo = Target {
+                    pixels: &mut self.pixels,
+                    width: w,
+                    height: h,
+                    stride: usize::from(self.largura),
+                };
+                let mut canvas = Canvas::new(&mut alvo);
+                let parada = Movimento::default();
+                esfera(&mut canvas, &self.tema, centro, from_px(raio), parada);
+            } else {
+                self.desenhar_movel(Movel::Esfera(centro, from_px(raio)), c.movimento);
+            }
         }
         Some(&self.pixels)
     }
@@ -190,6 +236,7 @@ impl Tela {
         margem: i32,
         spec: Option<(&Spec, &Cockpit)>,
     ) -> Option<()> {
+        let cockpit = spec;
         let logico = |px: u16| i32::from(px) * 100 / i32::from(self.escala.percent());
         // O cartão deixa lugar para os degraus, a barra dele cola nos painéis
         // e, mesmo avançado, ele não se aproxima da Faixa.
@@ -259,21 +306,27 @@ impl Tela {
             cartao::corpo(&mut c, &self.tema, self.escala, q.cartao, q.avanco);
         }
         holo::paint(&arvore, &mut c, &mut self.face);
-        if let Some((spec, q)) = &quadro {
+        let mut botoes = Vec::new();
+        if let (Some((spec, q)), Some((_, cockpit))) = (&quadro, cockpit) {
             // O que rolou para cima da barra some: entre ela e a Faixa fica só
             // o fundo.
             let fundo = Paint::Solid(self.tema.background);
             c.fill_rect(Rect::new(0, 0, w, q.barra.y0), &fundo);
-            cartao::barra(
+            let botao = botao_da_spec(cockpit, &spec.id);
+            let desenhado = cartao::barra(
                 &mut c,
                 &mut self.face,
                 &self.tema,
                 self.escala,
                 q.barra,
-                &spec.title,
-                // Tudo o que está em `Cockpit::specs` veio por `Hud@1`.
-                Autor::Ia,
+                &cartao::Cabecalho {
+                    titulo: &spec.title,
+                    // Tudo o que está em `Cockpit::specs` veio por `Hud@1`.
+                    autor: Autor::Ia,
+                    botao: botao.as_ref().map(|b| (b.0, false)),
+                },
             );
+            botoes.extend(desenhado.zip(botao.and_then(|b| b.1)));
         }
         // A barra diz que há mais spec e onde se está nela.
         let Mapa {
@@ -286,6 +339,7 @@ impl Tela {
             let r = Rect::new(w - ROLAGEM - 1, y, w - 1, y + barra);
             c.fill_rect(r, &Paint::Solid(self.tema.text_dim));
         }
+        self.mapa.botoes.extend(botoes);
         Some(())
     }
 
@@ -345,6 +399,8 @@ impl Tela {
             maximo,
             cartao: Some(inteiro),
             grafico: self.mapa.grafico,
+            movel: self.mapa.movel,
+            botoes: core::mem::take(&mut self.mapa.botoes),
         };
         if let Some(estilo) = arvore.style_mut(arvore.root()) {
             estilo.offset = (ox - avanco, oy - rolagem - avanco);
@@ -518,7 +574,12 @@ mod tests {
         };
         let mut c = Canvas::new(&mut alvo);
         c.clear(t.tema.background);
-        cartao::barra(&mut c, &mut t.face, &t.tema, t.escala, r, titulo, autor);
+        let cabecalho = cartao::Cabecalho {
+            titulo,
+            autor,
+            botao: (autor == Autor::Ia).then_some(("Fixar", false)),
+        };
+        cartao::barra(&mut c, &mut t.face, &t.tema, t.escala, r, &cabecalho);
         pixels
     }
 
@@ -620,6 +681,103 @@ mod tests {
         for (largura, recolhido) in [(w, false), (curto, true)] {
             let mut t = Tela::new(largura, h, Scale::default()).unwrap();
             assert!(t.mini(&E, recolhido).is_some());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_movimento {
+    use super::*;
+    use crate::movimento::Atividade;
+    use holo::Scale;
+
+    const E: Estado = Estado {
+        cpus: 2,
+        cpu: 10,
+        ram: 25,
+        rede: Rede::Segura,
+        dma_isolado: true,
+        minuto: Some(754),
+    };
+
+    fn em(modo: Modo, atividade: Atividade) -> Cockpit {
+        let mut c = Cockpit::default();
+        c.estado(&E);
+        c.modo = modo;
+        c.movimento.atividade = atividade;
+        c
+    }
+
+    /// O quadro de animação é o quadro inteiro do mesmo instante, e nada muda
+    /// fora da área que se mexe: nem texto nem cartão passa por cima dela.
+    #[test]
+    fn quadro_animado_e_igual_ao_inteiro() {
+        for (w, h) in [(640, 452), (1280, 692), (1920, 1052)] {
+            for escala in [100, 150] {
+                for modo in [Modo::Repouso, Modo::Conversa, Modo::Tarefa] {
+                    for atividade in [Atividade::Nenhuma, Atividade::Pensando] {
+                        let onde = format!("{w}x{h} {escala}% {modo:?} {atividade:?}");
+                        let mut c = em(modo, atividade);
+                        c.conversa.dizer(String::from("ola"));
+                        let mut t = Tela::new(w, h, Scale::new(escala)).unwrap();
+                        let parado = t.desenhar_modo(&c, &E).unwrap().to_vec();
+                        let Some(area) = t.mapa.movel else {
+                            assert!(!t.tem_movel(), "{onde}");
+                            continue;
+                        };
+                        for _ in 0..7 {
+                            c.movimento.andar(100_000_000);
+                        }
+                        let (r, animado) = t.animar(c.movimento).unwrap();
+                        let animado = animado.to_vec();
+                        assert_eq!(r, area, "{onde}");
+                        assert_ne!(parado, animado, "{onde}: nada se mexeu");
+                        let w = usize::from(w);
+                        for (i, (a, b)) in parado.iter().zip(&animado).enumerate() {
+                            let x = i32::try_from(i % w).unwrap();
+                            let y = i32::try_from(i / w).unwrap();
+                            let dentro =
+                                (area.x0..area.x1).contains(&x) && (area.y0..area.y1).contains(&y);
+                            assert!(dentro || a == b, "{onde}: ({x}, {y}) fora da área");
+                        }
+                        let mut novo = Tela::new(t.largura, t.altura, Scale::new(escala)).unwrap();
+                        let inteiro = novo.desenhar_modo(&c, &E).unwrap();
+                        assert!(animado == inteiro, "{onde}: diverge do quadro inteiro");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn so_os_modos_com_nucleo_se_mexem() {
+        let mut t = Tela::new(640, 452, Scale::default()).unwrap();
+        for (modo, mexe) in [
+            (Modo::Boot, false),
+            (Modo::Repouso, true),
+            (Modo::Conversa, true),
+            (Modo::Tarefa, false),
+            (Modo::Foco, false),
+            (Modo::Alerta, false),
+            (Modo::Resgate, false),
+        ] {
+            t.desenhar_modo(&em(modo, Atividade::Nenhuma), &E).unwrap();
+            assert_eq!(t.tem_movel(), mexe, "{modo:?}");
+        }
+    }
+
+    #[test]
+    fn reducao_de_movimento_diz_a_atividade_em_texto() {
+        for (w, h) in [(640, 452), (1280, 692)] {
+            for modo in [Modo::Repouso, Modo::Conversa] {
+                let mut t = Tela::new(w, h, Scale::default()).unwrap();
+                let mut c = em(modo, Atividade::Nenhuma);
+                c.movimento.reduzido = true;
+                let sem = t.desenhar_modo(&c, &E).unwrap().to_vec();
+                c.movimento.atividade = Atividade::Executando;
+                let com = t.desenhar_modo(&c, &E).unwrap().to_vec();
+                assert_ne!(sem, com, "{w}x{h} {modo:?}");
+            }
         }
     }
 }

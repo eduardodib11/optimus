@@ -1,7 +1,8 @@
 //! O núcleo do Repouso (ADR 0091, itens 2 e 10): a esfera de meridianos, a
 //! moldura de cobre e aço e, entre as duas, os anéis. Cada anel mostra um
 //! dado; só a moldura é enfeite. As medidas são as da maquete, em que o raio
-//! de fora vale 400. O movimento é da T-878: aqui nada gira.
+//! de fora vale 400. O movimento ([`crate::movimento`]) é só da atividade e da
+//! esfera, desenhadas por [`Nucleo::movel`].
 
 // Coordenadas: `c`, `r`, `t`, `x`, `y`, `w`.
 #![allow(clippy::many_single_char_names)]
@@ -12,6 +13,7 @@ use forge::{Canvas, Color, FillRule, Paint, Path, Point, Rect, Stop, TURN, from_
 use holo::{Scale, Theme};
 
 use crate::estado::{Estado, Rede};
+use crate::movimento::Movimento;
 
 /// Preto e branco, para sombrear e clarear as cores do tema.
 const PRETO: Color = Color::rgb(0, 0, 0);
@@ -256,8 +258,14 @@ impl Nucleo {
         c.fill_path(&p, FillRule::NonZero, &Paint::Solid(cor));
     }
 
-    /// O que vem das leituras: os anéis de estado, os minutos da hora na
-    /// régua, o anel de atividade da IA e a esfera.
+    /// O quadrado em que a atividade e a esfera se mexem, em px.
+    pub(crate) fn miolo(self) -> Rect {
+        let r = self.raio * 236 / 400 + 2;
+        Rect::new(self.x - r, self.y - r, self.x + r, self.y + r)
+    }
+
+    /// O que vem das leituras: os anéis de estado e os minutos da hora na
+    /// régua.
     pub(crate) fn vivo(self, c: &mut Canvas<'_, '_>, t: &Theme, e: &Estado) {
         if self.raio < MINIMO {
             return;
@@ -272,25 +280,62 @@ impl Nucleo {
         if let Some(m) = e.minuto {
             self.regua(c, 0..u32::from(m % 60) + 1, t.copper_light);
         }
-        // Sem IA ligada (M8), os três arcos ficam parados.
-        let arcos = (0..3).map(|i| (graus(120 * i), graus(40)));
+    }
+
+    /// O quadrado que a esfera ocupa: sem tarefa, só ela se mexe.
+    pub(crate) fn area_da_esfera(self) -> Rect {
+        let r = self.raio * 180 / 400 + 3;
+        Rect::new(self.x - r, self.y - r, self.x + r, self.y + r)
+    }
+
+    /// O anel de atividade da IA e a esfera, no instante de `m`.
+    #[cfg(test)]
+    pub(crate) fn movel(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
+        self.arcos_e_face(c, t, m);
+        self.linhas(c, t, m);
+    }
+
+    /// O anel de atividade e a face da esfera: sem tarefa não mudam, e o
+    /// quadro de animação não os refaz.
+    pub(crate) fn arcos_e_face(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
+        if self.raio < MINIMO {
+            return;
+        }
+        let arcos = (0..3).map(|i| ((graus(120 * i) + m.arcos()) % TURN, graus(40)));
         let atividade = self.setores(224, 233, arcos);
         c.fill_path(
             &atividade,
             FillRule::NonZero,
             &Paint::Solid(com_alfa(t.accent, 170)),
         );
-        esfera(c, t, self.centro(), self.u(178));
+        face(c, t, self.centro(), self.u(178), m);
+    }
+
+    /// Os meridianos, os paralelos e a borda da esfera.
+    pub(crate) fn linhas(self, c: &mut Canvas<'_, '_>, t: &Theme, m: Movimento) {
+        if self.raio >= MINIMO {
+            linhas(c, t, self.centro(), self.u(178), m);
+        }
     }
 }
 
 /// A esfera de raio `r`, a representação da IA: meridianos e paralelos dão o
-/// volume em 2D.
-pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32) {
-    let nz = FillRule::NonZero;
+/// volume em 2D. Os meridianos giram e ela pulsa conforme `m`.
+pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
+    face(c, t, centro, r, m);
+    linhas(c, t, centro, r, m);
+}
+
+/// O raio da esfera no instante de `m`: o pulso o encolhe até 1/24.
+fn pulsado(r: i32, m: Movimento) -> i32 {
+    r - r * m.pulso() / (24 * 256)
+}
+
+/// A face da esfera, sem as linhas.
+pub(crate) fn face(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
+    let r = pulsado(r, m);
     let (x, y) = (centro.x, centro.y);
-    let chapado = t.is_flat();
-    let face = if chapado {
+    let tinta = if t.is_flat() {
         Paint::Solid(t.surface)
     } else {
         Paint::Radial {
@@ -304,7 +349,15 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32) {
             ],
         }
     };
-    c.fill_path(&Path::ellipse(x - r, y - r, 2 * r, 2 * r), nz, &face);
+    let disco = Path::ellipse(x - r, y - r, 2 * r, 2 * r);
+    c.fill_path(&disco, FillRule::NonZero, &tinta);
+}
+
+/// Os meridianos, os paralelos e a borda da esfera.
+pub(crate) fn linhas(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32, m: Movimento) {
+    let r = pulsado(r, m);
+    let (x, y) = (centro.x, centro.y);
+    let chapado = t.is_flat();
     let linha = if chapado {
         t.accent
     } else {
@@ -313,7 +366,7 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32) {
     let traco = (r / 130).max(200);
     // Seis meridianos, de 30 em 30 graus: elipses cada vez mais estreitas.
     for i in 0..6 {
-        let (_, cos) = sin_cos(graus(10 + 30 * i));
+        let (_, cos) = sin_cos((graus(10 + 30 * i) + m.meridianos()) % TURN);
         let w = i32::try_from((i64::from(r) * cos.abs()) >> 30).unwrap_or(0);
         if w > from_px(2) {
             let meridiano = Path::ellipse(x - w, y - r, 2 * w, 2 * r);
@@ -340,7 +393,7 @@ pub(crate) fn esfera(c: &mut Canvas<'_, '_>, t: &Theme, centro: Point, r: i32) {
     let mut borda = Path::new();
     borda.ring_sector(centro, r - r / 60, r + r / 180, 0, TURN);
     let cor = if chapado { t.accent } else { linha };
-    c.fill_path(&borda, nz, &Paint::Solid(cor));
+    c.fill_path(&borda, FillRule::NonZero, &Paint::Solid(cor));
 }
 
 #[cfg(test)]
@@ -376,6 +429,7 @@ mod tests {
         let n = Nucleo::na_area(tela);
         n.fixo(&mut c, &tema(), Scale::default(), tela);
         n.vivo(&mut c, &tema(), e);
+        n.movel(&mut c, &tema(), Movimento::default());
         pixels
     }
 

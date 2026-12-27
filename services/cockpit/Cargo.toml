@@ -17,6 +17,7 @@ bench = false
 [dependencies]
 forge = { path = "../../lib/forge" }
 holo = { path = "../../lib/holo" }
+oai = { path = "../../lib/oai" }
 ofont = { path = "../../lib/ofont" }
 oinput = { path = "../../lib/oinput" }
 ohud = { path = "../../lib/ohud" }
@@ -24,6 +25,10 @@ ostd = { path = "../../lib/ostd" }
 osvc = { path = "../../lib/osvc" }
 oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }
+
+[dev-dependencies]
+# Os atalhos de fábrica têm de cair na gramática do roteador (T-877).
+ai-router = { path = "../../ai/router" }
 
 [lints]
 workspace = true

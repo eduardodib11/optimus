@@ -12,6 +12,10 @@
 
 extern crate alloc;
 
+#[path = "../../../services/policyd/src/audit_cliente.rs"]
+mod audit_cliente;
+#[path = "../../../services/auditd/src/envio.rs"]
+mod envio;
 mod frente;
 #[path = "../../../services/polcli/src/policy_cliente.rs"]
 mod policy_cliente;
@@ -44,6 +48,8 @@ const BUFFER_VA: u64 = 0x35_0000_0000;
 const PRIORIDADE: u8 = 130;
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
+/// De quanto em quanto tempo tentar gravar um registro que ficou para trás.
+const VOLTA_NS: u64 = 1_000_000_000;
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -125,6 +131,9 @@ fn main(start: Start) -> ! {
             servicos.comeca();
             condutor.atende(&mut servicos, &pedido);
             caixa.lock().terminou();
+        } else if servicos.deve_registro() {
+            servicos.dorme(VOLTA_NS);
+            servicos.descarrega();
         } else if !servicos.espera() {
             let _ = thread::exit_group(0);
         }

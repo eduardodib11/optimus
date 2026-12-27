@@ -25,7 +25,7 @@
 //
 // Dados maiores que uma mensagem vão em `MemoryObject` entregue com
 // `MAP|READ` (`MAP|WRITE` quando o servidor escreve), com o tamanho ao lado.
-package optimus.ai @1.0;
+package optimus.ai @1.2;
 
 enum AiError : u8 {
     // O modelo ou o `oie` não está disponível (ADR 0081, item 8).
@@ -72,6 +72,10 @@ interface Model {
     nome() -> result<vec<u8, 64>, AiError>;
     // O objeto, só com `MAP|READ`.
     obter() -> result<handle<MemoryObject>, AiError>;
+    // Desde a 1.1 (T-828): o mesmo para o codificador de embeddings, o
+    // pacote `modern-bert` do volume. `info` e `obter` dão o decodificador.
+    info_embed() -> result<ModelInfo, AiError>;
+    obter_embed() -> result<handle<MemoryObject>, AiError>;
 }
 
 interface Embed {
@@ -102,6 +106,10 @@ interface Exec {
     // não tem `FIM`; fora de uma pergunta aberta, `BadRequest`.
     formulario(numero: u32, id: string<256>, valores: handle<MemoryObject>, len: u32) -> result<(), AiError>;
     cancelar(numero: u32) -> result<(), AiError>;
+    // Desde a 1.2 (T-889): o usuário pede para desfazer o último pedido em
+    // que a IA mudou arquivos. O `ai-exec` pergunta antes e a resposta sai no
+    // anel, como a de um pedido.
+    desfazer(numero: u32, texto: string<1024>) -> result<(), AiError>;
 }
 
 interface Planner {

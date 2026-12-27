@@ -1,10 +1,11 @@
 //! O serviço `oie` (T-827; ADR 0084): o motor de [`oied`] atrás de
-//! `optimus.ai.Infer@1`, sobre os pesos que o `modeld` entrega em páginas
-//! grandes. O modelo é pedido no primeiro `abrir`: um `oie` que volta mapeia
-//! o mesmo objeto, sem ler o disco.
+//! `optimus.ai.Infer@1` e de `optimus.ai.Embed@1` (T-828), sobre os pesos que
+//! o `modeld` entrega em páginas grandes. Cada modelo é pedido no primeiro
+//! uso: um `oie` que volta mapeia o mesmo objeto, sem ler o disco.
 //!
-//! O laço atende no máximo uma mensagem e passa um token, então `cancelar`
-//! vale em até um token.
+//! O laço atende no máximo uma mensagem e passa um token, alternando os dois
+//! endpoints, então `cancelar` vale em até dois tokens. Um vetor é calculado
+//! inteiro antes de a geração seguir.
 
 #![no_std]
 #![no_main]
@@ -18,10 +19,12 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
 use oai::anel;
-use oai::cliente::ModelCliente;
-use oai::servidor::{AiError, Contexto, Entrada, Infer, Papel, despacha_infer};
-use oie::{Crew, Decoder, Kernels, Model, Park, Workers};
-use oied::{CONTEXTO_MAX, Memoria, Modelo, Motor, Saida};
+use oai::cliente::{ModelCliente, ModelInfo};
+use oai::servidor::{
+    AiError, Contexto, Embed, Entrada, Infer, Papel, despacha_embed, despacha_infer,
+};
+use oie::{Crew, Decoder, EmbedModel, Kernels, Model, Park, Workers};
+use oied::{CONTEXTO_MAX, Codificador, EMBED_TEXTO, Memoria, Modelo, Motor, Saida, Texto};
 use ostd::ipc;
 use ostd::kabi::vm::WRITE;
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
@@ -33,13 +36,15 @@ use ostd::vm::{Mapping, SELF};
 
 ostd::entry!(main);
 
-/// Onde os pesos ficam mapeados.
+/// Onde os pesos do decodificador e os do codificador ficam mapeados.
 const PESOS_VA: u64 = 0x40_0000_0000;
+const EMBED_VA: u64 = 0x48_0000_0000;
 /// Onde mapear os anéis, um por sessão.
 const ANEL_VA: u64 = 0x30_0000_0000;
 const PASSO_VA: u64 = 0x10_0000;
-/// Onde mapear a gramática de um cliente enquanto é copiada.
-const GRAMATICA_VA: u64 = 0x31_0000_0000;
+/// Onde mapear o objeto de um cliente (gramática ou texto) enquanto é
+/// copiado.
+const COPIA_VA: u64 = 0x31_0000_0000;
 /// Maior gramática (ADR 0084, item 11).
 const GRAMATICA: u32 = 64 * 1024;
 /// Onde mapear os caches KV, um a cada GiB.
@@ -49,6 +54,8 @@ const CACHE_PASSO: u64 = 1 << 30;
 const PAGINA_GRANDE: u64 = 2 << 20;
 /// Prioridade da IA em primeiro plano (ADR 0081, item 9).
 const PRIORIDADE: u8 = 100;
+/// Quanto dormir num endpoint antes de olhar o outro: não há espera em dois.
+const RONDA_NS: u64 = 10_000_000;
 /// Threads de cálculo, contando a principal (ADR 0084, item 3).
 const THREADS: usize = 4;
 /// Quanto esperar o `modeld` subir.
@@ -176,6 +183,9 @@ struct Servico {
     paginas: Option<Paginas>,
     equipe: Equipe,
     motor: Option<Motor1>,
+    codificador: Option<Codificador<'static, Equipe>>,
+    /// O vetor da última resposta do `embed`.
+    vetor: Vec<u8>,
     /// O pedido em curso ficou com as capabilities recebidas.
     ficou: bool,
 }
@@ -203,8 +213,17 @@ fn modeld(s: &mut Session) -> Option<Handle> {
     None
 }
 
-/// Pede os pesos ao `modeld` e monta o motor sobre eles. O que é do modelo
-/// vive até o processo acabar.
+/// Mapeia os pesos em `va` e apaga o handle: o mapeamento vive até o
+/// processo acabar.
+fn mapeia(info: ModelInfo, objeto: Handle, va: u64) -> Result<&'static [u8], &'static str> {
+    let mapa = Mapping::new(SELF, objeto, va, info.objeto, 0);
+    let _ = ostd::cap::delete(objeto);
+    let mapa: &'static Mapping = Box::leak(Box::new(mapa.map_err(|_| "pesos não mapeados")?));
+    let len = usize::try_from(info.gguf).map_err(|_| "tamanho")?;
+    mapa.bytes().get(..len).ok_or("tamanho")
+}
+
+/// Pede os pesos ao `modeld` e monta o motor sobre eles.
 fn carrega(s: &mut Session, equipe: Equipe) -> Result<Motor1, &'static str> {
     let ep = modeld(s).ok_or("sem o modeld")?;
     let cliente = ModelCliente::new(ep);
@@ -216,11 +235,7 @@ fn carrega(s: &mut Session, equipe: Equipe) -> Result<Motor1, &'static str> {
     let objeto = cliente.obter(&mut s.buffer);
     let objeto = objeto.ok().and_then(Result::ok).ok_or("sem os pesos")?;
     let _ = ostd::cap::delete(ep);
-    let mapa = Mapping::new(SELF, objeto, PESOS_VA, info.objeto, 0);
-    let _ = ostd::cap::delete(objeto);
-    let mapa: &'static Mapping = Box::leak(Box::new(mapa.map_err(|_| "pesos não mapeados")?));
-    let len = usize::try_from(info.gguf).map_err(|_| "tamanho")?;
-    let bytes = mapa.bytes().get(..len).ok_or("tamanho")?;
+    let bytes = mapeia(info, objeto, PESOS_VA)?;
     let gguf = ogguf::Gguf::parse(bytes).map_err(|_| "GGUF recusado")?;
     let model = Model::load(&gguf).map_err(|_| "modelo recusado")?;
     let model = Box::leak(Box::new(model));
@@ -229,6 +244,37 @@ fn carrega(s: &mut Session, equipe: Equipe) -> Result<Motor1, &'static str> {
     let decoder = Decoder::new(model, Kernels::detect(), equipe, CONTEXTO_MAX);
     ostd::debug::print_fmt(format_args!("oie: modelo {nome} mapeado"));
     Ok(Motor::new(model, modelo, decoder))
+}
+
+/// O mesmo para o codificador de embeddings.
+fn carrega_codificador(
+    s: &mut Session,
+    equipe: Equipe,
+) -> Result<Codificador<'static, Equipe>, &'static str> {
+    let ep = modeld(s).ok_or("sem o modeld")?;
+    let cliente = ModelCliente::new(ep);
+    let info = cliente.info_embed(&mut s.buffer);
+    let info = info.ok().and_then(Result::ok).ok_or("sem codificador")?;
+    let objeto = cliente.obter_embed(&mut s.buffer);
+    let objeto = objeto.ok().and_then(Result::ok).ok_or("sem os pesos")?;
+    let _ = ostd::cap::delete(ep);
+    let bytes = mapeia(info, objeto, EMBED_VA)?;
+    let gguf = ogguf::Gguf::parse(bytes).map_err(|_| "GGUF recusado")?;
+    let model = EmbedModel::load(&gguf).map_err(|_| "codificador recusado")?;
+    let model = Box::leak(Box::new(model));
+    let texto = Texto::new(&gguf).map_err(|_| "tokenizador recusado")?;
+    let codificador = Codificador::new(model, texto, Kernels::detect(), equipe);
+    let codificador = codificador.ok_or("vetor grande demais")?;
+    ostd::debug::print("oie: codificador mapeado");
+    Ok(codificador)
+}
+
+/// Os kernels deixam dados nos registradores de cada thread (ADR 0084, item
+/// 3).
+fn limpa(equipe: Equipe) {
+    let mut todas = [(); THREADS];
+    let n = equipe.count().min(todas.len());
+    equipe.each(&mut todas[..n], |()| ostd::arch::simd_reset());
 }
 
 impl Servico {
@@ -248,11 +294,11 @@ impl Servico {
     }
 }
 
-/// Copia os `len` bytes da gramática de um objeto que o cliente ainda pode
+/// Copia `len` bytes (mais que zero) de um objeto que o cliente ainda pode
 /// escrever: leituras voláteis, e o resto trabalha sobre a cópia.
-fn copia_gramatica(objeto: Handle, len: u32) -> Option<Vec<u8>> {
+fn copia(objeto: Handle, len: u32) -> Option<Vec<u8>> {
     let paginas = u64::from(len).next_multiple_of(4096);
-    let mapa = Mapping::new(SELF, objeto, GRAMATICA_VA, paginas, 0).ok()?;
+    let mapa = Mapping::new(SELF, objeto, COPIA_VA, paginas, 0).ok()?;
     (0..usize::try_from(len).ok()?)
         .map(|i| mapa.read8(i))
         .collect()
@@ -313,8 +359,8 @@ impl Infer for Servico {
         if len > GRAMATICA {
             return Err(AiError::BadGrammar);
         }
-        let copia = copia_gramatica(handle(texto)?, len).ok_or(AiError::BadGrammar)?;
-        motor.gramatica(ctx.badge, sessao, Some(&copia))
+        let gramatica = copia(handle(texto)?, len).ok_or(AiError::BadGrammar)?;
+        motor.gramatica(ctx.badge, sessao, Some(&gramatica))
     }
 
     fn gerar(
@@ -338,14 +384,45 @@ impl Infer for Servico {
     }
 }
 
-/// Atende `Infer` e gera até o endpoint ser revogado.
-fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
+impl Embed for Servico {
+    fn embed(&mut self, _: &Contexto, texto: u64, len: u32) -> Result<&[u8], AiError> {
+        if len as usize > EMBED_TEXTO {
+            return Err(AiError::Limit);
+        }
+        if self.codificador.is_none() {
+            match carrega_codificador(&mut self.s, self.equipe) {
+                Ok(c) => self.codificador = Some(c),
+                Err(e) => ostd::debug::print_fmt(format_args!("oie: {e}")),
+            }
+        }
+        let codificador = self.codificador.as_mut().ok_or(AiError::Unavailable)?;
+        let texto = match len {
+            0 => Vec::new(),
+            _ => copia(handle(texto)?, len).ok_or(AiError::BadRequest)?,
+        };
+        let feito = codificador.embed(&texto, &mut self.vetor);
+        limpa(self.equipe);
+        feito.map(|()| self.vetor.as_slice())
+    }
+}
+
+/// Atende `Infer` e `Embed` e gera até um endpoint ser revogado.
+fn servir(ep: Handle, embed: Option<Handle>, reply: Handle, servico: &mut Servico) -> Error {
     let mut corpo = [0u8; 4032];
+    let mut vez_do_embed = false;
     loop {
         let gerando = servico.motor.as_ref().is_some_and(Motor::ativo);
-        // Gerando, só olha se há mensagem; parado, dorme até chegar uma.
-        let prazo = u64::from(gerando);
-        match ipc::recv_corpo(ep, reply, &mut servico.s.buffer, &mut corpo, prazo) {
+        let alvo = embed.filter(|_| vez_do_embed);
+        vez_do_embed = !vez_do_embed;
+        // Gerando, só olha se há mensagem; parado, dorme até chegar uma, ou
+        // até a vez do outro endpoint.
+        let prazo = match embed {
+            _ if gerando => 1,
+            Some(_) => ostd::time::now_ns().saturating_add(RONDA_NS),
+            None => 0,
+        };
+        let de = alvo.unwrap_or(ep);
+        match ipc::recv_corpo(de, reply, &mut servico.s.buffer, &mut corpo, prazo) {
             Ok(rec) => {
                 let mut caps = [0u64; MSG_MAX_CAPS];
                 let n = rec.caps.min(MSG_MAX_CAPS);
@@ -359,8 +436,14 @@ fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
                     corpo: &corpo[..rec.corpo],
                     caps: &caps[..n],
                 };
-                let mut saida = [0u8; 64];
-                if let Some(r) = despacha_infer(servico, 0, &entrada, &mut saida, &mut []) {
+                // Cabe um vetor do `Embed` e o cabeçalho dele.
+                let mut saida = [0u8; 400];
+                let r = if alvo.is_some() {
+                    despacha_embed(servico, 2, &entrada, &mut saida, &mut [])
+                } else {
+                    despacha_infer(servico, 2, &entrada, &mut saida, &mut [])
+                };
+                if let Some(r) = r {
                     // Quem chamou pode ter desistido: a resposta se perde.
                     let corpo = &saida[..r.corpo];
                     let _ = ipc::responde_corpo(reply, &mut servico.s.buffer, r.rotulo, corpo, 0);
@@ -377,12 +460,7 @@ fn servir(ep: Handle, reply: Handle, servico: &mut Servico) -> Error {
         }
         if let Some(motor) = servico.motor.as_mut().filter(|m| m.ativo()) {
             motor.passo();
-            // Os kernels deixam dados nos registradores de cada thread (ADR
-            // 0084, item 3).
-            let equipe = servico.equipe;
-            let mut todas = [(); THREADS];
-            let n = equipe.count().min(todas.len());
-            equipe.each(&mut todas[..n], |()| ostd::arch::simd_reset());
+            limpa(servico.equipe);
             // Gerando, o laço não dorme: cede a vez a quem tem a mesma
             // prioridade, para o cliente poder cancelar.
             ostd::thread::yield_now();
@@ -422,6 +500,7 @@ fn main(start: Start) -> ! {
     let quota = Handle::from_raw(s.boot.quota().unwrap_or(0));
     let paginas = s.boot.pages().map(|h| Paginas(Handle::from_raw(h)));
     let ep = s.boot.provided(hash(b"optimus.ai.Infer@1"));
+    let embed = s.boot.provided(hash(b"optimus.ai.Embed@1"));
     let reply = ostd::cap::create(quota, ObjectType::Reply, 0);
     let (Some(ep), Ok(reply), Some(equipe)) = (ep.map(Handle::from_raw), reply, equipe()) else {
         ostd::debug::print("oie: sem endpoint ou sem threads");
@@ -435,9 +514,11 @@ fn main(start: Start) -> ! {
         paginas,
         equipe,
         motor: None,
+        codificador: None,
+        vetor: Vec::new(),
         ficou: false,
     };
-    let e = servir(ep, reply, &mut servico);
+    let e = servir(ep, embed.map(Handle::from_raw), reply, &mut servico);
     ostd::debug::print_fmt(format_args!("oie: fim {e:?}"));
     ostd::thread::exit()
 }

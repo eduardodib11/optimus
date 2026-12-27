@@ -54,9 +54,12 @@ O DoH e o DNSSEC foram adiados do M6 e do M7. O DNS seguro por DoT já é o padr
 ## Notas de implementação (T-852, 2026-12-26)
 
 - **Onde está.** `ai/fetchd`; o cliente de teste é o `ai/fetch-teste` e o cenário, `cargo xtask test web`.
-- **Ainda fora da imagem de sempre.** A cota dele (6 MiB) não cabe no `SVCMGR_QUOTA` de hoje (103 MiB, com uns 2 MiB livres); entra com o `ai-exec` (T-846), junto do ajuste de cota e de heap do kernel.
+- **Na imagem de sempre** desde a T-888, com 6 MiB de cota.
 - **Sem hora sincronizada não há página real.** O `tlsd` só confere cadeia com o relógio sincronizado, e nada o sincroniza hoje: fora do teste, toda busca devolve `Tls`. Falta uma fonte de hora (decisão em aberto, precisa de ADR).
 - **Nome, não IP.** O `Tls.open` com `ip` zero conecta por nome (`connect_name`), e o `netd` resolve pelo DNS seguro e barra o endereço interno. Logo depois do boot o enlace ainda está subindo: o `fetchd` espera por ele dentro dos 30 s.
 - **Arquivos.** `/data/casa/web/pagina-*.txt`, texto de até 128 KiB, os 16 mais novos. A resposta traz o caminho relativo a `/data/casa`. O erro `Storage` diz que a página chegou e não foi gravada.
 - **Registro.** O `fetchd` não grava a URL no log. A gravação das ações no `auditd` é a T-885.
 
+## Notas de implementação (T-861, pasta da página, 2026-12-27)
+
+- O item **Arquivos** dizia `/data/casa/web`, e as ferramentas de arquivos (ADR 0083) só enxergam a pasta do usuário, `/data/user`: o plano recebia o caminho e `files.read` não achava a página. O `fetchd` passa a gravar em `/data/user/web`, e o caminho da resposta é relativo a `/data/user`. Vale isto no lugar do texto do item.

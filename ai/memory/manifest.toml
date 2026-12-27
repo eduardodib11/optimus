@@ -1,0 +1,26 @@
+# O `ai-memory` (T-848 e T-849; ADR 0081, itens 2 e 9, e 0087): a memória da
+# IA, na pasta `/data/ai` do volume cifrado. Sem rede nem ferramentas; só o
+# `ai-exec` (`Memory@1`) e o planejador (`Recall@1`) o alcançam. O `Embed@1`
+# do `oie` dá a busca por significado; sem ele, a busca é só por palavras. A
+# cota é 2 MiB de texto e 4096 vetores com o grafo deles: 5 MiB de heap com a
+# memória cheia (medido no host), em segmentos de 2 MiB.
+[service]
+name = "ai-memory"
+binary = "ai-memory"
+# Acima do `optfs` (120): abaixo dele, o serviço não chega ao `ready` em 5 s
+# enquanto o volume é criado, e o `svcmgr` não parte os níveis seguintes.
+priority = 125
+restart = "always"
+
+[capabilities]
+needs = [
+    "mem:quota:10MiB",
+    "kernel:debug",
+    "fs:dir:/data/ai:rw",
+    "svc:optimus.policy.Redeem@1?",
+    "svc:optimus.ai.Embed@1?",
+]
+provides = ["optimus.memory.Memory@1.0", "optimus.ai.Recall@1.2"]
+
+[limits]
+max_threads = 1

@@ -16,6 +16,8 @@ dependencies = [
 name = "ai-exec"
 version = "0.1.0"
 dependencies = [
+ "ai-memory",
+ "auditd",
  "catalogo",
  "oai",
  "ohud",
@@ -33,9 +35,13 @@ name = "ai-memory"
 version = "0.1.0"
 dependencies = [
  "oai",
+ "oidl-rt",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "ostd",
+ "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -133,8 +139,10 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "cockpit"
 version = "0.1.0"
 dependencies = [
+ "ai-router",
  "forge",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "oidl-rt",
@@ -240,6 +248,7 @@ dependencies = [
 name = "fetchd"
 version = "0.1.0"
 dependencies = [
+ "auditd",
  "ohttp",
  "oidl-rt",
  "opl",
@@ -397,6 +406,18 @@ dependencies = [
  "olz4",
  "optcrypt",
  "ostd",
+]
+
+[[package]]
+name = "memoria-teste"
+version = "0.1.0"
+dependencies = [
+ "ai-memory",
+ "oai",
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
 ]
 
 [[package]]
@@ -716,6 +737,7 @@ version = "0.1.0"
 name = "optfsd"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "memd",
  "obcache",
  "oidl-rt",
@@ -725,6 +747,7 @@ dependencies = [
  "optfs-format",
  "ostd",
  "osvc",
+ "policyd",
 ]
 
 [[package]]
@@ -790,6 +813,7 @@ dependencies = [
 name = "polcli"
 version = "0.1.0"
 dependencies = [
+ "catalogo",
  "oidl-rt",
  "optcrypt",
  "ostd",
@@ -1077,6 +1101,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vigia"
+version = "0.1.0"
+dependencies = [
+ "oidl-rt",
+ "optcrypt",
+ "ostd",
+ "osvc",
+]
+
+[[package]]
 name = "virtio-blk"
 version = "0.1.0"
 dependencies = [
@@ -1164,16 +1198,19 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ai-exec",
  "cockpit",
  "displayd",
  "forge",
  "gpu-hal",
  "holo",
+ "oai",
  "ofont",
  "ohud",
  "omdl",
  "optcrypt",
  "optfs",
  "optfs-format",
+ "otoken",
  "ox509",
 ]

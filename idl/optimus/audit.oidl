@@ -5,15 +5,20 @@
 // gravou é o badge da mensagem; `caller` é o badge de quem pediu o passo. `at`
 // é o instante da decisão, em ns desde o boot (um registro que esperou na fila
 // leva o dele); zero ou no futuro vale agora.
-// `reason` é o `Denial` do `policy.oidl` numa negativa, e zero nos demais.
+// `reason` é o `Denial` do `policy.oidl` numa negativa, o erro do contrato da
+// ferramenta mais um num `Failed` (zero: não há código) e zero nos demais.
 // `labels` são os de `policy.Origin`; `hash`, o BLAKE3 dos argumentos;
 // `summary`, até 160 caracteres, sem o conteúdo de arquivos nem de páginas.
 //
+// Audit@1.1 (T-885): `Done`, `Failed` e `Unknown` são o que aconteceu com o
+// passo, gravado por quem age (`ai-exec` e `fetchd`); os outros são a decisão.
+// `Unknown`: o pedido saiu e não se sabe se a ação aconteceu.
+//
 // `Unavailable`: o volume está trancado, o `optfs` não respondeu ou o disco
 // falhou. O registro pode ou não ter ficado.
-package optimus.audit @1.0;
+package optimus.audit @1.1;
 
-enum Verdict : u8 { Free, Asked, Granted, Denied, Misused }
+enum Verdict : u8 { Free, Asked, Granted, Denied, Misused, Done, Failed, Unknown }
 
 enum AuditError : u8 { Unavailable }
 

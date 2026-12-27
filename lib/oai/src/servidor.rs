@@ -436,6 +436,9 @@ pub fn despacha_infer<S: Infer>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 80 {
                 return protocolo(5);
             }
@@ -471,6 +474,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -506,6 +512,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3984 {
                 return protocolo(5);
             }
@@ -541,6 +550,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         3 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -576,6 +588,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         4 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 24 {
                 return protocolo(5);
             }
@@ -612,6 +627,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         5 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -647,6 +665,9 @@ pub fn despacha_infer<S: Infer>(
             }
         }
         6 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -713,6 +734,10 @@ pub trait Model {
     fn nome(&mut self, ctx: &Contexto) -> Result<&[u8], AiError>;
     /// Método `obter` (ordinal 2).
     fn obter(&mut self, ctx: &Contexto) -> Result<u64, AiError>;
+    /// Método `info_embed` (ordinal 3).
+    fn info_embed(&mut self, ctx: &Contexto) -> Result<ModelInfo, AiError>;
+    /// Método `obter_embed` (ordinal 4).
+    fn obter_embed(&mut self, ctx: &Contexto) -> Result<u64, AiError>;
 }
 
 fn resp_ok_model_0(saida: &mut [u8], v: &ModelInfo) -> Result<usize, Error> {
@@ -776,6 +801,40 @@ fn resp_err_model_2(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn resp_ok_model_3(saida: &mut [u8], v: &ModelInfo) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 16)?;
+    {
+        let w = &mut escritor;
+        enc_model_info(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_model_3(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_ok_model_4(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_model_4(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Model`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_model<S: Model>(
@@ -791,6 +850,9 @@ pub fn despacha_model<S: Model>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if !e.corpo.is_empty() {
                 return protocolo(4);
             }
@@ -815,6 +877,9 @@ pub fn despacha_model<S: Model>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if !e.corpo.is_empty() {
                 return protocolo(4);
             }
@@ -839,6 +904,9 @@ pub fn despacha_model<S: Model>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if !e.corpo.is_empty() {
                 return protocolo(4);
             }
@@ -859,6 +927,66 @@ pub fn despacha_model<S: Model>(
                     }
                 }
                 Err(x) => match resp_err_model_2(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        3 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.info_embed(&ctx) {
+                Ok(x) => match resp_ok_model_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_model_3(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        4 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if !e.corpo.is_empty() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.obter_embed(&ctx) {
+                Ok(x) => {
+                    if caps_out.is_empty() {
+                        return protocolo(5);
+                    }
+                    caps_out[0] = x;
+                    match resp_ok_model_4(saida) {
+                        Ok(n) => Some(Despacho {
+                            rotulo: rotulo_resposta(0, 0),
+                            corpo: n,
+                            caps: 1,
+                        }),
+                        Err(_) => protocolo(5),
+                    }
+                }
+                Err(x) => match resp_err_model_4(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,
@@ -953,6 +1081,9 @@ pub fn despacha_embed<S: Embed>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -1155,6 +1286,9 @@ pub fn despacha_chat<S: Chat>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 0 {
                 return protocolo(5);
             }
@@ -1190,6 +1324,9 @@ pub fn despacha_chat<S: Chat>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3976 {
                 return protocolo(5);
             }
@@ -1225,6 +1362,9 @@ pub fn despacha_chat<S: Chat>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 272 {
                 return protocolo(5);
             }
@@ -1260,6 +1400,9 @@ pub fn despacha_chat<S: Chat>(
             }
         }
         3 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -1349,6 +1492,8 @@ pub trait Exec {
     ) -> Result<(), AiError>;
     /// Método `cancelar` (ordinal 4).
     fn cancelar(&mut self, ctx: &Contexto, numero: u32) -> Result<(), AiError>;
+    /// Método `desfazer` (ordinal 5).
+    fn desfazer(&mut self, ctx: &Contexto, numero: u32, texto: &str) -> Result<(), AiError>;
 }
 
 fn pedido_exec_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u64), Error> {
@@ -1477,6 +1622,26 @@ fn resp_err_exec_4(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn pedido_exec_5<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u32, &'a str), Error> {
+    let _ = caps;
+    Ok((r.u32()?, r.string(1024)?))
+}
+
+fn resp_ok_exec_5(saida: &mut [u8]) -> Result<usize, Error> {
+    let w = Writer::new(saida, 0)?;
+    Ok(w.finish())
+}
+
+fn resp_err_exec_5(saida: &mut [u8], v: &AiError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Exec`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_exec<S: Exec>(
@@ -1492,6 +1657,9 @@ pub fn despacha_exec<S: Exec>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 0 {
                 return protocolo(5);
             }
@@ -1527,6 +1695,9 @@ pub fn despacha_exec<S: Exec>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3984 {
                 return protocolo(5);
             }
@@ -1562,6 +1733,9 @@ pub fn despacha_exec<S: Exec>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3952 {
                 return protocolo(5);
             }
@@ -1597,6 +1771,9 @@ pub fn despacha_exec<S: Exec>(
             }
         }
         3 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 272 {
                 return protocolo(5);
             }
@@ -1632,6 +1809,9 @@ pub fn despacha_exec<S: Exec>(
             }
         }
         4 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -1657,6 +1837,44 @@ pub fn despacha_exec<S: Exec>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_exec_4(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        5 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 1040 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 12) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_numero, p_texto) = match pedido_exec_5(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.desfazer(&ctx, p_numero, p_texto) {
+                Ok(()) => match resp_ok_exec_5(saida) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_exec_5(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,
@@ -1802,6 +2020,9 @@ pub fn despacha_planner<S: Planner>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 0 {
                 return protocolo(5);
             }
@@ -1837,6 +2058,9 @@ pub fn despacha_planner<S: Planner>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -1872,6 +2096,9 @@ pub fn despacha_planner<S: Planner>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -2049,6 +2276,9 @@ pub fn despacha_leitor<S: Leitor>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 0 {
                 return protocolo(5);
             }
@@ -2084,6 +2314,9 @@ pub fn despacha_leitor<S: Leitor>(
             }
         }
         1 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 536 {
                 return protocolo(5);
             }
@@ -2120,6 +2353,9 @@ pub fn despacha_leitor<S: Leitor>(
             }
         }
         2 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -2240,6 +2476,9 @@ pub fn despacha_recall<S: Recall>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 2 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 1040 {
                 return protocolo(5);
             }

@@ -1,0 +1,14 @@
+# O planejador da IA (T-843; ADR 0081, item 2): recebe só o `Infer@1` e a busca
+# na memória. Sem ferramentas, rede ou arquivos.
+[service]
+name = "ai-planner"
+binary = "ai-planner"
+priority = 100
+restart = "on-failure"
+
+[capabilities]
+needs = ["mem:quota:3MiB", "kernel:debug", "svc:optimus.ai.Infer@1", "svc:optimus.ai.Recall@1?"]
+provides = ["optimus.ai.Planner@1.2"]
+
+[limits]
+max_threads = 1

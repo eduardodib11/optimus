@@ -100,14 +100,9 @@ pub fn call(space: &SharedCapSpace, me: &Arc<Thread>, regs: &Regs, cpu: u32) -> 
             return None;
         }
         let mut slot = r.ipc().lock();
-        if !slot.receiving() {
-            return None;
-        }
-        let Blocked::Recv(_, reply, grant) = core::mem::take(&mut slot.blocked) else {
-            return None;
-        };
+        let recv = slot.claim_receiver()?;
         deliver(&mut slot, msg, badge);
-        Some((reply, grant))
+        Some(recv)
     });
     drop(cs);
     let Some((server, (reply, grant))) = taken else {
@@ -154,10 +149,9 @@ pub fn reply_recv(
     // `receive`). A resposta só é consumida se quem chamou espera nesta
     // CPU (numa trava só, ADR 0058, item 2); senão, ou se ele saiu do
     // `Reply` (prazo), nada mudou e o caminho comum decide.
-    let Some((caller, _)) = reply.take_on(cpu, me) else {
+    let Some((caller, _)) = reply.take_on(cpu, me, |slot| deliver(slot, msg, 0)) else {
         return Fast::Slow;
     };
-    deliver(&mut caller.ipc().lock(), msg, 0);
     let received = ops::receive(me, ep, reply, grant, Wait::FOREVER);
     match received {
         Ok(None) => {

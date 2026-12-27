@@ -1,6 +1,6 @@
 [package]
 name = "optfsd"
-description = "optfs: serve o volume data como Directory e File (T-814; ADR 0083)."
+description = "optfs: serve o volume data como Directory, File e Files (T-814, T-845; ADR 0083)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,9 @@ optfs-format = { path = "../../lib/optfs-format" }
 obcache = { path = "../../lib/obcache" }
 oman = { path = "../../lib/oman" }
 memd = { path = "../memd" }
+# O nome e a classe de cada ferramenta, e o hash que o resgate confere (T-845).
+catalogo = { path = "../../ai/catalogo" }
+policyd = { path = "../policyd" }
 
 [lints]
 workspace = true

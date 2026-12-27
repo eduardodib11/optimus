@@ -1,16 +1,25 @@
 //! Os modos do Cockpit (ADR 0041, item 3; SDD 11.3) e o que troca de um para
-//! o outro. Tudo é local: teclas do usuário e o estado lido da máquina. Sem
-//! IA (M8), a Conversa só guarda o que foi digitado.
+//! o outro. A troca de modos é local: teclas do usuário e o estado lido da
+//! máquina. A Conversa fala com o `ai-router` (`conversa`, T-846).
 //!
 //! - digitar no Repouso abre a Conversa; F1 ou Esc voltam ao Repouso;
+//! - com um pedido em curso, Esc na Conversa ou na Tarefa o cancela;
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
+//! - F7 liga e desliga a redução de movimento, que também se pede digitando
+//!   "reduzir movimento" (vale até o `cockpit` reiniciar);
 //! - o Alerta também abre sozinho quando a segurança piora;
 //! - na Tarefa, o teclado edita os formulários da spec (`formulario`), e a
-//!   spec rola e aceita cliques (`rolagem`).
+//!   spec rola e aceita cliques (`rolagem`);
+//! - F8 fixa ou solta a spec na Tarefa; no Repouso e na Conversa, fixa o
+//!   pedido do campo (ou o último) como atalho, ou larga o que está com o
+//!   foco; Tab leva o foco aos atalhos e botões (T-877, `atalhos`).
 
+use crate::atalhos::{self, Acao, MAX_ATALHOS, MAX_FIXADOS, MAX_SUGESTOES};
+use crate::conversa::{Conversa, Quem};
 use crate::fontes::Fonte;
 use crate::formulario::{Efeito, Formularios, Pedido};
+use crate::movimento::{self, Atividade, Movimento};
 use crate::paineis;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,16 +32,17 @@ use crate::teclas;
 
 /// F1; F2 a F6 vêm em seguida.
 const F1: u16 = 0x3b;
+const F7: u16 = 0x41;
+const F8: u16 = 0x42;
+const TAB: u16 = 0x0f;
 const PAGE_UP: u16 = 0x149;
 const PAGE_DOWN: u16 = 0x151;
 /// Quanto Page Up e Page Down rolam, em pixels.
 const PAGINA: i32 = 200;
 /// Quadros da animação do Boot.
 pub const PASSOS_BOOT: u8 = 3;
-/// Linhas da Conversa que ficam na tela.
-pub const MAX_LINHAS: usize = 8;
-/// Caracteres de uma linha digitada.
-pub const MAX_DIGITADO: usize = 48;
+/// Caracteres de um pedido digitado.
+pub const MAX_DIGITADO: usize = 240;
 /// Specs vivas (ADR 0077, item 9).
 pub const MAX_SPECS: usize = 8;
 
@@ -87,8 +97,8 @@ impl Modo {
 pub struct Cockpit {
     /// O modo na tela.
     pub modo: Modo,
-    /// As últimas linhas enviadas na Conversa.
-    pub linhas: Vec<String>,
+    /// As falas com o assistente e o pedido em curso.
+    pub conversa: Conversa,
     /// A linha sendo digitada.
     pub digitado: String,
     /// O mini-HUD do Foco está recolhido.
@@ -111,6 +121,24 @@ pub struct Cockpit {
     pub historico: Historico,
     /// O que o `statd` conta além do retrato, para os avisos.
     pub saude: Saude,
+    /// O que se mexe na tela e por quê (T-878).
+    pub movimento: Movimento,
+    /// Os `id` das specs fixadas, na ordem em que foram (T-877).
+    pub fixados: Vec<String>,
+    /// Os pedidos que o usuário fixou como atalho.
+    pub atalhos: Vec<String>,
+    /// As sugestões da IA, que só preenchem o campo.
+    pub sugestoes: Vec<String>,
+    /// O botão com o foco do teclado.
+    pub foco: Option<Acao>,
+    /// A sugestão da IA que foi para o campo, enquanto ele não é enviado nem
+    /// esvaziado.
+    pub sugerido: Option<String>,
+    /// Os botões do quadro na tela.
+    botoes: Vec<Acao>,
+    /// O Enter que acionou um botão ainda não foi solto: sua repetição não
+    /// envia nada.
+    enter_preso: bool,
     aperto: Option<Aperto>,
     /// Onde o ponteiro está, se já se mexeu.
     cursor: Option<(i32, i32)>,
@@ -119,23 +147,55 @@ pub struct Cockpit {
 }
 
 impl Cockpit {
+    /// Põe no movimento o que a IA faz agora (T-878): pensa enquanto o
+    /// pedido não vira tarefa, e executa depois. `true` se mudou.
+    pub fn atualizar_atividade(&mut self) -> bool {
+        let atividade = match (self.conversa.ocupada(), self.modo) {
+            (false, _) => Atividade::Nenhuma,
+            (true, Modo::Tarefa) => Atividade::Executando,
+            (true, _) => Atividade::Pensando,
+        };
+        let mudou = atividade != self.movimento.atividade;
+        self.movimento.atividade = atividade;
+        mudou
+    }
+
     /// Uma spec nova: substitui a de mesmo `id` (ou a mais antiga, se já há
     /// [`MAX_SPECS`]). No Boot ou no Repouso, abre o modo Tarefa.
     pub fn mostrar(&mut self, mut spec: Spec) {
         paineis::aparar(&mut spec);
+        self.fontes.retain(|f| f.spec != spec.id);
+        // Um painel fixado muda onde está, sem puxar a tela para a Tarefa.
+        if self.fixado(&spec.id)
+            && let Some(velha) = self.specs.iter_mut().find(|s| s.id == spec.id)
+        {
+            *velha = spec;
+            self.esquecer();
+            return;
+        }
         let na_tela = self.specs.last().is_some_and(|s| s.id == spec.id);
         self.specs.retain(|s| s.id != spec.id);
         if self.specs.len() == MAX_SPECS {
-            self.specs.remove(0);
+            // Fixada só sai quando o usuário solta.
+            if let Some(i) = self.specs.iter().position(|s| !self.fixado(&s.id)) {
+                self.specs.remove(i);
+            }
         }
-        self.fontes.retain(|f| f.spec != spec.id);
         // A mesma spec atualizada não perde o lugar.
         if !na_tela {
             self.rolagem = 0;
         }
+        // O `ai-exec` caiu no meio do pedido: o aviso dele é o único sinal.
+        if spec.id == "ai-exec" {
+            self.conversa.falhou("O assistente parou e voltou.");
+        }
+        // O cartão do pedido em curso chama a Tarefa.
+        let do_pedido = self.conversa.ocupada()
+            && self.modo == Modo::Conversa
+            && (spec.id.starts_with("tarefa-") || spec.id.starts_with("pergunta-"));
         self.specs.push(spec);
         self.esquecer();
-        if matches!(self.modo, Modo::Boot | Modo::Repouso) {
+        if do_pedido || matches!(self.modo, Modo::Boot | Modo::Repouso) {
             self.modo = Modo::Tarefa;
         }
     }
@@ -143,16 +203,196 @@ impl Cockpit {
     /// Remove a spec `id`; sem nenhuma, a Tarefa volta ao Repouso. `false`
     /// se não havia essa.
     pub fn fechar(&mut self, id: &str) -> bool {
+        // Só o usuário tira o que fixou; quem pede para fechar não é avisado.
+        if self.fixado(id) {
+            return true;
+        }
         let antes = self.specs.len();
-        if self.specs.last().is_some_and(|s| s.id == id) {
+        let era_a_da_tela = self.specs.last().is_some_and(|s| s.id == id);
+        if era_a_da_tela {
             self.rolagem = 0;
         }
         self.specs.retain(|s| s.id != id);
         self.esquecer();
-        if self.specs.is_empty() && self.modo == Modo::Tarefa {
+        let so_fixadas = self.specs.iter().all(|s| self.fixado(&s.id));
+        let acabou = self.specs.is_empty() || era_a_da_tela && so_fixadas;
+        if acabou && self.modo == Modo::Tarefa {
             self.modo = Modo::Repouso;
         }
         antes != self.specs.len()
+    }
+
+    /// Se a spec `id` está fixada.
+    #[must_use]
+    pub fn fixado(&self, id: &str) -> bool {
+        self.fixados.iter().any(|f| f == id)
+    }
+
+    /// Se a spec `id` pode ser fixada: não as perguntas nem o aviso de queda,
+    /// que o `ai-exec` tira da tela.
+    #[must_use]
+    pub fn pode_fixar(id: &str) -> bool {
+        id != "ai-exec" && !crate::formulario::pergunta_do_assistente(id)
+    }
+
+    fn fixar(&mut self, id: &str) -> bool {
+        let existe = self.specs.iter().any(|s| s.id == id);
+        let cabe = self.fixados.len() < MAX_FIXADOS;
+        if !existe || !cabe || self.fixado(id) || !Self::pode_fixar(id) {
+            return false;
+        }
+        self.fixados.push(String::from(id));
+        true
+    }
+
+    /// A linha embaixo do campo da Conversa: avisa quando o que está nele
+    /// veio da IA.
+    #[must_use]
+    pub fn dica(&self) -> &'static str {
+        if self.sugerido.is_some() {
+            "Sugestão da IA: leia e aperte Enter para enviar."
+        } else {
+            self.conversa.dica()
+        }
+    }
+
+    /// Uma sugestão da IA para a barra; vazia, larga as que há. `false` se o
+    /// texto não pode ir ao campo.
+    pub fn sugerir(&mut self, texto: &str) -> bool {
+        if texto.is_empty() {
+            self.sugestoes.clear();
+            return true;
+        }
+        let Some(texto) = atalhos::sugestao(texto) else {
+            return false;
+        };
+        self.sugestoes.retain(|s| *s != texto);
+        if self.sugestoes.len() == MAX_SUGESTOES {
+            self.sugestoes.remove(0);
+        }
+        self.sugestoes.push(texto);
+        true
+    }
+
+    /// Envia `texto` como um pedido do usuário, ou o atende aqui.
+    fn enviar_texto(&mut self, texto: String) {
+        if let Some(reduzido) = movimento::comando(&texto) {
+            self.movimento.reduzido = reduzido;
+            let resposta = if reduzido {
+                "Redução de movimento ligada (F7 desliga)."
+            } else {
+                "Redução de movimento desligada (F7 liga)."
+            };
+            self.conversa.local(texto, resposta);
+        } else {
+            self.conversa.dizer(texto);
+        }
+        // As sugestões eram para o que veio antes deste pedido.
+        self.sugestoes.clear();
+        self.modo = Modo::Conversa;
+    }
+
+    /// O clique ou o Enter num botão. `true` se a tela mudou.
+    pub fn acionar(&mut self, acao: Acao) -> bool {
+        match acao {
+            Acao::Enviar(texto) => {
+                if self.conversa.ocupada() {
+                    return false;
+                }
+                self.foco = None;
+                self.enviar_texto(texto);
+                true
+            }
+            Acao::Preencher(texto) => {
+                self.foco = None;
+                self.digitado.clone_from(&texto);
+                self.sugerido = Some(texto);
+                self.modo = Modo::Conversa;
+                true
+            }
+            Acao::SoltarAtalho(texto) => {
+                let antes = self.atalhos.len();
+                self.atalhos.retain(|a| *a != texto);
+                self.foco = None;
+                antes != self.atalhos.len()
+            }
+            Acao::Fixar(id) => self.fixar(&id),
+            Acao::Soltar(id) => {
+                let antes = self.fixados.len();
+                self.fixados.retain(|f| *f != id);
+                self.foco = None;
+                antes != self.fixados.len()
+            }
+        }
+    }
+
+    /// F8.
+    fn tecla_de_fixar(&mut self) -> bool {
+        if self.modo == Modo::Tarefa {
+            let Some(id) = self.specs.last().map(|s| s.id.clone()) else {
+                return false;
+            };
+            let acao = if self.fixado(&id) {
+                Acao::Soltar(id)
+            } else {
+                Acao::Fixar(id)
+            };
+            return self.acionar(acao);
+        }
+        // Sem a barra na tela não há o que fixar nem largar.
+        if !matches!(self.modo, Modo::Repouso | Modo::Conversa)
+            || !self.botoes.iter().any(|b| matches!(b, Acao::Enviar(_)))
+        {
+            return false;
+        }
+        match self.foco.clone() {
+            Some(Acao::Enviar(t)) if self.atalhos.contains(&t) => {
+                return self.acionar(Acao::SoltarAtalho(t));
+            }
+            Some(a @ (Acao::SoltarAtalho(_) | Acao::Soltar(_))) => return self.acionar(a),
+            Some(_) => return false,
+            None => {}
+        }
+        // Uma sugestão ainda não enviada não vira atalho de um clique.
+        if self.sugerido.is_some() {
+            return false;
+        }
+        let ultimo = || {
+            let voce = self
+                .conversa
+                .falas
+                .iter()
+                .rev()
+                .find(|f| f.quem == Quem::Voce);
+            voce.map(|f| f.texto.clone())
+        };
+        let digitado = Some(self.digitado.trim()).filter(|d| !d.is_empty());
+        let Some(texto) = digitado.map(String::from).or_else(ultimo) else {
+            return false;
+        };
+        if self.atalhos.len() == MAX_ATALHOS || self.atalhos.contains(&texto) {
+            return false;
+        }
+        self.atalhos.push(texto);
+        true
+    }
+
+    /// Tab e Shift+Tab entre os botões do quadro.
+    fn mover_foco(&mut self, atras: bool) -> bool {
+        let n = self.botoes.len();
+        if n == 0 {
+            return false;
+        }
+        let atual = self.foco.as_ref();
+        let i = atual.and_then(|f| self.botoes.iter().position(|b| b == f));
+        let i = match (i, atras) {
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+            (None, false) => 0,
+            (None, true) => n - 1,
+        };
+        self.foco = Some(self.botoes[i].clone());
+        true
     }
 
     /// Larga os tokens e o digitado das specs que saíram.
@@ -184,6 +424,9 @@ impl Cockpit {
             self.shift[i] = aperto;
             return false;
         }
+        if !aperto && teclas::ENTERS.contains(&codigo) {
+            self.enter_preso = false;
+        }
         if !aperto || self.modo == Modo::Boot {
             return false;
         }
@@ -191,13 +434,27 @@ impl Cockpit {
             .checked_sub(F1)
             .and_then(|i| Modo::TECLAS.get(usize::from(i)));
         if let Some(&modo) = f {
+            self.foco = None;
             self.recolhido = modo == Modo::Foco && self.modo == modo && !self.recolhido;
             self.modo = modo;
             return true;
         }
+        if codigo == F7 {
+            self.movimento.reduzido = !self.movimento.reduzido;
+            return true;
+        }
+        if codigo == F8 {
+            return self.tecla_de_fixar();
+        }
         if codigo == teclas::ESC {
+            self.foco = None;
+            if self.conversa.ocupada() && matches!(self.modo, Modo::Conversa | Modo::Tarefa) {
+                self.conversa.parar();
+                return true;
+            }
             self.modo = Modo::Repouso;
             self.digitado.clear();
+            self.sugerido = None;
             return true;
         }
         if self.modo == Modo::Tarefa {
@@ -213,21 +470,38 @@ impl Cockpit {
         if !matches!(self.modo, Modo::Repouso | Modo::Conversa) {
             return false;
         }
+        if codigo == TAB {
+            return self.mover_foco(self.shift.contains(&true));
+        }
         if teclas::ENTERS.contains(&codigo) {
-            if self.digitado.trim().is_empty() {
+            if self.enter_preso {
                 return false;
             }
-            if self.linhas.len() == MAX_LINHAS {
-                self.linhas.remove(0);
+            // Só o botão que está na tela, com o destaque.
+            if let Some(acao) = self.foco.clone().filter(|f| self.botoes.contains(f)) {
+                self.enter_preso = true;
+                return self.acionar(acao);
             }
-            self.linhas.push(core::mem::take(&mut self.digitado));
+            // Com um pedido em curso, o digitado espera.
+            if self.digitado.trim().is_empty() || self.conversa.ocupada() {
+                return false;
+            }
+            let texto = core::mem::take(&mut self.digitado);
+            self.sugerido = None;
+            self.enviar_texto(texto);
         } else if codigo == teclas::BACKSPACE {
-            return self.digitado.pop().is_some();
+            self.foco = None;
+            let apagou = self.digitado.pop().is_some();
+            if self.digitado.is_empty() {
+                self.sugerido = None;
+            }
+            return apagou;
         } else {
             let shift = self.shift.contains(&true);
             let Some(c) = teclas::ascii(codigo, shift) else {
                 return false;
             };
+            self.foco = None;
             if self.digitado.len() >= MAX_DIGITADO {
                 return false;
             }
@@ -253,14 +527,20 @@ impl Cockpit {
         let sobre = |s: &Self| mapa.cartao.is_some_and(|r| s.sobre(r));
         let antes = sobre(self);
         self.cursor = Some((x.into(), y.into()));
-        if self.modo != Modo::Tarefa {
+        let tarefa = self.modo == Modo::Tarefa;
+        // Fora da Tarefa só os botões da Cabine se clicam.
+        if !tarefa && mapa.botoes.is_empty() {
             self.aperto = None;
             return false;
         }
-        let mudou = antes != sobre(self);
+        let mudou = tarefa && antes != sobre(self);
         mudou
             | match gesto(&mut self.aperto, x.into(), y.into(), botoes & 1 != 0) {
                 Gesto::Nenhum => false,
+                Gesto::Clique(x, y) if mapa.botao(x, y).is_some() => {
+                    mapa.botao(x, y).cloned().is_some_and(|a| self.acionar(a))
+                }
+                _ if !tarefa => false,
                 Gesto::Rolar(d) => {
                     let antes = self.rolagem;
                     self.rolagem = antes.saturating_add(d).clamp(0, mapa.maximo);
@@ -279,8 +559,10 @@ impl Cockpit {
             .is_some_and(|(x, y)| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y))
     }
 
-    /// Guarda a rolagem que o quadro de `mapa` usou, já dentro dos limites.
+    /// Guarda a rolagem que o quadro de `mapa` usou, já dentro dos limites, e
+    /// os botões dele.
     pub fn assentar(&mut self, mapa: &Mapa) {
+        self.botoes = mapa.botoes.iter().map(|b| b.1.clone()).collect();
         self.rolagem = mapa.rolagem;
         self.seguir_foco = false;
     }
@@ -332,6 +614,21 @@ mod tests {
     }
 
     #[test]
+    fn reducao_de_movimento_por_tecla_e_por_comando() {
+        let mut c = ligado();
+        assert!(c.tecla(F7, true));
+        assert!(c.movimento.reduzido);
+        c.tecla(F7, true);
+        assert!(!c.movimento.reduzido);
+        c.digitado = "reduzir movimento".into();
+        c.modo = Modo::Conversa;
+        c.tecla(0x1c, true);
+        assert!(c.movimento.reduzido);
+        assert!(!c.conversa.ocupada(), "não vai ao assistente");
+        assert_eq!(c.conversa.falas.len(), 2);
+    }
+
+    #[test]
     fn digitar_abre_a_conversa() {
         let mut c = ligado();
         // Shift+o, i, apagar, i, Enter.
@@ -342,25 +639,49 @@ mod tests {
         c.tecla(teclas::BACKSPACE, true);
         c.tecla(0x17, true);
         c.tecla(0x1c, true);
-        assert_eq!(c.linhas, ["Oi"]);
+        assert_eq!(c.conversa.falas[0].texto, "Oi");
         assert!(c.digitado.is_empty());
         assert!(!c.tecla(0x1c, true), "linha vazia não entra");
     }
 
     #[test]
-    fn conversa_tem_limite_e_resgate_nao_digita() {
+    fn digitado_tem_limite_e_resgate_nao_digita() {
         let mut c = ligado();
-        for _ in 0..MAX_LINHAS + 2 {
-            for _ in 0..MAX_DIGITADO + 5 {
-                c.tecla(0x1e, true);
-            }
-            assert_eq!(c.digitado.len(), MAX_DIGITADO);
-            c.tecla(0x1c, true);
+        for _ in 0..MAX_DIGITADO + 5 {
+            c.tecla(0x1e, true);
         }
-        assert_eq!(c.linhas.len(), MAX_LINHAS);
+        assert_eq!(c.digitado.len(), MAX_DIGITADO);
         c.tecla(F1 + 5, true);
         assert!(!c.tecla(0x1e, true));
         assert_eq!(c.modo, Modo::Resgate);
+    }
+
+    #[test]
+    fn esc_cancela_o_pedido_e_o_cartao_chama_a_tarefa() {
+        let spec = |id: &str| {
+            let json = alloc::format!(
+                r#"{{"hud":1,"id":"{id}","titulo":"t","layout":"coluna","paineis":[{{"tipo":"text","texto":"a"}}]}}"#
+            );
+            ohud::validate(json.as_bytes()).unwrap()
+        };
+        let mut c = ligado();
+        c.tecla(0x1e, true);
+        c.tecla(0x1c, true);
+        assert_eq!(c.conversa.tirar_envio().as_deref(), Some("a"));
+        // Outro pedido espera no campo.
+        c.tecla(0x1e, true);
+        assert!(!c.tecla(0x1c, true));
+        assert_eq!(c.digitado, "a");
+        c.mostrar(spec("tarefa-1"));
+        assert_eq!(c.modo, Modo::Tarefa);
+        c.conversa.enviado(1);
+        c.tecla(teclas::ESC, true);
+        assert_eq!(c.modo, Modo::Tarefa, "Esc cancela sem sair");
+        assert_eq!(c.conversa.tirar_cancelamento(), Some(1));
+        c.mostrar(spec("ai-exec"));
+        assert!(!c.conversa.ocupada());
+        c.tecla(teclas::ESC, true);
+        assert_eq!(c.modo, Modo::Repouso);
     }
 
     #[test]
@@ -399,5 +720,21 @@ mod tests {
             ..E
         });
         assert_eq!(c.modo, Modo::Repouso, "o mesmo estado não reabre");
+    }
+
+    #[test]
+    fn a_atividade_segue_o_pedido_em_curso() {
+        let mut c = ligado();
+        assert!(!c.atualizar_atividade());
+        c.modo = Modo::Conversa;
+        c.conversa.dizer(String::from("oi"));
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Pensando);
+        c.modo = Modo::Tarefa;
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Executando);
+        c.conversa.falhou("caiu");
+        assert!(c.atualizar_atividade());
+        assert_eq!(c.movimento.atividade, Atividade::Nenhuma);
     }
 }

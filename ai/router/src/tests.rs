@@ -99,6 +99,22 @@ fn acerto_no_conjunto_separado() {
     assert!(perdidas * 100 <= tarefas.count() * 10, "{perdidas}");
 }
 
+#[test]
+fn desfazer_nao_e_um_plano() {
+    let roteador = Roteador::novo().unwrap();
+    for texto in [
+        "desfazer",
+        "Desfaça isso.",
+        "desfaz a última ação",
+        "desfazer o que você fez",
+        "undo",
+        "undo the last change",
+    ] {
+        assert_eq!(roteador.roteia(texto), Destino::Desfazer, "{texto}");
+    }
+    assert_ne!(roteador.roteia("desfaça a mala"), Destino::Desfazer);
+}
+
 /// Os planos da gramática passam pela mesma conferência que o `ai-exec` faz.
 #[test]
 fn todo_plano_passa_na_checagem() {
@@ -112,6 +128,9 @@ fn todo_plano_passa_na_checagem() {
             .filter(|l| !l.starts_with('>') && !l.starts_with('#'))
             .flat_map(|l| [l, "\n"])
             .collect();
+        if fonte.trim_end() == "!desfazer" {
+            continue;
+        }
         let fonte = fonte.replace("{x}", "a.txt").replace("{n}", "1+1");
         let plano = ops::load(fonte.as_bytes(), ponte.catalogo());
         let conferido = plano.and_then(|p| ponte.confere(&p, true));

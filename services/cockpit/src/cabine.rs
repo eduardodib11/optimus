@@ -13,7 +13,9 @@ use forge::{Canvas, Color, Command, Paint, Rect, Target};
 use holo::{Align, Dim, Direction, Kind, MAX_DIM, Style, Tree};
 use ohud::Spec;
 
+use crate::atalhos::{self, Acao, Origem};
 use crate::cartao::{self, Autor};
+use crate::conversa::{Quem, campo};
 use crate::estado::Estado;
 use crate::fabrica::Painel;
 use crate::modo::{Cockpit, Modo};
@@ -25,10 +27,20 @@ use crate::repouso::Tela;
 /// que fica acima da superfície.
 const CABINE: (i32, i32) = (1280, 692);
 const AMPLA: (i32, i32) = (1920, 1052);
-/// Do topo da superfície ao núcleo, e quanto sobra embaixo dele para a legenda
-/// e o texto, em px lógicos.
+/// Do topo da superfície ao núcleo, e quanto sobra embaixo dele para a
+/// legenda, o texto e os atalhos, em px lógicos.
 const ACIMA: i32 = 60;
-const ABAIXO: i32 = 200;
+const ABAIXO: i32 = 224;
+/// A barra de atalhos (T-877): a altura, a margem e o espaço entre eles.
+const ATALHO: i32 = 32;
+const MARGEM: i32 = 16;
+const ENTRE: i32 = 8;
+/// Largura do "×" que larga um atalho do usuário.
+const LARGAR: i32 = 26;
+/// Letras por linha e linhas da conversa que cabem embaixo do núcleo, com o
+/// campo e a dica.
+const COLUNAS: usize = 96;
+const FALAS: usize = 3;
 
 /// Um lugar fixo: o retângulo do cartão, em px lógicos da superfície.
 type Lugar = (Painel, Rect);
@@ -52,13 +64,54 @@ fn lugares(w: i32, h: i32) -> Vec<Lugar> {
         v.push((Painel::Sistema, lugar(24, 24, 400, 230)));
         v.push((Painel::Avisos, lugar(40, 272, 370, 170)));
         v.push((Painel::Rede, lugar(w - 440, 24, 410, 200)));
-        v.push((Painel::Desempenho, lugar(w - 452, 270, 420, 250)));
+        v.push((Painel::Desempenho, lugar(w - 452, 240, 420, 250)));
     }
     v
 }
 
+/// Os lugares dos painéis fixados, na ordem em que são tomados, e o de fábrica
+/// que cada um cobre: primeiro o canto livre da ampla, por último "Avisos" e
+/// "Sistema".
+fn vagas(w: i32, h: i32) -> Vec<(Option<Painel>, Rect)> {
+    let fabrica = lugares(w, h);
+    let ordem = [
+        Painel::Uso,
+        Painel::Desempenho,
+        Painel::Rede,
+        Painel::Avisos,
+        Painel::Sistema,
+    ];
+    let mut v = Vec::new();
+    if w >= AMPLA.0 && h >= AMPLA.1 {
+        v.push((None, Rect::new(w - 460, 48, w - 60, 320)));
+    }
+    let ordenados = ordem
+        .into_iter()
+        .filter_map(|p| fabrica.iter().find(|l| l.0 == p));
+    v.extend(ordenados.map(|&(p, r)| (Some(p), r)));
+    v
+}
+
+/// Os lugares dos atalhos na área de `w` por `h`: 6 na ampla e 4 na outra,
+/// sempre nos mesmos pontos.
+fn lugares_dos_atalhos(w: i32, h: i32) -> Vec<Rect> {
+    let (n, largura) = if w >= AMPLA.0 && h >= AMPLA.1 {
+        (6, 200)
+    } else {
+        (4, 220)
+    };
+    let x = (w - n * largura - (n - 1) * ENTRE) / 2;
+    let y = h - MARGEM - ATALHO;
+    (0..n)
+        .map(|i| {
+            let x = x + i * (largura + ENTRE);
+            Rect::new(x, y, x + largura, y + ATALHO)
+        })
+        .collect()
+}
+
 /// Onde a spec da Tarefa fica: no lugar de "Uso agora" na ampla e no de
-/// "Avisos" na outra, até o fim da tela.
+/// "Avisos" na outra, até os atalhos.
 fn lugar_da_tarefa(w: i32, h: i32) -> Rect {
     let (x, y) = if w >= AMPLA.0 && h >= AMPLA.1 {
         (60, 492)
@@ -71,7 +124,7 @@ fn lugar_da_tarefa(w: i32, h: i32) -> Rect {
     } else {
         372
     };
-    Rect::new(x, y, x + largura, h - 16)
+    Rect::new(x, y, x + largura, h - MARGEM - ATALHO - MARGEM)
 }
 
 /// O painel que sai para dar lugar à spec da Tarefa.
@@ -115,16 +168,31 @@ impl Tela {
         ))
     }
 
-    /// Núcleo, legenda e texto do modo, painéis de fábrica e, na Tarefa, a
-    /// spec mais nova.
+    /// Núcleo, legenda e texto do modo, os atalhos, os painéis fixados e os de
+    /// fábrica e, na Tarefa, a spec mais nova.
     pub(crate) fn cabine(&mut self, c: &Cockpit, e: &Estado) -> Option<()> {
         let (w, h) = self.area_logica();
-        self.fundo_e_nucleo(self.nucleo_da_cabine(), e);
+        self.fundo_e_nucleo(self.nucleo_da_cabine(), e, c.movimento);
         self.abaixo_do_nucleo(c, e)?;
         let spec = c.specs.last().filter(|_| c.modo == Modo::Tarefa);
+        self.barra_de_atalhos(c)?;
         let fora = spec.map(|_| cedido(w, h));
+        let reservado = spec.map(|_| lugar_da_tarefa(w, h));
+        let livres: Vec<_> = vagas(w, h)
+            .into_iter()
+            .filter(|v| reservado.is_none_or(|r| v.1.intersect(r).is_empty()))
+            .collect();
+        let fixadas: Vec<&Spec> = c
+            .fixados
+            .iter()
+            .filter(|id| spec.is_none_or(|s| s.id != **id))
+            .filter_map(|id| c.specs.iter().find(|s| s.id == *id))
+            .collect();
+        // Se não cabem todas, ficam as fixadas por último.
+        let fixadas = &fixadas[fixadas.len().saturating_sub(livres.len())..];
+        let cobertos: Vec<Painel> = livres[..fixadas.len()].iter().filter_map(|v| v.0).collect();
         for (painel, lugar) in lugares(w, h) {
-            if Some(painel) == fora {
+            if Some(painel) == fora || cobertos.contains(&painel) {
                 continue;
             }
             let ficha = painel.spec(e, c.saude, &c.historico)?;
@@ -132,11 +200,69 @@ impl Tela {
             if painel == Painel::Desempenho {
                 self.mapa.grafico = Some(lugar);
             }
-            self.cartao_fixo(c, &ficha, lugar)?;
+            self.cartao_fixo(c, &ficha, lugar, Autor::Sistema, None)?;
+        }
+        for (ficha, &(_, lugar)) in fixadas.iter().zip(&livres) {
+            let lugar = self.fisico(lugar);
+            let soltar = Some(("Soltar", Acao::Soltar(ficha.id.clone())));
+            self.cartao_fixo(c, ficha, lugar, Autor::Ia, soltar)?;
         }
         if let Some(spec) = spec {
             let lugar = self.fisico(lugar_da_tarefa(w, h));
             self.cartao_da_tarefa(c, spec, lugar)?;
+        }
+        Some(())
+    }
+
+    /// Os atalhos de baixo (T-877): os do usuário, os de fábrica e, marcadas,
+    /// as sugestões da IA.
+    fn barra_de_atalhos(&mut self, c: &Cockpit) -> Option<()> {
+        let (w, h) = self.area_logica();
+        let t = self.tema;
+        let e = self.escala;
+        let lugares = lugares_dos_atalhos(w, h);
+        let (largura, altura) = (i32::from(self.largura), i32::from(self.altura));
+        for (i, atalho) in atalhos::lugares(lugares.len(), &c.atalhos, &c.sugestoes) {
+            let inteiro = self.fisico(*lugares.get(i)?);
+            let largar = (atalho.origem == Origem::Usuario).then(|| {
+                let x = inteiro.x1 - e.px(LARGAR);
+                Rect::new(x, inteiro.y0, inteiro.x1, inteiro.y1)
+            });
+            let r = Rect::new(
+                inteiro.x0,
+                inteiro.y0,
+                largar.map_or(inteiro.x1, |l| l.x0),
+                inteiro.y1,
+            );
+            let acao = atalho.acao();
+            let (texto, cor) = if atalho.origem == Origem::Ia {
+                (format!("IA: {}", atalho.rotulo), t.accent_2)
+            } else {
+                (String::from(atalho.rotulo), t.text)
+            };
+            let tamanho = e.px(13);
+            let cabe = r.x1 - r.x0 - 2 * e.px(8);
+            let texto = cartao::cortar(&self.face, &texto, tamanho, cabe);
+            let x = i32::midpoint(r.x0, r.x1) - cartao::largura(&self.face, &texto, tamanho) / 2;
+            let mut alvo = Target {
+                pixels: &mut self.pixels,
+                width: largura,
+                height: altura,
+                stride: usize::from(self.largura),
+            };
+            let mut canvas = Canvas::new(&mut alvo);
+            let foco = c.foco.as_ref() == Some(&acao);
+            cartao::botao(&mut canvas, &t, e, r, foco);
+            cartao::escrever(&mut canvas, &mut self.face, r, x, &texto, tamanho, cor);
+            self.mapa.botoes.push((r, acao));
+            if let Some(l) = largar {
+                let acao = Acao::SoltarAtalho(String::from(atalho.texto));
+                let foco = c.foco.as_ref() == Some(&acao);
+                cartao::botao(&mut canvas, &t, e, l, foco);
+                let x = i32::midpoint(l.x0, l.x1) - cartao::largura(&self.face, "×", tamanho) / 2;
+                cartao::escrever(&mut canvas, &mut self.face, l, x, "×", tamanho, t.text_dim);
+                self.mapa.botoes.push((l, acao));
+            }
         }
         Some(())
     }
@@ -152,13 +278,16 @@ impl Tela {
         let t = self.tema;
         let linhas: Vec<(String, i32, Color)> = match c.modo {
             Modo::Conversa => {
-                let mut l: Vec<_> = c.linhas.iter().rev().take(3).rev().collect();
-                let mut v: Vec<_> = l
-                    .drain(..)
-                    .map(|s| (format!("Você: {s}"), 14, t.text))
+                let falas = c.conversa.linhas(COLUNAS, FALAS);
+                let mut v: Vec<_> = falas
+                    .into_iter()
+                    .map(|(quem, linha)| match quem {
+                        Quem::Voce => (linha, 14, t.text_dim),
+                        Quem::Assistente => (linha, 14, t.text),
+                    })
                     .collect();
-                v.push((format!("> {}_", c.digitado), 14, t.accent_2));
-                v.push((String::from("Sem IA ligada. Esc volta."), 12, t.text_dim));
+                v.push((campo(&c.digitado, COLUNAS), 14, t.accent_2));
+                v.push((String::from(c.dica()), 12, t.text_dim));
                 v
             }
             Modo::Tarefa if c.specs.is_empty() => alloc::vec![
@@ -167,11 +296,21 @@ impl Tela {
             ],
             _ => Vec::new(),
         };
+        // Com redução de movimento, a atividade é dita em texto.
+        let mut linhas = linhas;
+        if let Some(a) = c
+            .movimento
+            .atividade
+            .texto()
+            .filter(|_| c.movimento.reduzido)
+        {
+            linhas.push((String::from(a), 12, t.text_dim));
+        }
         let coluna = Style {
             direction: Direction::Column,
             align: Align::Center,
             width: Dim::Px(w),
-            gap: 4,
+            gap: 2,
             ..Style::default()
         };
         let mut a = Tree::new(coluna);
@@ -214,9 +353,16 @@ impl Tela {
         Some(())
     }
 
-    /// Um cartão de fábrica: sem rolagem nem clique, com a altura que pedir,
-    /// até o fim do lugar.
-    fn cartao_fixo(&mut self, c: &Cockpit, spec: &Spec, lugar: Rect) -> Option<()> {
+    /// Um cartão de fábrica ou fixado: sem rolagem nem clique no corpo, com a
+    /// altura que pedir, até o fim do lugar.
+    fn cartao_fixo(
+        &mut self,
+        c: &Cockpit,
+        spec: &Spec,
+        lugar: Rect,
+        autor: Autor,
+        botao: Option<(&'static str, Acao)>,
+    ) -> Option<()> {
         let escala = i32::from(self.escala.percent());
         let largura = (lugar.x1 - lugar.x0) * 100 / escala;
         let raiz = Style {
@@ -252,15 +398,23 @@ impl Tela {
         canvas.run(&[Command::PushClip(inteiro)]);
         holo::paint(&a, &mut canvas, &mut self.face);
         canvas.run(&[Command::PopClip]);
-        cartao::barra(
+        let desenhado = cartao::barra(
             &mut canvas,
             &mut self.face,
             &self.tema,
             self.escala,
             barra,
-            &spec.title,
-            Autor::Sistema,
+            &cartao::Cabecalho {
+                titulo: &spec.title,
+                autor,
+                botao: botao
+                    .as_ref()
+                    .map(|(nome, a)| (*nome, c.foco.as_ref() == Some(a))),
+            },
         );
+        self.mapa
+            .botoes
+            .extend(desenhado.zip(botao).map(|(r, b)| (r, b.1)));
         Some(())
     }
 
@@ -307,15 +461,22 @@ impl Tela {
         canvas.run(&[Command::PushClip(recorte)]);
         cartao::corpo(&mut canvas, &self.tema, self.escala, q.cartao, q.avanco);
         holo::paint(&a, &mut canvas, &mut self.face);
-        cartao::barra(
+        let botao = crate::modos::botao_da_spec(c, &spec.id);
+        let desenhado = cartao::barra(
             &mut canvas,
             &mut self.face,
             &self.tema,
             self.escala,
             q.barra,
-            &spec.title,
-            Autor::Ia,
+            &cartao::Cabecalho {
+                titulo: &spec.title,
+                autor: Autor::Ia,
+                botao: botao.as_ref().map(|b| (b.0, false)),
+            },
         );
+        self.mapa
+            .botoes
+            .extend(desenhado.zip(botao.and_then(|b| b.1)));
         let (rolagem, maximo) = (self.mapa.rolagem, self.mapa.maximo);
         if maximo > 0 {
             let visivel = i64::from(lugar.y1 - lugar.y0);

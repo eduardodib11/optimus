@@ -26,7 +26,7 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
    - tirar `EXTERNAL` de um arquivo é ação R3 ("confiar neste arquivo"), com confirmação física;
    - `rename` mantém as etiquetas; copiar soma as da fonte.
    O atributo usa a chave `Xattr` que o formato já tem (`docs/spec/optfs.md`), então o layout em disco não muda de versão.
-5. **Lixeira e desfazer.** `trash` move para `.lixeira` na mesma pasta do usuário, com o caminho antigo. Antes do primeiro passo com efeito de um plano, o `optfs` tira um snapshot (SDD 9.3), a pedido do `ai-exec`. Ficam os 8 últimos snapshots da IA, por no máximo 7 dias.
+5. **Lixeira e desfazer.** `trash` move para `.lixeira` na mesma pasta do usuário, com o caminho antigo. Antes do primeiro passo com efeito de um plano, o `optfs` tira um snapshot (SDD 9.3), a pedido do `ai-exec`. Ficam os 8 últimos snapshots da IA, por no máximo 7 dias, todos com o nome começado por `ia-` (`optfs::AI_SNAPSHOT`).
 6. **Senha pela Faixa.** O `keyd` passa a pedir a senha do volume por `Trusted@1` (tipo senha) quando há tela, e pelo console quando não há. A ADR 0053, item 4, previa isso com ADR própria: é esta. O `keyd` entra na lista de quem tem `Trusted@1` (ADR 0074, item 6). A senha não passa pelo `optfs` nem pelo `cockpit`.
 7. **Cache.** O `optfs` usa o `CachedIo` com blocos em objeto `LAZY`, registrado no `memd` (T-733 e T-749). Com isso o despejo sob pressão, hoje só exercitado por testes, ganha um serviço real.
 8. **Partição de modelos.** Os modelos que vêm com a imagem ficam numa partição própria, `models`, um OptFS só leitura no modo de integridade por hash (ADR 0052), que o `modeld` abre com a biblioteca. São dados públicos e conferidos por assinatura (ADR 0084): cifrá-los custaria tempo de carga sem proteger nada, e eles precisam estar disponíveis antes da senha. O SDD 9.1 os põe em `data`; esse segue sendo o lugar dos modelos que o usuário instalar por conta própria (M11).
@@ -75,3 +75,17 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - Pastas também têm origem, a do nome. As que o `optfs` cria (a do manifesto e `.lixeira`) são `System`; as que `trash` e `restore` recriam levam a das originais.
 - A biblioteca não tem como tirar etiqueta: o `files.trust` (R3) fica para a T-845, que também decide com que etiquetas o arquivo confiado fica. Voltar a um snapshot traz o conteúdo e as etiquetas daquele instante.
 - Não há cópia no `optfs`: somar as etiquetas da fonte é de quem copia, que as lê por `origin`.
+
+## Notas de implementação (T-848, 2026-12-26)
+
+- `optimus.fs` passa a 1.2: `Directory` ganha `drop_ai_snapshots`, que só a pasta `/data/ai` com escrita pode chamar e que apaga todos os snapshots de nome começado por `ia-` (`optfs::AI_SNAPSHOT`, ADR 0087, item 10). A T-845 tem de usar esse prefixo nos snapshots automáticos da IA.
+
+## Notas de implementação (T-845, 2026-12-26)
+
+- A pasta do usuário é `/data/user`, criada no primeiro uso com origem `System`. Os caminhos de `Files@1` são relativos a ela.
+- O `optfs` atende `Files@1` num endpoint próprio, só para quem tem a necessidade (o `ai-exec`). Antes de um passo R2 ou R3 ele resgata a autorização no `policyd` com o hash do pedido; sem resposta, nega. O `policyd` é opcional no manifesto: sem ele, o `Directory` segue e o R2 e o R3 são negados.
+- `files.trust` (só arquivos) tira `External`, soma `User` e mantém as outras etiquetas.
+- `files.move` ganhou `labels`, para um nome que veio de texto de fora não perder a origem.
+- O desfazer devolve só a pasta do usuário ao snapshot, não o volume, que também guarda a auditoria. Antes de voltar, guarda o estado atual, e o número devolvido desfaz o desfazer. Ficam os 8 últimos snapshots da IA, por no máximo 7 dias, todos com o nome começado por `ia-` (`optfs::AI_SNAPSHOT`). Enquanto um snapshot existir, o desfazer traz de volta até o que `files.delete_forever` apagou.
+- O `ai-exec` tira o snapshot antes do primeiro passo de cada plano que muda arquivos; sem conseguir, o passo falha.
+- Desde a T-889, "desfazer" é um comando fixo do `ai-router` (ADR 0081, item 4), que vira `Exec.desfazer` (`optimus.ai` 1.2). O `ai-exec` guarda em RAM o snapshot dos últimos 8 pedidos que mudaram arquivos, pergunta antes de voltar e chama o `undo`. Não é ferramenta: o planejador não tem como pedir. O `memory.forget` esvazia a lista, e um `ai-exec` reiniciado começa sem ela.

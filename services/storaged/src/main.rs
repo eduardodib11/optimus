@@ -24,6 +24,8 @@
 mod block_cliente;
 mod storage_servidor;
 
+use core::time::Duration;
+
 use block_cliente::BlockDeviceCliente;
 use ostd::ipc::{self, Message};
 use ostd::kabi::{Error, Handle, ObjectType, Rights};
@@ -115,14 +117,6 @@ fn interface_id(name: &[u8]) -> u32 {
     hash(&full[..name.len() + 2])
 }
 
-/// Cede a vez até passar `ns`.
-fn pause(ns: u64) {
-    let until = ostd::time::now_ns().saturating_add(ns);
-    while ostd::time::now_ns() < until {
-        ostd::thread::yield_now();
-    }
-}
-
 /// Espera o driver partir: `connect` devolve `NotRunning` até ele chamar
 /// `ready`.
 fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
@@ -135,7 +129,9 @@ fn connect(s: &mut Session, name: &[u8]) -> Option<Handle> {
             Err(Error::TimedOut) | Ok(Err(_)) => {}
             Err(_) => return None,
         }
-        pause(TRY_NS);
+        // Com `yield`, numa máquina sem disco os serviços da IA (100) ficavam
+        // sem CPU até o prazo e não chegavam ao `ready` (T-888).
+        ostd::sync::block_for(Duration::from_nanos(TRY_NS));
     }
     None
 }

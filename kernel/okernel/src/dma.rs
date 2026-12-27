@@ -179,7 +179,7 @@ impl DmaDomain {
         len: u64,
         write: bool,
     ) -> Result<u64, Error> {
-        if object.is_lazy() || object.is_large() {
+        if object.is_lazy() || object.is_large() || object.is_boot_image() {
             return Err(Error::NotSupported);
         }
         let end = iova.checked_add(len).ok_or(Error::InvalidArgument)?;

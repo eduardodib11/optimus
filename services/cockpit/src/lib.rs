@@ -8,14 +8,17 @@
 
 extern crate alloc;
 
+pub mod atalhos;
 mod cabine;
 pub mod cartao;
+pub mod conversa;
 pub mod estado;
 pub mod fabrica;
 pub mod fontes;
 pub mod formulario;
 pub mod modo;
 pub mod modos;
+pub mod movimento;
 mod nucleo;
 mod paineis;
 pub mod repouso;

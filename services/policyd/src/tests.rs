@@ -52,10 +52,12 @@ fn path(text: &str) -> Vec<u8> {
     out[..n].to_vec()
 }
 
-fn two(a: &str, b: &str) -> Vec<u8> {
+fn two(labels: u8, a: &str, b: &str) -> Vec<u8> {
     let mut out = [0u8; 3584];
-    let mut w = Writer::new(&mut out, 24).unwrap();
+    let mut w = Writer::new(&mut out, 28).unwrap();
     w.u64(0).unwrap();
+    // A origem do nome novo (`files.move`).
+    w.u8(labels).unwrap();
     w.string(a, 1024).unwrap();
     w.string(b, 1024).unwrap();
     let n = w.finish();
@@ -683,7 +685,7 @@ fn resumo_de_cada_ferramenta() {
         "Mover para a lixeira: \"notas/a.txt\". Origem: externa. Risco R2."
     );
     assert_eq!(
-        show("files.move", &two("a", "b"), &[EXTERNAL, LOCAL]),
+        show("files.move", &two(LOCAL, "a", "b"), &[EXTERNAL, LOCAL]),
         "Mover \"a\" para \"b\". Origem: externa, local. Risco R2."
     );
     assert_eq!(
@@ -728,7 +730,7 @@ fn argumento_longo_mostra_comeco_fim_e_tamanho() {
 #[test]
 fn o_argumento_curto_cede_o_espaco_ao_longo() {
     let long = "y".repeat(1024);
-    let text = summary("files.move", &two("a", &long), &[EXTERNAL, USER]).unwrap();
+    let text = summary("files.move", &two(USER, "a", &long), &[EXTERNAL, USER]).unwrap();
     assert!(text.starts_with("Mover \"a\" para \"yyyy"), "{text}");
     assert_eq!(text.chars().count(), MAX_SUMMARY, "{text}");
 }
@@ -837,7 +839,7 @@ fn bytes_quaisquer_nao_derrubam_o_policyd() {
         let f = &FERRAMENTAS[next() as usize % FERRAMENTAS.len()];
         let mut body = match next() % 3 {
             0 => path("a.txt"),
-            1 => two("a", "b"),
+            1 => two(USER, "a", "b"),
             _ => write(8, "a", "b"),
         };
         for _ in 0..next() % 4 {
@@ -961,7 +963,7 @@ impl Audit for Down<'_> {
 fn passo_r2_sem_registro_confirmado_e_negado() {
     let mut journal = journal::Journal::new();
     let mut core = Core::new(factory());
-    let args = two("a.txt", "b.txt");
+    let args = two(USER, "a.txt", "b.txt");
     let denied = core.authorize(
         T,
         &step("files.move", &args, &[USER, USER]),

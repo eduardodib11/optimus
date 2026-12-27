@@ -56,13 +56,16 @@ impl HudError {
 pub struct FeedCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl FeedCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `ler` (ordinal 0).
     pub fn ler(
@@ -76,10 +79,10 @@ impl FeedCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0xBE133B8A00000000,
+            0xBE133B8A00010000,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_feed_0(&saida[..m]).map_err(erro_oidl)?))
@@ -114,13 +117,16 @@ fn decodifica_err_feed_0(corpo: &[u8]) -> Result<HudError, Error> {
 pub struct HudCliente {
     /// Endpoint para onde as chamadas vão.
     pub ep: ostd::kabi::Handle,
+    /// Até quando esperar cada resposta, no relógio de `ostd::time::now_ns`; 0 é
+    /// sem prazo.
+    pub prazo: u64,
 }
 
 impl HudCliente {
-    /// Cliente para `ep`.
+    /// Cliente para `ep`, sem prazo.
     #[must_use]
     pub const fn new(ep: ostd::kabi::Handle) -> Self {
-        Self { ep }
+        Self { ep, prazo: 0 }
     }
     /// Método `instantaneo` (ordinal 0).
     pub fn instantaneo(
@@ -136,11 +142,11 @@ impl HudCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x6AFB368300000000,
+            0x6AFB368300010000,
             &pedido[..n],
             &[dados],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_hud_0(&saida[..m]).map_err(erro_oidl)?))
@@ -162,11 +168,11 @@ impl HudCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x6AFB368300000001,
+            0x6AFB368300010001,
             &pedido[..n],
             &[feed],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_hud_1(&saida[..m]).map_err(erro_oidl)?))
@@ -188,11 +194,11 @@ impl HudCliente {
         let (rotulo, m) = ostd::ipc::call_corpo_caps(
             self.ep,
             buf,
-            0x6AFB368300000002,
+            0x6AFB368300010002,
             &pedido[..n],
             &[spec],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_hud_2(&saida[..m]).map_err(erro_oidl)?))
@@ -213,15 +219,39 @@ impl HudCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x6AFB368300000003,
+            0x6AFB368300010003,
             &pedido[..n],
             &mut saida,
-            0,
+            self.prazo,
         )?;
         if rotulo >> 62 == 0 {
             Ok(Ok(decodifica_ok_hud_3(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(decodifica_err_hud_3(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `sugerir` (ordinal 4).
+    pub fn sugerir(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        texto: &str,
+    ) -> Result<Result<(), HudError>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 328];
+        let n = codifica_hud_4(&mut pedido, &texto).map_err(erro_oidl)?;
+        let mut saida = [0u8; 8];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x6AFB368300010004,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_hud_4(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_hud_4(&saida[..m]).map_err(erro_oidl)?))
         }
     }
 }
@@ -306,6 +336,27 @@ fn decodifica_ok_hud_3(corpo: &[u8]) -> Result<(), Error> {
 }
 
 fn decodifica_err_hud_3(corpo: &[u8]) -> Result<HudError, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = HudError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
+fn codifica_hud_4(saida: &mut [u8], texto: &&str) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 8)?;
+    w.seek(0);
+    w.string((*texto), 320)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_hud_4(corpo: &[u8]) -> Result<(), Error> {
+    let r = Reader::new(corpo, 0)?;
+    let _ = corpo;
+    r.finish()?;
+    Ok(())
+}
+
+fn decodifica_err_hud_4(corpo: &[u8]) -> Result<HudError, Error> {
     let mut r = Reader::new(corpo, 1)?;
     let v = HudError::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
     r.finish()?;

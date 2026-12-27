@@ -8,7 +8,7 @@ restart = "never"
 
 [capabilities]
 needs = ["mem:quota:1MiB", "kernel:debug"]
-provides = ["optimus.ai.Infer@1.0"]
+provides = ["optimus.ai.Infer@1.2"]
 
 [limits]
 max_threads = 1

@@ -9,6 +9,8 @@ use ohud::token::Writer;
 pub const LADO: u16 = 48;
 /// Bytes do maior bloco (a imagem e o cabeçalho).
 pub const MAX: usize = 16 + 48 * 48 * 4;
+/// A sugestão que o `hudcli` manda, no papel da IA (T-877).
+pub const SUGESTAO: &str = "liste meus arquivos modificados hoje";
 /// Os tokens `instantaneo`.
 pub const INSTANTANEOS: [&str; 3] = ["leituras", "discos", "logo"];
 

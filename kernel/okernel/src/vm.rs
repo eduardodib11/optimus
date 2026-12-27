@@ -164,6 +164,9 @@ enum Store {
     /// Faixa física de MMIO (`mem::DEVICE`; T-402): contígua, sem cache,
     /// fora da RAM; nenhum frame é do objeto.
     Device { charge: Charge, base: PhysAddr },
+    /// A imagem do bootfs onde o optboot a deixou (ADR 0096): contígua, em
+    /// RAM que nunca foi do alocador; nenhum frame é do objeto.
+    BootImage { charge: Charge, base: PhysAddr },
 }
 
 /// Conjunto de páginas físicas: zeradas e todas presentes desde a criação
@@ -287,6 +290,33 @@ impl MemoryObject {
         })
     }
 
+    /// Objeto só de leitura sobre a imagem do bootfs, `bytes` a partir de
+    /// `base`, cobrado de `quota` só pelos metadados (ADR 0096). Só o boot o
+    /// cria: quem chama garante que a faixa inteira é a do bootfs, que não
+    /// volta ao alocador e não tem nada além da imagem e de zeros.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] para tamanho ou base desalinhados;
+    /// [`Error::QuotaExceeded`] sem cota.
+    pub fn new_boot_image(
+        quota: &Arc<MemoryQuota>,
+        base: PhysAddr,
+        bytes: u64,
+        platform: &'static dyn Platform,
+    ) -> Result<Self, Error> {
+        let (pages, _, cost) = sized(bytes, 0)?;
+        if !base.0.is_multiple_of(PAGE_SIZE) {
+            return Err(Error::InvalidArgument);
+        }
+        let charge = quota.charge(cost)?;
+        Ok(Self {
+            pages,
+            store: Store::BootImage { charge, base },
+            platform,
+        })
+    }
+
     /// Objeto de `bytes` (múltiplo de 2 MiB, não zero) em blocos da reserva
     /// (ADR 0082), cobrado de `quota` só pelos blocos: os metadados são da
     /// folga do kernel no heap. O objeto só existe depois de zerado; quem
@@ -340,6 +370,13 @@ impl MemoryObject {
         matches!(self.store, Store::Device { .. })
     }
 
+    /// Verdadeiro para a imagem do bootfs: só mapeada para leitura, seja
+    /// qual for a capability.
+    #[must_use]
+    pub const fn is_boot_image(&self) -> bool {
+        matches!(self.store, Store::BootImage { .. })
+    }
+
     /// Verdadeiro para objeto `LAZY`.
     #[must_use]
     pub const fn is_lazy(&self) -> bool {
@@ -360,7 +397,7 @@ impl MemoryObject {
             Store::Eager { frames, .. } => frames.get(usize::try_from(page).ok()?).copied(),
             Store::Lazy(lazy) => lazy.lock().present(page),
             Store::Large { blocks, .. } => large_frame(blocks, page),
-            Store::Device { base, .. } => {
+            Store::Device { base, .. } | Store::BootImage { base, .. } => {
                 (page < self.pages).then(|| PhysAddr(base.0 + page * PAGE_SIZE))
             }
         }
@@ -372,7 +409,8 @@ impl MemoryObject {
         match &self.store {
             Store::Eager { charge, .. }
             | Store::Large { charge, .. }
-            | Store::Device { charge, .. } => charge.bytes(),
+            | Store::Device { charge, .. }
+            | Store::BootImage { charge, .. } => charge.bytes(),
             Store::Lazy(lazy) => lazy.lock().charge.bytes(),
         }
     }
@@ -617,8 +655,9 @@ impl MemoryObject {
                     self.platform.zero_frame(frame);
                 }
             }
-            // Registradores de dispositivo: `mem_op` já recusa.
-            Store::Device { .. } => {}
+            // Registradores de dispositivo e a imagem do bootfs: `mem_op` já
+            // recusa.
+            Store::Device { .. } | Store::BootImage { .. } => {}
         }
     }
 }
@@ -702,7 +741,7 @@ impl Drop for MemoryObject {
             // morre depois deste `Drop`): quem cobrar acha o bloco lá.
             Store::Large { blocks, .. } => self.platform.free_large(blocks),
             // A faixa física não é do objeto: nada volta ao alocador.
-            Store::Device { .. } => {}
+            Store::Device { .. } | Store::BootImage { .. } => {}
         }
     }
 }

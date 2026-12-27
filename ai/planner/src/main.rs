@@ -497,7 +497,7 @@ fn main(start: Start) -> ! {
                     caps: &caps[..n],
                 };
                 let mut saida = [0u8; 16];
-                if let Some(r) = despacha_planner(&mut servico, 0, &entrada, &mut saida, &mut []) {
+                if let Some(r) = despacha_planner(&mut servico, 2, &entrada, &mut saida, &mut []) {
                     let buf = &mut servico.s.buffer;
                     let _ = ipc::responde_corpo(reply, buf, r.rotulo, &saida[..r.corpo], 0);
                 }

@@ -13,6 +13,10 @@ fuzz_target!(|data: &[u8]| {
     let Ok(data) = std::str::from_utf8(data) else {
         return;
     };
+    // Índice hostil: recusa ou codifica sem pânico.
+    if let Ok(t) = Tokenizer::unpack("dbrx", data.as_bytes()) {
+        let _ = t.encode(data, &mut Vec::new());
+    }
     let mut fields = data.split('\n');
     let text = fields.next().unwrap_or_default();
 
@@ -59,4 +63,13 @@ fuzz_target!(|data: &[u8]| {
             assert!(t.control_id(name).is_some());
         }
     }
+
+    // O índice empacotado dá os mesmos ids.
+    let packed = t.pack();
+    let again = Tokenizer::unpack("dbrx", &packed).expect("índice próprio");
+    let mut same = Vec::new();
+    again.encode(text, &mut same).unwrap();
+    let mut ids = Vec::new();
+    t.encode(text, &mut ids).unwrap();
+    assert_eq!(same, ids);
 });

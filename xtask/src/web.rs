@@ -5,6 +5,9 @@
 use super::*;
 use displayd::faixa::Kind;
 
+/// O `netd` já resolve pelo DNS seguro. A primeira resposta espera por ele: o
+/// prazo do `web.fetch` corre a partir dela, e sob TCG o enlace pode levar mais.
+const LINK_UP: &str = "netd: dns: enlace seguro ";
 /// Linha do cliente a cada confirmação aberta.
 const ASKED: &str = "fetch-teste: pergunta aberta";
 /// As URLs que o cliente pede para buscar, na ordem das perguntas.
@@ -63,8 +66,7 @@ const SERVICES: [&str; 19] = [
     "policyd",
 ];
 
-/// No bootfs do cenário, só o essencial: o `fetchd` ainda não cabe na imagem
-/// de sempre (entra com o `ai-exec`, T-846).
+/// No bootfs do cenário, só o essencial.
 pub(super) fn manifests(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     if bootfs != Bootfs::Web {
         return;
@@ -93,7 +95,7 @@ impl Walk {
         };
         let text = String::from_utf8_lossy(raw);
         let open = text.matches(ASKED).count() > self.answered;
-        if shot.is_some() || !text.contains(KEY_READY) || !open {
+        if shot.is_some() || !text.contains(KEY_READY) || !text.contains(LINK_UP) || !open {
             return;
         }
         let summary = format!("Buscar na internet: \"{url}\". Origem: você. Risco R2.");

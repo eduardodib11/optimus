@@ -1,9 +1,10 @@
 //! `timed` como serviço (T-358; ADR 0037): sobe pelo `svcmgr`, pega o
 //! endpoint de `optimus.time.Clock@1` no descritor, avisa `ready` e atende
-//! `now()` com a hora do boot ([`timed::Clock::from_boot`]).
+//! `now()` com a hora do boot, se ela passar do piso da imagem
+//! ([`timed::Clock::from_image_boot`], ADR 0095).
 //!
 //! Ao subir, registra a hora do RTC que o `optboot` leu (T-515), para o
-//! cenário de integração conferir com a hora do QEMU.
+//! cenário de integração conferir com a hora do QEMU, ou por que a recusou.
 //!
 //! `now()` (método 0) responde as palavras `[unix_ns, mono_ns,
 //! uncertainty_ns, synced]`. O `set()` e o `Admin@1` vêm com o `connect`
@@ -22,6 +23,10 @@ ostd::entry!(main);
 
 /// `kind` das capabilities de origem do kernel no descritor (ADR 0034).
 const KIND_KERNEL: u8 = 5;
+
+/// Data do commit de que a imagem saiu, em s Unix, gravada pelo `xtask`
+/// (ADR 0095, item 1). Sem ela nenhuma hora do RTC vale.
+const IMAGE_UNIX: Option<&str> = option_env!("OPTIMUS_IMAGE_UNIX");
 
 fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
@@ -75,16 +80,25 @@ fn main(start: Start) -> ! {
     let Some(ep) = s.boot.provided(clock_id()).map(Handle::from_raw) else {
         ostd::thread::exit()
     };
-    let clock = match ostd::time::boot_wall() {
-        Ok(Some((wall, at))) => timed::Clock::from_boot(wall, at, true),
-        _ => timed::Clock::from_boot(0, 0, false),
+    let image = IMAGE_UNIX.and_then(|s| s.parse().ok());
+    let rtc = ostd::time::boot_wall().ok().flatten();
+    let clock = match rtc {
+        Some((wall, at)) => timed::Clock::from_image_boot(wall, at, image),
+        None => timed::Clock::from_boot(0, 0, false),
     };
-    match clock.now(ostd::time::now_ns()) {
-        Ok(t) => ostd::debug::print_fmt(format_args!(
+    match (clock.now(ostd::time::now_ns()), rtc) {
+        (Ok(t), _) => ostd::debug::print_fmt(format_args!(
             "timed: hora do RTC em {} s (Unix)",
             t.unix_ns / 1_000_000_000
         )),
-        Err(_) => ostd::debug::print("timed: sem hora do RTC"),
+        (Err(_), None) => ostd::debug::print("timed: sem hora do RTC"),
+        (Err(_), Some(_)) if image.is_none() => {
+            ostd::debug::print("timed: imagem sem data, RTC ignorado");
+        }
+        (Err(_), Some((wall, _))) => ostd::debug::print_fmt(format_args!(
+            "timed: RTC antes da imagem: {} s",
+            wall / 1_000_000_000
+        )),
     }
     if s.ready().is_ok() {
         let _ = serve(ep, quota, &clock);
