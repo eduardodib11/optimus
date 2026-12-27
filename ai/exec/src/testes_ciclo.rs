@@ -1343,6 +1343,21 @@ fn desfazer_pergunta_e_volta_um_pedido_por_vez() {
     m.volta = Volta::Sumiu;
     assert!(desfaz(&mut c, &mut m).contains("não está mais guardado"));
     assert_eq!(m.desfeitos, [102, 101]);
+    // Cada volta tentada fica no `auditd`; o "Não" não (T-892).
+    let voltas: Vec<_> = m
+        .registros
+        .iter()
+        .filter(|r| r.0 == "files.undo")
+        .map(|r| (r.1, r.2))
+        .collect();
+    let id = |n: u64| optcrypt::blake3::hash(&n.to_le_bytes());
+    assert_eq!(
+        voltas,
+        [
+            (id(102), auditd::acoes::Fim::Feito),
+            (id(101), auditd::acoes::Fim::Falhou(2))
+        ]
+    );
     assert!(desfaz(&mut c, &mut m).starts_with("Não há ação"));
 }
 
