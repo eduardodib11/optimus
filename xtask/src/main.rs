@@ -430,7 +430,7 @@ impl Bootfs {
             Self::Pressure | Self::Pages => (&["memcli"], &[]),
             Self::Files | Self::FilesPressure | Self::FilesChaos => (&["fscli"], &[]),
             // Os manifestos entram por `manifests`.
-            Self::Memory => (&["ai-memory", "memoria-teste"], &[]),
+            Self::Memory => (&["ai-memory", "memoria-teste", "embed-teste"], &[]),
             Self::Ai => (
                 &[
                     "oie-roteiro",
@@ -1014,6 +1014,12 @@ fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     };
     inputs.extend(client.map(|f| root().join(f)));
     if bootfs == Bootfs::Memory {
+        // Quem serve o `Embed@1` é o de mentira (T-849).
+        inputs.retain(|p| {
+            !["oied", "modeld"]
+                .iter()
+                .any(|s| p.ends_with(format!("{s}/manifest.toml")))
+        });
         inputs.extend(memoria::MANIFESTS.map(|m| root().join("ai").join(m)));
     }
 }

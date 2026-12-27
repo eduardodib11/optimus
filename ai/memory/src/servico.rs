@@ -2,6 +2,7 @@
 //! `ai-exec` (ferramentas e episódica), e `optimus.ai.Recall@1`, do
 //! planejador. O `main` só recebe, resgata e devolve.
 
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use oai::itens;
@@ -10,6 +11,7 @@ use crate::fio::{
     self, Contexto, Despacho, Entrada, MemoryError, MemoryItem, MemoryKind, MemoryPage, Origin,
 };
 use crate::formato::Item;
+use crate::hnsw::Vetor;
 use crate::{Disco, Erro, Memoria, corta};
 
 /// Itens de uma página de `list` e `search` (`vec<MemoryItem, 3>`).
@@ -48,6 +50,8 @@ fn no_fio(i: &Item) -> MemoryItem<'_> {
 struct Leitura<'m, D: Disco> {
     memoria: &'m Memoria<D>,
     pagina: Vec<MemoryItem<'m>>,
+    /// O vetor da consulta, para a busca por significado.
+    vetor: Option<&'m Vetor>,
 }
 
 impl<'m, D: Disco> Leitura<'m, D> {
@@ -72,7 +76,7 @@ impl<D: Disco> fio::Memory for Leitura<'_, D> {
         query: &str,
         cursor: u64,
     ) -> Result<MemoryPage<'_>, MemoryError> {
-        let mut achados = self.memoria.procura(query);
+        let mut achados = self.memoria.procura(query, self.vetor);
         achados.truncate(ACHADOS);
         Ok(self.pagina(&achados, cursor))
     }
@@ -133,6 +137,43 @@ impl<D: Disco> fio::Memory for Escrita<'_, D> {
     }
 }
 
+/// Guarda a consulta de um `search`, sem atender nada.
+#[derive(Default)]
+struct Consulta(Option<String>);
+
+impl fio::Memory for Consulta {
+    fn search(&mut self, _: &Contexto, query: &str, _: u64) -> Result<MemoryPage<'_>, MemoryError> {
+        self.0 = Some(query.to_string());
+        Err(MemoryError::Denied)
+    }
+    fn list(&mut self, _: &Contexto, _: u64) -> Result<MemoryPage<'_>, MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn save(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<u64, MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn forget(&mut self, _: &Contexto, _: u64, _: u64) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+    fn record(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<(), MemoryError> {
+        Err(MemoryError::Denied)
+    }
+}
+
+/// O texto que a chamada procura, se ela é um `search`: quem tem o
+/// codificador faz o vetor dele antes de [`atende`].
+#[must_use]
+pub fn consulta(chamada: &Entrada<'_>) -> Option<String> {
+    // `search` é o primeiro método.
+    if chamada.rotulo & 0xFFFF != 0 {
+        return None;
+    }
+    let mut c = Consulta::default();
+    let mut saida = [0; 16];
+    let _ = fio::despacha_memory(&mut c, 0, chamada, &mut saida, &mut []);
+    c.0
+}
+
 /// Atende uma chamada de `Memory@1`; `None` se não há resposta. `resgatada`
 /// é a autorização que o `policyd` aceitou para esta chamada: sem ela, `forget`
 /// é negado.
@@ -140,6 +181,7 @@ pub fn atende<D: Disco>(
     memoria: &mut Memoria<D>,
     agora: i64,
     resgatada: Option<u64>,
+    vetor: Option<&Vetor>,
     chamada: &Entrada<'_>,
     saida: &mut [u8],
 ) -> Option<Despacho> {
@@ -150,6 +192,7 @@ pub fn atende<D: Disco>(
         let mut s = Leitura {
             memoria,
             pagina: Vec::new(),
+            vetor,
         };
         return fio::despacha_memory(&mut s, 0, chamada, saida, &mut []);
     }
@@ -193,10 +236,11 @@ impl fio::Memory for Fechada {
 pub fn lembra<D: Disco>(
     memoria: &Memoria<D>,
     consulta: &str,
+    vetor: Option<&Vetor>,
     maximo: u8,
     capacidade: usize,
 ) -> (Vec<u8>, u32, u32) {
-    let (achados, externos) = memoria.lembra(consulta, usize::from(maximo));
+    let (achados, externos) = memoria.lembra(consulta, vetor, usize::from(maximo));
     let mut bytes = alloc::vec![0; capacidade];
     let (mut fim, mut n) = (0, 0);
     for i in achados {

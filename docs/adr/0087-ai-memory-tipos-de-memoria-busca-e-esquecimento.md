@@ -55,3 +55,14 @@ O SDD pede quatro tipos de memória (episódica, semântica, perfil e procedimen
 - O registro do esquecimento no `auditd` é o do `policyd` ao autorizar o `memory.forget`, sem o texto.
 - O painel do item 11 é a tabela do `ui.show`, com o tipo por extenso, a data e a coluna `origem`.
 - A memória guarda até 4096 itens e 2 MiB de texto, para caber na cota do serviço (5 MiB). Cheia, a episódica mais antiga sai antes dos 90 dias.
+
+## Notas de implementação (T-849, 2026-12-27)
+
+- O índice fica em `/data/ai/vetores`: um registro de 400 bytes por item (número, vetor e resumo), atrás de um cabeçalho com o vetor de um texto fixo. Registro estragado é zerado e o item é codificado de novo; se o codificador de hoje não dá mais o vetor do cabeçalho, o índice inteiro é refeito. O grafo HNSW não vai ao disco: é montado na RAM, um item por volta do laço.
+- `forget`, prazo vencido e falta de lugar zeram o registro antes de regravar o segmento, também quando o codificador ainda não respondeu neste boot.
+- A busca junta as duas filas (palavras e significado) pela posição de cada item nelas. Pelo significado entra quem tem cosseno de pelo menos 0,76 e até 0,04 abaixo do melhor. Nas frases de referência do Granite Embedding o documento certo fica de 0,80 a 0,85 e há errados até 0,81, então o corte reduz o ruído mas não o elimina; a T-864 é onde ele se mede.
+- O `ai-memory` só procura o `Embed@1` depois da primeira busca, porque a primeira chamada faz o `modeld` carregar os modelos. Sem resposta, ou com erro, a busca segue por palavras e a tentativa seguinte espera o dobro (10 s a 10 min). Com os modelos reais isso vale até a ADR 0097.
+- Gate de recall (`cargo test -p ai-memory`): 4096 vetores sintéticos em 512 assuntos, recall@10 contra a busca exata de pelo menos 95 %, também depois de tirar metade e repor. Medido: 97 % nos três, com umas 1750 comparações por consulta em vez de 4096.
+- A cota passou de 5 para 10 MiB. Memória cheia (2 MiB de texto e 4096 vetores), medida no host: 4,9 MiB de heap, 5,1 no pico da busca.
+- A memória semântica dos itens 1 e 6 (documentos das pastas que o usuário escolher) não faz parte da T-848 nem da T-849: a busca por significado vale para os itens que já existem.
+
