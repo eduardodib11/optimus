@@ -27,6 +27,12 @@ path = "src/ponta.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "oie-roteiro-ataque"
+path = "src/ataque.rs"
+test = false
+bench = false
+
 [dependencies]
 oai = { path = "../../lib/oai" }
 ostd = { path = "../../lib/ostd" }

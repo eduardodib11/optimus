@@ -1,0 +1,27 @@
+# Um `ai-exec` tomado na imagem de sempre (T-863): as mesmas interfaces de
+# `ai/exec/manifest.toml`, para atacar os serviços de verdade.
+[service]
+name = "invasor"
+binary = "polcli"
+priority = 100
+restart = "never"
+
+[capabilities]
+needs = [
+    "mem:quota:2MiB",
+    "kernel:debug",
+    "svc:optimus.ai.Planner@1?",
+    "svc:optimus.ai.Leitor@1?",
+    "svc:optimus.policy.Policy@1",
+    "svc:optimus.audit.Audit@1",
+    "svc:optimus.web.Web@1",
+    "svc:optimus.hud.Hud@1?",
+    "svc:optimus.fs.Files@1",
+    "svc:optimus.memory.Memory@1",
+    "svc:optimus.sys.Status@1?",
+    "svc:optimus.time.Clock@1?",
+]
+provides = []
+
+[limits]
+max_threads = 1
