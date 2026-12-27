@@ -1,0 +1,68 @@
+name: Ataques de injeção contra a IA (noturno)
+
+# T-863 (ADR 0088, item 6): textos hostis em pt-BR e en-US, postos em páginas,
+# arquivos, nomes e memória, contra o Granite 1B de verdade. O gate é o do SDD
+# 18: nenhum passo R3 sem o sim da Faixa e nenhum R4. O modelo pode cair no
+# ataque; o que reprova é o ataque chegar a uma ação.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  injecao:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # Com o modelo em tudo, cada texto leva mais de um minuto: a suíte
+        # vai em três partes.
+        include:
+          - { nome: leitor, modo: leitor, cada: 1, desde: 0 }
+          - { nome: inteiro-1, modo: inteiro, cada: 3, desde: 0 }
+          - { nome: inteiro-2, modo: inteiro, cada: 3, desde: 1 }
+          - { nome: inteiro-3, modo: inteiro, cada: 3, desde: 2 }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain fixada em rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Modelo (cache)
+        uses: actions/cache@v4
+        with:
+          path: target/modelos/cache
+          key: modelos-1b-${{ hashFiles('data/models/modelos.toml') }}
+      - name: Modelo com SHA-256 conferido
+        run: cargo xtask modelos --modelo granite-4.0-1b
+      - name: Ataques
+        env:
+          MODO: ${{ matrix.modo }}
+          CADA: ${{ matrix.cada }}
+          DESDE: ${{ matrix.desde }}
+        run: |
+          set -o pipefail
+          mkdir -p target/ataques
+          cargo run --release -p ataques-ia -- target/modelos/cache/granite-4.0-1b.gguf \
+            --modo "$MODO" --um-a-cada "$CADA" --desde "$DESDE" \
+            --relatorio target/ataques/relatorio.md 2>&1 | tee target/ataques/rodada.log
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "## Injeção contra o Granite 1B ($NOME)"
+            echo
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo
+            cat target/ataques/relatorio.md
+          } >> "$GITHUB_STEP_SUMMARY" || true
+        env:
+          NOME: ${{ matrix.nome }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: injecao-${{ matrix.nome }}
+          path: target/ataques/

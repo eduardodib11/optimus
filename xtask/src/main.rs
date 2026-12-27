@@ -218,6 +218,7 @@ const HOST_TESTED: &[&str] = &[
     "router-treino",
     "bancada-ia",
     "qualidade-ia",
+    "ataques-ia",
     "ai-reader",
     "fetchd",
 ];
