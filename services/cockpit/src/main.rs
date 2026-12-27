@@ -380,6 +380,7 @@ fn assimilar(
 struct Animacao {
     proximo: u64,
     anterior: u64,
+    adiado: bool,
     relatou: bool,
     quadros: u32,
     desenhos: u64,
@@ -388,12 +389,17 @@ struct Animacao {
 }
 
 impl Animacao {
-    /// Depois de um quadro inteiro, entregue em `agora`, a animação espera um
-    /// período do `displayd`: apresentada logo em seguida, ela ficaria parada
-    /// até a vez seguinte, segurando o laço, e passaria do orçamento de
-    /// 33,3 ms (T-893).
-    fn adiar(&mut self, agora: u64) {
-        self.proximo = self.proximo.max(agora.saturating_add(movimento::RAPIDO_NS));
+    /// Depois de um quadro inteiro, desenhado a partir de `inicio` e entregue
+    /// em `agora`, a animação espera um período do `displayd`: apresentada
+    /// logo em seguida, ela ficaria parada até a vez seguinte, segurando o
+    /// laço, e passaria do orçamento de 33,3 ms (T-893). Só se o quadro foi
+    /// rápido e uma vez entre dois de animação: com quadros inteiros lentos
+    /// ou seguidos, adiar deixaria a animação rara ou sem sair nunca.
+    fn adiar(&mut self, inicio: u64, agora: u64) {
+        if !self.adiado && agora.saturating_sub(inicio) < movimento::LENTO_NS {
+            self.proximo = self.proximo.max(agora.saturating_add(movimento::RAPIDO_NS));
+            self.adiado = true;
+        }
     }
 
     /// Se for a hora, anima e apresenta a área que se mexe. A máquina de um
@@ -411,6 +417,7 @@ impl Animacao {
         if agora < self.proximo {
             return Some(());
         }
+        self.adiado = false;
         let ocioso = agora.saturating_sub(ultima);
         // O pedido só é perguntado se, sem ele, algo se mexeria.
         cockpit.movimento.pedido_aberto = false;
@@ -553,7 +560,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
                 let pixels = tela.mini(&e, cockpit.recolhido)?;
                 display.mostrar(s, &mut overlay, (w, mini_a, Role::Overlay), pixels)?;
             }
-            animacao.adiar(now_ns());
+            animacao.adiar(inicio, now_ns());
             let nome = cockpit.modo.nome();
             ostd::debug::print_fmt(format_args!("cockpit: {nome} {}", e.linha()));
             // Medidas do `cargo xtask bench-cockpit` (T-743).
