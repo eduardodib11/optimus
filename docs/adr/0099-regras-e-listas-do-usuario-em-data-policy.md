@@ -1,6 +1,6 @@
 # ADR 0099: regras e listas do usuário em `/data/policy`
 
-- Status: proposta (espera a decisão do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-27)
 - Data: 2026-12-26
 - Origem: T-883; pendência da T-835 e da T-816
 - Relaciona-se com: ADR 0083 (pastas por capability), 0086 (itens 5 a 7), 0090 (item 5)
