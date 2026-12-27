@@ -92,52 +92,56 @@ struct Wire<'a> {
 
 impl Sink for Wire<'_> {
     fn append(&mut self, r: &Record<'_>, at: u64) -> bool {
-        let Some(ep) = auditor(self.session, self.ep) else {
-            // Só na imagem de teste sem o `auditd` a serial faz as vezes dele.
-            if TESTE {
-                ostd::debug::print_fmt(format_args!("policyd: {:?} {:?}", r.verdict, r.tool));
-            }
-            return TESTE;
-        };
-        let (verdict, reason) = match r.verdict {
-            Verdict::Free => (audit_cliente::Verdict::Free, 0),
-            Verdict::Asked => (audit_cliente::Verdict::Asked, 0),
-            Verdict::Granted => (audit_cliente::Verdict::Granted, 0),
-            Verdict::Denied(d) => (audit_cliente::Verdict::Denied, d as u8),
-            Verdict::Misused => (audit_cliente::Verdict::Misused, 0),
-        };
-        let mut end = r.tool.len().min(63);
-        while !r.tool.is_char_boundary(end) {
-            end -= 1;
-        }
-        let client = AuditCliente {
-            ep,
-            prazo: ostd::time::now_ns().saturating_add(AUDIT_NS),
-        };
-        let answer = client.append(
-            &mut self.session.buffer,
-            at,
-            r.caller,
-            r.request,
-            &r.tool[..end],
-            verdict,
-            reason,
-            r.labels.bits(),
-            &r.hash,
-            r.summary,
-        );
-        match answer {
-            Ok(done) => done.is_ok(),
-            // Sem resposta, o endpoint pode ser de uma instância morta.
-            Err(e) => {
-                if e != Error::TimedOut
-                    && let Some(old) = self.ep.take()
-                {
-                    let _ = ostd::cap::delete(old);
+        // A segunda volta é para um `auditd` que reiniciou: a ligação velha
+        // foi revogada e o registro não saiu (T-862).
+        for _ in 0..2 {
+            let Some(ep) = auditor(self.session, self.ep) else {
+                // Só na imagem de teste sem o `auditd` a serial faz as vezes dele.
+                if TESTE {
+                    ostd::debug::print_fmt(format_args!("policyd: {:?} {:?}", r.verdict, r.tool));
                 }
-                false
+                return TESTE;
+            };
+            let (verdict, reason) = match r.verdict {
+                Verdict::Free => (audit_cliente::Verdict::Free, 0),
+                Verdict::Asked => (audit_cliente::Verdict::Asked, 0),
+                Verdict::Granted => (audit_cliente::Verdict::Granted, 0),
+                Verdict::Denied(d) => (audit_cliente::Verdict::Denied, d as u8),
+                Verdict::Misused => (audit_cliente::Verdict::Misused, 0),
+            };
+            let mut end = r.tool.len().min(63);
+            while !r.tool.is_char_boundary(end) {
+                end -= 1;
+            }
+            let client = AuditCliente {
+                ep,
+                prazo: ostd::time::now_ns().saturating_add(AUDIT_NS),
+            };
+            let answer = client.append(
+                &mut self.session.buffer,
+                at,
+                r.caller,
+                r.request,
+                &r.tool[..end],
+                verdict,
+                reason,
+                r.labels.bits(),
+                &r.hash,
+                r.summary,
+            );
+            match answer {
+                Ok(done) => return done.is_ok(),
+                // `auditd` vivo e lento: não se sabe se gravou.
+                Err(Error::TimedOut) => return false,
+                // O endpoint pode ser de uma instância morta.
+                Err(_) => {
+                    if let Some(old) = self.ep.take() {
+                        let _ = ostd::cap::delete(old);
+                    }
+                }
             }
         }
+        false
     }
 }
 

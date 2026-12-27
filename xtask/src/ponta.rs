@@ -142,12 +142,12 @@ pub(super) struct Walk {
     confirmou: bool,
 }
 
-fn tecla(monitor: &Path, key: &str, pausa: u64) {
+pub(super) fn tecla(monitor: &Path, key: &str, pausa: u64) {
     monitor_command(monitor, &format!("sendkey {key}"));
     thread::sleep(Duration::from_millis(pausa));
 }
 
-fn digita(monitor: &Path, texto: &str) {
+pub(super) fn digita(monitor: &Path, texto: &str) {
     // A Conversa: o passo anterior deixou o Cockpit na Tarefa.
     tecla(monitor, "f2", 500);
     for c in texto.chars() {
@@ -234,10 +234,9 @@ impl Walk {
     }
 }
 
-/// Um boot com os cinco casos, em ordem.
-pub(super) fn scenario(opts: &Options) -> Result {
-    let _tls = HostTls::start()?;
-    let plain = Options {
+/// A máquina do cenário.
+pub(super) fn options(opts: &Options) -> Options {
+    Options {
         bootfs: Bootfs::Ponta,
         // Sem teclado virtio: as teclas vão pelo PS/2.
         devices: vec![
@@ -255,7 +254,13 @@ pub(super) fn scenario(opts: &Options) -> Result {
         // A janela do T-861: menos que os 20 min que o kernel dá ao `root`.
         window: Some(900_000),
         ..net_options(opts)
-    };
+    }
+}
+
+/// Um boot com os cinco casos, em ordem.
+pub(super) fn scenario(opts: &Options) -> Result {
+    let _tls = HostTls::start()?;
+    let plain = options(opts);
     build_test(&plain)?;
     let sc = Scenario {
         name: "IA de ponta a ponta: os cinco casos do M8",

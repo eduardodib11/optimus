@@ -23,6 +23,7 @@ mod bench;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
+mod caos_ia;
 mod conversa;
 mod converter;
 mod cotas;
@@ -388,6 +389,8 @@ enum Bootfs {
     /// Os cinco casos do M8 (T-861): a imagem de sempre com o dublê do `oie`,
     /// o volume, a rede e o `vigia`.
     Ponta,
+    /// Caos do AI Core (T-862): como `Ponta`, com o `vigia-caos`.
+    CaosIa,
 }
 
 impl Bootfs {
@@ -487,6 +490,20 @@ impl Bootfs {
             Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
+            Self::CaosIa => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                    "oie-roteiro-ponta",
+                    "vigia-caos",
+                ],
+                &[],
+            ),
             Self::Ponta => (
                 &[
                     "cockpit",
@@ -652,7 +669,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "ponta" | "all" => {
+            | "ai" | "ponta" | "caos-ia" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -1044,6 +1061,16 @@ fn com_volume(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
     }
 }
 
+/// O que os cenários com módulo próprio trocam nos manifestos.
+fn manifests_dos_cenarios(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
+    if bootfs == Bootfs::Cockpit {
+        inputs.push(root().join("services/hudcli/teste.toml"));
+    }
+    web::manifests(inputs, bootfs);
+    ponta::manifests(inputs, bootfs);
+    caos_ia::manifests(inputs, bootfs);
+}
+
 /// Compila os `services/*/manifest.toml` com `tools/mkmanifest` (ADR 0034) e
 /// devolve os pares `manifest/<nome>.oman=<arquivo>` para o bootfs. Um grafo
 /// com ciclo ou dependência sem provedor faz o build falhar aqui.
@@ -1062,14 +1089,17 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     // Com ele vão o roteador e o executor (T-846).
     if matches!(
         bootfs,
-        Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Ponta
+        Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Ponta | Bootfs::CaosIa
     ) {
         let ai = |m| root().join("ai").join(m);
         inputs.extend(["router/manifest.toml", "exec/manifest.toml"].map(ai));
     } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Ponta) {
+    if matches!(
+        bootfs,
+        Bootfs::Default | Bootfs::Cockpit | Bootfs::Ponta | Bootfs::CaosIa
+    ) {
         inputs.extend(OUTROS_DE_IA.map(|m| root().join("ai").join(m)));
     }
     if bootfs == Bootfs::Conversa {
@@ -1115,16 +1145,12 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::NoPolicy) {
         inputs.retain(|p| !p.ends_with("auditd/manifest.toml"));
     }
-    if bootfs == Bootfs::Cockpit {
-        inputs.push(root().join("services/hudcli/teste.toml"));
-    }
     if bootfs == Bootfs::Oie {
         so_os_servicos(&mut inputs, SERVICOS_OIE);
         inputs.push(root().join("ai/oie-teste/real.toml"));
     }
     so_o_essencial(&mut inputs, bootfs);
-    web::manifests(&mut inputs, bootfs);
-    ponta::manifests(&mut inputs, bootfs);
+    manifests_dos_cenarios(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
         so_os_servicos(&mut inputs, SERVICOS_ARQUIVOS);
         inputs.push(root().join("services/keyd/console.toml"));
@@ -1574,6 +1600,9 @@ static CONSOLE_MODE: AtomicU8 = AtomicU8::new(0);
 /// Como o modo 3, mas só depois de o `arquivista` falar com o volume trancado
 /// (T-845).
 const CONSOLE_GATED: u8 = 6;
+/// Pede ao [`ConsoleFeed`] que digite a senha outra vez: um `optfs` que
+/// reiniciou a pede de novo (T-862).
+static CONSOLE_AGAIN: AtomicBool = AtomicBool::new(false);
 /// Senha de teste: não pode aparecer na serial nem ser repetida no console.
 const TEST_PASSWORD: &str = "senha-de-teste";
 
@@ -1600,6 +1629,12 @@ impl ConsoleFeed {
     /// largue ligado sem domínio vira falta de DMA.
     fn step(&mut self, serial: &str) {
         let mode = CONSOLE_MODE.load(Ordering::SeqCst);
+        if let Some(c) = self.conn.as_mut()
+            && CONSOLE_AGAIN.swap(false, Ordering::SeqCst)
+            && c.write_all(FS_INPUT.as_bytes()).is_err()
+        {
+            println!("xtask: não consegui digitar a senha outra vez");
+        }
         if self.enabled
             && !self.sent
             && (mode != CONSOLE_GATED || serial.contains("arq: "))
@@ -2560,6 +2595,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut web_walk = web::Walk::default();
     // Os cinco casos do M8 (T-861).
     let mut ponta_walk = ponta::Walk::default();
+    let mut caos_ia_walk = caos_ia::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2617,6 +2653,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Ponta => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::CaosIa => caos_ia_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2634,6 +2671,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 | Bootfs::Arquivos
                 | Bootfs::Web
                 | Bootfs::Ponta
+                | Bootfs::CaosIa
         );
         let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
@@ -4813,6 +4851,9 @@ fn test(opts: &Options) -> Result {
     }
     if opts.suite == "ponta" {
         ponta::scenario(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "caos-ia" | "ai" | "all") {
+        caos_ia::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
         memoria::run(opts)?;
