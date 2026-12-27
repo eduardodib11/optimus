@@ -1,6 +1,6 @@
 # ADR 0097: Páginas grandes por perfil da máquina
 
-- Status: proposta (espera a decisão do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-27)
 - Data: 2026-12-26
 - Origem: T-890 (SDD v1.0, seções 12.12 e 15.2)
 - Relaciona-se com: ADR 0034 (manifesto), 0082 (altera o item 6 da decisão), 0084, 0087, 0088
@@ -44,3 +44,22 @@ No Lite a segunda parte já era esperada: a ADR 0087, item 8, deixa só a busca 
 - Uma máquina entre dois perfis fica com o de baixo, e parte da RAM sobra. A de 1 GiB fica com o do Lite.
 - `mem:quota` continua com um valor só. Se o modelo de 3B pedir mais memória comum ao `oie`, isso aparece na medida da implementação.
 - A frase "no máximo um por serviço" das notas da ADR 0082 deixa de valer.
+
+## Notas da implementação (T-890, 2026-12-27)
+
+- **O `oie` no Básico pede 1.792 MiB, não 1.360.** A reserva de uma máquina de
+  4 GiB mede 3.862 MiB no QEMU q35, e a soma de 3.616 cabia nela: o Médio
+  nunca era escolhido e o 3B ia para 4 GiB. Com 4.048 MiB de soma o Básico
+  não cabe em 4 GiB, porque a reserva ali não passa de 4.096 menos os 192 que
+  ficam de fora. A sobra fica parada na reserva, que não serve a mais nada.
+- **Reserva medida:** 8 GiB dão 7.946 MiB. O `cargo xtask test pressure` parte
+  a imagem de sempre com 512 MiB, 4 GiB e 8 GiB e confere o perfil de cada uma.
+- **Como o `svcmgr` sabe se cabe.** Faz o `SPLIT` de uma cota do tamanho da
+  soma e a apaga em seguida: nenhuma syscall nova.
+- **Uma máquina de 2 GiB fica com o Médio**, porque a soma dele (1.772 MiB)
+  cabe na reserva. A regra do item 2 vale sobre o "fica com o de baixo" das
+  consequências, que se aplica a quem não cobre a soma do perfil de cima.
+- **`mem:quota` do `modeld`:** de 4 para 6 MiB. Com 4 o serviço caía por falta
+  de memória no meio da carga do 3B; a T-866 mediu no host dois segmentos de
+  heap, além do binário, da pilha e do anel. A carga inteira do 3B com este
+  valor ainda não foi vista no QEMU: é o `bench-ai` do Básico que a mostra.

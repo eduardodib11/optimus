@@ -29,7 +29,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use kabi::{Badge, Error as KError, Handle, Rights};
-use oman::{NeedKind, Oman};
+use oman::{Need, NeedKind, Oman, Profile};
 
 /// `CapDesc.kind` do canal de controle.
 pub const KIND_CONTROL: u8 = 0;
@@ -272,6 +272,8 @@ enum Step {
 /// O corretor: manifestos, gerações e raízes dos endpoints.
 pub struct Broker {
     svcs: Vec<Entry>,
+    /// O perfil de páginas grandes da máquina (ADR 0097).
+    profile: Profile,
 }
 
 impl Broker {
@@ -302,7 +304,39 @@ impl Broker {
                 roots: Vec::new(),
             });
         }
-        Ok(Self { svcs })
+        Ok(Self {
+            svcs,
+            profile: Profile::Lite,
+        })
+    }
+
+    /// Escolhe o perfil de páginas grandes da máquina, o mais alto cuja
+    /// soma nos manifestos `fits` diz caber na reserva (ADR 0097, item 2), e
+    /// devolve com ele a soma, em bytes. Se nenhum cabe, fica o Lite, e cada
+    /// serviço recebe ou não a sua parte.
+    pub fn choose_profile(&mut self, mut fits: impl FnMut(u64) -> bool) -> (Profile, u64) {
+        let sum = |p| {
+            self.svcs
+                .iter()
+                .filter_map(|e| e.manifest.pages(p))
+                .fold(0u64, |acc, (_, n)| acc.saturating_add(n.value))
+        };
+        let chosen = Profile::ALL
+            .into_iter()
+            .skip(1)
+            .rev()
+            .map(|p| (p, sum(p)))
+            .find(|&(_, bytes)| bytes != 0 && fits(bytes))
+            .unwrap_or_else(|| (Profile::Lite, sum(Profile::Lite)));
+        self.profile = chosen.0;
+        chosen
+    }
+
+    /// A necessidade `mem:pages:` de `id` no perfil da máquina.
+    #[must_use]
+    pub fn pages(&self, id: u32) -> Option<&Need> {
+        let (_, need) = self.manifest(id)?.pages(self.profile)?;
+        Some(need)
     }
 
     /// Manifesto do serviço `id`.
@@ -493,9 +527,12 @@ impl Broker {
             0,
         ));
         let mut count = 0;
+        // Das `mem:pages:`, só a do perfil da máquina vale.
+        let pages = e.manifest.pages(self.profile).map(|(i, _)| i);
         for (i, need) in e.manifest.needs.iter().enumerate() {
             let index = u16::try_from(i).map_err(|_| DeliverError::NotSupported)?;
             match need.kind {
+                NeedKind::Mem if need.is_pages() && pages != Some(i) => {}
                 NeedKind::Mem if need.is_pages() => match quotas.pages {
                     Some(q) => steps.push(mint(q, QUOTA_RIGHTS, 0, KIND_MEM, index, 0)),
                     None if need.optional => {}
