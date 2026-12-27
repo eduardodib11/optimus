@@ -388,6 +388,14 @@ struct Animacao {
 }
 
 impl Animacao {
+    /// Depois de um quadro inteiro, entregue em `agora`, a animação espera um
+    /// período do `displayd`: apresentada logo em seguida, ela ficaria parada
+    /// até a vez seguinte, segurando o laço, e passaria do orçamento de
+    /// 33,3 ms (T-893).
+    fn adiar(&mut self, agora: u64) {
+        self.proximo = self.proximo.max(agora.saturating_add(movimento::RAPIDO_NS));
+    }
+
     /// Se for a hora, anima e apresenta a área que se mexe. A máquina de um
     /// núcleo só é o Lite.
     fn passo(
@@ -545,6 +553,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
                 let pixels = tela.mini(&e, cockpit.recolhido)?;
                 display.mostrar(s, &mut overlay, (w, mini_a, Role::Overlay), pixels)?;
             }
+            animacao.adiar(now_ns());
             let nome = cockpit.modo.nome();
             ostd::debug::print_fmt(format_args!("cockpit: {nome} {}", e.linha()));
             // Medidas do `cargo xtask bench-cockpit` (T-743).

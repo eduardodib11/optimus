@@ -282,6 +282,8 @@ struct Custo {
     entrega: Option<u64>,
     /// Da animação, se houve: desenho médio, menor entrega e pior quadro.
     animacao: Option<(u64, u64, u64)>,
+    /// Se animou sem pedido em curso.
+    animou_parado: bool,
     /// Segmentos de 2 MiB de heap.
     heap_cockpit: u64,
     heap_displayd: u64,
@@ -294,8 +296,13 @@ fn custo(serial: &str) -> Custo {
             .filter_map(|n| n.parse().ok())
             .collect()
     };
+    let mut ocupado = false;
     for l in serial.lines() {
-        if let Some((_, r)) = l.split_once("cockpit: quadro ") {
+        if l.contains("cockpit: pedido ") && l.ends_with(" enviado") {
+            ocupado = true;
+        } else if l.contains("cockpit: fim ") {
+            ocupado = false;
+        } else if let Some((_, r)) = l.split_once("cockpit: quadro ") {
             let (modo, r) = r.split_once(' ').unwrap_or_default();
             if let [desenho, entrega, heap] = numeros(r)[..] {
                 c.heap_cockpit = c.heap_cockpit.max(heap);
@@ -311,6 +318,7 @@ fn custo(serial: &str) -> Custo {
             if let [desenho, entrega, pior] = numeros(r)[..] {
                 let (d, e, p) = c.animacao.unwrap_or((0, entrega, 0));
                 c.animacao = Some((d.max(desenho), e.min(entrega), p.max(pior)));
+                c.animou_parado |= !ocupado;
             }
         } else if let Some((_, r)) = l.split_once("displayd: heap ") {
             c.heap_displayd = c.heap_displayd.max(r.trim().parse().unwrap_or(0));
@@ -380,8 +388,8 @@ fn orcamentos(maquinas: &[telas::Measured]) -> (String, Vec<String>) {
             if c.animacao.is_none() {
                 teto("sem quadro de animação", 1, 0);
             }
-        } else if c.animacao.is_some() {
-            teto("animou no Lite", 1, 0);
+        } else if c.animou_parado {
+            teto("animou parado no Lite", 1, 0);
         }
         teto("memória", bytes, memoria_maxima(*tela, *smp));
     }
@@ -449,6 +457,7 @@ mod tests {
                 repouso: 20000,
                 entrega: Some(5000),
                 animacao: Some((4000, 1000, 20000)),
+                animou_parado: true,
                 heap_cockpit: 4,
                 heap_displayd: 1,
             }
@@ -456,6 +465,15 @@ mod tests {
         let maquina = |smp, s: &str| vec![((1920, 1080), smp, s.to_string())];
         assert!(orcamentos(&maquina(2, serial)).1.is_empty());
         assert_eq!(orcamentos(&maquina(1, serial)).1.len(), 1, "Lite animou");
+        // Com um pedido em curso a atividade anima também no Lite (ADR 0091,
+        // item 3); acabado o pedido, volta a ficar parado.
+        let ocupado = format!("cockpit: pedido 1 enviado\n{serial}cockpit: fim Falha Texto\n");
+        assert!(
+            orcamentos(&maquina(1, &ocupado)).1.is_empty(),
+            "Lite ocupado"
+        );
+        let depois = format!("{ocupado}cockpit: anima 4000 1000 20000\n");
+        assert_eq!(orcamentos(&maquina(1, &depois)).1.len(), 1, "Lite parado");
         let lento = serial.replace("anima 4000", "anima 40000");
         assert_eq!(orcamentos(&maquina(2, &lento)).1.len(), 1);
         let demorado = serial.replace("20000\n", "40000\n");
