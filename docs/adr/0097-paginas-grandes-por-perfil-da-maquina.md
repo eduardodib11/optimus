@@ -59,5 +59,7 @@ No Lite a segunda parte já era esperada: a ADR 0087, item 8, deixa só a busca 
 - **Uma máquina de 2 GiB fica com o Médio**, porque a soma dele (1.772 MiB)
   cabe na reserva. A regra do item 2 vale sobre o "fica com o de baixo" das
   consequências, que se aplica a quem não cobre a soma do perfil de cima.
-- **`mem:quota` do `modeld`:** de 4 para 8 MiB, o valor com que a T-866
-  carregou o 3B (com 4 o serviço caía por falta de memória no meio da carga).
+- **`mem:quota` do `modeld`:** de 4 para 6 MiB. Com 4 o serviço caía por falta
+  de memória no meio da carga do 3B; a T-866 mediu no host dois segmentos de
+  heap, além do binário, da pilha e do anel. A carga inteira do 3B com este
+  valor ainda não foi vista no QEMU: é o `bench-ai` do Básico que a mostra.
