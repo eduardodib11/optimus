@@ -563,6 +563,140 @@ fn numero_que_o_pedinte_nao_recebeu_morre() {
 
 // ---- auditoria ----
 
+// ---- nome que a IA mudou (ADR 0100, item 3) ----
+
+/// A IA move `from` para `to` em `now`: autorizado e resgatado.
+fn moves(c: &mut Core<'_>, now: u64, from: &str, to: &str) {
+    redeems(c, now, "files.move", &two(USER, from, to), &[USER, USER]);
+}
+
+/// Pede e resgata um passo que não espera o usuário.
+fn redeems(c: &mut Core<'_>, now: u64, tool: &str, body: &[u8], labels: &[u8]) {
+    let (log, hash) = (&mut Log::new(), args_hash(body).unwrap());
+    let r = c.authorize(now, &step(tool, body, labels), 77, &User::NONE, log);
+    assert_eq!(r, Ok(Outcome::Granted(77)));
+    assert!(c.redeem(now, 77, tool, &hash, EXEC, log));
+}
+
+/// Pede para apagar `target` em `now`; devolve o que a Faixa mostra.
+fn asks(c: &mut Core<'_>, now: u64, target: &str) -> String {
+    let body = path(target);
+    let s = Step {
+        request: now,
+        ..step("files.delete_forever", &body, &[USER])
+    };
+    let r = c.authorize(now, &s, 9, &User::NONE, &mut Log::new());
+    assert_eq!(r, Ok(Outcome::Confirm(9)));
+    c.summary().unwrap().to_owned()
+}
+
+/// O usuário diz sim em `now`, e o `optfs` resgata.
+fn yes(c: &mut Core<'_>, now: u64, target: &str) -> bool {
+    let hash = args_hash(&path(target)).unwrap();
+    c.answered(now, Ok(()), &mut Log::new());
+    c.redeem(now, 9, "files.delete_forever", &hash, EXEC, &mut Log::new())
+}
+
+#[test]
+fn nome_mudado_depois_da_pergunta_perde_o_sim() {
+    for (from, to) in [
+        ("d/a.txt", "x.txt"),
+        ("x.txt", "d/a.txt"),
+        // A pasta de cima, e o que está dentro.
+        ("d", "e"),
+        ("x", "d"),
+        ("x.txt", "d/a.txt/b"),
+    ] {
+        let mut c = core();
+        asks(&mut c, T, "d/a.txt");
+        moves(&mut c, T, from, to);
+        assert!(!yes(&mut c, T, "d/a.txt"), "{from} para {to}");
+        // A autorização se perdeu.
+        assert!(!yes(&mut c, T, "d/a.txt"));
+    }
+}
+
+#[test]
+fn nome_parecido_nao_atrapalha() {
+    let mut c = core();
+    asks(&mut c, T, "d/a.txt");
+    moves(&mut c, T, "d/a.txt2", "d/a");
+    moves(&mut c, T, "d2", "D/a.txt");
+    assert!(yes(&mut c, T, "d/a.txt"));
+}
+
+#[test]
+fn autorizacao_de_mover_guardada_tambem_conta() {
+    let mut c = core();
+    let body = two(USER, "diario.txt", "a.txt");
+    let s = step("files.move", &body, &[USER, USER]);
+    let r = c.authorize(T, &s, 77, &User::NONE, &mut Log::new());
+    assert_eq!(r, Ok(Outcome::Granted(77)));
+    asks(&mut c, 2 * T, "a.txt");
+    let hash = args_hash(&body).unwrap();
+    assert!(c.redeem(3 * T, 77, "files.move", &hash, EXEC, &mut Log::new()));
+    assert!(!yes(&mut c, 4 * T, "a.txt"));
+}
+
+#[test]
+fn o_que_vai_para_a_lixeira_toma_o_nome_de_la() {
+    // O sim era para o `a.txt` velho da lixeira, e a IA põe o novo no lugar.
+    for (tool, body, labels) in [
+        ("files.trash", path("a.txt"), &[USER][..]),
+        ("files.write", write(USER, "a.txt", ""), &[USER, USER][..]),
+    ] {
+        // O que já estava lá com o mesmo nome vira `~1`.
+        for old in [".lixeira/a.txt", ".lixeira/a.txt~1"] {
+            let mut c = core();
+            asks(&mut c, T, old);
+            redeems(&mut c, T, tool, &body, labels);
+            assert!(!yes(&mut c, T, old), "{tool} {old}");
+        }
+    }
+}
+
+#[test]
+fn a_faixa_avisa_do_nome_mudado_na_ultima_hora() {
+    let mut c = core();
+    assert!(!asks(&mut c, T, "a.txt").contains("Aviso"));
+    assert!(yes(&mut c, T, "a.txt"));
+    moves(&mut c, 2 * T, "diario.txt", "a.txt");
+    let shown = asks(&mut c, 3 * T, "a.txt");
+    assert!(
+        shown.contains(" Aviso: a IA deu este nome há pouco."),
+        "{shown}"
+    );
+    // Com o aviso à vista, o sim vale.
+    assert!(yes(&mut c, 3 * T, "a.txt"));
+    assert!(!asks(&mut c, 4 * T, "b.txt").contains("Aviso"));
+    assert!(yes(&mut c, 4 * T, "b.txt"));
+    assert!(!asks(&mut c, 2 * T + HOUR_NS, "a.txt").contains("Aviso"));
+}
+
+#[test]
+fn com_a_lista_cheia_todo_nome_e_suspeito() {
+    let mut c = core();
+    moves(&mut c, T, "diario.txt", "a.txt");
+    for i in 0..MAX_MOVED / 2 {
+        moves(&mut c, 2 * T, &format!("x{i}"), &format!("y{i}"));
+    }
+    assert!(asks(&mut c, 3 * T, "b.txt").contains("Aviso"));
+    for i in 0..MAX_MOVED {
+        moves(&mut c, 4 * T, &format!("x{i}"), &format!("y{i}"));
+    }
+    assert!(!yes(&mut c, 5 * T, "b.txt"));
+    assert!(!asks(&mut c, 4 * T + HOUR_NS, "b.txt").contains("Aviso"));
+}
+
+#[test]
+fn caminho_comprido_e_comparado_pelo_comeco() {
+    let long = format!("{}/fim", "p/".repeat(400));
+    let mut c = core();
+    asks(&mut c, T, &long);
+    moves(&mut c, T, "x", &format!("{}/outro", "p/".repeat(400)));
+    assert!(!yes(&mut c, T, &long));
+}
+
 #[test]
 fn sem_registro_nao_ha_autorizacao() {
     let body = path("a.txt");

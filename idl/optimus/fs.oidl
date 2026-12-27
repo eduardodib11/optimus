@@ -12,6 +12,10 @@
 // nela. `files.write` e `files.move` somam `labels` às etiquetas que o objeto
 // tem. `files.trust` tira `External` e põe `User`.
 //
+// `files.write` guarda na lixeira o arquivo que tinha conteúdo, e `files.create`,
+// `files.write` e `files.move` respondem `BadPath` para o que está nela: o que a
+// IA troca só some de vez por `files.delete_forever` (ADR 0100, item 1).
+//
 // `snapshot` e `undo` não são ferramentas: o planejador não as vê. O `ai-exec`
 // chama `snapshot` antes do primeiro passo de um plano que muda arquivos, e
 // `undo` devolve a pasta do usuário ao que ela era nele, depois de guardar o

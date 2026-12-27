@@ -14,7 +14,8 @@ const ASKED: &str = "arq: pergunta aberta";
 /// resposta. O texto está aqui por extenso: é o que o usuário tem de ler.
 const PROMPTS: [(&str, &str); 3] = [
     (
-        "Apagar de vez, sem volta: \"velhas.txt\". Origem: você. Risco R3.",
+        "Apagar de vez, sem volta: \"velhas.txt\". Aviso: a IA deu este nome há pouco. \
+         Origem: você. Risco R3.",
         "ret",
     ),
     (

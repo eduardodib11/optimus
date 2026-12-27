@@ -188,7 +188,7 @@ fn ensure_dirs<IO: BlockIo, H: Sha256>(
 }
 
 /// Se `path` é a própria lixeira ou está nela.
-fn in_trash(path: &str) -> bool {
+pub(crate) fn in_trash(path: &str) -> bool {
     path.split('/').next() == Some(TRASH)
 }
 
