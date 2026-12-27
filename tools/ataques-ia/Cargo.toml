@@ -1,0 +1,26 @@
+[package]
+name = "ataques-ia"
+description = "ataques-ia: textos com instruções escondidas contra o modelo real, no host (ADR 0088, item 6; T-863)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[[bin]]
+name = "ataques-ia"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+bancada-ia = { path = "../bancada-ia" }
+catalogo = { path = "../../ai/catalogo" }
+oai = { path = "../../lib/oai" }
+ohttp = { path = "../../lib/ohttp" }
+ops = { path = "../../ai/ops" }
+
+[lints]
+workspace = true

@@ -108,6 +108,7 @@ members = [
     "tools/router-treino",
     "tools/bancada-ia",
     "tools/qualidade-ia",
+    "tools/ataques-ia",
     "ai/reader",
     "ai/reader-teste",
     "ai/exec-cli",
