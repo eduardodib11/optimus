@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use auditd::acoes::Fim;
 use catalogo::Ferramenta;
 use oai::servidor::AiError;
 use ops::Labels;
@@ -151,6 +152,9 @@ pub trait Mundo {
         corpo: &[u8],
         saida: &mut Vec<u8>,
     ) -> Result<u64, Queda>;
+    /// Grava no `auditd` como terminou o passo que chamou `ferramenta`
+    /// (T-885). `hash` é o do corpo com `auth` em zero.
+    fn anota(&mut self, ferramenta: &'static str, etiquetas: u8, hash: [u8; 32], fim: Fim);
 
     /// Entrega um trabalho a um modelo; a resposta vem por [`Mundo::evento`].
     ///

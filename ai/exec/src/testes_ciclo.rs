@@ -6,6 +6,7 @@ use std::vec::Vec;
 
 use ai_memory::fio::Entrada;
 use ai_memory::{Disco, Falha, Memoria, servico};
+use auditd::acoes::Fim as Desfecho;
 use catalogo::Ferramenta;
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie};
@@ -98,6 +99,10 @@ struct Falso {
     respostas: BTreeMap<&'static str, VecDeque<Resposta>>,
     /// As chamadas que chegaram às ferramentas: nome e primeiro texto.
     chamadas: Vec<String>,
+    /// O que foi para o `auditd` depois de agir: ferramenta, hash e desfecho.
+    registros: Vec<(&'static str, [u8; 32], Desfecho)>,
+    /// O hash do último pedido de autorização.
+    pedido: [u8; 32],
     /// Quantas chamadas já tinham saído a cada snapshot pedido. `None`: o
     /// `optfs` não consegue guardar o estado.
     retratos: Option<Vec<usize>>,
@@ -139,6 +144,8 @@ impl Falso {
             auth: 100,
             respostas: BTreeMap::new(),
             chamadas: Vec::new(),
+            registros: Vec::new(),
+            pedido: [0; 32],
             retratos: Some(Vec::new()),
             retrato_fora: 0,
             planos: VecDeque::new(),
@@ -243,6 +250,7 @@ impl Mundo for Falso {
             return Err(Negativa::ForaDoAr);
         }
         self.auth += 1;
+        self.pedido = policyd::args_hash(p.corpo).unwrap_or_default();
         let passo = Step {
             caller: 1,
             request: p.numero.into(),
@@ -332,6 +340,10 @@ impl Mundo for Falso {
         let (rotulo, corpo) = r?;
         saida.extend(corpo);
         Ok(rotulo)
+    }
+
+    fn anota(&mut self, ferramenta: &'static str, _: u8, hash: [u8; 32], fim: Desfecho) {
+        self.registros.push((ferramenta, hash, fim));
     }
 
     fn inicia(&mut self, _: u32, t: Trabalho<'_>) -> Result<(), AiError> {
@@ -533,6 +545,38 @@ fn plano_invalido_nao_executa_nenhum_passo() {
         let m = Falso::novo().roda(comando(ruim));
         assert_eq!((m.chamadas.len(), m.fim().motivo), (0, Motivo::Falha));
     }
+}
+
+#[test]
+fn cada_passo_que_saiu_vai_para_o_registro() {
+    let roda = |r: Resposta| {
+        let m = Falso::novo()
+            .responde("files.trash", r)
+            .roda(comando("files.trash(\"a.txt\")"));
+        let (ferramenta, hash, fim) = m.registros[0];
+        assert_eq!((m.registros.len(), ferramenta), (1, "files.trash"));
+        // O mesmo hash do registro do `policyd`.
+        assert_eq!(hash, m.pedido);
+        fim
+    };
+    assert_eq!(roda(vazia()), Desfecho::Feito);
+    assert_eq!(roda(erro(1)), Desfecho::Falhou(2));
+    assert_eq!(roda(Err(Queda::SemResposta)), Desfecho::Incerto);
+    // Sem o serviço a chamada não sai, e é repetida até desistir: um registro.
+    let m = Falso::novo()
+        .responde("files.list", Err(Queda::Ausente))
+        .roda(comando("files.list(\"a\")"));
+    assert!(m.chamadas.len() > 1);
+    assert_eq!(m.registros.len(), 1);
+    assert_eq!(m.registros[0].2, Desfecho::Falhou(0));
+}
+
+#[test]
+fn passo_negado_nao_tem_registro_de_acao() {
+    let mut m = Falso::novo();
+    m.faixa = Faixa::Recusa;
+    let m = m.roda(comando("files.delete_forever(\"a.txt\")"));
+    assert!(m.registros.is_empty(), "{:?}", m.registros);
 }
 
 #[test]

@@ -17,6 +17,7 @@ bench = false
 
 [dependencies]
 ai-memory = { path = "../memory" }
+auditd = { path = "../../services/auditd" }
 catalogo = { path = "../catalogo" }
 oai = { path = "../../lib/oai" }
 oidl-rt = { path = "../../lib/oidl-rt" }

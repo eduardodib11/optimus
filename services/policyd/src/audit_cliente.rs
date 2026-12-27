@@ -47,10 +47,16 @@ impl Verdict {
     pub const Denied: Verdict = Verdict(3);
     /// Variante `Misused`.
     pub const Misused: Verdict = Verdict(4);
+    /// Variante `Done`.
+    pub const Done: Verdict = Verdict(5);
+    /// Variante `Failed`.
+    pub const Failed: Verdict = Verdict(6);
+    /// Variante `Unknown`.
+    pub const Unknown: Verdict = Verdict(7);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<Verdict> {
         match v {
-            0 | 1 | 2 | 3 | 4 => Some(Verdict(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => Some(Verdict(v)),
             _ => None,
         }
     }
@@ -119,7 +125,7 @@ impl AuditCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x55FE8EC100000000,
+            0x55FE8EC100010000,
             &pedido[..n],
             &mut saida,
             self.prazo,
