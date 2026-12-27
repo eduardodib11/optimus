@@ -89,3 +89,11 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - Sem o volume desbloqueado o `append` falha, e o `policyd` nega R2 e R3. Depois de um reinício do `keyd`, as épocas não fecham até o próximo boot (ele perde a chave-mestra); os registros continuam.
 - No `policyd`, só o que não autoriza nada (R0, R1, negativas e uso indevido) espera na fila de 64 (`journal.rs`); o que passar disso é contado e anotado como `audit.lost`. Só a imagem de teste sem o `auditd` usa a serial no lugar dele.
 - Falta: o `ai-exec` e o `fetchd` gravarem (quando chegarem à imagem) e uma ferramenta para o usuário ler e conferir o log. A conferência no boot cresce com o log.
+
+## Notas de implementação (T-885, ações de quem executa, 2026-12-26)
+
+- `Audit@1.1` acrescenta três vereditos para o que aconteceu depois da decisão: `Done`, `Failed` (o `reason` leva o erro do contrato da ferramenta mais um; zero sem código) e `Unknown` (o pedido saiu e não se sabe se a ação aconteceu).
+- O `ai-exec` grava um registro por passo que chamou uma ferramenta; `calc.eval`, `ask_user`, `reader.extract` e `ui.show` não saem do AI Core e não têm registro de ação. O `fetchd` grava um por busca atendida, depois de responder.
+- Os registros se ligam ao do `policyd` pelo hash dos argumentos. O resumo é fixo (`executado`, `falhou`, `sem resposta`): sem caminho, URL nem conteúdo.
+- Nada disso autoriza efeito, então não bloqueia: sem o `auditd`, os registros esperam numa fila de até 64 em cada processo, e o que não couber é contado num registro `audit.lost`. A fila se perde se o processo cai. Sem resposta em 10 s o registro é mandado de novo, e pode ficar repetido (mesmo instante e hash).
+- **Visto sob emulação (TCG):** um `append` leva de 0,6 a mais de 3 s. Com o `auditd` no cenário `web`, o prazo de 3 s do `policyd` estourou e negou um passo R2. O cenário segue sem o `auditd`; o `fetchd` gravando nele foi conferido em execuções manuais desse cenário.

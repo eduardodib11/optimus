@@ -36,7 +36,12 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
                     0,
                     request,
                     "files.list",
-                    Verdict::Free,
+                    // O último exercita um veredito do `Audit@1.1` (T-885).
+                    if request + 1 == RECORDS {
+                        Verdict::Done
+                    } else {
+                        Verdict::Free
+                    },
                     0,
                     0,
                     &[0x5A; 32],

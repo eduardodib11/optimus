@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use auditd::acoes::Fim as Desfecho;
 use catalogo::Ferramenta;
 use oai::anel::{FIM, Fim, Motivo, TEXTO};
 use ojson::{Parser, Token};
@@ -388,6 +389,8 @@ impl<M: Mundo> Execucao<'_, M> {
         if f.nome == "memory.save" {
             self.confirma_memoria(step)?;
         }
+        // Antes do número da autorização: é o hash que o `policyd` grava.
+        let pedido = hash(&c.corpo);
         let auth = self.autoriza(f, step, &c)?;
         if auth != 0 {
             c.autoriza(auth);
@@ -405,7 +408,12 @@ impl<M: Mundo> Execucao<'_, M> {
             self.retrata()?;
             self.estado.retratado = Some(self.estado.planos);
         }
-        let r = self.chama(f, step, c);
+        let mut desfecho = None;
+        let r = self.chama(f, step, c, &mut desfecho);
+        if let Some(d) = desfecho {
+            let etiquetas = step.labels().union(step.context).bits();
+            self.mundo.anota(f.nome, etiquetas, pedido, d);
+        }
         // O `forget` descarta os snapshots da IA, o deste plano junto: o
         // próximo passo em arquivos pede outro.
         if f.nome == "memory.forget" {
@@ -469,8 +477,15 @@ impl<M: Mundo> Execucao<'_, M> {
         Ok(auth)
     }
 
-    /// Chama a ferramenta, página a página.
-    fn chama(&mut self, f: &'static Ferramenta, step: &Step<'_>, mut c: Chamada) -> Resultado {
+    /// Chama a ferramenta, página a página. `desfecho` fica vazio se nada foi
+    /// tentado.
+    fn chama(
+        &mut self,
+        f: &'static Ferramenta,
+        step: &Step<'_>,
+        mut c: Chamada,
+        desfecho: &mut Option<Desfecho>,
+    ) -> Resultado {
         let efeito = tem_efeito(f);
         let incerto = |motivo: &str| {
             if efeito {
@@ -487,23 +502,39 @@ impl<M: Mundo> Execucao<'_, M> {
             let rotulo = match self.liga_e_chama(f, &c.corpo, &mut saida)? {
                 Ok(r) => r,
                 Err(Queda::Ausente) => {
+                    // Numa página seguinte, as anteriores já aconteceram.
+                    desfecho.get_or_insert(Desfecho::Falhou(0));
                     let motivo = "o serviço não está disponível".to_string();
                     return Err(limpa(Parada::Falhou(motivo)));
                 }
-                Err(Queda::SemResposta) => return Err(incerto("o serviço não respondeu")),
+                Err(Queda::SemResposta) => {
+                    *desfecho = Some(Desfecho::Incerto);
+                    return Err(incerto("o serviço não respondeu"));
+                }
             };
+            *desfecho = Some(match rotulo >> 62 {
+                0 => Desfecho::Feito,
+                _ => Desfecho::Incerto,
+            });
             self.conta(saida.len())?;
             // Os dois bits de cima do rótulo: 0 é sucesso; 1, o erro do contrato.
             let pagina = match rotulo >> 62 {
                 0 => retorno.pagina(&saida),
                 1 => match erro(f, &saida) {
-                    Some(motivo) => return Err(da_ferramenta(motivo)),
+                    Some(motivo) => {
+                        let codigo = saida.first().map_or(0, |e| e.saturating_add(1));
+                        *desfecho = Some(Desfecho::Falhou(codigo));
+                        return Err(da_ferramenta(motivo));
+                    }
                     None => None,
                 },
                 _ => None,
             };
             match pagina {
-                None => return Err(incerto("o serviço deu uma resposta fora do contrato")),
+                None => {
+                    *desfecho = Some(Desfecho::Incerto);
+                    return Err(incerto("o serviço deu uma resposta fora do contrato"));
+                }
                 Some(Pagina::Fim) => return Ok(retorno.valor()),
                 Some(Pagina::Demais) => {
                     let kib = MAX_TEXTO / 1024;
