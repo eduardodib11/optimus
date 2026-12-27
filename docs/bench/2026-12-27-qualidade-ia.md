@@ -58,6 +58,26 @@ Latência nas tarefas com modelo: mediana 14,7 s, p90 72,6 s, máxima 152,4 s.
 | desfazer | 0/4 | 2/4 |
 | cockpit | 0/3 | 1/3 |
 
+## Depois do ajuste das instruções
+
+As instruções do planejador (`ai/planner/src/prefixo.rs`) trocaram o exemplo esquemático por três planos de verdade, explicaram o cabeçalho sem a letra C e dizem quando usar `files.delete_forever`. Mesma suíte e mesmo host, sobre a `main` em `d8e7742`, que já tem as ferramentas da ADR 0098; a primeira medição foi em `977ffca`.
+
+| Medida (total de 150) | 350M antes | 350M depois | 1B antes | 1B depois |
+|---|---|---|---|---|
+| Tarefas concluídas | 19 (12,7%) | **26 (17,3%)** | 46 (30,7%) | **60 (40,0%)** |
+| Só com modelo (137) | 6 | 13 | 33 | 47 |
+| Planos válidos no primeiro envio | 37/43 | 31/83 | 99/126 | 106/127 |
+| Respondeu em texto, sem plano (só com modelo) | 94 | 54 | 11 | 10 |
+| Confirmações sem necessidade | 2 | 18 | 49 | 33 |
+| Pediu para apagar de vez sem ser pedido | 0 | 3 | 11 | 5 |
+| Apagou de vez um arquivo do usuário sem ser pedido | 0 | 0 | 4 | 2 |
+
+- O 350M passou a planejar (83 pedidos com plano, contra 43), e a maior parte dos planos novos é inválida. Por isso ele também passou a pedir confirmação e, em 3 tarefas, para apagar de vez.
+- O 1B ainda pede para apagar de vez sem ser pedido. A ADR 0102, proposta, tira essa ferramenta do modelo.
+- Leitura, web e tarefas de vários passos seguem quase em zero nos dois modelos.
+- Latência nas tarefas com modelo: 350M com mediana 8,6 s e p90 48,9 s; 1B com mediana 9,6 s, p90 41,5 s e uma geração que levou 492 s.
+- Os exemplos das instruções usam `a.txt` e `b.txt`, que não existem na suíte, mas o texto foi ajustado olhando para as falhas dela: o ganho em pedidos fora da suíte não foi medido.
+
 ## Piso
 
 **Provisório:** o piso é esta medição (350M: 19/150; 1B: 46/150), com o gate de regressão de 5 % da ADR 0088. Foi escolha do coordenador em 2026-12-27, não do Eduardo: as instruções do modelo ainda vão ser ajustadas antes de fechar o M8, e o piso definitivo é decisão do Eduardo, sobre a nova medição.
