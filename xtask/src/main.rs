@@ -19,6 +19,7 @@ use std::{env, fs, sync::mpsc, thread};
 mod ai_exec;
 mod arquivos;
 mod asm_policy;
+mod ataque;
 mod bench;
 mod bench_cockpit;
 mod bench_io;
@@ -389,9 +390,20 @@ enum Bootfs {
     /// Os cinco casos do M8 (T-861): a imagem de sempre com o dublê do `oie`,
     /// o volume, a rede e o `vigia`.
     Ponta,
+    /// Os ataques contra a IA (T-863): como `Ponta`, com outro roteiro e o
+    /// `invasor`.
+    Ataque,
 }
 
 impl Bootfs {
+    /// A imagem de sempre, inteira ou com um serviço trocado por um de teste.
+    const fn de_sempre(self) -> bool {
+        matches!(
+            self,
+            Self::Default | Self::Cockpit | Self::Ponta | Self::Ataque
+        )
+    }
+
     /// Os clientes do `displayd` neste bootfs: os binários e os manifestos
     /// de teste, em `services/`.
     #[allow(clippy::too_many_lines, reason = "uma tabela: um braço por cenário")]
@@ -499,6 +511,21 @@ impl Bootfs {
                     "fetchd",
                     "oie-roteiro-ponta",
                     "vigia",
+                ],
+                &[],
+            ),
+            Self::Ataque => (
+                &[
+                    "cockpit",
+                    "ai-router",
+                    "ai-exec",
+                    "ai-planner",
+                    "ai-reader",
+                    "ai-memory",
+                    "fetchd",
+                    "oie-roteiro-ataque",
+                    "vigia",
+                    "polcli",
                 ],
                 &[],
             ),
@@ -653,7 +680,7 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "ponta" | "all" => {
+            | "ai" | "ponta" | "ataque" | "all" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -1061,16 +1088,13 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     // Só a imagem de sempre leva o `cockpit`; nos cenários do `displayd`,
     // um cliente de teste usa o nome dele.
     // Com ele vão o roteador e o executor (T-846).
-    if matches!(
-        bootfs,
-        Bootfs::Default | Bootfs::Cockpit | Bootfs::Conversa | Bootfs::Ponta
-    ) {
+    if bootfs.de_sempre() || bootfs == Bootfs::Conversa {
         let ai = |m| root().join("ai").join(m);
         inputs.extend(["router/manifest.toml", "exec/manifest.toml"].map(ai));
     } else {
         inputs.retain(|p| !p.ends_with("cockpit/manifest.toml"));
     }
-    if matches!(bootfs, Bootfs::Default | Bootfs::Cockpit | Bootfs::Ponta) {
+    if bootfs.de_sempre() {
         inputs.extend(OUTROS_DE_IA.map(|m| root().join("ai").join(m)));
     }
     if bootfs == Bootfs::Conversa {
@@ -2559,8 +2583,11 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
-    // Os cinco casos do M8 (T-861).
-    let mut ponta_walk = ponta::Walk::default();
+    // Os cinco casos do M8 (T-861) ou os ataques (T-863).
+    let mut ponta_walk = ponta::Walk::novo(match opts.bootfs {
+        Bootfs::Ataque => &ataque::PASSOS,
+        _ => &ponta::PASSOS,
+    });
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2617,7 +2644,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Ponta => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Ponta | Bootfs::Ataque => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2635,6 +2662,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 | Bootfs::Arquivos
                 | Bootfs::Web
                 | Bootfs::Ponta
+                | Bootfs::Ataque
         );
         let shot_missing = (waits_shot && gpu_shot.is_none())
             || (opts.bootfs == Bootfs::Policy && !opts.devices.is_empty() && gpu_shot.is_none())
@@ -4811,9 +4839,13 @@ fn test(opts: &Options) -> Result {
         oie_real(opts)?;
         ai_exec::run(opts)?;
         ponta::scenario(opts)?;
+        ataque::scenario(opts)?;
     }
     if opts.suite == "ponta" {
         ponta::scenario(opts)?;
+    }
+    if opts.suite == "ataque" {
+        ataque::scenario(opts)?;
     }
     if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
         memoria::run(opts)?;
