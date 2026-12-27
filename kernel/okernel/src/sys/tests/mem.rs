@@ -136,6 +136,23 @@ fn mem_op_confere_direitos_e_dominio() {
     );
     let ntfy = create(&space, q, ObjectType::Notification);
     assert_eq!(op(&space, ntfy, COMMIT, 0, p, 0), Err(Error::WrongType));
+    // A imagem do bootfs (ADR 0096) recusa tudo, mesmo com todo direito.
+    let quota = MemoryQuota::root(1 << 16);
+    let boot = MemoryObject::new_boot_image(
+        &quota,
+        crate::mm::PhysAddr(0x40_0000),
+        p,
+        fake_platform(0).1,
+    );
+    let boot = Cap {
+        object: Object::MemoryObject(Arc::new(boot.unwrap())),
+        rights: Rights::ALL,
+        badge: 0,
+    };
+    let boot = u64::from(space.lock().insert(boot).unwrap().raw());
+    for o in [COMMIT, ZERO, HIDE, DECOMMIT] {
+        assert_eq!(op(&space, boot, o, 0, p, 0), Err(Error::NotSupported));
+    }
 }
 
 #[test]

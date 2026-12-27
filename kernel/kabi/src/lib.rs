@@ -24,7 +24,7 @@ pub use handle::{Handle, handle_pair, split_handle_pair};
 pub mod startup {
     /// Mágico `"OSTA"` little-endian.
     pub const MAGIC: u32 = 0x4153_544F;
-    /// Entrada: o bootfs (cópia só de leitura).
+    /// Entrada: o bootfs, só de leitura.
     pub const KIND_BOOTFS: u32 = 1;
     /// Entrada: a [`DebugLog`](crate::ObjectType::DebugLog) de depuração.
     pub const KIND_DEBUG_LOG: u32 = 2;

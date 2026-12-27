@@ -315,7 +315,7 @@ fn send_out(
     let popped = ep.pop_receiver_or_push_sender(me, queue, || {
         block(me, Blocked::Send(Arc::downgrade(ep)), out.take());
     })?;
-    let Some(r) = popped else {
+    let Some((r, (reply, grant))) = popped else {
         if let Some(e) = wait.refuse {
             return Err(e);
         }
@@ -326,18 +326,12 @@ fn send_out(
         });
     };
     let out = out.unwrap_or_default();
-    let recv = core::mem::take(&mut r.ipc().lock().blocked);
     deliver(me, out, &r, env);
     if !call {
         env.wake(r, 0);
         env.preempt();
         return Ok(Step::Done(Out::default()));
     }
-    let Blocked::Recv(_, reply, grant) = recv else {
-        // Só threads em `Recv` entram na fila de receptores.
-        env.wake(r, 0);
-        return Err(Error::Cancelled);
-    };
     // O receptor só entra na fila com o `Reply` vazio.
     if reply.bind(Arc::clone(me), grant).is_ok() {
         reply.donate(me, &r);
@@ -379,7 +373,7 @@ pub(super) fn receive(
     reply: &Arc<Reply>,
     grant: bool,
     wait: Wait,
-) -> Result<Option<Arc<Thread>>, Error> {
+) -> Result<Option<(Arc<Thread>, Outgoing)>, Error> {
     // Como em `send_out`: marcada logo antes de entrar na fila.
     let queue = wait.refuse.is_none();
     let popped = ep.pop_sender_or_push_receiver(me, queue, || {
@@ -398,23 +392,38 @@ pub(super) fn receive(
     Ok(Some(s))
 }
 
-/// Entrega a mensagem do remetente `s`, já fora da fila, a `me`; devolve
+/// Entrega a mensagem `out` do remetente `s`, já fora da fila, a `me`; devolve
 /// se era uma chamada (e `me` passou a rodar com o tempo de `s`).
 pub(super) fn take_from(
     me: &Arc<Thread>,
-    s: Arc<Thread>,
+    (s, out): (Arc<Thread>, Outgoing),
     reply: &Arc<Reply>,
     grant: bool,
     env: &mut dyn Env,
 ) -> bool {
-    let out = s.ipc().lock().out.take().unwrap_or_default();
     let call = out.call;
     deliver(&s, out, me, env);
     if call {
         if reply.bind(Arc::clone(&s), grant).is_ok() {
             reply.donate(&s, me);
         }
-        s.ipc().lock().blocked = Blocked::Reply(Arc::downgrade(reply));
+        let late = {
+            let mut slot = s.ipc().lock();
+            if let Blocked::Taken(Some(e)) = slot.blocked {
+                slot.blocked = Blocked::None;
+                slot.result = Err(e);
+                true
+            } else {
+                slot.blocked = Blocked::Reply(Arc::downgrade(reply));
+                false
+            }
+        };
+        if late {
+            // O prazo dela venceu durante a entrega (`cancel`): a mensagem
+            // chegou, mas ninguém espera mais a resposta.
+            reply.remove(&s);
+            env.wake(s, 0);
+        }
     } else {
         let mut slot = s.ipc().lock();
         slot.blocked = Blocked::None;
@@ -630,6 +639,8 @@ pub fn kernel_call(
     wait_for(me, step, env)
 }
 
+#[cfg(test)]
+mod corrida;
 #[cfg(test)]
 mod model;
 #[cfg(test)]

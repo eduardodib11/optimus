@@ -289,6 +289,37 @@ fn syscalls_conferem_os_direitos() {
     vm_unmap(&no_map, U, 2 * P).unwrap();
 }
 
+/// A imagem do bootfs (ADR 0096): paga só o objeto, mostra os frames onde
+/// estão, só se lê, seja qual for a capability, e não devolve frame nenhum.
+#[test]
+fn imagem_do_bootfs_so_leitura_e_sem_dono() {
+    let (a, mut m, fake) = caps(Rights::MAP | Rights::UNMAP, Rights::NONE);
+    let (_, p) = platform(0);
+    let quota = MemoryQuota::root(object_bytes::<MemoryObject>());
+    let base = PhysAddr(0x40_0000);
+    for (base, bytes) in [(base, P + 1), (base, 0), (PhysAddr(0x40_0010), P)] {
+        assert_eq!(
+            MemoryObject::new_boot_image(&quota, base, bytes, p).unwrap_err(),
+            Error::InvalidArgument
+        );
+    }
+    let mo = MemoryObject::new_boot_image(&quota, base, 3000 * P, p).unwrap();
+    assert_eq!(quota.used(), object_bytes::<MemoryObject>());
+    assert_eq!(mo.frame(2999), Some(PhysAddr(base.0 + 2999 * P)));
+    assert_eq!(mo.frame(3000), None);
+    m.object = Object::MemoryObject(Arc::new(mo));
+    m.rights = Rights::MAP | Rights::READ | Rights::WRITE | Rights::EXEC;
+    let before = fake.frames_live.load(Ordering::Relaxed);
+    assert_eq!(vm_map(&a, &m, U, 0, P, WRITE), Err(Error::AccessDenied));
+    assert_eq!(vm_map(&a, &m, U, 0, P, EXEC), Err(Error::AccessDenied));
+    assert_eq!(fake.frames_live.load(Ordering::Relaxed), before);
+    vm_map(&a, &m, U, P, 2 * P, 0).unwrap();
+    assert_eq!(vm_protect(&a, U, P, WRITE), Err(Error::AccessDenied));
+    vm_unmap(&a, U, 2 * P).unwrap();
+    drop(m);
+    assert_eq!(quota.used(), 0);
+}
+
 /// Objeto de MMIO (T-402): só da cota de dispositivo, só na faixa que a
 /// plataforma aceita, mapeado sem cache, nunca executável e sem frames.
 #[test]

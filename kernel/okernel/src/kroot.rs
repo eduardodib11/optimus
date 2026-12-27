@@ -10,9 +10,9 @@
 //!
 //! A thread começa em `e_entry` com os handles iniciais em `rdi` (cota
 //! raiz), `rsi` (o próprio `AddressSpace`) e `rdx` (a própria thread nos
-//! 32 bits baixos e, nos altos, uma cópia do bootfs num `MemoryObject` só
-//! com `READ | MAP`, de onde o `root` carrega os outros serviços; ADR
-//! 0029).
+//! 32 bits baixos e, nos altos, a tabela de partida, com o bootfs num
+//! `MemoryObject` só com `READ | MAP`, de onde o `root` carrega os outros
+//! serviços; ADRs 0029, 0036 e 0096).
 
 use alloc::sync::Arc;
 
@@ -20,9 +20,10 @@ use kabi::boot::MemKind;
 use kabi::vm::{EXEC, PAGE_SIZE, WRITE};
 use kabi::{Handle, ObjectType, Rights, handle_pair};
 use okernel::cap::{Cap, Object, SharedCapSpace, default_rights};
+use okernel::mm::PhysAddr;
 use okernel::sched::Params;
 use okernel::thread::{RunState, Thread};
-use okernel::vm::vm_map;
+use okernel::vm::{MemoryObject, vm_map};
 
 use crate::arch::x86_64::cpu;
 use crate::kthread::{self, UserEntry};
@@ -53,28 +54,32 @@ pub struct Process {
     pub handles: [Handle; 4],
 }
 
-/// A imagem do bootfs, se a `BootInfo` a trouxer numa faixa `Bootfs`.
-pub fn bootfs() -> Option<&'static [u8]> {
+/// Começo e tamanho em bytes da imagem do bootfs, se a `BootInfo` a trouxer
+/// em páginas inteiras de uma faixa `Bootfs`.
+fn bootfs_range() -> Option<(PhysAddr, u64)> {
     let info = bootinfo::get()?;
     let r = info.bootfs;
-    let end = r.base.checked_add(r.len)?;
+    let end = r
+        .base
+        .checked_add(r.len)?
+        .checked_next_multiple_of(PAGE_SIZE)?;
     let map = bootinfo::memory_map(info)?;
     let inside = map
         .iter()
         .any(|m| m.kind() == MemKind::Bootfs && m.base <= r.base && end <= m.end());
-    if r.len == 0 || !inside {
-        return None;
-    }
-    let len = usize::try_from(r.len).ok()?;
+    let ok = r.len != 0 && r.base.is_multiple_of(PAGE_SIZE) && inside;
+    ok.then_some((PhysAddr(r.base), r.len))
+}
+
+/// A imagem do bootfs, se a `BootInfo` a trouxer numa faixa `Bootfs`.
+pub fn bootfs() -> Option<&'static [u8]> {
+    let (base, len) = bootfs_range()?;
+    let len = usize::try_from(len).ok()?;
     // SAFETY: a faixa é `Bootfs` no mapa do optboot: nunca vai ao buddy,
-    // ninguém a grava depois da entrega e o mapa direto a cobre
-    // (`direct_map_limit` conta as faixas `Bootfs`).
-    Some(unsafe {
-        core::slice::from_raw_parts(
-            kmem::direct(okernel::mm::PhysAddr(r.base)) as *const u8,
-            len,
-        )
-    })
+    // ninguém a grava depois da entrega (o usuário só a mapeia para
+    // leitura, ADR 0096) e o mapa direto a cobre (`direct_map_limit` conta
+    // as faixas `Bootfs`).
+    Some(unsafe { core::slice::from_raw_parts(kmem::direct(base) as *const u8, len) })
 }
 
 fn cap(space: &SharedCapSpace, h: Handle) -> Result<Cap, &'static str> {
@@ -245,17 +250,17 @@ pub(crate) fn new_thread(p: &Image, priority: u64) -> Result<(Handle, Arc<Thread
     Ok((t, thread))
 }
 
-/// Monta o processo do executável `elf` (já validado), com uma cópia de
-/// `fs` (o bootfs) só para leitura, e inicia a thread.
+/// Monta o processo do executável `elf` (já validado), com o bootfs só para
+/// leitura, e inicia a thread.
 ///
 /// # Errors
 ///
 /// O passo que falhou.
-pub fn spawn(elf: &oelf::Elf<'_>, fs: &[u8]) -> Result<Process, &'static str> {
+pub fn spawn(elf: &oelf::Elf<'_>) -> Result<Process, &'static str> {
     let p = image(elf)?;
     let (quota, a) = (p.quota, p.aspace);
     let (t, thread) = new_thread(&p, ROOT_PRIORITY)?;
-    let fs = read_only_copy(&p, fs)?;
+    let fs = boot_image(&p)?;
     let table = start_table(&p, fs)?;
     let entry = UserEntry {
         rip: elf.entry(),
@@ -463,6 +468,35 @@ fn kernel_log(p: &Image) -> Result<Handle, &'static str> {
     Ok(ro)
 }
 
+/// Dá a `p` a imagem do bootfs, sem copiar, com `READ | MAP` (ADR 0096): a
+/// cota paga só o objeto, e os frames nunca voltam ao alocador.
+///
+/// # Errors
+///
+/// O passo que falhou.
+fn boot_image(p: &Image) -> Result<Handle, &'static str> {
+    let (base, len) = bootfs_range().ok_or("sem bootfs")?;
+    let bytes = len.next_multiple_of(PAGE_SIZE);
+    let rest = usize::try_from(bytes - len).map_err(|_| "bootfs")?;
+    // O fim da última página pode guardar dados do firmware.
+    // SAFETY: `[len, bytes)` está na faixa `Bootfs` (`bootfs_range` confere
+    // a página inteira), no mapa direto (RW), e fora da fatia de `bootfs`;
+    // nada mais no kernel a acessa.
+    unsafe { core::ptr::write_bytes((kmem::direct(base) + len) as *mut u8, 0, rest) };
+    let quota = kcap::root_quota().ok_or("root_quota")?;
+    let platform = okernel::platform::get().ok_or("sem plataforma")?;
+    let object =
+        MemoryObject::new_boot_image(&quota, base, bytes, platform).map_err(|_| "bootfs")?;
+    p.cspace
+        .lock()
+        .insert(Cap {
+            object: Object::MemoryObject(Arc::new(object)),
+            rights: Rights::READ | Rights::MAP,
+            badge: 0,
+        })
+        .map_err(|_| "cap(bootfs)")
+}
+
 /// Copia `data` para um `MemoryObject` novo em `p` e devolve um handle só
 /// com `READ | MAP` para ele (a capability completa some).
 ///
@@ -476,7 +510,7 @@ fn read_only_copy(p: &Image, data: &[u8]) -> Result<Handle, &'static str> {
         .cspace
         .lock()
         .mint(full, Rights::READ | Rights::MAP, None)
-        .map_err(|_| "cap_mint(bootfs)")?;
+        .map_err(|_| "cap_mint(cópia)")?;
     drop(p.cspace.lock().delete(full));
     Ok(fs)
 }
@@ -503,7 +537,7 @@ pub fn load_named(image: &[u8], name: &str) -> Result<Process, &'static str> {
         return Err("hash do serviço não confere");
     }
     let elf = oelf::Elf::parse_user(entry.data).map_err(|_| "ELF do serviço inválido")?;
-    spawn(&elf, image)
+    spawn(&elf)
 }
 
 /// Roda as prontas até `thread` terminar (ou o prazo vencer).
