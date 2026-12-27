@@ -3,9 +3,13 @@
 # leitura. Carrega no primeiro pedido, então não espera o disco no boot: o
 # `storaged` só existe depois que o `devmgr` casa o dispositivo.
 #
-# As páginas grandes dão o modelo Lite (226 MiB) e sobram 62 MiB dos 290 da
-# máquina de 512 MiB para o cache KV do `oie`. Sem reserva, parte assim mesmo e
-# responde que o modelo não está disponível (ADR 0081, item 8).
+# As páginas grandes seguem o perfil da máquina (ADR 0097): o 350M no Lite
+# (226 MiB; sobram 62 dos 290 da máquina de 512 MiB para o cache KV do `oie`),
+# o 1B e o codificador no Médio (978 + 114 MiB) e o 3B e o codificador no
+# Básico (2142 + 114 MiB). Sem reserva, parte assim mesmo e responde que o
+# modelo não está disponível (ADR 0081, item 8). A cota comum tem lugar para
+# os dois segmentos de heap que a leitura do 3B pede (medido no host pela
+# T-866), além do binário, da pilha e do anel do disco.
 [service]
 name = "modeld"
 binary = "modeld"
@@ -13,7 +17,7 @@ priority = 110
 restart = "on-failure"
 
 [capabilities]
-needs = ["mem:quota:4MiB", "mem:pages:228MiB?", "kernel:debug", "svc:optimus.storage.Storage@1?"]
+needs = ["mem:quota:6MiB", "mem:pages:228MiB?", "mem:pages:medio:1092MiB?", "mem:pages:basico:2256MiB?", "kernel:debug", "svc:optimus.storage.Storage@1?"]
 provides = ["optimus.ai.Model@1.2"]
 
 [limits]

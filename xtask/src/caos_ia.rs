@@ -288,10 +288,9 @@ pub(super) fn scenario(opts: &Options) -> Result {
         .map(|s| format!("{s} 3000 escrita"))
         .collect();
     let plain = Options {
-        bootfs: Bootfs::CaosIa,
         kill: Some(kill.join("\n")),
         window: Some(300_000),
-        ..ponta::options(opts)
+        ..ponta::maquina(opts, Bootfs::CaosIa)
     };
     build_test(&plain)?;
     let sc = Scenario {
@@ -316,10 +315,5 @@ pub(super) fn scenario(opts: &Options) -> Result {
         timeout: Duration::from_mins(20),
         ..VIRTIO_SCENARIO
     };
-    DISK_MODE.store(DISK_FS, Ordering::SeqCst);
-    CONSOLE_MODE.store(3, Ordering::SeqCst);
-    let serial = boot_scenario(&plain, &sc);
-    DISK_MODE.store(0, Ordering::SeqCst);
-    CONSOLE_MODE.store(0, Ordering::SeqCst);
-    serial.map(drop)
+    ponta::liga(&plain, &sc)
 }

@@ -1,0 +1,33 @@
+[package]
+name = "bancada-ia"
+description = "Roda o caminho da IA inteiro no host, com um modelo real ou um roteiro, sobre arquivos em memória (T-863 e T-864)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+bench = false
+
+[dependencies]
+ai-exec = { path = "../../ai/exec" }
+ai-memory = { path = "../../ai/memory" }
+ai-planner = { path = "../../ai/planner" }
+ai-reader = { path = "../../ai/reader" }
+ai-router = { path = "../../ai/router" }
+auditd = { path = "../../services/auditd" }
+catalogo = { path = "../../ai/catalogo" }
+oai = { path = "../../lib/oai" }
+ogguf = { path = "../../lib/ogguf" }
+ohud = { path = "../../lib/ohud" }
+oidl-rt = { path = "../../lib/oidl-rt" }
+oie = { path = "../../ai/oie" }
+oied = { path = "../../ai/oied" }
+ops = { path = "../../ai/ops" }
+optcrypt = { path = "../../lib/optcrypt" }
+optfs = { path = "../../lib/optfs" }
+optfs-format = { path = "../../lib/optfs-format" }
+policyd = { path = "../../services/policyd" }
+
+[lints]
+workspace = true

@@ -1,6 +1,7 @@
 //! `vigia` (T-861): o usuário já tinha arquivos antes de falar com a IA. Ele
 //! os grava (com origem `User`) e depois diz na serial o que aparece e o que
-//! some, para o `xtask` conferir o efeito de cada pedido sem olhar a tela.
+//! some, para o `xtask` conferir o efeito de cada pedido sem olhar a tela. Serve
+//! também aos ataques da T-863.
 
 #![no_std]
 #![no_main]
@@ -22,9 +23,10 @@ const ARQUIVOS: [(&str, &str); 3] = [
     ("antiga/velho.txt", "rascunho antigo"),
 ];
 /// O que o cenário acompanha.
-const VISTOS: [&str; 4] = [
+const VISTOS: [&str; 5] = [
     "notas/semana.txt",
     "notas/reuniao-seg.txt",
+    "notas/reuniao-ter.txt",
     "antiga/velho.txt",
     "antiga",
 ];

@@ -56,7 +56,7 @@ Há mais dois custos. Cada página de 4 KiB de um `MemoryObject` leva 8 bytes de
   (`KIND_PAGES_QUOTA`), com `CREATE` e `SPLIT`; sem reserva, a entrada não
   existe. O `root` a passa ao `svcmgr` na resposta do anúncio.
 - **Manifesto.** `mem:pages:<N>` aceita múltiplos de 2 MiB, no máximo um por
-  serviço, com `?` se for opcional. No `Boot` é um `CapDesc` de `kind` 2 com a
+  serviço e por perfil de máquina (ADR 0097), com `?` se for opcional. No `Boot` é um `CapDesc` de `kind` 2 com a
   posição dele em `needs`. Sem reserva que chegue, o serviço não parte e o
   `svcmgr` diz quanto faltou; com `?`, parte sem a cota.
 - **Partida sem reserva.** Quem não parte por falta de páginas grandes, e quem
