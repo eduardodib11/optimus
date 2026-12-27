@@ -11,6 +11,9 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use auditd::acoes::Fim as Passou;
+use optcrypt::blake3::hash;
+
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie, Registro};
 use ops::{Data, Env, Labels, Plan, Reason, Value};
@@ -25,6 +28,8 @@ use crate::ponte::{Ponte, data_texto};
 const DESFAZIVEIS: usize = 8;
 /// O que o cartão diz quando o pedido pode ser desfeito.
 const VOLTAR: &str = " Para voltar atrás, diga \"desfazer\" na Conversa (F2).";
+/// A ferramenta do registro de um desfazer no `auditd`.
+const DESFAZ: &str = "files.undo";
 /// Bytes do pedido na pergunta e na resposta do desfazer.
 const TITULO: usize = 200;
 /// Replanejamentos de um pedido.
@@ -319,7 +324,24 @@ impl Condutor {
         }
         // O cartão leva o resultado à Tarefa, onde o usuário respondeu.
         host.estado.cartao.plano("desfazer", Confianca::Nenhuma);
-        match mundo.desfaz(foto) {
+        let volta = mundo.desfaz(foto);
+        // O registro da ação, como o de um passo (T-892). O hash é o dos
+        // argumentos do `Files.undo`.
+        let de_onde = if de_fora {
+            Labels::USER.union(Labels::EXTERNAL)
+        } else {
+            Labels::USER
+        };
+        let terminou = match volta {
+            Ok(Volta::Feita) => Passou::Feito,
+            // `FilesError::NotFound` mais um.
+            Ok(Volta::Sumiu) => Passou::Falhou(2),
+            Ok(Volta::Recusada) | Err(Queda::Ausente) => Passou::Falhou(0),
+            Err(Queda::SemResposta) => Passou::Incerto,
+        };
+        let pedido_hash = hash(&foto.to_le_bytes());
+        mundo.anota(DESFAZ, de_onde.bits(), pedido_hash, terminou);
+        match volta {
             Ok(Volta::Feita) => {
                 self.desfaziveis.pop_back();
                 Desfecho {
