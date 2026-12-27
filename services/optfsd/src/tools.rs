@@ -13,7 +13,7 @@ use ostd::vec::Vec;
 
 use catalogo::{FERRAMENTAS, Risco};
 use optfs::files::{self, ToolError, USER_FOLDER};
-use optfs::{Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, resolve};
+use optfs::{Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, resolve, seen};
 
 use crate::fs_servidor::{
     Contexto, Files, FilesEntry, FilesError, FilesHit, FilesHits, FilesKind, FilesPage, FilesText,
@@ -192,7 +192,7 @@ impl Files for Tools<'_> {
                 },
                 size: e.size,
                 modified: timestamp(e.modified),
-                origin: Origin(e.origin),
+                origin: Origin(seen(e.origin)),
             });
         }
         Ok(FilesPage {
@@ -214,7 +214,7 @@ impl Files for Tools<'_> {
             let path = self.keep(i, h.path)?;
             self.hits.push(FilesHit {
                 path,
-                origin: Origin(h.origin),
+                origin: Origin(seen(h.origin)),
             });
         }
         Ok(FilesHits {
@@ -228,7 +228,7 @@ impl Files for Tools<'_> {
         Ok(FilesText {
             text: self.keep(0, t.text)?,
             next: t.next,
-            origin: Origin(t.origin),
+            origin: Origin(seen(t.origin)),
         })
     }
 

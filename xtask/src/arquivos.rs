@@ -37,6 +37,7 @@ const MARKERS: &[&str] = &[
     "arq: ok: trancado",
     "arq: ok: create",
     "arq: ok: list",
+    "arq: ok: origem local",
     "arq: ok: search",
     "arq: ok: read",
     "arq: ok: write",

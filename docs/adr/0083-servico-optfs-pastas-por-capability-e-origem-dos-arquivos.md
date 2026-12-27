@@ -100,3 +100,8 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - `optimus.fs` passa a 1.3. `Files.undo_to(auth, snapshot, made)` é a ferramenta `files.undo`, R3, que o `optfs` só faz com o resgate aceito e com `made` igual à hora do snapshot. `Files.snapshot_time` diz essa hora (0: não havia relógio). O `undo` antigo responde `Denied`.
 - A pergunta é só a da Faixa, com a hora no relógio que ela mesma mostra. A do Cockpit saiu: ele não prova que o usuário respondeu. Se o snapshot já não existe, o `ai-exec` diz isso sem perguntar.
 - `files.undo` está no catálogo, para o `policyd` e o `optfs` o conferirem, mas fora do que o planejador, a gramática e a ponte conhecem (`catalogo::do_plano`).
+
+## Notas de implementação (T-863, ADR 0100, item 4, 2026-12-27)
+
+- A soma de `LOCAL` é só no que `files.read`, `files.list` e `files.search` devolvem (`optfs::seen`). A etiqueta gravada não muda, e o `Directory` continua dizendo a gravada.
+- Um arquivo que a IA grava com o que leu de outro fica com `LOCAL` gravado, porque ela o declara.

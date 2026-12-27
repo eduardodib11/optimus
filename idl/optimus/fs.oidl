@@ -3,7 +3,8 @@
 // relativos a essa pasta. `auth` é a autorização do `policyd` (ADR 0086) e
 // `labels` é a origem dos dados gravados (ADR 0083, item 4): os dois são
 // preenchidos pelo `ai-exec` e não aparecem para o planejador. Toda ferramenta
-// `stored` devolve a origem gravada no campo `origin`.
+// `stored` devolve no campo `origin` a origem gravada, mais `Local` se ela não é
+// só `External` (ADR 0100, item 4).
 //
 // Ferramentas (T-845): a pasta do usuário é `/data/user`, criada no primeiro
 // uso. O `optfs` só faz um passo R2 ou R3 depois de resgatar `auth` no

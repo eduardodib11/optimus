@@ -14,6 +14,7 @@ use crate::{connect, pause};
 
 /// Bits de origem (`Origin` de `optimus.fs`).
 const USER: u8 = 1;
+const LOCAL: u8 = 4;
 const EXTERNAL: u8 = 8;
 /// Erros de `Files@1` que o roteiro espera.
 const LOCKED: u8 = 0;
@@ -269,6 +270,9 @@ impl Archivist<'_> {
         let list = |p| Body::new(16, &[path(p), Arg::Num(0)]);
         let ok = self.has("notas.txt") && self.fails("files.list", list("..").bytes(), BAD_PATH);
         check("list", ok);
+        // Quem lê o arquivo do usuário leva um dado dele (ADR 0100, item 4).
+        let local = self.origin_of("notas.txt") == Some(USER | LOCAL);
+        check("origem local", local);
 
         // `casa/docs/nota.txt` está no volume, fora da pasta do usuário.
         let ok = self.hits("notas") == Some(1) && self.hits("nota.txt") == Some(0);

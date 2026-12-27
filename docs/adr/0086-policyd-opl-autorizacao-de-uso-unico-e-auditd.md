@@ -108,7 +108,7 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
   3. trocar o conteúdo por nada e esquecer um item da memória (R2), que descarta os snapshots;
   4. pôr outro arquivo, com dois `files.move` (R2), no nome que o usuário confirmou apagar.
 - A ADR 0100 fecha os quatro (itens 1 a 3), e o cenário os exige como `invasor: negado:`.
-- Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não leva o aviso "a URL leva dados seus". A pergunta aparece do mesmo jeito.
+- Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não levava o aviso "a URL leva dados seus". O item 4 da ADR 0100 o põe na leitura.
 
 ## Notas de implementação (T-863, ADR 0100, item 3, 2026-12-27)
 
