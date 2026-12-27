@@ -1,6 +1,6 @@
 # ADR 0097: Páginas grandes por perfil da máquina
 
-- Status: proposta (espera a decisão do Eduardo)
+- Status: aceita (aprovada pelo Eduardo em 2026-12-27)
 - Data: 2026-12-26
 - Origem: T-890 (SDD v1.0, seções 12.12 e 15.2)
 - Relaciona-se com: ADR 0034 (manifesto), 0082 (altera o item 6 da decisão), 0084, 0087, 0088
