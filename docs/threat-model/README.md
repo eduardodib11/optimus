@@ -280,7 +280,6 @@ Coluna T: categoria STRIDE ou "PI" (prompt injection).
 |     |    |                                          | assinado por época)                       |                |
 | I15 | S  | Engenharia social na confirmação (X8)    | Confirmação mostra origem e risco em      | §11, §12,      |
 |     |    |                                          | linguagem clara                           | §13.2          |
-
 | I16 | E  | `ai-exec` tomado apaga ou desliga a      | **Aberta.** `memory.forget` e             | ADR 0087, 0098 |
 |     |    | memória                                  | `memory.retention` são R2 e passam sem a  |                |
 |     |    |                                          | Faixa se ele mentir as etiquetas. Não há  |                |
