@@ -2671,6 +2671,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut password_walk = senha_faixa::Walk::default();
     // As confirmações do `policyd` (T-835) e as das ferramentas de arquivos.
     let mut policy_walk = politica::Walk::default();
+    let mut memory_walk = memoria::Walk::default();
     let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
@@ -2746,6 +2747,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 if opts.kill.is_some() {
                     redigita(&raw, &mut redigitou);
                 }
+                memory_walk.step(&monitor, &raw, &mut gpu_shot);
             }
             Bootfs::Ponta | Bootfs::Ataque => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::CaosIa => caos_ia_walk.step(&monitor, &raw, &mut gpu_shot),

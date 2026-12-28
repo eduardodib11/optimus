@@ -39,6 +39,8 @@ O usuário pede por conversa ("pare de gravar nossas conversas", "guarde só por
 - A proteção contra um plano errado é a pergunta no `cockpit`, fora da base de confiança: a mesma do `memory.save`.
 - O código é um PR depois do #400: `memory.oidl`, `ai-memory`, `ai-exec`, o resumo do `policyd`, o roteador e testes. Nada muda no `cockpit` nem no kernel.
 
+A ADR 0103 (2026-12-28) alterou o item 2 para o prazo: `memory.retention` passou a R3, e a pergunta é da Faixa.
+
 ## Notas de implementação (T-891, 2026-12-27)
 
 - O método que não é ferramenta é `Memory@1.1.settings(days)`: devolve se a gravação está ligada, o prazo de hoje e quantas conversas um prazo de `days` dias apagaria agora.
