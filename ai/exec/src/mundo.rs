@@ -56,7 +56,7 @@ impl Negativa {
             Self::Negado(2) => "uma regra do sistema proíbe",
             Self::Negado(3) => "você não autorizou",
             Self::Negado(4) => "já houve confirmações demais",
-            Self::Negado(5) => "não há como mostrar o pedido inteiro na tela para você confirmar",
+            Self::Negado(5) => "não há como pedir a sua confirmação na tela",
             Self::Negado(6) => "o registro de auditoria não está disponível",
             Self::Negado(7) => "outra confirmação ainda está aberta",
             Self::Negado(_) => "a autorização não vale mais",
