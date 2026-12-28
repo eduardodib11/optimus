@@ -386,6 +386,7 @@ struct Animacao {
     desenhos: u64,
     menor_entrega: Option<u64>,
     pior: u64,
+    pior_desenho: u64,
 }
 
 impl Animacao {
@@ -448,6 +449,7 @@ impl Animacao {
         self.desenhos += desenhado.saturating_sub(inicio);
         self.menor_entrega = Some(self.menor_entrega.map_or(entrega, |m| m.min(entrega)));
         self.pior = self.pior.max(entregue.saturating_sub(inicio));
+        self.pior_desenho = self.pior_desenho.max(desenhado.saturating_sub(inicio));
         self.quadros += 1;
         let alvo = if self.relatou {
             ANIMA_RELATO
@@ -457,14 +459,17 @@ impl Animacao {
         if self.quadros == alvo {
             // Para o `bench-cockpit`: o desenho médio e a menor entrega dizem
             // o que o processador gasta; o pior quadro, com a espera do ritmo
-            // do `displayd`, o quanto ele demora.
+            // do `displayd`, o quanto ele demora. O pior desenho é o que o
+            // orçamento de 33,3 ms cobra, sem essa espera (T-893).
             ostd::debug::print_fmt(format_args!(
-                "cockpit: anima {} {} {}",
+                "cockpit: anima {} {} {} {}",
                 self.desenhos / u64::from(alvo) / 1000,
                 self.menor_entrega.unwrap_or(0) / 1000,
-                self.pior / 1000
+                self.pior / 1000,
+                self.pior_desenho / 1000
             ));
-            (self.quadros, self.desenhos, self.menor_entrega, self.pior) = (0, 0, None, 0);
+            (self.quadros, self.desenhos, self.menor_entrega) = (0, 0, None);
+            (self.pior, self.pior_desenho) = (0, 0);
             self.relatou = true;
         }
         Some(())

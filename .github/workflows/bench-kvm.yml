@@ -75,10 +75,26 @@ jobs:
       - name: Suíte de SMP com 4 CPUs em KVM
         if: always()
         run: cargo xtask test smp --smp 4
+      # Velocidade da IA com os modelos reais (T-866). O 3B tem 2,1 GiB.
+      - name: Cache dos modelos
+        if: always()
+        uses: actions/cache@v4
+        with:
+          path: target/modelos/cache
+          key: modelos-${{ hashFiles('data/models/modelos.toml') }}
+      - name: IA, velocidade no Lite
+        if: always()
+        run: cargo xtask bench-ai --profile lite
+      - name: IA, velocidade no Médio
+        if: always()
+        run: cargo xtask bench-ai --profile medio
+      - name: IA, velocidade no Básico
+        if: always()
+        run: cargo xtask bench-ai --profile basic
       - name: Relatórios no resumo
         if: always()
         run: |
-          for f in $(git ls-files --others --exclude-standard docs/bench); do
+          for f in $(git ls-files --others --modified --exclude-standard docs/bench); do
             # No log também: o artefato e o resumo exigem o navegador.
             { cat "$f"; echo; } | tee -a "$GITHUB_STEP_SUMMARY"
           done

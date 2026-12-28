@@ -6,4 +6,5 @@ fn main() {
     println!("cargo:rerun-if-changed={script}");
     println!("cargo:rustc-link-arg-bin=oie-teste=-T{script}");
     println!("cargo:rustc-link-arg-bin=oie-cliente=-T{script}");
+    println!("cargo:rustc-link-arg-bin=oie-bench=-T{script}");
 }
