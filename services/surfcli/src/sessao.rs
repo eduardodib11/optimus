@@ -10,7 +10,7 @@ const KIND_KERNEL: u8 = 5;
 pub const WAIT_NS: u64 = 10_000_000_000;
 const CALL_NS: u64 = 200_000_000;
 
-fn hash(text: &[u8]) -> u32 {
+pub fn hash(text: &[u8]) -> u32 {
     let h = optcrypt::blake3::hash(text);
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }

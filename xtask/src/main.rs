@@ -1643,6 +1643,18 @@ const CONSOLE_GATED: u8 = 6;
 /// Pede ao [`ConsoleFeed`] que digite a senha outra vez: um `optfs` que
 /// reiniciou a pede de novo (T-862).
 static CONSOLE_AGAIN: AtomicBool = AtomicBool::new(false);
+/// Na queda do `optfs` (T-894), a senha outra vez, uma só, quando o novo a pede.
+fn redigita(raw: &[u8], feito: &mut bool) {
+    let pedidos = String::from_utf8_lossy(raw)
+        .matches("optfs: esperando a senha")
+        .count();
+    if !*feito && pedidos > 1 {
+        thread::sleep(Duration::from_secs(3));
+        CONSOLE_AGAIN.store(true, Ordering::SeqCst);
+        *feito = true;
+    }
+}
+
 /// Senha de teste: não pode aparecer na serial nem ser repetida no console.
 const TEST_PASSWORD: &str = "senha-de-teste";
 
@@ -2633,6 +2645,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
     let mut files_walk = arquivos::Walk::default();
     // As confirmações das buscas (T-852).
     let mut web_walk = web::Walk::default();
+    let mut redigitou = false;
     // Os cinco casos do M8 (T-861) ou os ataques (T-863).
     let mut ponta_walk = ponta::Walk::novo(match opts.bootfs {
         Bootfs::Ataque => &ataque::PASSOS,
@@ -2676,7 +2689,6 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::Pages
             | Bootfs::NoPolicy
             | Bootfs::Files
-            | Bootfs::Memory
             | Bootfs::FilesPressure
             | Bootfs::FilesChaos
             | Bootfs::Ai
@@ -2694,7 +2706,17 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             Bootfs::Password => password_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Policy => policy_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Arquivos => files_walk.step(&monitor, &raw, &mut gpu_shot),
-            Bootfs::Web => web_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Web => {
+                if opts.kill.is_some() {
+                    redigita(&raw, &mut redigitou);
+                }
+                web_walk.step(&monitor, &raw, &mut gpu_shot);
+            }
+            Bootfs::Memory => {
+                if opts.kill.is_some() {
+                    redigita(&raw, &mut redigitou);
+                }
+            }
             Bootfs::Ponta | Bootfs::Ataque => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::CaosIa => caos_ia_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {

@@ -2,8 +2,9 @@
 //! `seg-N`, a configuração é o arquivo `config`, o índice é o arquivo
 //! `vetores`, e os bytes passam por uma região compartilhada.
 //!
-//! Sem o `optfs` (`PeerClosed`) o processo sai, e o `svcmgr` o põe de volta com
-//! a pasta nova.
+//! Sem o `optfs` (`PeerClosed`), ou com a pasta revogada porque ele reiniciou
+//! (`InvalidHandle`, T-894), o processo sai, e o `svcmgr` o põe de volta com a
+//! pasta nova.
 
 use alloc::vec::Vec;
 
@@ -34,7 +35,7 @@ pub struct Pasta {
 fn chamada<T>(r: Result<Result<T, FsError>, Error>) -> Result<Result<T, FsError>, Falha> {
     match r {
         Ok(r) => Ok(r),
-        Err(Error::PeerClosed) => {
+        Err(Error::PeerClosed | Error::InvalidHandle) => {
             ostd::debug::print("ai-memory: o optfs caiu, saindo");
             let _ = thread::exit_group(1);
             Err(Falha::Io)

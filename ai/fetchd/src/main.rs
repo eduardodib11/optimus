@@ -232,6 +232,10 @@ fn serve(svc: &mut Servico, ep: Handle) -> Result<(), Error> {
         let _ = ipc::send(reply, &resposta, 0);
         // Depois da resposta: quem pediu não espera o disco do registro.
         svc.registra();
+        if svc.pasta.gone {
+            ostd::debug::print("fetchd: o optfs reiniciou: partindo de novo");
+            let _ = ostd::thread::exit_group(1);
+        }
     }
 }
 

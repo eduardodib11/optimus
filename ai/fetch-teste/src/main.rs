@@ -170,6 +170,41 @@ impl Teste<'_> {
         );
     }
 
+    /// Avisa o `svcmgr`, que no cenário da queda mata o `optfs` aqui (T-894),
+    /// e busca outra vez: o `fetchd` tem de voltar a gravar. A busca que o
+    /// encontra com a pasta velha falha, e a seguinte pergunta de novo.
+    fn depois_da_queda(&mut self) {
+        let ate = ostd::time::now_ns().saturating_add(200_000_000);
+        let _ = self
+            .s
+            .connect_svc_until(hash(b"optimus.test.Escrita@1"), 0, ate);
+        ostd::time::sleep(core::time::Duration::from_secs(20));
+        // Cada tentativa é um pedido novo: o `policyd` limita as perguntas de
+        // um. Ele e o `fetchd` reiniciam ao ver a pasta velha, cada um no
+        // pedido que o encontra assim, e a ligação seguinte é outra.
+        for numero in 3..8 {
+            ostd::time::sleep(core::time::Duration::from_secs(2));
+            let mut liga = |interface: &[u8]| {
+                let until = ostd::time::now_ns().saturating_add(LIGA_NS);
+                self.s
+                    .connect_svc_until(hash(interface), 0, until)
+                    .ok()?
+                    .ok()
+            };
+            if let Some(web) = liga(b"optimus.web.Web@1") {
+                self.web = web;
+            }
+            if let Some(ep) = liga(b"optimus.policy.Policy@1") {
+                self.policy = PolicyCliente::new(ep);
+            }
+            if self.visita(numero, PAGINA).is_ok() {
+                caso("página gravada depois da queda", true);
+                return;
+            }
+        }
+        caso("página gravada depois da queda", false);
+    }
+
     /// O arquivo está na pasta do usuário, é `EXTERNAL` e tem o texto da
     /// página, sem o `script`?
     fn confere(&mut self, pasta: &DirectoryCliente, quota: Handle, r: Busca) -> bool {
@@ -216,7 +251,9 @@ fn run(s: &mut Session) -> Option<()> {
     };
     let web = liga(b"optimus.web.Web@1")?;
     let policy = PolicyCliente::new(liga(b"optimus.policy.Policy@1")?);
-    Teste { s, policy, web }.casos(&pasta, quota);
+    let mut teste = Teste { s, policy, web };
+    teste.casos(&pasta, quota);
+    teste.depois_da_queda();
     Some(())
 }
 
