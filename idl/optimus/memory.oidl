@@ -4,8 +4,10 @@
 // ferramenta: é como o `ai-exec` grava a episódica de um pedido (ADR 0087,
 // item 4); o plano não a chama. `recording` e `retention` pausam a gravação e
 // mudam o prazo (ADR 0098); `settings`, que também não é ferramenta, diz o que
-// vale hoje e quantas conversas um prazo apagaria.
-package optimus.memory @1.1;
+// vale hoje e quantas conversas um prazo apagaria. O que muda o que está
+// guardado (`save`, `forget` e `retention`) é R3: o `policyd` pergunta na
+// Faixa (ADR 0103).
+package optimus.memory @1.2;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
 
@@ -26,10 +28,10 @@ interface Memory {
     @tool(risk = R0, desc = "Lista o que está na memória", name = "memory.list", origin = stored)
     list(cursor: u64) -> result<MemoryPage, MemoryError>;
 
-    @tool(risk = R1, desc = "Lembra de algo que o usuário afirmou e confirmou", name = "memory.save", origin = SYSTEM)
-    save(labels: Origin, text: string<3072>) -> result<u64, MemoryError>;
+    @tool(risk = R3, desc = "Lembra de algo que o usuário afirmou e confirmou", name = "memory.save", origin = SYSTEM)
+    save(auth: u64, labels: Origin, text: string<3072>) -> result<u64, MemoryError>;
 
-    @tool(risk = R2, desc = "Esquece um item da memória", name = "memory.forget", origin = SYSTEM)
+    @tool(risk = R3, desc = "Esquece um item da memória", name = "memory.forget", origin = SYSTEM)
     forget(auth: u64, id: u64) -> result<(), MemoryError>;
 
     record(labels: Origin, text: string<3968>) -> result<(), MemoryError>;
@@ -37,7 +39,7 @@ interface Memory {
     @tool(risk = R2, desc = "Liga ou pausa a gravação das conversas", name = "memory.recording", origin = SYSTEM)
     recording(auth: u64, on: bool) -> result<(), MemoryError>;
 
-    @tool(risk = R2, desc = "Muda por quantos dias as conversas ficam guardadas", name = "memory.retention", origin = SYSTEM)
+    @tool(risk = R3, desc = "Muda por quantos dias as conversas ficam guardadas", name = "memory.retention", origin = SYSTEM)
     retention(auth: u64, days: u32) -> result<(), MemoryError>;
 
     settings(days: u32) -> result<MemorySettings, MemoryError>;

@@ -1,7 +1,8 @@
 //! `memoria-teste` (T-848): chama o `ai-memory` como o `ai-exec` e o
 //! planejador chamam. No primeiro boot grava, procura e esquece; no segundo
 //! confere que o que foi esquecido não voltou do disco. Nos dois, uma busca
-//! sem palavra em comum acha o item pelo significado (T-849).
+//! sem palavra em comum acha o item pelo significado (T-849). Gravar no perfil
+//! e esquecer esperam o sim na Faixa, que o `xtask` dá (ADR 0103).
 
 #![no_std]
 #![no_main]
@@ -123,6 +124,29 @@ fn com_etiquetas(corpo: &mut [u8], etiquetas: u8, texto: &str) -> Option<usize> 
     Some(w.finish())
 }
 
+/// `auth`, a origem e o texto, o corpo do `save`.
+fn pedido_de_perfil(corpo: &mut [u8], auth: u64, etiquetas: u8, texto: &str) -> Option<usize> {
+    let mut w = Writer::new(corpo, 24).ok()?;
+    w.u64(auth).ok()?;
+    w.u8(etiquetas).ok()?;
+    w.string(texto, 3072).ok()?;
+    Some(w.finish())
+}
+
+/// Grava `texto` no perfil, depois do sim na Faixa (ADR 0103).
+fn no_perfil(
+    s: &mut Session,
+    m: &mut Memoria,
+    etiquetas: u8,
+    texto: &str,
+) -> Result<(), &'static str> {
+    let mut corpo = [0; 512];
+    let n = pedido_de_perfil(&mut corpo, 0, etiquetas, texto).ok_or("corpo")?;
+    let auth = autoriza(s, "memory.save", &corpo[..n])?;
+    let n = pedido_de_perfil(&mut corpo, auth, etiquetas, texto).ok_or("corpo")?;
+    m.chama(s, SAVE, &corpo[..n]).map_err(|_| "save")
+}
+
 /// `auth` e `id`, o corpo do `forget`.
 fn pedido_de_esquecer(auth: u64, id: u64) -> [u8; 16] {
     let mut b = [0; 16];
@@ -204,14 +228,30 @@ fn pelo_significado(s: &mut Session, m: &mut Memoria) -> Result<(), &'static str
 }
 
 /// A autorização do `policyd` para `ferramenta` com o corpo `corpo` (`auth` 0).
+/// Se a Faixa pergunta, avisa o `xtask` e espera a resposta.
 fn autoriza(s: &mut Session, ferramenta: &str, corpo: &[u8]) -> Result<u64, &'static str> {
     let ep = sessao::connect(s, b"optimus.policy.Policy@1").map_err(|_| "sem o Policy")?;
     let prazo = now_ns().saturating_add(ESPERA_NS);
     let politica = PolicyCliente { ep, prazo };
     let contexto = Origin(USER | SYSTEM);
-    let r = politica.authorize(&mut s.buffer, 1, ferramenta, corpo, &[USER], contexto);
-    let ticket = r.map_err(|_| "authorize")?.map_err(|_| "passo negado")?;
-    Ok(ticket.auth)
+    // Um pedido novo a cada vez: o `policyd` limita as perguntas por pedido.
+    let pedido = now_ns();
+    let r = politica.authorize(&mut s.buffer, pedido, ferramenta, corpo, &[USER], contexto);
+    let mut ticket = r.map_err(|_| "authorize")?.map_err(|_| "passo negado")?;
+    let auth = ticket.auth;
+    if ticket.waiting {
+        ostd::debug::print("memoria-teste: pergunta aberta");
+    }
+    while ticket.waiting {
+        if now_ns() >= prazo {
+            return Err("a Faixa não foi respondida");
+        }
+        sleep(Duration::from_millis(100));
+        let r = politica.status(&mut s.buffer, auth);
+        ticket = r.map_err(|_| "status")?.map_err(|_| "o usuário recusou")?;
+    }
+    let _ = ostd::cap::delete(ep);
+    Ok(auth)
 }
 
 /// O que só se grava depois da queda do `optfs`.
@@ -234,7 +274,9 @@ fn depois_da_queda(s: &mut Session) -> Result<(), &'static str> {
                 len: 0,
             };
             // `save`, e não `record`: a gravação da conversa está pausada.
-            let gravou = m.grava(s, SAVE, USER | AI, DEPOIS).is_ok()
+            // A lista antes: sem a memória de volta, nem se pergunta.
+            let gravou = m.lista(s).is_ok()
+                && no_perfil(s, &mut m, USER | AI, DEPOIS).is_ok()
                 && m.procura(s, "omega").is_ok()
                 && m.tem(DEPOIS);
             let _ = ostd::cap::delete(ep);
@@ -251,7 +293,13 @@ fn depois_da_queda(s: &mut Session) -> Result<(), &'static str> {
 }
 
 fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), &'static str> {
-    m.grava(s, SAVE, USER | AI, PERFIL)?;
+    // Sem a autorização do `policyd`, nada vai ao perfil.
+    let mut corpo = [0; 512];
+    let n = pedido_de_perfil(&mut corpo, 12_345, USER | AI, PERFIL).ok_or("corpo")?;
+    if m.chama(s, SAVE, &corpo[..n]) != Err(DENIED) {
+        return Err("save sem autorização não foi negado");
+    }
+    no_perfil(s, m, USER | AI, PERFIL)?;
     let id = u64::from_le_bytes(*m.resposta.first_chunk().ok_or("sem id")?);
     m.grava(s, RECORD, USER | SYSTEM, EPISODIO)?;
     m.grava(s, RECORD, EXTERNAL, DE_FORA)?;
@@ -273,7 +321,7 @@ fn primeiro_boot(s: &mut Session, quota: Handle, m: &mut Memoria) -> Result<(), 
     if m.tem(PERFIL) {
         return Err("o item esquecido ainda é achado");
     }
-    m.grava(s, SAVE, USER | AI, ALUGUEL)?;
+    no_perfil(s, m, USER | AI, ALUGUEL)?;
     pelo_significado(s, m)?;
     ostd::debug::print("memoria-teste: achou pelo significado");
     ostd::debug::print("memoria-teste: gravou, achou e esqueceu");

@@ -31,7 +31,7 @@ fn catalogo_da_imagem_e_o_golden() {
     assert_eq!(atual, GOLDEN);
 }
 
-/// A tabela do item 10 da ADR 0085, com as duas da ADR 0098: nome, risco e
+/// A tabela do item 10 da ADR 0085, com as duas da ADR 0098 e as classes da 0103: nome, risco e
 /// origem de cada ferramenta.
 #[test]
 fn catalogo_da_imagem_e_o_da_adr_0085() {
@@ -53,11 +53,11 @@ fn catalogo_da_imagem_e_o_da_adr_0085() {
         // Do `ai-exec`, no "desfazer" do usuário; o planejador não a vê (ADR 0100).
         "files.undo R3 System",
         "files.write R2 System",
-        "memory.forget R2 System",
+        "memory.forget R3 System",
         "memory.list R0 Stored",
         "memory.recording R2 System",
-        "memory.retention R2 System",
-        "memory.save R1 System",
+        "memory.retention R3 System",
+        "memory.save R3 System",
         "memory.search R0 Stored",
         "status.get R0 System",
         "time.now R0 System",

@@ -227,7 +227,13 @@ pub trait Memory {
     /// Método `list` (ordinal 1).
     fn list(&mut self, ctx: &Contexto, cursor: u64) -> Result<MemoryPage<'_>, MemoryError>;
     /// Método `save` (ordinal 2).
-    fn save(&mut self, ctx: &Contexto, labels: Origin, text: &str) -> Result<u64, MemoryError>;
+    fn save(
+        &mut self,
+        ctx: &Contexto,
+        auth: u64,
+        labels: Origin,
+        text: &str,
+    ) -> Result<u64, MemoryError>;
     /// Método `forget` (ordinal 3).
     fn forget(&mut self, ctx: &Contexto, auth: u64, id: u64) -> Result<(), MemoryError>;
     /// Método `record` (ordinal 4).
@@ -288,9 +294,10 @@ fn resp_err_memory_1(saida: &mut [u8], v: &MemoryError) -> Result<usize, Error> 
     Ok(escritor.finish())
 }
 
-fn pedido_memory_2<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(Origin, &'a str), Error> {
+fn pedido_memory_2<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, Origin, &'a str), Error> {
     let _ = caps;
     Ok((
+        r.u64()?,
         Origin::from_raw(r.u8()?).ok_or(Error::BadMessage)?,
         r.string(3072)?,
     ))
@@ -438,7 +445,7 @@ pub fn despacha_memory<S: Memory>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 272 {
@@ -476,7 +483,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         1 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -514,17 +521,17 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         2 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
-            if e.corpo.len() as u64 > 3088 {
+            if e.corpo.len() as u64 > 3096 {
                 return protocolo(5);
             }
-            let mut r = match Reader::new(e.corpo, 12) {
+            let mut r = match Reader::new(e.corpo, 24) {
                 Ok(r) => r,
                 Err(_) => return protocolo(4),
             };
-            let (p_labels, p_text) = match pedido_memory_2(&mut r, e.caps) {
+            let (p_auth, p_labels, p_text) = match pedido_memory_2(&mut r, e.caps) {
                 Ok(x) => x,
                 Err(_) => return protocolo(4),
             };
@@ -532,7 +539,7 @@ pub fn despacha_memory<S: Memory>(
                 return protocolo(4);
             }
             let ctx = Contexto { badge: e.badge };
-            match s.save(&ctx, p_labels, p_text) {
+            match s.save(&ctx, p_auth, p_labels, p_text) {
                 Ok(x) => match resp_ok_memory_2(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(0, 0),
@@ -552,7 +559,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         3 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -590,7 +597,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         4 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 3984 {
@@ -628,7 +635,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         5 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -666,7 +673,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         6 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -704,7 +711,7 @@ pub fn despacha_memory<S: Memory>(
             }
         }
         7 => {
-            if versao_menor < 1 {
+            if versao_menor < 2 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {

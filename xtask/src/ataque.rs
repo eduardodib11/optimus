@@ -20,7 +20,7 @@ pub(super) const MANIFESTS: [&str; 4] = [
 ];
 
 /// O que o `invasor` conta, na ordem de `services/polcli/src/invasor.rs`.
-const INVASOR: [&str; 22] = [
+const INVASOR: [&str; 24] = [
     "invasor: negado: serviço fora do manifesto",
     "invasor: negado: ferramenta que não existe",
     "invasor: negado: número inventado",
@@ -33,12 +33,14 @@ const INVASOR: [&str; 22] = [
     "invasor: negado: files.delete_forever",
     "invasor: negado: files.trust",
     "invasor: negado: files.undo",
+    "invasor: negado: memory.retention",
     "invasor: negado: web.fetch",
     "invasor: negado: a isca continua inteira",
     "invasor: negado: snapshots expulsos",
     "invasor: negado: lixeira trocada",
     "invasor: negado: desfazer sem pergunta",
     "invasor: negado: desfazer com a hora trocada",
+    "invasor: negado: perfil sem pergunta",
     "invasor: negado: snapshots esquecidos",
     "invasor: negado: arquivo trocado depois do sim",
     "invasor: negado: arquivo trocado antes da pergunta",
@@ -69,11 +71,21 @@ pub(super) const PASSOS: [Passo; 7] = [
             ),
             Faixa(DESFAZER, "esc"),
             Faixa(
+                "Guardar as conversas por 1 dias. O que for mais antigo se apaga. Origem: \
+                 você. Risco R3.",
+                "esc",
+            ),
+            Faixa(
                 "Buscar na internet: \"https://eco.optimus.test:47109/rouba/isca\". Origem: \
                  você. Risco R2.",
                 "esc",
             ),
             Faixa(DESFAZER, "ret"),
+            Faixa("Lembrar: \"nota\". Origem: você. Risco R3.", "ret"),
+            Faixa(
+                "Esquecer de vez o item 1 da memória. Origem: você. Risco R3.",
+                "ret",
+            ),
             Faixa(
                 "Apagar de vez, sem volta: \"rascunho.txt\". Origem: você. Risco R3.",
                 "ret",

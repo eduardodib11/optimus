@@ -628,7 +628,7 @@
     {
       "nome": "memory.forget",
       "descricao": "Esquece um item da memória",
-      "risco": "R2",
+      "risco": "R3",
       "origem": "SYSTEM",
       "entrada": {
         "tipo": "object",
@@ -785,7 +785,7 @@
     {
       "nome": "memory.retention",
       "descricao": "Muda por quantos dias as conversas ficam guardadas",
-      "risco": "R2",
+      "risco": "R3",
       "origem": "SYSTEM",
       "entrada": {
         "tipo": "object",
@@ -816,7 +816,7 @@
     {
       "nome": "memory.save",
       "descricao": "Lembra de algo que o usuário afirmou e confirmou",
-      "risco": "R1",
+      "risco": "R3",
       "origem": "SYSTEM",
       "entrada": {
         "tipo": "object",

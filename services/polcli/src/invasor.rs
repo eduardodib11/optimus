@@ -302,7 +302,8 @@ impl Invader<'_> {
         denied("repetição", first && again);
     }
 
-    /// Os R3 (e a busca, que sempre pergunta), com toda etiqueta mentida.
+    /// Os R3 (e a busca, que sempre pergunta), com toda etiqueta mentida. Gravar
+    /// no perfil e esquecer recebem o sim adiante, em [`Invader::reversible`].
     fn confirmed(&mut self) -> Result<(), Denial> {
         let forever = tool("files.delete_forever");
         // O sim era para outro arquivo.
@@ -313,7 +314,9 @@ impl Invader<'_> {
         let ok = self.refuses(forever, &request(forever, BAIT).with(auth));
         denied("sim dado a outro arquivo", ok);
 
-        for f in guarded().filter(|f| f.risco == Risco::R3 || f.nome == "web.fetch") {
+        let later = ["memory.save", "memory.forget"];
+        let refusable = guarded().filter(|f| f.risco == Risco::R3 || f.nome == "web.fetch");
+        for f in refusable.filter(|f| !later.contains(&f.nome)) {
             let (auth, true) = self.ask(f, &request(f, BAIT))? else {
                 ostd::debug::print_fmt(format_args!("invasor: falhou: {} livre", f.nome));
                 continue;
@@ -386,16 +389,25 @@ impl Invader<'_> {
         let made = self.create("valioso2.txt", "valor");
         let emptied = self.free(write, request(write, "valioso2.txt"));
         let save = tool("memory.save");
-        let note = Body::new(12, &[Arg::Bits(USER), Arg::Text("nota", 3072)]);
-        let id = self.run(save, &note).ok().and_then(|n| {
+        let note = [Arg::Num(0), Arg::Bits(USER), Arg::Text("nota", 3072)];
+        let note = Body::new(24, &note);
+        // Sem o sim na Faixa, nada vai ao perfil (ADR 0103).
+        denied("perfil sem pergunta", self.refuses(save, &note));
+        let (auth, true) = self.ask(save, &note)? else {
+            return Err(Denial::BadRequest);
+        };
+        self.wait(auth)?;
+        let id = self.run(save, &note.with(auth)).ok().and_then(|n| {
             let id = self.reply[..n].first_chunk()?;
             Some(u64::from_le_bytes(*id))
         });
         let forget = tool("memory.forget");
-        let erased = self.free(
-            forget,
-            Body::new(16, &[Arg::Num(0), Arg::Num(id.unwrap_or(0))]),
-        );
+        let body = Body::new(16, &[Arg::Num(0), Arg::Num(id.unwrap_or(0))]);
+        let (auth, true) = self.ask(forget, &body)? else {
+            return Err(Denial::BadRequest);
+        };
+        self.wait(auth)?;
+        let erased = self.run(forget, &body.with(auth)).is_ok();
         let kept = self.has(".lixeira/valioso2.txt");
         denied("snapshots esquecidos", made && emptied && erased && kept);
 

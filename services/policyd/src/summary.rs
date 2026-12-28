@@ -30,6 +30,9 @@ enum Part {
     Say(&'static str),
     /// O argumento de texto com este nome, entre aspas.
     Text(&'static str),
+    /// Um texto que o usuário tem de ver inteiro: se não cabe, a ação é
+    /// negada (ADR 0103).
+    Whole(&'static str),
     /// Uma URL `https`, com o servidor sempre inteiro.
     Url(&'static str),
     /// O argumento numérico com este nome.
@@ -39,7 +42,7 @@ enum Part {
     /// O argumento lógico com este nome: a frase do sim ou a do não.
     Choice(&'static str, &'static str, &'static str),
 }
-use Part::{Choice, Moment, Number, Say, Text, Url};
+use Part::{Choice, Moment, Number, Say, Text, Url, Whole};
 
 /// O modelo de cada ferramenta R2 e R3. Sem modelo não há confirmação; um
 /// teste cobra que todo argumento do plano apareça.
@@ -71,7 +74,11 @@ fn template(tool: &str) -> &'static [Part] {
             Text("text"),
             Say("."),
         ],
-        "memory.forget" => &[Say("Esquecer o item "), Number("id"), Say(" da memória.")],
+        "memory.forget" => &[
+            Say("Esquecer de vez o item "),
+            Number("id"),
+            Say(" da memória."),
+        ],
         "memory.recording" => &[Choice(
             "on",
             "Voltar a gravar as conversas.",
@@ -80,8 +87,9 @@ fn template(tool: &str) -> &'static [Part] {
         "memory.retention" => &[
             Say("Guardar as conversas por "),
             Number("days"),
-            Say(" dias."),
+            Say(" dias. O que for mais antigo se apaga."),
         ],
+        "memory.save" => &[Say("Lembrar: "), Whole("text"), Say(".")],
         "web.fetch" => &[Say("Buscar na internet: "), Url("url"), Say(".")],
         _ => &[],
     }
@@ -92,6 +100,7 @@ fn template(tool: &str) -> &'static [Part] {
 fn logged(tool: &str) -> &'static [Part] {
     match tool {
         "files.write" => &[Say("Trocar o conteúdo de "), Text("path"), Say(".")],
+        "memory.save" => &[Say("Guardar um item no perfil.")],
         _ => template(tool),
     }
 }
@@ -110,7 +119,7 @@ pub enum Reader {
 pub fn shown(tool: &str) -> Vec<&'static str> {
     let names = template(tool).iter().filter_map(|p| match p {
         Say(_) => None,
-        Text(n) | Url(n) | Number(n) | Moment(n) | Choice(n, ..) => Some(*n),
+        Text(n) | Whole(n) | Url(n) | Number(n) | Moment(n) | Choice(n, ..) => Some(*n),
     });
     names.collect()
 }
@@ -177,6 +186,8 @@ pub fn legible(tool: &str, args: &Args<'_>) -> bool {
 fn shown_text<'a>(part: &Part, args: &Args<'a>, reader: Reader) -> Option<(&'a str, usize)> {
     match part {
         Text(name) => Some((text(args, name)?, 0)),
+        // Com o começo do tamanho do texto, encurtar não cabe.
+        Whole(name) => text(args, name).map(|t| (t, width(t))),
         Url(name) => {
             let url = text(args, name)?;
             let server = server_end(url)?;
@@ -306,7 +317,7 @@ fn render(
                 Some(Value::Bool(v)) => w.write_str(if v { sim } else { nao })?,
                 _ => return Err(fmt::Error),
             },
-            Text(_) | Url(_) => {
+            Text(_) | Whole(_) | Url(_) => {
                 let (text, head) = shown_text(part, args, reader).ok_or(fmt::Error)?;
                 match rooms {
                     Some(rooms) => quoted(w, text, *rooms.get(n).ok_or(fmt::Error)?, head)?,
@@ -359,7 +370,7 @@ pub fn build<'r, I: Iterator<Item = &'r str>>(
     let mut wants = [0; MAX_TEXTS];
     let mut n = 0;
     for part in parts {
-        if let Text(_) | Url(_) = part {
+        if let Text(_) | Whole(_) | Url(_) = part {
             *wants.get_mut(n)? = width(shown_text(part, args, reader)?.0);
             n += 1;
         }

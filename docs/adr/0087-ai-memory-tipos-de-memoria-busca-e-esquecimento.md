@@ -47,7 +47,7 @@ O SDD pede quatro tipos de memória (episódica, semântica, perfil e procedimen
 
 - O episódio é gravado pelo `ai-exec` por `Memory.record`, método de `memory.oidl` que não é ferramenta. O "resultado de cada passo" é a linha do passo no cartão (o que era e como terminou), não o valor devolvido.
 - Um pedido que usou alguma ferramenta `memory.*` não vira episódio: a cópia sobreviveria ao `forget`. Depois de um `memory.forget`, o `ai-exec` também solta a conversa que tem em RAM. Outra conversa que cite o mesmo conteúdo é outro item, e precisa ser esquecida à parte.
-- Todo `memory.save` de um plano pede o sim do usuário numa pergunta do `cockpit` com o texto inteiro (item 5), porque o texto do plano é escrito por um modelo.
+- Todo `memory.save` de um plano pede o sim do usuário com o texto inteiro (item 5), porque o texto do plano é escrito por um modelo. Desde a ADR 0103 a pergunta é do `policyd`, na Faixa.
 - O `Recall@1` devolve, além do que a busca acha, os itens do perfil, sempre sem `EXTERNAL`.
 - "Apagar é apagar": o `forget` pede ao `optfs` que descarte **todos** os snapshots automáticos da IA (`Directory.drop_ai_snapshots`, só para quem tem `/data/ai` com escrita), sem procurar em quais o item está. Snapshot automático da IA é o que tem nome começado por `ia-` (`optfs::AI_SNAPSHOT`); a T-845 tem de criar os dela com esse prefixo. A consequência é que, depois de um `forget`, as ações anteriores da IA em arquivos deixam de poder ser desfeitas.
 - Ainda não há como o usuário criar snapshot, então a pergunta sobre o snapshot dele (item 10) não existe no M8.

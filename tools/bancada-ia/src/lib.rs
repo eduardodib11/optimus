@@ -57,7 +57,7 @@ pub struct Resultado {
     pub passos: Vec<PassoFeito>,
     /// Perguntas na Faixa de Confiança.
     pub confirmacoes: Vec<Confirmacao>,
-    /// Perguntas no Cockpit (`ask_user` e `memory.save`).
+    /// Perguntas no Cockpit (`ask_user`).
     pub perguntas: Vec<Confirmacao>,
     /// O texto escrito na Conversa.
     pub texto: String,

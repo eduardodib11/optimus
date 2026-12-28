@@ -361,7 +361,7 @@ impl Mundo for Falso {
         if f.interface == "optimus.memory.Memory@1" {
             let resgatada = corpo
                 .first_chunk()
-                .filter(|_| f.risco == catalogo::Risco::R2)
+                .filter(|_| matches!(f.risco, catalogo::Risco::R2 | catalogo::Risco::R3))
                 .map(|a| u64::from_le_bytes(*a));
             let chamada = Entrada {
                 rotulo: f.rotulo,
@@ -1251,26 +1251,43 @@ fn pedido_que_usa_a_memoria_nao_vira_episodio() {
 }
 
 #[test]
-fn nada_vai_ao_perfil_sem_o_sim() {
+fn nada_vai_ao_perfil_sem_o_sim_na_faixa() {
     let plano = "memory.save(text: \"prefere relatório curto\")";
     let m = Falso::novo().plano(plano).roda(Tarefa::Planejar);
+    // Quem pergunta é a Faixa, com o texto inteiro (ADR 0103).
+    assert_eq!(m.resumos.len(), 1, "{:?}", m.resumos);
     assert!(
-        m.specs
-            .iter()
-            .any(|s| s.contains("Quer que eu lembre disto?"))
+        m.resumos[0].starts_with("Lembrar: \"prefere relatório curto\"."),
+        "{:?}",
+        m.resumos
     );
-    assert!(
-        m.specs
-            .iter()
-            .any(|s| s.contains("prefere relatório curto"))
-    );
+    assert!(m.aberta.is_none());
     assert_eq!(guardados(&m).len(), 1);
 
     let mut m = Falso::novo().plano(plano);
-    m.responde = Some(r#"{"resposta":"Não"}"#);
+    m.faixa = Faixa::Recusa;
     let m = m.roda(Tarefa::Planejar);
     assert!(m.chamadas.is_empty(), "{:?}", m.chamadas);
     assert!(guardados(&m).is_empty());
+}
+
+#[test]
+fn texto_que_a_faixa_nao_mostra_inteiro_nao_vai_ao_perfil() {
+    let plano = format!("memory.save(text: \"{}\")", "muito longo ".repeat(20));
+    let m = Falso::novo().plano(&plano).roda(Tarefa::Planejar);
+    assert!(m.chamadas.is_empty() && m.resumos.is_empty());
+    assert!(guardados(&m).is_empty());
+}
+
+#[test]
+fn nada_se_apaga_sem_o_sim_na_faixa() {
+    let mut m = Falso::novo();
+    m.memoria.registra(USER, "conversa", HOJE).unwrap();
+    let id = m.memoria.lista()[0].id;
+    m.faixa = Faixa::Recusa;
+    let m = m.roda(comando(&format!("memory.forget({id})")));
+    assert_eq!(guardados(&m).len(), 1);
+    assert!(m.chamadas.is_empty(), "{:?}", m.chamadas);
 }
 
 #[test]
@@ -1475,8 +1492,12 @@ fn o_prazo_novo_diz_quantas_conversas_apaga() {
     let velha = HOJE - 40 * 86_400 * 1_000_000_000;
     m.memoria.registra(USER, "conversa velha", velha).unwrap();
     let m = m.roda(comando("memory.retention(days: 30)"));
-    assert!(perguntou(&m, "por 30 dias? Hoje são 90 dias."));
-    assert!(perguntou(&m, "apaga agora 1 conversa"));
+    assert!(m.resumos[0].starts_with("Guardar as conversas por 30 dias."));
+    assert!(
+        m.cartao().contains("apaga agora 1 conversa"),
+        "{}",
+        m.cartao()
+    );
     assert_eq!(m.memoria.config().dias, 30);
     assert!(guardados(&m).is_empty(), "{:?}", guardados(&m));
 }
@@ -1485,7 +1506,7 @@ fn o_prazo_novo_diz_quantas_conversas_apaga() {
 fn prazo_que_nao_existe_nao_pergunta_nem_muda() {
     for plano in ["memory.retention(days: 0)", "memory.retention(days: 4000)"] {
         let m = Falso::novo().roda(comando(plano));
-        assert!(!perguntou(&m, "Guardar as conversas"), "{plano}");
+        assert!(m.resumos.is_empty(), "{plano}");
         assert!(m.cartao().contains("1 a 3650"), "{plano}: {}", m.cartao());
         assert_eq!(m.memoria.config().dias, 90, "{plano}");
     }
