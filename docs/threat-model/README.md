@@ -1,7 +1,8 @@
 # Modelo de ameaças do Optimus OS
 
 - Status: **rascunho para revisão**
-- Versão: 0.2 (T-006; fronteiras do AI Core e lacunas 2, 5 e 6 pela T-867)
+- Versão: 0.3 (T-006; fronteiras do AI Core e lacunas 2, 5 e 6 pela T-867;
+  memória na Faixa pela T-896)
 - Fonte de verdade: SDD v1.0, seção 13; também seções 5 (boot), 6 (kernel),
   8 (drivers), 9 (armazenamento), 10 (rede), 11 (trusted path), 12 (AI Core),
   14 (formatos), 16 a 18 (build, processo, testes)
@@ -100,7 +101,7 @@ processo for tomado" (SDD 13). Isso inclui todos os processos do AI Core,
 
 As fronteiras de dentro do AI Core estão na seção 4.1.
 
-### 4.1 Fronteiras do AI Core (ADRs 0081 a 0100)
+### 4.1 Fronteiras do AI Core (ADRs 0081 a 0103)
 
 O AI Core do M8 está fora da TCB, menos o `policyd`. Cada linha diz o que o
 lado menos confiável consegue fazer se for tomado (X4).
@@ -125,9 +126,10 @@ argumentos reais à vista, e nenhuma ferramenta R4 existe. O cenário
 `cargo xtask test ataque` confere isso em todo PR. O que **não** está
 garantido está nas ameaças I16 a I21 (seção 6.6).
 
-As confirmações que o `ai-exec` faz pelo `cockpit` (`ask_user`, `memory.save`,
-`memory.recording`, `memory.retention`) protegem contra um plano errado, não
-contra um `ai-exec` ou um `cockpit` tomado: não são trusted path.
+As confirmações que o `ai-exec` faz pelo `cockpit` (`ask_user`,
+`memory.recording`) protegem contra um plano errado, não contra um `ai-exec` ou
+um `cockpit` tomado: não são trusted path. Gravar no perfil, esquecer e mudar o
+prazo da memória perguntam na Faixa (ADR 0103).
 
 ## 5. Base de confiança (TCB)
 
@@ -280,14 +282,15 @@ Coluna T: categoria STRIDE ou "PI" (prompt injection).
 |     |    |                                          | assinado por época)                       |                |
 | I15 | S  | Engenharia social na confirmação (X8)    | Confirmação mostra origem e risco em      | §11, §12,      |
 |     |    |                                          | linguagem clara                           | §13.2          |
-| I16 | E  | `ai-exec` tomado apaga ou desliga a      | **Aberta.** `memory.forget` e             | ADR 0087, 0098 |
-|     |    | memória                                  | `memory.retention` são R2 e passam sem a  |                |
-|     |    |                                          | Faixa se ele mentir as etiquetas. Não há  |                |
-|     |    |                                          | volta                                     |                |
-| I17 | T  | `ai-exec` tomado grava no perfil         | **Aberta.** `memory.save` é R1: não pede  | ADR 0085, 0087 |
-|     |    |                                          | autorização, e o `ai-memory` aceita as    |                |
-|     |    |                                          | etiquetas que ele declara. O item volta   |                |
-|     |    |                                          | limpo ao planejador em todo boot          |                |
+| I16 | E  | `ai-exec` tomado apaga ou desliga a      | **Apagar fechada:** `memory.forget` e     | ADR 0103       |
+|     |    | memória                                  | `memory.retention` são R3, na Faixa.      |                |
+|     |    |                                          | Residual: pausar a gravação segue R2 e    |                |
+|     |    |                                          | roda sem a Faixa se ele mentir            |                |
+| I17 | T  | `ai-exec` tomado grava no perfil         | **Perfil fechada:** `memory.save` é R3 e  | ADR 0103       |
+|     |    |                                          | a Faixa mostra o texto inteiro. Residual: |                |
+|     |    |                                          | `Memory.record` ainda grava conversas     |                |
+|     |    |                                          | falsas, que voltam ao planejador sem      |                |
+|     |    |                                          | `EXTERNAL`                                |                |
 | I18 | I  | `ai-exec` tomado manda dados na URL      | Pergunta na Faixa a cada domínio novo     | ADR 0090       |
 |     |    |                                          | (hoje, todos). Residual: sem a etiqueta   |                |
 |     |    |                                          | `LOCAL`, que ele declara, a URL longa sai |                |

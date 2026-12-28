@@ -401,15 +401,17 @@ impl<M: Mundo> Execucao<'_, M> {
             let labels = step.labels().union(antes).union(Labels::SYSTEM);
             return Err(Failed { error, labels });
         }
-        // O perfil só guarda o que o usuário afirma e confirma (ADR 0087, item
-        // 5), e quem escreve o texto do plano é um modelo.
-        if f.nome == "memory.save" {
-            self.confirma_memoria(step)?;
-        }
-        // Pausar e mudar o prazo também pedem o sim (ADR 0098, item 2).
+        // Pausar pede o sim (ADR 0098, item 2). Gravar no perfil, esquecer e
+        // mudar o prazo perguntam na Faixa, pelo `policyd` (ADR 0103).
         let mut apaga = false;
-        if matches!(f.nome, "memory.recording" | "memory.retention") {
-            apaga = self.confirma_ajuste(f, step)?;
+        match f.nome {
+            "memory.recording" => self.confirma_gravacao(step)?,
+            "memory.retention" => match self.avalia_prazo(step)? {
+                Some(n) => apaga = n,
+                // Pedir o que já vale não pergunta nada.
+                None => return Ok(None),
+            },
+            _ => {}
         }
         // Antes do número da autorização: é o hash que o `policyd` grava.
         let pedido = hash(&c.corpo);
@@ -636,59 +638,16 @@ impl<M: Mundo> Execucao<'_, M> {
         Ok(Some(Value::bool(sim, Labels::USER)))
     }
 
-    /// Mostra o texto inteiro que o `memory.save` guardaria e espera o sim.
-    fn confirma_memoria(&mut self, step: &Step<'_>) -> Result<(), Failed<Parada>> {
-        let questao = format!("Quer que eu lembre disto?\n\n{}", texto(step, "text"));
-        let de_fora = step.labels().contains(Labels::EXTERNAL);
-        if self.pergunte(&questao, de_fora)? {
+    /// Pergunta antes de `memory.recording`, dizendo o que vale hoje. Sem
+    /// mudança, não há o que perguntar.
+    fn confirma_gravacao(&mut self, step: &Step<'_>) -> Result<(), Failed<Parada>> {
+        let ligar = matches!(valor(step, "on").map(Value::data), Some(Data::Bool(true)));
+        let hoje = self.hoje(0)?;
+        if hoje.recording == ligar {
             return Ok(());
         }
-        let motivo = String::from("você não quis que eu guardasse isso");
-        Err(limpa(Parada::Encerrado(motivo)))
-    }
-
-    /// Pergunta antes de `memory.recording` e `memory.retention`, dizendo o
-    /// que vale hoje; diz se a mudança apaga conversas. Sem mudança, não há o
-    /// que perguntar.
-    fn confirma_ajuste(&mut self, f: &Ferramenta, step: &Step<'_>) -> Result<bool, Failed<Parada>> {
-        let prazo = f.nome == "memory.retention";
-        let dias = if prazo {
-            let n = match valor(step, "days").map(Value::data) {
-                Some(Data::Number(n)) => painel::decimal(*n).parse::<u16>().ok(),
-                _ => None,
-            };
-            let Some(n) = n.filter(|n| (1..=MAX_DIAS).contains(n)) else {
-                let motivo = format!("o prazo é um número de dias, de 1 a {MAX_DIAS}");
-                return Err(limpa(Parada::Falhou(motivo)));
-            };
-            u32::from(n)
-        } else {
-            0
-        };
-        let ligar = matches!(valor(step, "on").map(Value::data), Some(Data::Bool(true)));
-        let hoje = self.ajustes(dias).map_err(|_| {
-            let motivo = String::from("a memória não respondeu");
-            limpa(Parada::Falhou(motivo))
-        })?;
-        let mudou = if prazo {
-            hoje.days != dias
-        } else {
-            hoje.recording != ligar
-        };
-        if !mudou {
-            return Ok(false);
-        }
         let d = hoje.days;
-        let questao = if prazo {
-            let apaga = match hoje.erases {
-                0 => String::new(),
-                n => format!(
-                    " Isso apaga agora {n} conversa(s) antiga(s), e o que a IA já fez nos \
-                     arquivos não poderá mais ser desfeito."
-                ),
-            };
-            format!("Guardar as conversas por {dias} dias? Hoje são {d} dias.{apaga}")
-        } else if ligar {
+        let questao = if ligar {
             format!("Voltar a gravar as conversas? Elas ficam guardadas por {d} dias.")
         } else {
             format!(
@@ -698,10 +657,45 @@ impl<M: Mundo> Execucao<'_, M> {
         };
         let de_fora = step.labels().contains(Labels::EXTERNAL);
         if self.pergunte(&questao, de_fora)? {
-            return Ok(hoje.erases > 0);
+            return Ok(());
         }
         let motivo = String::from("você não quis que eu mudasse isso");
         Err(limpa(Parada::Encerrado(motivo)))
+    }
+
+    /// Confere o prazo de `memory.retention`: `None` se é o de hoje; senão,
+    /// se ele apaga conversas, e nesse caso o cartão diz quantas antes de a
+    /// Faixa perguntar.
+    fn avalia_prazo(&mut self, step: &Step<'_>) -> Result<Option<bool>, Failed<Parada>> {
+        let n = match valor(step, "days").map(Value::data) {
+            Some(Data::Number(n)) => painel::decimal(*n).parse::<u16>().ok(),
+            _ => None,
+        };
+        let Some(dias) = n.filter(|n| (1..=MAX_DIAS).contains(n)) else {
+            let motivo = format!("o prazo é um número de dias, de 1 a {MAX_DIAS}");
+            return Err(limpa(Parada::Falhou(motivo)));
+        };
+        let hoje = self.hoje(u32::from(dias))?;
+        if hoje.days == u32::from(dias) {
+            return Ok(None);
+        }
+        if hoje.erases > 0 {
+            let n = hoje.erases;
+            self.estado.cartao.passo(&format!(
+                "Isso apaga agora {n} conversa(s) antiga(s), e o que a IA já fez nos \
+                 arquivos não poderá mais ser desfeito"
+            ));
+            self.estado.pinta(self.mundo, false);
+        }
+        Ok(Some(hoje.erases > 0))
+    }
+
+    /// Os ajustes de hoje, ou a falha do passo.
+    fn hoje(&mut self, dias: u32) -> Result<MemorySettings, Failed<Parada>> {
+        self.ajustes(dias).map_err(|_| {
+            let motivo = String::from("a memória não respondeu");
+            limpa(Parada::Falhou(motivo))
+        })
     }
 
     /// O que vale hoje na memória, esperando o serviço que está voltando.

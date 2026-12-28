@@ -29,11 +29,12 @@ pub const RECORD: u64 = 4;
 /// Ordinal de `settings`, que também não é.
 pub const SETTINGS: u64 = 7;
 
-/// A ferramenta R2 de um ordinal: a chamada leva uma autorização, que o
+/// A ferramenta R2 ou R3 de um ordinal: a chamada leva uma autorização, que o
 /// `policyd` tem de aceitar.
 #[must_use]
 pub const fn autorizada(ordinal: u64) -> Option<&'static str> {
     match ordinal {
+        2 => Some("memory.save"),
         3 => Some("memory.forget"),
         5 => Some("memory.recording"),
         6 => Some("memory.retention"),
@@ -99,7 +100,7 @@ impl<D: Disco> fio::Memory for Leitura<'_, D> {
         let todos = self.memoria.lista();
         Ok(self.pagina(&todos, cursor))
     }
-    fn save(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<u64, MemoryError> {
+    fn save(&mut self, _: &Contexto, _: u64, _: Origin, _: &str) -> Result<u64, MemoryError> {
         Err(MemoryError::Denied)
     }
     fn forget(&mut self, _: &Contexto, _: u64, _: u64) -> Result<(), MemoryError> {
@@ -145,7 +146,14 @@ impl<D: Disco> fio::Memory for Escrita<'_, D> {
     fn list(&mut self, _: &Contexto, _: u64) -> Result<MemoryPage<'_>, MemoryError> {
         Err(MemoryError::Denied)
     }
-    fn save(&mut self, _: &Contexto, labels: Origin, text: &str) -> Result<u64, MemoryError> {
+    fn save(
+        &mut self,
+        _: &Contexto,
+        auth: u64,
+        labels: Origin,
+        text: &str,
+    ) -> Result<u64, MemoryError> {
+        self.resgatou(auth)?;
         self.memoria.expira(self.agora).map_err(erro)?;
         self.memoria
             .guarda(
@@ -208,7 +216,7 @@ impl fio::Memory for Consulta {
     fn list(&mut self, _: &Contexto, _: u64) -> Result<MemoryPage<'_>, MemoryError> {
         Err(MemoryError::Denied)
     }
-    fn save(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<u64, MemoryError> {
+    fn save(&mut self, _: &Contexto, _: u64, _: Origin, _: &str) -> Result<u64, MemoryError> {
         Err(MemoryError::Denied)
     }
     fn forget(&mut self, _: &Contexto, _: u64, _: u64) -> Result<(), MemoryError> {
@@ -238,7 +246,7 @@ pub fn consulta(chamada: &Entrada<'_>) -> Option<String> {
     }
     let mut c = Consulta::default();
     let mut saida = [0; 16];
-    let _ = fio::despacha_memory(&mut c, 1, chamada, &mut saida, &mut []);
+    let _ = fio::despacha_memory(&mut c, 2, chamada, &mut saida, &mut []);
     c.0
 }
 
@@ -262,20 +270,20 @@ pub fn atende<D: Disco>(
             pagina: Vec::new(),
             vetor,
         };
-        return fio::despacha_memory(&mut s, 1, chamada, saida, &mut []);
+        return fio::despacha_memory(&mut s, 2, chamada, saida, &mut []);
     }
     let mut s = Escrita {
         memoria,
         agora,
         resgatada,
     };
-    fio::despacha_memory(&mut s, 1, chamada, saida, &mut [])
+    fio::despacha_memory(&mut s, 2, chamada, saida, &mut [])
 }
 
 /// Responde `erro` a qualquer chamada: a memória não abriu.
 pub fn recusa(erro_: Erro, chamada: &Entrada<'_>, saida: &mut [u8]) -> Option<Despacho> {
     let mut s = Fechada(erro(erro_));
-    fio::despacha_memory(&mut s, 1, chamada, saida, &mut [])
+    fio::despacha_memory(&mut s, 2, chamada, saida, &mut [])
 }
 
 struct Fechada(MemoryError);
@@ -287,7 +295,7 @@ impl fio::Memory for Fechada {
     fn list(&mut self, _: &Contexto, _: u64) -> Result<MemoryPage<'_>, MemoryError> {
         Err(self.0)
     }
-    fn save(&mut self, _: &Contexto, _: Origin, _: &str) -> Result<u64, MemoryError> {
+    fn save(&mut self, _: &Contexto, _: u64, _: Origin, _: &str) -> Result<u64, MemoryError> {
         Err(self.0)
     }
     fn forget(&mut self, _: &Contexto, _: u64, _: u64) -> Result<(), MemoryError> {

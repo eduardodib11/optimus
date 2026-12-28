@@ -860,8 +860,33 @@ fn resumo_de_cada_ferramenta() {
     let id = [0u64.to_le_bytes(), 42u64.to_le_bytes()].concat();
     assert_eq!(
         show("memory.forget", &id, &[EXTERNAL]),
-        "Esquecer o item 42 da memória. Origem: externa. Risco R2."
+        "Esquecer de vez o item 42 da memória. Origem: externa. Risco R3."
     );
+    assert_eq!(
+        show("memory.save", &save("prefiro café"), &[USER]),
+        "Lembrar: \"prefiro café\". Origem: você. Risco R3."
+    );
+}
+
+/// O corpo de `memory.save`: `auth`, a origem e o texto.
+fn save(text: &str) -> Vec<u8> {
+    let mut out = [0u8; 3584];
+    let mut w = Writer::new(&mut out, 24).unwrap();
+    w.u64(0).unwrap();
+    w.u8(USER).unwrap();
+    w.string(text, 3072).unwrap();
+    let n = w.finish();
+    out[..n].to_vec()
+}
+
+#[test]
+fn texto_do_perfil_aparece_inteiro_ou_nao_se_guarda() {
+    // ADR 0103: a Faixa mostra tudo o que vai ao perfil.
+    let cabe = "a".repeat(90);
+    let text = summary("memory.save", &save(&cabe), &[USER]).unwrap();
+    assert!(text.contains(&cabe), "{text}");
+    let r = summary("memory.save", &save(&"a".repeat(200)), &[USER]);
+    assert_eq!(r, Err(Denial::NoDisplay));
 }
 
 /// O corpo de `files.undo`, com `made` em nanossegundos UTC.

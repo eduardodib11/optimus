@@ -90,7 +90,7 @@ fn memoria_guarda_so_com_o_sim_e_lembra_depois() {
         ("como gosto", "resposta alta\nSem açúcar."),
     ]);
     let r = b.pede("guarde que prefiro café sem açúcar, por favor");
-    assert_eq!(r.perguntas.len(), 1, "{r:?}");
+    assert_eq!((r.confirmacoes.len(), r.perguntas.len()), (1, 0), "{r:?}");
     assert!(b.memoria().iter().any(|m| m.contains("sem açúcar")));
     let r = b.pede("você sabe como gosto do café?");
     assert!(r.texto.contains("Sem açúcar"), "{r:?}");
