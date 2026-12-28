@@ -50,6 +50,18 @@ pub fn serve(
     pump: &mut dyn FnMut(),
     dispatch: &mut Dispatch<'_>,
 ) -> Error {
+    serve_com_prazo(ep, quota, buf, &mut || poll_ns, pump, dispatch)
+}
+
+/// Como [`serve`], com o prazo de cada `recv` escolhido por `prazo` (ADR 0101).
+pub fn serve_com_prazo(
+    ep: Handle,
+    quota: Handle,
+    buf: &mut ipc::Buffer,
+    prazo: &mut dyn FnMut() -> u64,
+    pump: &mut dyn FnMut(),
+    dispatch: &mut Dispatch<'_>,
+) -> Error {
     let reply = match ostd::cap::create(quota, ObjectType::Reply, 0) {
         Ok(r) => r,
         Err(e) => return e,
@@ -57,7 +69,7 @@ pub fn serve(
     let (mut corpo, mut saida) = ([0u8; 64], [0u8; 64]);
     let mut resp: Option<Message> = None;
     loop {
-        let deadline = ostd::time::now_ns().saturating_add(poll_ns);
+        let deadline = ostd::time::now_ns().saturating_add(prazo());
         let got = match resp.take() {
             Some(r) => ipc::reply_recv(ep, reply, &r, deadline),
             None => ipc::recv(ep, reply, deadline),

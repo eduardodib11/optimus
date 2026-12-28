@@ -9,8 +9,9 @@
 //!    chegam num anel SPSC de submissões e as conclusões voltam por outro,
 //!    com os dados numa região de DMA compartilhada com o `storaged`.
 //!
-//! O laço é um só (ADR 0060): bloqueia em `recv` com prazo de 5 ms e, a cada
-//! volta (por pedido ou por prazo), colhe o `used ring` e lê o anel.
+//! O laço é um só (ADR 0060): bloqueia em `recv` com prazo e, a cada volta
+//! (por pedido ou por prazo), colhe o `used ring` e lê o anel. O prazo é de
+//! 50 µs enquanto há leitura e de 5 ms no resto do tempo (ADR 0101).
 
 #![no_std]
 #![no_main]
@@ -58,8 +59,13 @@ const T_IN: u32 = 0;
 const T_OUT: u32 = 1;
 /// Prazo de uma requisição.
 const TIMEOUT_NS: u64 = 1_000_000_000;
-/// Prazo do `recv` do laço (ADR 0060, item 2).
+/// Prazo do `recv` do laço parado (ADR 0060, item 2).
 const POLL_NS: u64 = 5_000_000;
+/// Prazo com leitura em voo ou há menos de [`JANELA_NS`] (ADR 0101).
+const BUSY_NS: u64 = 50_000;
+/// Depois da última leitura, quanto o prazo curto ainda vale: cobre o
+/// intervalo até o `storaged` pedir a seguinte.
+const JANELA_NS: u64 = 20_000_000;
 /// Recursos do contrato: o anel de submissões, a região de dados, a página
 /// de cabeçalhos e o anel de conclusões do `storaged`.
 const SUBMIT_VA: u64 = 0x20_0040_0000;
@@ -168,6 +174,7 @@ fn self_test(disk: &mut Disk<'_>) -> Result<(), &'static str> {
 struct Voo {
     id: u64,
     slot: usize,
+    leitura: bool,
 }
 
 /// `id` de um pedido em voo cujo cliente morreu: nunca vai para o anel de
@@ -231,6 +238,8 @@ struct Servico<'a> {
     used: [bool; DEPTH],
     voo: [Option<Voo>; QUEUE_SIZE],
     held: Option<Pedido>,
+    /// Quando a última leitura foi aceita ou concluída (ADR 0101).
+    leu_ns: u64,
 }
 
 impl Servico<'_> {
@@ -262,6 +271,9 @@ impl Servico<'_> {
                         continue;
                     };
                     self.used[v.slot] = false;
+                    if v.leitura {
+                        self.leu_ns = ostd::time::now_ns();
+                    }
                     let status = self.meta.bytes()[v.slot * SLOT_BYTES + SLOT_STATUS];
                     let code = if status == 0 { 0 } else { BlockError::Io.0 };
                     self.complete(v.id, code);
@@ -280,6 +292,16 @@ impl Servico<'_> {
 
     fn em_voo(&self) -> usize {
         self.used.iter().filter(|u| **u).count()
+    }
+
+    /// O prazo do próximo `recv` (ADR 0101).
+    fn prazo(&self) -> u64 {
+        let lendo = self.voo.iter().flatten().any(|v| v.leitura);
+        if lendo || ostd::time::now_ns().saturating_sub(self.leu_ns) < JANELA_NS {
+            BUSY_NS
+        } else {
+            POLL_NS
+        }
     }
 
     /// Valida e inicia um pedido.
@@ -304,6 +326,9 @@ impl Servico<'_> {
                 return Inicio::Feito;
             }
             return self.send(req, T_FLUSH, &[]);
+        }
+        if req.op == OP_READ {
+            self.leu_ns = ostd::time::now_ns();
         }
         let (kind, write) = match req.op {
             OP_READ => (T_IN, false),
@@ -368,7 +393,11 @@ impl Servico<'_> {
             return Inicio::Feito;
         };
         self.used[slot] = true;
-        self.voo[usize::from(head)] = Some(Voo { id: req.id, slot });
+        self.voo[usize::from(head)] = Some(Voo {
+            id: req.id,
+            slot,
+            leitura: kind == T_IN,
+        });
         self.disk.notify.write16(self.disk.notify_at, 0);
         Inicio::Feito
     }
@@ -508,11 +537,11 @@ impl BlockDevice for Servico<'_> {
 /// Atende o contrato `BlockDevice` em `ep` até o endpoint ser revogado.
 fn serve(ep: Handle, quota: Handle, buf: &mut ipc::Buffer, svc: &mut Servico<'_>) -> Error {
     let svc = RefCell::new(svc);
-    vdrv::serve::serve(
+    vdrv::serve::serve_com_prazo(
         ep,
         quota,
         buf,
-        POLL_NS,
+        &mut || svc.borrow().prazo(),
         &mut || svc.borrow_mut().pump(),
         &mut |req, saida, caps_out| {
             let entrada = block_servidor::Entrada {
@@ -668,6 +697,7 @@ fn run(s: &mut Session, quota: Handle) -> Result<(), &'static str> {
         used: [false; DEPTH],
         voo: [None; QUEUE_SIZE],
         held: None,
+        leu_ns: 0,
     };
     ostd::debug::print("virtio-blk: contrato BlockDevice pronto");
     let e = serve(ep, quota, &mut s.buffer, &mut svc);

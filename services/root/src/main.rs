@@ -102,8 +102,9 @@ const LABEL_OLA: u64 = 1;
 const LABEL_OK: u64 = 0;
 const LABEL_ACCESS_DENIED: u64 = 1;
 /// Quanto o `root` espera o `svcmgr` terminar, no máximo, em ns (as janelas
-/// do `xtask` com TLS sob TCG passam de 30 s).
-const SVCMGR_LIFE_NS: u64 = 600_000_000_000;
+/// do `xtask` com TLS sob TCG passam de 30 s, e o `bench-ai` do Básico, com a
+/// carga do 3B, passa de 10 min).
+const SVCMGR_LIFE_NS: u64 = 1_150_000_000_000;
 /// De quanto em quanto o `root` olha a morte do `svcmgr`, em ns.
 const SVCMGR_TICK_NS: u64 = 20_000_000;
 /// Quanto o `root` espera o primeiro contato do `svcmgr`, em ns.
