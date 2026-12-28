@@ -25,6 +25,7 @@ cargo xtask fuzz       # okfuzz (um processo por CPU ligada; --smp N, --seconds 
 cargo xtask test stress  # estresse SMP no build de depuração, 30 min com -smp 4 (--smp N, --minutes M)
 cargo xtask bench    # IPC e troca de contexto em release; relatório em docs/bench (metas só valem em KVM)
 cargo xtask bench-cockpit # custo por modo e memória do Cockpit (T-743); base em docs/bench/cockpit.md
+cargo xtask bench-ai --profile lite  # tokens/s, primeiro token e memória da IA com o modelo real (T-866); medio usa o 1B, basic o 3B
 cargo xtask perfil   # uma volta de IPC e uma de troca, instrução a instrução (gdb com Python); relatório em docs/bench
 cargo xtask check    # fmt, clippy e allowlist de unsafe
 cargo xtask kani     # provas Kani das capabilities (exige o Kani no host)

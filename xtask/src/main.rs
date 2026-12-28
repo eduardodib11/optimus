@@ -21,6 +21,7 @@ mod arquivos;
 mod asm_policy;
 mod ataque;
 mod bench;
+mod bench_ai;
 mod bench_cockpit;
 mod bench_io;
 mod bench_net;
@@ -224,7 +225,7 @@ const HOST_TESTED: &[&str] = &[
     "fetchd",
 ];
 
-const PROFILES: &[&str] = &["lite", "basic", "default", "premium", "server"];
+const PROFILES: &[&str] = &["lite", "medio", "basic", "default", "premium", "server"];
 
 /// O `virtio-gpu` dos cenários: uma tela de 640x480, o tamanho que as capturas
 /// conferem. Os maiores ficam em [`telas`].
@@ -361,6 +362,9 @@ enum Bootfs {
     Ai,
     /// O `oie` de verdade (T-827): o disco, o `modeld`, o `oie` e o cliente.
     Oie,
+    /// O `cargo xtask bench-ai` (T-866): o mesmo que o `Oie`, com o
+    /// `oie-bench`.
+    BenchAi,
     /// O `ai-exec` com o roteador, o planejador e o `policyd` de verdade
     /// (T-841); o `oie`, o `cockpit` e os arquivos são de teste.
     AiExec,
@@ -471,6 +475,7 @@ impl Bootfs {
                 &[],
             ),
             Self::Oie => (&["oie-cliente"], &[]),
+            Self::BenchAi => (&["oie-bench"], &[]),
             Self::AiExec => (
                 &[
                     "oie-roteiro-exec",
@@ -614,6 +619,9 @@ struct Options {
     hostfwd: Vec<String>,
     /// `modelos --modelo <nome>`: quais empacotar; vazio: todos.
     modelos: Vec<String>,
+    /// O `.omdl` que a partição `models` leva no lugar do sintético, com o
+    /// disco do tamanho dele (`bench-ai`, T-866).
+    pacote: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -643,6 +651,7 @@ impl Default for Options {
             objects: Vec::new(),
             hostfwd: Vec::new(),
             modelos: Vec::new(),
+            pacote: None,
         }
     }
 }
@@ -726,7 +735,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-cockpit|perfil|modelos> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -739,6 +748,7 @@ fn main() -> ExitCode {
         "check" => check(),
         "kani" => kani(),
         "bench" => bench::bench(&opts),
+        "bench-ai" => bench_ai::bench_ai(&opts),
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
@@ -1184,10 +1194,7 @@ fn manifests(bin: &Path, bootfs: Bootfs) -> Result<Vec<(String, PathBuf)>> {
     if matches!(bootfs, Bootfs::Drivers | Bootfs::Policy | Bootfs::NoPolicy) {
         inputs.retain(|p| !p.ends_with("auditd/manifest.toml"));
     }
-    if bootfs == Bootfs::Oie {
-        so_os_servicos(&mut inputs, SERVICOS_OIE);
-        inputs.push(root().join("ai/oie-teste/real.toml"));
-    }
+    bench_ai::manifestos(&mut inputs, bootfs);
     so_o_essencial(&mut inputs, bootfs);
     manifests_dos_cenarios(&mut inputs, bootfs);
     if bootfs == Bootfs::FilesPressure {
@@ -1398,12 +1405,38 @@ fn crc32(data: &[u8]) -> u32 {
 /// Os setores entre a tabela e a primeira partição ficam livres para os
 /// autotestes dos drivers.
 #[allow(clippy::cast_possible_truncation)]
-fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
+fn gpt_disk(renamed: Option<&str>, pacote: Option<&Path>) -> Result<Vec<u8>> {
     const SS: usize = 512;
-    let total = DISK_SECTORS;
+    // Os modelos do disco: os sintéticos ou o do `bench-ai`, numa partição do
+    // tamanho dele.
+    let arquivos: Vec<(String, Vec<u8>)> = match pacote {
+        Some(p) => vec![(
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .into(),
+            fs::read(p).map_err(|e| format!("lendo {}: {e}", p.display()))?,
+        )],
+        None => vec![
+            ("sintetico.omdl".into(), modelos::pacote_sintetico()?),
+            (
+                "sintetico-embed.omdl".into(),
+                modelos::pacote_sintetico_embed()?,
+            ),
+        ],
+    };
+    let mut parts = DISK_PARTS.to_vec();
+    let mut total = DISK_SECTORS;
+    if pacote.is_some() {
+        // Folga para a árvore do volume, em MiB inteiros.
+        let len = arquivos.iter().map(|a| a.1.len() as u64).sum::<u64>();
+        let mib = (len + len / 4 + (8 << 20)).div_ceil(1 << 20);
+        parts[3].2 = parts[3].1 + mib * 2048 - 1;
+        total = parts[3].2 + 1 + 2048;
+    }
     let mut d = vec![0u8; total as usize * SS];
     let mut ents = vec![0u8; 128 * 128];
-    for (i, (name, first, last)) in DISK_PARTS.iter().enumerate() {
+    for (i, (name, first, last)) in parts.iter().enumerate() {
         // No teste de queda (T-533) a `data` vira `crash` (ver `crash_step`).
         let name = match renamed {
             Some(r) if *name == "data" => r,
@@ -1446,16 +1479,12 @@ fn gpt_disk(renamed: Option<&str>) -> Result<Vec<u8>> {
         let at = table as usize * SS;
         d[at..at + ents.len()].copy_from_slice(&ents);
     }
-    let (_, first, last) = DISK_PARTS[3];
-    let pacote = modelos::pacote_sintetico()?;
-    let codificador = modelos::pacote_sintetico_embed()?;
-    let volume = modelos::volume(
-        (last + 1 - first) * SS as u64 / 4096,
-        &[
-            ("sintetico.omdl", &pacote),
-            ("sintetico-embed.omdl", &codificador),
-        ],
-    )?;
+    let (_, first, last) = parts[3];
+    let arquivos: Vec<(&str, &[u8])> = arquivos
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let volume = modelos::volume((last + 1 - first) * SS as u64 / 4096, &arquivos)?;
     let at = first as usize * SS;
     d[at..at + volume.len()].copy_from_slice(&volume);
     Ok(d)
@@ -1485,7 +1514,7 @@ fn qemu(opts: &Options, esp: &Path) -> Result<Command> {
                 DISK_CAOS => Some("caos"),
                 _ => None,
             };
-            let mut image = gpt_disk(renamed)?;
+            let mut image = gpt_disk(renamed, opts.pacote.as_deref())?;
             match DISK_MODE.load(Ordering::SeqCst) {
                 DISK_FS => fs_suite::seed_disk(&mut image)?,
                 DISK_JUNK => fs_suite::junk_disk(&mut image),
@@ -2693,6 +2722,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             | Bootfs::FilesChaos
             | Bootfs::Ai
             | Bootfs::Oie
+            | Bootfs::BenchAi
             | Bootfs::AiExec
             | Bootfs::Audit => {}
             Bootfs::Display => {

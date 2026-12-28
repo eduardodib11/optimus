@@ -17,6 +17,12 @@ path = "src/cliente.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "oie-bench"
+path = "src/bench.rs"
+test = false
+bench = false
+
 [dependencies]
 oai = { path = "../../lib/oai" }
 ostd = { path = "../../lib/ostd" }
