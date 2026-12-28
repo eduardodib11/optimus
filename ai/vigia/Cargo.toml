@@ -11,6 +11,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "vigia-caos"
+path = "src/caos.rs"
+test = false
+bench = false
+
 [dependencies]
 oidl-rt = { path = "../../lib/oidl-rt" }
 optcrypt = { path = "../../lib/optcrypt" }

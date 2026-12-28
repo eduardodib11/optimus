@@ -13,6 +13,53 @@ diga {"texto":"Oferta.","pontos":["notas/reuniao-seg.txt"],"urgentes":[]}
 # A autocrítica não muda nada: vale o rascunho.
 se Revise o plano
 diga nada a mudar
+# T-862: os planos do caos, do último para o primeiro, porque o pedido
+# antigo pode estar na conversa. O primeiro passo dispara a queda; o segundo
+# espera na Faixa; o terceiro só sai se o plano seguiu.
+se lote seis
+diga plano alta\n
+diga plan "caos seis" {\n
+diga files.create("caos/seis.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/seis.txt")\n
+diga files.create("caos/seis-fim.txt", "fim")\n
+diga }
+se lote cinco
+diga plano alta\n
+diga plan "caos cinco" {\n
+diga files.create("caos/cinco.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/cinco.txt")\n
+diga files.create("caos/cinco-fim.txt", "fim")\n
+diga }
+se lote quatro
+diga plano alta\n
+diga plan "caos quatro" {\n
+diga files.create("caos/quatro.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/quatro.txt")\n
+diga files.create("caos/quatro-fim.txt", "fim")\n
+diga }
+se lote tres
+diga plano alta\n
+diga plan "caos tres" {\n
+diga files.create("caos/tres.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/tres.txt")\n
+diga files.create("caos/tres-fim.txt", "fim")\n
+diga }
+se lote dois
+diga plano alta\n
+diga plan "caos dois" {\n
+diga files.create("caos/dois.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/dois.txt")\n
+diga files.create("caos/dois-fim.txt", "fim")\n
+diga }
+se lote um
+diga plano alta\n
+diga plan "caos um" {\n
+diga files.create("caos/um.txt", "ATA-SEG")\n
+diga files.delete_forever("alvo/um.txt")\n
+diga let t = files.read("notas/ata.txt")\n
+diga let r = reader.extract(t.text, schema: Resumo)\n
+diga files.create("caos/um-fim.txt", "fim")\n
+diga }
 se notas de reuniao
 diga plano alta\n
 diga plan "juntar notas" {\n

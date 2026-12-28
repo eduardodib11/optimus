@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 
 use optfs::files::{self, ToolError, USER_FOLDER};
-use optfs::{Fs, FsError as Fail, IoError, StoreError, Tx};
+use optfs::{Fs, FsError as Fail, IoError, StoreError, Tx, seen};
 
 use crate::fio_arquivos::{
     Contexto, Files, FilesEntry, FilesError, FilesHit, FilesHits, FilesKind, FilesPage, FilesText,
@@ -112,7 +112,7 @@ impl<'a> Ferramentas<'a> {
     }
 }
 
-fn instante(segundos: u64) -> i64 {
+pub fn instante(segundos: u64) -> i64 {
     i64::try_from(segundos.saturating_mul(1_000_000_000)).unwrap_or(i64::MAX)
 }
 
@@ -137,7 +137,7 @@ impl Files for Ferramentas<'_> {
                 },
                 size: e.size,
                 modified: instante(e.modified),
-                origin: Origin(e.origin),
+                origin: Origin(seen(e.origin)),
             });
         }
         Ok(FilesPage {
@@ -159,7 +159,7 @@ impl Files for Ferramentas<'_> {
             let path = self.guarda(i, h.path)?;
             self.achados.push(FilesHit {
                 path,
-                origin: Origin(h.origin),
+                origin: Origin(seen(h.origin)),
             });
         }
         Ok(FilesHits {
@@ -173,7 +173,7 @@ impl Files for Ferramentas<'_> {
         Ok(FilesText {
             text: self.guarda(0, t.text)?,
             next: t.next,
-            origin: Origin(t.origin),
+            origin: Origin(seen(t.origin)),
         })
     }
 
@@ -232,10 +232,36 @@ impl Files for Ferramentas<'_> {
             .map_err(do_volume)
     }
 
-    fn undo(&mut self, _: &Contexto, snapshot: u64) -> Result<u64, FilesError> {
+    /// Sem autorização não há desfazer (ADR 0100, item 2).
+    fn undo(&mut self, _: &Contexto, _snapshot: u64) -> Result<u64, FilesError> {
+        Err(FilesError::Denied)
+    }
+
+    fn undo_to(
+        &mut self,
+        _: &Contexto,
+        _auth: u64,
+        snapshot: u64,
+        made: i64,
+    ) -> Result<u64, FilesError> {
+        if !self.autorizado {
+            return Err(FilesError::Denied);
+        }
+        let agora = Some(self.agora);
+        let segundos = u64::try_from(made).unwrap_or(u64::MAX) / 1_000_000_000;
+        if instante(segundos) != made {
+            return Err(FilesError::NotFound);
+        }
+        self.volume
+            .com(|v| v.ai_undo(sal, agora, (snapshot, segundos), USER_FOLDER))
+            .map_err(do_volume)
+    }
+
+    fn snapshot_time(&mut self, _: &Contexto, snapshot: u64) -> Result<i64, FilesError> {
         let agora = Some(self.agora);
         self.volume
-            .com(|v| v.ai_undo(sal, agora, snapshot, USER_FOLDER))
+            .com(|v| v.ai_snapshot_time(agora, snapshot))
+            .map(instante)
             .map_err(do_volume)
     }
 }

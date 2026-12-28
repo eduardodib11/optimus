@@ -59,7 +59,7 @@ fn decide(f: &Ferramenta, args: &[StepArg<'_>], contexto: Labels) -> Result<Outc
 
 #[test]
 fn o_policyd_le_a_chamada_de_toda_ferramenta() {
-    for f in FERRAMENTAS {
+    for f in catalogo::do_plano() {
         let r = decide(f, &argumentos(f, Labels::USER), Labels::USER);
         assert!(!matches!(r, Err(Denial::BadArgs)), "{}: {r:?}", f.nome);
     }

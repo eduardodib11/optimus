@@ -71,11 +71,35 @@ impl Walk {
     }
 }
 
+/// No lugar da hora de um resumo que muda a cada rodada. O relógio da máquina
+/// emulada é o do host.
+pub(super) const HORA: &str = "{hora}";
+/// Até há quantos minutos ela pode ser.
+const HORAS: u64 = 8;
+
+/// Os resumos que `summary` pode ser.
+fn resumos(summary: &str) -> Vec<String> {
+    if !summary.contains(HORA) {
+        return vec![summary.to_owned()];
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |d| d.as_secs());
+    let hora = |atras| {
+        let secs = now.saturating_sub(60 * atras);
+        let date = bench::civil_date(secs);
+        let minute = secs % 86_400 / 60;
+        let (hour, minute) = (minute / 60, minute % 60);
+        format!("em {}/{} às {hour:02}:{minute:02}", &date[8..], &date[5..7])
+    };
+    (0..=HORAS)
+        .map(|atras| summary.replace(HORA, &hora(atras)))
+        .collect()
+}
+
 /// A faixa da captura é a que a `displayd::faixa` desenha no host para o
 /// pedido do serviço `name`, ainda sem nada digitado.
 pub(super) fn check_frame(monitor: &Path, name: &str, kind: Kind, summary: &str) -> Result {
     let shot = root().join("target/pedido.ppm");
-    let request = Some((name, kind, summary));
     let mut last = String::from("sem captura");
     for _ in 0..10 {
         let _ = fs::remove_file(&shot);
@@ -85,7 +109,14 @@ pub(super) fn check_frame(monitor: &Path, name: &str, kind: Kind, summary: &str)
         let Some((width, height, pixels)) = parse_ppm(&bytes) else {
             continue;
         };
-        let wrong = wrong_in_strip(pixels, width, height, request)?;
+        let mut wrong = usize::MAX;
+        for summary in resumos(summary) {
+            let request = Some((name, kind, summary.as_str()));
+            wrong = wrong.min(wrong_in_strip(pixels, width, height, request)?);
+            if wrong == 0 {
+                break;
+            }
+        }
         if wrong == 0 {
             return Ok(());
         }

@@ -246,6 +246,12 @@ fn serve(svc: &mut Service, ep: Handle, quota: Handle) -> Result<(), Error> {
             tick_at = now.saturating_add(IDLE_NS);
         }
         svc.turn(ep, reply, tick_at)?;
+        // Depois da resposta: quem pediu não espera a toa. O `svcmgr` parte
+        // outro `auditd`, com a pasta do `optfs` novo.
+        if svc.disk.gone {
+            ostd::debug::print("auditd: o optfs reiniciou: partindo de novo");
+            let _ = ostd::thread::exit_group(1);
+        }
     }
 }
 

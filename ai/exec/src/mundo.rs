@@ -109,18 +109,6 @@ pub enum Evento {
     Caiu,
 }
 
-/// O que o `optfs` disse de um `Files.undo`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Volta {
-    /// A pasta voltou.
-    Feita,
-    /// O snapshot não existe mais (venceu, saiu da fila ou a memória foi
-    /// apagada).
-    Sumiu,
-    /// Recusado por outro motivo, como o volume trancado.
-    Recusada,
-}
-
 /// Maior episódio (`Memory.record`, `string<3968>`).
 pub const MAX_EPISODIO: usize = 3968;
 
@@ -154,12 +142,14 @@ pub trait Mundo {
     ///
     /// [`Queda`], também quando ele recusa.
     fn retrato(&mut self) -> Result<u64, Queda>;
-    /// `Files.undo`: a pasta do usuário volta a ser a do snapshot `id`.
+    /// `Files.snapshot_time`: quando o snapshot `id` foi tirado, em
+    /// nanossegundos UTC (0: não havia relógio); `None` se ele não existe mais
+    /// (venceu, saiu da fila ou a memória foi apagada).
     ///
     /// # Errors
     ///
-    /// [`Queda`].
-    fn desfaz(&mut self, id: u64) -> Result<Volta, Queda>;
+    /// [`Queda`], também quando o serviço recusa.
+    fn quando(&mut self, id: u64) -> Result<Option<i64>, Queda>;
     /// Chama a ferramenta; devolve o rótulo e deixa o corpo da resposta em
     /// `saida`.
     ///

@@ -1,6 +1,7 @@
 //! `qualidade-ia <modelo.gguf> [trecho do id]`: roda as tarefas no modelo e
 //! escreve as medidas na saída e o detalhe em `<modelo>.qualidade.md`. Com
-//! `!trecho`, roda as que não o têm (`!en-` são as em pt-BR).
+//! `!trecho`, roda as que não o têm (`!en-` são as em pt-BR). Vários trechos
+//! ou nomes de grupo vão separados por vírgula.
 
 #![forbid(unsafe_code)]
 
@@ -8,7 +9,7 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 use bancada_ia::{Oie, Real};
-use qualidade_ia::{gabarito_como_modelo, relatorio, roda, tarefas};
+use qualidade_ia::{Tarefa, gabarito_como_modelo, relatorio, roda, tarefas};
 
 fn mede(caminho: &str, filtro: &str) -> Result<(), String> {
     let gguf = std::fs::read(caminho).map_err(|e| format!("lendo {caminho}: {e}"))?;
@@ -22,11 +23,12 @@ fn mede(caminho: &str, filtro: &str) -> Result<(), String> {
     let mut arquivo =
         std::fs::File::create(&saida).map_err(|e| format!("{}: {e}", saida.display()))?;
     let mut rodadas = Vec::new();
-    let escolhida = |id: &str| match filtro.strip_prefix('!') {
-        Some(fora) => !id.contains(fora),
-        None => id.contains(filtro),
+    // Trechos separados por vírgula, de ids ou o nome de um grupo.
+    let escolhida = |t: &Tarefa| match filtro.strip_prefix('!') {
+        Some(fora) => !t.id.contains(fora),
+        None => filtro.split(',').any(|f| t.grupo == f || t.id.contains(f)),
     };
-    for (lingua, t) in tarefas().filter(|t| escolhida(t.1.id)) {
+    for (lingua, t) in tarefas().filter(|t| escolhida(t.1)) {
         let referencia = roda(gabarito_como_modelo(t), lingua, t)?.0.perguntas;
         let (mut r, volta) = roda(oie, lingua, t)?;
         oie = volta;

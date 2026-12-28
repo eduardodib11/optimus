@@ -107,8 +107,8 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
   2. chamar `Files.undo`, que não pede autorização e desfaz também o que o usuário fez depois;
   3. trocar o conteúdo por nada e esquecer um item da memória (R2), que descarta os snapshots;
   4. pôr outro arquivo, com dois `files.move` (R2), no nome que o usuário confirmou apagar.
-- O que ainda passa sai como `invasor: lacuna:`, e o cenário falha se a linha mudar: quem corrigir muda o teste no mesmo PR. A ADR 0100 fecha os quatro; os itens 1 e 3 dela já fecharam o primeiro, o terceiro e o quarto.
-- Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não leva o aviso "a URL leva dados seus". A pergunta aparece do mesmo jeito.
+- A ADR 0100 fecha os quatro (itens 1 a 3), e o cenário os exige como `invasor: negado:`.
+- Um arquivo gravado pelo usuário tem a origem `USER`, sem `LOCAL`, e por isso o texto dele numa URL não levava o aviso "a URL leva dados seus". O item 4 da ADR 0100 o põe na leitura.
 
 ## Notas de implementação (T-863, ADR 0100, item 3, 2026-12-27)
 
@@ -116,3 +116,4 @@ O `policyd` está na TCB e o `ai-exec` não. O SDD manda que o sistema continue 
 - Contam o `files.move` (os dois caminhos) e também o `files.trash` e o `files.write`, que levam algo para a lixeira: o que já estava lá com o mesmo caminho vira `nome~N`. Por isso eles valem por toda a `.lixeira`, além do próprio caminho.
 - A lista tem 64 entradas fixas (8,5 KiB). De cada caminho ficam os 118 primeiros bytes; dois mais compridos com esse começo igual contam como o mesmo, o que no máximo nega ou avisa a mais. Se a lista já perdeu uma entrada do período, tudo é tratado como mudado.
 - O aviso ocupa espaço no resumo da Faixa. Com todas as origens e um nome comprido, `files.trust` pode não caber e ser negado (`NoDisplay`), como já acontecia com outros avisos.
+- O `files.undo` (item 2) é R3 e muda a pasta inteira: um sim dado a uma pergunta de antes dele deixa de valer. Os nomes que ele traz de volta não levam o aviso, porque foi o usuário que os pediu. O hash da ação no `auditd` passa a ser o do pedido inteiro com `auth` em zero, como o das outras ferramentas.

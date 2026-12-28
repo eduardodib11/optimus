@@ -14,6 +14,7 @@ use crate::{connect, pause};
 
 /// Bits de origem (`Origin` de `optimus.fs`).
 const USER: u8 = 1;
+const LOCAL: u8 = 4;
 const EXTERNAL: u8 = 8;
 /// Erros de `Files@1` que o roteiro espera.
 const LOCKED: u8 = 0;
@@ -24,6 +25,7 @@ const BAD_PATH: u8 = 7;
 /// Métodos que não são ferramentas.
 const SNAPSHOT: u64 = 0x000a;
 const UNDO: u64 = 0x000b;
+const SNAPSHOT_TIME: u64 = 0x000d;
 /// Quanto esperar o volume abrir: o Argon2 é lento sem KVM.
 const UNLOCK_NS: u64 = 120_000_000_000;
 
@@ -86,6 +88,11 @@ fn write_body(p: &str, t: &str) -> Body {
 
 fn move_body(from: &str, to: &str) -> Body {
     Body::new(32, &[Arg::Num(0), Arg::Bits(USER), path(from), path(to)])
+}
+
+/// O corpo do desfazer: o snapshot e a hora dele.
+fn undo_body(snapshot: u64, made: u64) -> Body {
+    Body::new(24, &[Arg::Num(0), Arg::Num(snapshot), Arg::Num(made)])
 }
 
 /// O corpo de `trash`, `delete_forever` e `trust`.
@@ -205,7 +212,8 @@ impl Archivist<'_> {
 
     /// Pede um R3, avisa o `xtask` de que a Faixa pergunta e espera o usuário.
     fn confirm(&mut self, request: u64, tool: &str, body: &Body) -> Result<u64, Denial> {
-        let (auth, true) = self.ask(request, tool, body, 1)? else {
+        let shown = if tool == "files.undo" { 2 } else { 1 };
+        let (auth, true) = self.ask(request, tool, body, shown)? else {
             return Err(Denial::BadRequest);
         };
         ostd::debug::print("arq: pergunta aberta");
@@ -225,11 +233,12 @@ impl Archivist<'_> {
         let read = Body::new(16, &[path("a"), Arg::Num(0)]);
         let create = Body::new(20, &[Arg::Bits(USER), path("a"), text("x")]);
         let restore = Body::new(8, &[path("a")]);
-        let undo = Body::new(8, &[Arg::Num(1)]);
+        let number = Body::new(8, &[Arg::Num(1)]);
+        let undo = undo_body(1, 1);
         let write = write_body("a", "x");
         let rename = move_body("a", "b");
         let one = auth_body("a");
-        let calls: [(u64, &[u8]); 12] = [
+        let calls: [(u64, &[u8]); 14] = [
             (label("files.list"), list.bytes()),
             (label("files.search"), search.bytes()),
             (label("files.read"), read.bytes()),
@@ -241,7 +250,9 @@ impl Archivist<'_> {
             (label("files.delete_forever"), one.bytes()),
             (label("files.trust"), one.bytes()),
             (method(SNAPSHOT), &[]),
-            (method(UNDO), undo.bytes()),
+            (method(UNDO), number.bytes()),
+            (method(SNAPSHOT_TIME), number.bytes()),
+            (label("files.undo"), undo.bytes()),
         ];
         calls
             .into_iter()
@@ -259,6 +270,9 @@ impl Archivist<'_> {
         let list = |p| Body::new(16, &[path(p), Arg::Num(0)]);
         let ok = self.has("notas.txt") && self.fails("files.list", list("..").bytes(), BAD_PATH);
         check("list", ok);
+        // Quem lê o arquivo do usuário leva um dado dele (ADR 0100, item 4).
+        let local = self.origin_of("notas.txt") == Some(USER | LOCAL);
+        check("origem local", local);
 
         // `casa/docs/nota.txt` está no volume, fora da pasta do usuário.
         let ok = self.hits("notas") == Some(1) && self.hits("nota.txt") == Some(0);
@@ -340,21 +354,31 @@ impl Archivist<'_> {
         let refused = self.confirm(4, "files.delete_forever", &forever) == Err(Denial::User);
         check("recusado na Faixa", refused && self.has("web.txt"));
 
-        let undo = Body::new(8, &[Arg::Num(before)]);
-        let n = self.call(method(UNDO), undo.bytes()).unwrap_or(0);
-        let after = self.number(n);
-        let ok = after.is_some() && self.reads("velhas.txt", "dois\n") && !self.has("web.txt");
+        let number = |n| Body::new(8, &[Arg::Num(n)]);
+        let made = self.asks_number(SNAPSHOT_TIME, before);
+        let old = self.call(method(UNDO), number(before).bytes()) == Err(DENIED);
+        let undo = undo_body(before, made.unwrap_or(0));
+        let unasked = self.fails("files.undo", undo.bytes(), DENIED) && self.has("web.txt");
+        check("desfazer sem autorização", made.is_some() && old && unasked);
+
+        let auth = self.confirm(5, "files.undo", &undo)?;
+        let n = self
+            .tool("files.undo", undo.with(auth).bytes())
+            .unwrap_or(0);
+        let after = self.number(n).unwrap_or(0);
+        let ok = after != 0 && self.reads("velhas.txt", "dois\n") && !self.has("web.txt");
         check("desfazer", ok);
 
-        let redo = Body::new(8, &[Arg::Num(after.unwrap_or(0))]);
-        let ok = self.call(method(UNDO), redo.bytes()).is_ok()
+        let made = self.asks_number(SNAPSHOT_TIME, after).unwrap_or(0);
+        let redo = undo_body(after, made);
+        let auth = self.confirm(6, "files.undo", &redo)?;
+        let ok = self.done("files.undo", redo.with(auth).bytes())
             && self.reads("web.txt", "web\n")
             && !self.has("velhas.txt");
         check("refazer", ok);
 
-        let none = Body::new(8, &[Arg::Num(u64::MAX)]);
-        let ok = self.call(method(UNDO), none.bytes()) == Err(NOT_FOUND);
-        check("desfazer sem snapshot", ok);
+        let none = self.call(method(SNAPSHOT_TIME), number(u64::MAX).bytes());
+        check("desfazer sem snapshot", none == Err(NOT_FOUND));
         Ok(())
     }
 
@@ -387,6 +411,13 @@ impl Archivist<'_> {
             && self.allowed("files.write", write(), 2)
             && self.reads("web.txt", "tres\n");
         check("sem as regras", ok);
+    }
+
+    /// O número que o método `ordinal` responde a `n`.
+    fn asks_number(&mut self, ordinal: u64, n: u64) -> Option<u64> {
+        let body = Body::new(8, &[Arg::Num(n)]);
+        let n = self.call(method(ordinal), body.bytes()).ok()?;
+        self.number(n)
     }
 
     /// O `u64` de uma resposta de `n` bytes.

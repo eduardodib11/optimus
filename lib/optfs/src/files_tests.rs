@@ -397,6 +397,12 @@ fn populated() -> Vol {
     s
 }
 
+/// Desfaz como o serviço: com a hora que ele diz que o snapshot tem.
+fn undo(s: &mut Vol, now: Option<u64>, id: u64) -> Result<u64, StoreError> {
+    let made = s.ai_snapshot_time(now, id)?;
+    s.ai_undo(salt, now, (id, made), HOME)
+}
+
 /// Um plano que mexe em tudo.
 fn damage(s: &mut Vol) {
     let root = home(s);
@@ -427,7 +433,7 @@ fn desfazer_volta_a_pasta_ao_estado_do_snapshot() {
     })
     .unwrap();
 
-    s.ai_undo(salt, Some(101), id, HOME).unwrap();
+    undo(&mut s, Some(101), id).unwrap();
     assert_eq!(snapshot_of(&mut s), before);
     let outside = s
         .read(|fs, tx| resolve(fs, tx, ROOT_DIR, "fora/depois.txt"))
@@ -445,14 +451,14 @@ fn desfazer_e_reversivel_e_o_volume_continua_gravavel() {
     let id = s.ai_snapshot(salt, Some(100)).unwrap();
     damage(&mut s);
     let damaged = snapshot_of(&mut s);
-    let back = s.ai_undo(salt, Some(101), id, HOME).unwrap();
-    s.ai_undo(salt, Some(102), back, HOME).unwrap();
+    let back = undo(&mut s, Some(101), id).unwrap();
+    undo(&mut s, Some(102), back).unwrap();
     assert_eq!(snapshot_of(&mut s), damaged);
     // O que se grava depois não estraga o que o snapshot guarda.
     for i in 0..30 {
         create(&mut s, &format!("cheio{i}"), &"y".repeat(2000), USER).unwrap();
     }
-    s.ai_undo(salt, Some(103), id, HOME).unwrap();
+    undo(&mut s, Some(103), id).unwrap();
     let mut s = mount(s.into_io());
     assert_eq!(
         read(&mut s, "docs/antigos/carta.txt").unwrap(),
@@ -470,19 +476,15 @@ fn ficam_os_oito_ultimos_por_no_maximo_sete_dias() {
         })
         .collect();
     assert_eq!(SNAPSHOTS_KEPT, 8);
-    let gone = |s: &mut Vol, id| {
-        s.ai_undo(salt, Some(2_000), id, HOME)
-            .map(drop)
-            .unwrap_err()
-    };
+    let gone = |s: &mut Vol, id| undo(s, Some(2_000), id).map(drop).unwrap_err();
     assert_eq!(gone(&mut s, ids[0]), StoreError::Fs(FsError::NotFound));
     assert_eq!(gone(&mut s, ids[1]), StoreError::Fs(FsError::NotFound));
-    s.ai_undo(salt, Some(2_000), ids[9], HOME).unwrap();
+    undo(&mut s, Some(2_000), ids[9]).unwrap();
 
     // Passados sete dias, não serve mais, nem fica ocupando espaço.
     let late = 1_009 + SNAPSHOT_TTL_SECS + 2;
     assert_eq!(
-        s.ai_undo(salt, Some(late), ids[9], HOME),
+        undo(&mut s, Some(late), ids[9]),
         Err(StoreError::Fs(FsError::NotFound))
     );
     s.ai_snapshot(salt, Some(late + SNAPSHOT_TTL_SECS)).unwrap();
@@ -491,15 +493,34 @@ fn ficam_os_oito_ultimos_por_no_maximo_sete_dias() {
 }
 
 #[test]
+fn desfazer_confere_a_hora_que_o_usuario_viu() {
+    let mut s = volume();
+    let id = s.ai_snapshot(salt, Some(100)).unwrap();
+    let untimed = s.ai_snapshot(salt, None).unwrap();
+    assert_eq!(s.ai_snapshot_time(Some(101), id), Ok(100));
+    assert_eq!(s.ai_snapshot_time(Some(101), untimed), Ok(0));
+    create(&mut s, "a.txt", "a", USER).unwrap();
+    for made in [0, 99, 101] {
+        assert_eq!(
+            s.ai_undo(salt, Some(102), (id, made), HOME),
+            Err(StoreError::Fs(FsError::NotFound))
+        );
+    }
+    assert!(read(&mut s, "a.txt").is_ok());
+    s.ai_undo(salt, Some(102), (id, 100), HOME).unwrap();
+    assert!(read(&mut s, "a.txt").is_err());
+}
+
+#[test]
 fn um_numero_que_nao_e_da_ia_nao_se_desfaz() {
     let mut s = volume();
     let other = s.write(salt, |fs, tx| fs.snapshot(tx, "backup")).unwrap();
     assert_eq!(
-        s.ai_undo(salt, Some(1), other, HOME),
+        undo(&mut s, Some(1), other),
         Err(StoreError::Fs(FsError::NotFound))
     );
     assert_eq!(
-        s.ai_undo(salt, Some(1), 999, HOME),
+        undo(&mut s, Some(1), 999),
         Err(StoreError::Fs(FsError::NotFound))
     );
 }
@@ -549,7 +570,7 @@ fn planos_ao_acaso_sempre_se_desfazem_num_volume_apertado() {
             let at = usize::try_from(next()).unwrap() % kept.len();
             let (id, want) = kept[at].clone();
             let before = snapshot_of(&mut s);
-            let back = s.ai_undo(salt, Some(1 + plan), id, HOME).unwrap();
+            let back = undo(&mut s, Some(1 + plan), id).unwrap();
             assert_eq!(snapshot_of(&mut s), want, "plano {plan}");
             kept.push((back, before));
             if kept.len() > SNAPSHOTS_KEPT {

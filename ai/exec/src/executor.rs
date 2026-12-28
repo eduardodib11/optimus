@@ -413,7 +413,7 @@ impl<M: Mundo> Execucao<'_, M> {
         }
         // Antes do número da autorização: é o hash que o `policyd` grava.
         let pedido = hash(&c.corpo);
-        let auth = self.autoriza(f, step, &c)?;
+        let auth = self.autoriza(f, step.context, &c)?;
         if auth != 0 {
             c.autoriza(auth);
         }
@@ -475,10 +475,10 @@ impl<M: Mundo> Execucao<'_, M> {
     }
 
     /// A autorização do passo; espera o usuário se a Faixa pergunta.
-    fn autoriza(
+    pub(crate) fn autoriza(
         &mut self,
         f: &Ferramenta,
-        step: &Step<'_>,
+        contexto: Labels,
         c: &Chamada,
     ) -> Result<u64, Failed<Parada>> {
         let passo = Passo {
@@ -486,7 +486,7 @@ impl<M: Mundo> Execucao<'_, M> {
             ferramenta: f.nome,
             corpo: &c.corpo,
             etiquetas: &c.etiquetas,
-            contexto: step.context.bits(),
+            contexto: contexto.bits(),
         };
         let Bilhete { auth, esperando } = self.mundo.autoriza(&passo).map_err(negado)?;
         if esperando {
@@ -585,7 +585,7 @@ impl<M: Mundo> Execucao<'_, M> {
 
     /// Chama a ferramenta, e espera um serviço que está voltando. Repetir aqui
     /// não repete passo: com [`Queda::Ausente`], a chamada não saiu.
-    fn liga_e_chama(
+    pub(crate) fn liga_e_chama(
         &mut self,
         f: &'static Ferramenta,
         corpo: &[u8],

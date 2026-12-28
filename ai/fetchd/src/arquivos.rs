@@ -43,6 +43,9 @@ pub struct Pasta {
     objeto: Handle,
     criados: VecDeque<String>,
     limpa: bool,
+    /// A pasta foi revogada: o `optfs` que a deu morreu, e só outra partida
+    /// traz outra (T-894).
+    pub gone: bool,
 }
 
 impl Pasta {
@@ -52,6 +55,7 @@ impl Pasta {
             objeto,
             criados: VecDeque::new(),
             limpa: false,
+            gone: false,
         }
     }
 
@@ -111,7 +115,10 @@ impl Pasta {
         let nome = format!("{PREFIXO}{:016x}.txt", u64::from_le_bytes(sorteio));
         let dir = self.cliente(prazo());
         dir.create(&mut s.buffer, &nome)
-            .map_err(|_| WebError::Storage)?
+            .map_err(|e| {
+                self.gone = e == ostd::kabi::Error::InvalidHandle;
+                WebError::Storage
+            })?
             .map_err(|_| WebError::Storage)?;
         self.criados.push_back(nome.clone());
         let ep = dir

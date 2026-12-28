@@ -151,6 +151,20 @@ pub struct Ferramenta {
     pub erro: Tipo,
 }
 
+impl Ferramenta {
+    /// O planejador conhece esta ferramenta? Desfazer é só do usuário: o
+    /// `ai-exec` o pede com um comando fixo (ADR 0100, item 2).
+    #[must_use]
+    pub fn do_plano(&self) -> bool {
+        self.nome != "files.undo"
+    }
+}
+
+/// As ferramentas que um plano pode chamar.
+pub fn do_plano() -> impl Iterator<Item = &'static Ferramenta> + Clone {
+    FERRAMENTAS.iter().filter(|f| f.do_plano())
+}
+
 #[allow(clippy::unreadable_literal)]
 mod tabela {
     use super::{Ferramenta, Origem, Papel, Param, Risco, Tipo};
@@ -177,6 +191,14 @@ mod tests {
         assert_eq!(f.interface, "optimus.fs.Files@1");
         assert_eq!(f.params[0].papel, Papel::Auth);
         assert!(ferramenta("files.format").is_none());
+    }
+
+    #[test]
+    fn desfazer_nao_e_do_plano() {
+        let undo = ferramenta("files.undo").expect("está no catálogo");
+        assert_eq!(undo.risco, Risco::R3);
+        assert!(do_plano().all(|f| f.nome != undo.nome));
+        assert_eq!(do_plano().count(), FERRAMENTAS.len() - 1);
     }
 
     #[test]

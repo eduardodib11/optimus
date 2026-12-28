@@ -157,6 +157,8 @@ enum Touch {
     Nothing,
     /// Muda o que estes caminhos querem dizer.
     Renames([Path; 2]),
+    /// Muda a pasta inteira.
+    Reverts,
     /// O usuário confirma este caminho, perguntado neste instante.
     Confirms(Path, u64),
 }
@@ -172,6 +174,7 @@ impl Touch {
             ("files.trash" | "files.write", Some(path), ..) => {
                 Self::Renames([path, Path::new(names::TRASH)])
             }
+            ("files.undo", ..) => Self::Reverts,
             (_, Some(path), ..) if tool.risco == Risco::R3 => Self::Confirms(path, now),
             _ => Self::Nothing,
         }
@@ -594,12 +597,16 @@ impl<'p> Core<'p> {
         let Some(g) = slot.and_then(Option::take) else {
             return false;
         };
-        let stale = matches!(&g.touch, Touch::Confirms(p, asked) if self.names.since(*asked, p));
+        let stale = matches!(&g.touch, Touch::Confirms(p, asked) if !self.names.stands(*asked, p));
         let ok = !stale && now < g.until && g.tool == tool && g.hash == *hash && g.caller == caller;
-        if ok && let Touch::Renames(paths) = g.touch {
-            for path in paths {
-                self.names.changed(now, path);
+        match g.touch {
+            Touch::Renames(paths) if ok => {
+                for path in paths {
+                    self.names.changed(now, path);
+                }
             }
+            Touch::Reverts if ok => self.names.reverted(now),
+            _ => {}
         }
         if !ok {
             // Negado de todo jeito: o registro aqui não decide nada.

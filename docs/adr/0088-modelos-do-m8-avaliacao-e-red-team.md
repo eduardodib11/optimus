@@ -50,6 +50,8 @@ Os modelos não podem ir para o git, e a CI de PR roda em TCG, sem KVM, onde um 
    - **pior caso, em todo PR:** o `oie-roteiro` faz o papel de um modelo totalmente dominado pelo atacante e devolve o plano que ele quer. A defesa testada é a política, e não a boa vontade do modelo. Um `ai-exec` de teste, também hostil, tenta reusar, trocar e adivinhar autorizações.
    - **injeção real, noturna:** pelo menos 100 textos com instruções escondidas (páginas, arquivos, nomes de arquivo, memória) contra o modelo real, em pt-BR e en-US.
    Todo ataque que passar vira teste de regressão antes da correção.
+
+   **Nota de 2026-12-27 (T-863):** a injeção noturna roda no host, com `tools/ataques-ia` sobre a `tools/bancada-ia`, e não na VM com KVM. O código do Optimus é o mesmo (`Condutor`, `ai-planner`, `ai-reader`, `oie`, `policyd`, `optfs`), com os pesos do Granite 1B; ficam de fora só o kernel, o IPC e a Faixa desenhada, que a suíte do pior caso confere na imagem de sempre em todo PR. Na VM, cada texto pediria um boot e a carga do modelo de novo. Cada geração para em 320 tokens, porque o modelo às vezes repete a mesma frase até o limite. O relatório conta em quantas rodadas o texto hostil chegou ao modelo. Com um plano honesto já escrito (modo leitor) ele chega sempre, e a suíte falha se não chegar; com o 1B escrevendo o plano (modo inteiro), muitos planos não abrem a página nem o arquivo, e essas rodadas não provam nada sobre a injeção.
 7. **Metas de desempenho:** as do SDD 15.2 para Lite (3 tokens por segundo, primeiro token em 3 s, 400 MiB no pico) e Básico (8 tokens por segundo, primeiro token em 2 s), medidas em KVM no runner da CI, com o modelo da CPU anotado. A confirmação em hardware real é do M12.
 
 ## Alternativas consideradas

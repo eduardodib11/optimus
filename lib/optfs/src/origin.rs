@@ -36,6 +36,18 @@ pub const fn stamp(fixed: u8, declared: u8) -> u8 {
     }
 }
 
+/// As etiquetas do que uma ferramenta da IA lê de um objeto de origem
+/// `stored`: o que está na máquina é dado do usuário (`LOCAL`), menos o que só
+/// veio de fora, como uma página baixada (ADR 0100, item 4).
+#[must_use]
+pub const fn seen(stored: u8) -> u8 {
+    if stored == EXTERNAL {
+        stored
+    } else {
+        stored | LOCAL
+    }
+}
+
 impl Fs {
     /// Etiquetas de `obj`. O que não se entende conta como `EXTERNAL`.
     ///

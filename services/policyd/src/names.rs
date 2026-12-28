@@ -52,6 +52,8 @@ pub struct Names {
     next: usize,
     /// O instante do mais novo que já saiu da lista.
     lost: Option<u64>,
+    /// O último `files.undo`: a pasta inteira passou a ser outra.
+    reverted: Option<u64>,
 }
 
 impl Names {
@@ -60,6 +62,7 @@ impl Names {
             moved: [None; MAX_MOVED],
             next: 0,
             lost: None,
+            reverted: None,
         }
     }
 
@@ -71,7 +74,17 @@ impl Names {
         self.next = (self.next + 1) % MAX_MOVED;
     }
 
-    /// `path` mudou de `since` em diante? Se a lista já perdeu algo desse
+    /// A pasta inteira voltou ao que era, em `now`.
+    pub const fn reverted(&mut self, now: u64) {
+        self.reverted = Some(now);
+    }
+
+    /// `path`, perguntado em `asked`, ainda é o que o usuário leu?
+    pub fn stands(&self, asked: u64, path: &Path) -> bool {
+        self.reverted.is_none_or(|at| at < asked) && !self.since(asked, path)
+    }
+
+    /// A IA mudou `path` de `since` em diante? Se a lista já perdeu algo desse
     /// tempo, a resposta é sim.
     pub fn since(&self, since: u64, path: &Path) -> bool {
         self.lost.is_some_and(|at| at >= since)

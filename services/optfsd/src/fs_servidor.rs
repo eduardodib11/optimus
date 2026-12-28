@@ -381,6 +381,16 @@ pub trait Files {
     fn snapshot(&mut self, ctx: &Contexto) -> Result<u64, FilesError>;
     /// Método `undo` (ordinal 11).
     fn undo(&mut self, ctx: &Contexto, snapshot: u64) -> Result<u64, FilesError>;
+    /// Método `undo_to` (ordinal 12).
+    fn undo_to(
+        &mut self,
+        ctx: &Contexto,
+        auth: u64,
+        snapshot: u64,
+        made: i64,
+    ) -> Result<u64, FilesError>;
+    /// Método `snapshot_time` (ordinal 13).
+    fn snapshot_time(&mut self, ctx: &Contexto, snapshot: u64) -> Result<i64, FilesError>;
 }
 
 fn pedido_files_0<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(&'a str, u64), Error> {
@@ -663,6 +673,56 @@ fn resp_err_files_11(saida: &mut [u8], v: &FilesError) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn pedido_files_12<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, u64, i64), Error> {
+    let _ = caps;
+    Ok((r.u64()?, r.u64()?, r.i64()?))
+}
+
+fn resp_ok_files_12(saida: &mut [u8], v: &u64) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u64((*v))?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_files_12(saida: &mut [u8], v: &FilesError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn pedido_files_13<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64,), Error> {
+    let _ = caps;
+    Ok((r.u64()?,))
+}
+
+fn resp_ok_files_13(saida: &mut [u8], v: &i64) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 8)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.i64((*v))?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_files_13(saida: &mut [u8], v: &FilesError) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Files`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_files<S: Files>(
@@ -678,7 +738,7 @@ pub fn despacha_files<S: Files>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -716,7 +776,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         1 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 272 {
@@ -754,7 +814,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         2 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -792,7 +852,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         3 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 3096 {
@@ -830,7 +890,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         4 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -868,7 +928,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         5 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 3104 {
@@ -906,7 +966,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         6 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 2080 {
@@ -944,7 +1004,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         7 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -982,7 +1042,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         8 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -1020,7 +1080,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         9 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -1058,7 +1118,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         10 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if !e.corpo.is_empty() {
@@ -1085,7 +1145,7 @@ pub fn despacha_files<S: Files>(
             }
         }
         11 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -1113,6 +1173,82 @@ pub fn despacha_files<S: Files>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_files_11(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        12 => {
+            if versao_menor < 3 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 24 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 24) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_auth, p_snapshot, p_made) = match pedido_files_12(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.undo_to(&ctx, p_auth, p_snapshot, p_made) {
+                Ok(x) => match resp_ok_files_12(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_files_12(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        13 => {
+            if versao_menor < 3 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 8 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 8) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_snapshot,) = match pedido_files_13(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.snapshot_time(&ctx, p_snapshot) {
+                Ok(x) => match resp_ok_files_13(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_files_13(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,
@@ -1430,7 +1566,7 @@ pub fn despacha_directory<S: Directory>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1468,7 +1604,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         1 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -1506,7 +1642,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         2 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1550,7 +1686,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         3 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1588,7 +1724,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         4 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1626,7 +1762,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         5 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 2064 {
@@ -1664,7 +1800,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         6 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1702,7 +1838,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         7 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1032 {
@@ -1740,7 +1876,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         8 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -1778,7 +1914,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         9 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 1040 {
@@ -1816,7 +1952,7 @@ pub fn despacha_directory<S: Directory>(
             }
         }
         10 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if !e.corpo.is_empty() {
@@ -2052,7 +2188,7 @@ pub fn despacha_file<S: File>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -2090,7 +2226,7 @@ pub fn despacha_file<S: File>(
             }
         }
         1 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -2128,7 +2264,7 @@ pub fn despacha_file<S: File>(
             }
         }
         2 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if !e.corpo.is_empty() {
@@ -2155,7 +2291,7 @@ pub fn despacha_file<S: File>(
             }
         }
         3 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {
@@ -2193,7 +2329,7 @@ pub fn despacha_file<S: File>(
             }
         }
         4 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 8 {
@@ -2231,7 +2367,7 @@ pub fn despacha_file<S: File>(
             }
         }
         5 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if !e.corpo.is_empty() {
@@ -2258,7 +2394,7 @@ pub fn despacha_file<S: File>(
             }
         }
         6 => {
-            if versao_menor < 2 {
+            if versao_menor < 3 {
                 return protocolo(3);
             }
             if e.corpo.len() as u64 > 16 {

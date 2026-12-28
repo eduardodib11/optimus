@@ -13,7 +13,7 @@ use ostd::vec::Vec;
 
 use catalogo::{FERRAMENTAS, Risco};
 use optfs::files::{self, ToolError, USER_FOLDER};
-use optfs::{Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, resolve};
+use optfs::{Fs, FsError as Fail, IoError, ObjKind, ROOT_DIR, StoreError, Tx, resolve, seen};
 
 use crate::fs_servidor::{
     Contexto, Files, FilesEntry, FilesError, FilesHit, FilesHits, FilesKind, FilesPage, FilesText,
@@ -192,7 +192,7 @@ impl Files for Tools<'_> {
                 },
                 size: e.size,
                 modified: timestamp(e.modified),
-                origin: Origin(e.origin),
+                origin: Origin(seen(e.origin)),
             });
         }
         Ok(FilesPage {
@@ -214,7 +214,7 @@ impl Files for Tools<'_> {
             let path = self.keep(i, h.path)?;
             self.hits.push(FilesHit {
                 path,
-                origin: Origin(h.origin),
+                origin: Origin(seen(h.origin)),
             });
         }
         Ok(FilesHits {
@@ -228,7 +228,7 @@ impl Files for Tools<'_> {
         Ok(FilesText {
             text: self.keep(0, t.text)?,
             next: t.next,
-            origin: Origin(t.origin),
+            origin: Origin(seen(t.origin)),
         })
     }
 
@@ -286,10 +286,39 @@ impl Files for Tools<'_> {
         v.ai_snapshot(random_salt, now).map_err(store)
     }
 
-    fn undo(&mut self, _: &Contexto, snapshot: u64) -> Result<u64, FilesError> {
+    /// O desfazer sem autorização de antes da ADR 0100.
+    fn undo(&mut self, _: &Contexto, _snapshot: u64) -> Result<u64, FilesError> {
+        Err(match self.server.volume {
+            None => FilesError::Locked,
+            Some(_) => FilesError::Denied,
+        })
+    }
+
+    fn undo_to(
+        &mut self,
+        _: &Contexto,
+        _auth: u64,
+        snapshot: u64,
+        made: i64,
+    ) -> Result<u64, FilesError> {
+        let (now, authorized) = (self.now, self.authorized);
+        let (v, _) = self.home()?;
+        if !authorized {
+            return Err(FilesError::Denied);
+        }
+        // Só a hora que `snapshot_time` deu, sem arredondar.
+        let secs = u64::try_from(made).unwrap_or(u64::MAX) / 1_000_000_000;
+        if timestamp(secs) != made {
+            return Err(FilesError::NotFound);
+        }
+        v.ai_undo(random_salt, now, (snapshot, secs), USER_FOLDER)
+            .map_err(store)
+    }
+
+    fn snapshot_time(&mut self, _: &Contexto, snapshot: u64) -> Result<i64, FilesError> {
         let now = self.now;
         let (v, _) = self.home()?;
-        v.ai_undo(random_salt, now, snapshot, USER_FOLDER)
-            .map_err(store)
+        let secs = v.ai_snapshot_time(now, snapshot).map_err(store)?;
+        Ok(timestamp(secs))
     }
 }

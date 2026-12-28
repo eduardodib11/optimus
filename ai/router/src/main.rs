@@ -139,13 +139,16 @@ impl Chat for Servico {
         }
         self.ficou = true;
         // Um `ai-exec` já ligado recebe o anel novo; um novo o recebe em `liga`.
-        match self.exec {
-            Some(h) => {
-                let r = ExecCliente::new(h).anexar(&mut self.s.buffer, novo[0], novo[1]);
-                self.anexado(r)
+        if let Some(h) = self.exec {
+            let r = ExecCliente::new(h).anexar(&mut self.s.buffer, novo[0], novo[1]);
+            // `InvalidHandle`: o `ai-exec` reiniciou e nada foi entregue; a
+            // ligação nova leva o anel (T-862).
+            if !matches!(r, Err(Error::InvalidHandle)) {
+                return self.anexado(r);
             }
-            None => self.liga().map(drop),
+            self.solta();
         }
+        self.liga().map(drop)
     }
 
     fn perguntar(&mut self, ctx: &Contexto, texto: &str) -> Result<u32, AiError> {
