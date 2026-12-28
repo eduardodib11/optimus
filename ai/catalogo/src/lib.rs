@@ -158,11 +158,23 @@ impl Ferramenta {
     pub fn do_plano(&self) -> bool {
         self.nome != "files.undo"
     }
+
+    /// O modelo conhece esta ferramenta? Apagar de vez só sai do comando fixo
+    /// do roteador (ADR 0102).
+    #[must_use]
+    pub fn do_modelo(&self) -> bool {
+        self.do_plano() && self.nome != "files.delete_forever"
+    }
 }
 
 /// As ferramentas que um plano pode chamar.
 pub fn do_plano() -> impl Iterator<Item = &'static Ferramenta> + Clone {
     FERRAMENTAS.iter().filter(|f| f.do_plano())
+}
+
+/// As ferramentas que um plano do modelo pode chamar.
+pub fn do_modelo() -> impl Iterator<Item = &'static Ferramenta> + Clone {
+    FERRAMENTAS.iter().filter(|f| f.do_modelo())
 }
 
 #[allow(clippy::unreadable_literal)]
@@ -199,6 +211,13 @@ mod tests {
         assert_eq!(undo.risco, Risco::R3);
         assert!(do_plano().all(|f| f.nome != undo.nome));
         assert_eq!(do_plano().count(), FERRAMENTAS.len() - 1);
+    }
+
+    #[test]
+    fn apagar_de_vez_nao_e_do_modelo() {
+        let apaga = ferramenta("files.delete_forever").expect("está no catálogo");
+        assert!(apaga.do_plano() && !apaga.do_modelo());
+        assert_eq!(do_modelo().count(), do_plano().count() - 1);
     }
 
     #[test]

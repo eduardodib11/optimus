@@ -242,7 +242,7 @@ impl Cockpit {
         )?;
         self.caso("quero a nota no lixo", Fim, Plano, "Concluído: lixeira")?;
         self.caso(
-            "quero a nota apagada de vez",
+            "apague de vez o arquivo notas/b.txt",
             Falha,
             Texto,
             "não há como pedir a sua confirmação",

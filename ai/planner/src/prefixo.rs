@@ -25,7 +25,7 @@ plan \"renomear\" { files.move(\"a.txt\", \"b.txt\") }
 plan \"mandar para o lixo\" { files.trash(\"a.txt\") }
 plan \"mostrar o arquivo\" { let v_a = files.read(\"a.txt\") ui.show(panel: \"a.txt\", data: v_a.text) }
 O usuário só vê o que `ui.show` mostra. Há também `for v_i in v_a.entries { }` e `if v_a.x == 1 { }`.
-Apagar, jogar fora e lixo são `files.trash`. Só use `files.delete_forever` se o pedido disser de vez, para sempre ou definitivamente.
+Apagar, jogar fora e lixo são `files.trash`. Você não apaga de vez: se pedirem de vez, para sempre ou definitivamente, responda que só o comando `apague de vez o arquivo x` faz isso (em inglês, `permanently delete the file x`).
 Nomes de variável começam com v_. Sem aritmética (use calc.eval). Uma chamada por instrução.
 Além das ferramentas: ask_user(question) -> logico; ui.show(panel: texto, data: qualquer);
 reader.extract(fonte, schema: Resumo|Fatos|Contatos|Compromissos|Tabela|Resposta, question: texto); today(); date(\"AAAA-MM-DD\").
@@ -81,7 +81,7 @@ fn tipo(t: &Tipo, fundo: u8, out: &mut String) {
 #[must_use]
 pub fn catalogo() -> String {
     let mut out = String::new();
-    for f in catalogo::do_plano() {
+    for f in catalogo::do_modelo() {
         let _ = write!(out, "{}(", f.nome);
         let params: Vec<&Param> = f.params.iter().filter(|p| p.do_plano()).collect();
         for (i, p) in params.iter().enumerate() {

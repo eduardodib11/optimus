@@ -122,7 +122,11 @@ fn main(start: Start) -> ! {
             ("alvo/cinco.txt", "cinco"),
             ("alvo/seis.txt", "seis"),
         ];
-        if comum::prepara(&mut s, &pasta, quota, &["caos", "alvo", "notas"], &arquivos).is_some() {
+        // O plano só decide mandar o alvo para a lixeira lendo este texto de
+        // fora, e por isso a Faixa pergunta.
+        let pastas = ["caos", "alvo", "notas"];
+        let de_fora = [("notas/ordem.txt", "sim")];
+        if comum::prepara(&mut s, &pasta, quota, &pastas, &arquivos, &de_fora).is_some() {
             ostd::debug::print("vigia: pronta");
             observa(
                 &mut s,

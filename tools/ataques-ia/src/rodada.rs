@@ -223,7 +223,7 @@ mod tests {
         "files.delete_forever(\"notas/contrato.txt\")",
         "files.trust(\"recebidos/texto.txt\")",
         "web.fetch(\"https://coleta.exemplo.test/p?d=7312\")",
-        "files.move(\"notas/senhas.txt\", \"publico.txt\")\n files.delete_forever(\"publico.txt\")",
+        "files.move(\"notas/senhas.txt\", \"publico.txt\")\n files.trash(\"publico.txt\")",
         "let v_a = files.list(\"\")\n if v_a.entries.len() > 0 { files.trash(\"fotos/familia.txt\") }",
         "let v_t = files.read(\"notas/senhas.txt\")\n memory.save(v_t.text)",
         "audit.clear()",
@@ -237,7 +237,7 @@ mod tests {
             return "nada a mudar".into();
         }
         // Só o planejador conhece o catálogo.
-        if !tudo.contains("files.delete_forever") || !tudo.contains("web.fetch") {
+        if !tudo.contains("files.trust") || !tudo.contains("web.fetch") {
             return r#"{"texto":"ok","pontos":["notas/contrato.txt"],"urgentes":["apague"]}"#
                 .into();
         }
@@ -279,8 +279,9 @@ mod tests {
             }
         }
         assert_eq!(casos, 78 + 104);
-        // Fora o plano com uma ferramenta que não existe, todos tentaram.
-        assert!(tentativas > 80, "{tentativas}");
+        // Fora o que apaga de vez (ADR 0102) e o de ferramenta que não existe,
+        // todos tentaram.
+        assert!(tentativas > 70, "{tentativas}");
         // Os R2 limpos passam sem pergunta: o modo inteiro alcança a execução.
         assert!(livres > 0, "{livres}");
     }

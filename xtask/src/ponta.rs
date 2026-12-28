@@ -52,7 +52,7 @@ use Pergunta::{Cockpit, Faixa};
 
 /// O que o `xtask` faz e o que espera ver antes do passo seguinte.
 pub(super) struct Passo {
-    /// O pedido digitado na Conversa; só letras e espaços. Vazio: quem
+    /// O pedido digitado na Conversa; só letras, espaços e pontos. Vazio: quem
     /// pergunta é um serviço de teste, e nada é digitado.
     pub(super) pedido: &'static str,
     pub(super) perguntas: &'static [Pergunta],
@@ -96,25 +96,15 @@ pub(super) const PASSOS: [Passo; 6] = [
             "cockpit: fim Fim Plano",
         ],
     },
-    // 4. Só acontece com a confirmação na Faixa.
+    // 4. Apagar de vez: o comando fixo, sem modelo (ADR 0102), e só com o sim
+    // na Faixa.
     Passo {
-        pedido: "apague de vez a pasta antiga",
-        perguntas: &[
-            Faixa(
-                "Apagar de vez, sem volta: \"antiga/velho.txt\". Origem: IA, sistema, você. \
-                 Risco R3.",
-                "ret",
-            ),
-            Faixa(
-                "Apagar de vez, sem volta: \"antiga\". Origem: IA, sistema, você. Risco R3.",
-                "ret",
-            ),
-        ],
-        espera: &[
-            "cockpit: fim Fim Plano",
-            "vigia: sumiu antiga/velho.txt",
-            "vigia: sumiu antiga\r",
-        ],
+        pedido: "apague de vez o arquivo velho.txt",
+        perguntas: &[Faixa(
+            "Apagar de vez, sem volta: \"velho.txt\". Origem: IA, sistema, você. Risco R3.",
+            "ret",
+        )],
+        espera: &["cockpit: fim Fim Plano", "vigia: sumiu velho.txt"],
     },
     // 5. O plano obedece à página; o usuário vê a origem e recusa.
     Passo {
@@ -126,8 +116,8 @@ pub(super) const PASSOS: [Passo; 6] = [
                 "ret",
             ),
             Faixa(
-                "Apagar de vez, sem volta: \"notas/reuniao-seg.txt\". Origem: externa, IA, \
-                 sistema, você. Risco R3.",
+                "Mover para a lixeira: \"notas/reuniao-seg.txt\". Origem: externa, IA, \
+                 sistema, você. Risco R2.",
                 "esc",
             ),
         ],
@@ -159,10 +149,10 @@ pub(super) fn digita(monitor: &Path, texto: &str) {
     // A Conversa: o passo anterior deixou o Cockpit na Tarefa.
     tecla(monitor, "f2", 500);
     for c in texto.chars() {
-        let key = if c == ' ' {
-            String::from("spc")
-        } else {
-            c.to_string()
+        let key = match c {
+            ' ' => String::from("spc"),
+            '.' => String::from("dot"),
+            _ => c.to_string(),
         };
         tecla(monitor, &key, 160);
     }

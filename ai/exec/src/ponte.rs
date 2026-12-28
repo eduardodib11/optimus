@@ -51,7 +51,11 @@ fn tipo(t: &Tipo) -> Type {
 }
 
 /// As ferramentas como o plano as vê.
-pub struct Ponte(Vec<Tool>);
+pub struct Ponte {
+    todas: Vec<Tool>,
+    /// Sem as que o modelo não chama (ADR 0102).
+    do_modelo: Vec<Tool>,
+}
 
 impl Default for Ponte {
     fn default() -> Self {
@@ -85,17 +89,29 @@ impl Ponte {
             },
             effect: tem_efeito(f),
         };
-        Self(catalogo::do_plano().map(ferramenta).collect())
+        let todas: Vec<Tool> = catalogo::do_plano().map(ferramenta).collect();
+        let do_modelo = todas
+            .iter()
+            .filter(|t| catalogo::ferramenta(t.name).is_some_and(Ferramenta::do_modelo))
+            .copied()
+            .collect();
+        Self { todas, do_modelo }
     }
 
     /// O catálogo para o `ops`.
     #[must_use]
     pub fn catalogo(&self) -> Catalog<'_> {
-        &self.0
+        &self.todas
+    }
+
+    /// O catálogo de um plano que o modelo escreveu.
+    #[must_use]
+    pub fn catalogo_do_modelo(&self) -> Catalog<'_> {
+        &self.do_modelo
     }
 
     fn saida(&self, f: &Ferramenta) -> Option<Type> {
-        match self.0.iter().find(|t| t.name == f.nome)?.ret {
+        match self.todas.iter().find(|t| t.name == f.nome)?.ret {
             Ret::Value(t) => Some(t),
             _ => None,
         }

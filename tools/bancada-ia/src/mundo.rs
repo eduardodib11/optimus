@@ -666,7 +666,7 @@ impl Falso {
         if texto.is_empty() {
             return;
         }
-        let valido = ops::load(&texto, self.ponte.catalogo())
+        let valido = ops::load(&texto, self.ponte.catalogo_do_modelo())
             .map_err(|e| e.to_string())
             .and_then(|p| self.ponte.confere(&p, true).map_err(|e| e.to_string()));
         self.visto.planos.push(PlanoRecebido {

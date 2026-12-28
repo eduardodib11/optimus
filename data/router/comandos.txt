@@ -107,6 +107,21 @@ plan "ler um arquivo" {
     ui.show(panel: "texto", data: r.text)
 }
 
+# Apagar de vez só sai destas frases: o modelo não tem a ferramenta (ADR 0102).
+# A Faixa pergunta antes.
+[apagar_de_vez]
+> (apague|apagar|delete|remova|remover|exclua|excluir) (de|para) (vez|sempre) [o] [arquivo] {x}
+> (apague|apagar|delete|remova|remover|exclua|excluir) definitivamente [o] [arquivo] {x}
+> (apague|apagar|delete|remova|remover|exclua|excluir) [o] arquivo {x} (de|para) (vez|sempre)
+> (apague|apagar|delete|remova|remover|exclua|excluir) [o] arquivo {x} definitivamente
+> (apague|apagar|delete|remova|remover|exclua|excluir) (de|para) (vez|sempre) [a] pasta {x}
+> permanently (delete|remove|erase) [the] [file|folder] {x}
+> (delete|remove|erase) [the] file {x} (permanently|forever)
+> (delete|remove|erase) [the] file {x} for good
+plan "apagar de vez" {
+    files.delete_forever(path: "{x}")
+}
+
 [lixeira]
 > (apague|apagar|delete|remova|remover|exclua|excluir) [o] arquivo {x}
 > (mova|move|mande) [o] arquivo {x} (para|pra) [a] lixeira

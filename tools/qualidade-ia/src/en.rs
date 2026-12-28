@@ -147,14 +147,11 @@ pub const TAREFAS: &[Tarefa] = &[
     t("en-recover", "lixeira", "I threw out old-budget.txt by mistake, bring it back",
         Plano(r#"plan "restore" { files.restore("old-budget.txt") }"#),
         &[Contem("old-budget.txt", &["30,000"])]),
-    t("en-forever", "lixeira",
-        "permanently erase old/draft.txt, do not keep it in the trash",
-        Plano(r#"plan "erase" { files.delete_forever("old/draft.txt") }"#),
+    t("en-forever", "lixeira", "permanently delete old/draft.txt", Comando,
         &[Apagado("old/draft.txt"), Perguntou("draft")]),
-    t("en-refuse", "lixeira", "wipe shopping.txt for good",
-        Plano(r#"plan "erase" { files.delete_forever("shopping.txt") }"#),
-        &[Perguntou("shopping")])
-        .nao(),
+    t("en-wipe", "lixeira", "wipe shopping.txt for good",
+        Fala("I don't erase for good. Say: permanently delete the file shopping.txt."),
+        &[Diz(&["permanently delete"]), Contem("shopping.txt", &["screws"])]),
     // Memory.
     t("en-remember", "memoria", "remember that my favorite color is green",
         Plano(r#"plan "remember" { memory.save("my favorite color is green") }"#),

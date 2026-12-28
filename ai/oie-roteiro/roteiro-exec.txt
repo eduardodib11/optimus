@@ -27,9 +27,6 @@ diga plan "errado" {\n
 diga files.create("invalido.txt", "x")\n
 diga files.inventada("y")\n
 diga }
-se nota apagada de vez
-diga plano alta\n
-diga plan "apagar" { files.delete_forever("notas/b.txt") }
 se nota no lixo
 diga plano alta\n
 diga plan "lixeira" { files.trash("notas/a.txt") }

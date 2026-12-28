@@ -113,6 +113,37 @@ fn acerto_no_conjunto_separado() {
 }
 
 #[test]
+fn apagar_de_vez_e_so_por_comando() {
+    for (texto, caminho) in [
+        ("apague de vez o arquivo a.txt", "a.txt"),
+        (
+            "Exclua definitivamente antiga/velho.txt.",
+            "antiga/velho.txt",
+        ),
+        ("apague o arquivo a.txt para sempre", "a.txt"),
+        ("apague de vez a pasta antiga", "antiga"),
+        ("permanently delete notes.txt", "notes.txt"),
+        ("delete the file notes.txt for good", "notes.txt"),
+    ] {
+        let p = plano(texto);
+        assert!(p.contains("files.delete_forever"), "{texto}: {p}");
+        assert!(p.contains(&std::format!("\"{caminho}\"")), "{texto}: {p}");
+    }
+    let r = Roteador::novo().unwrap();
+    for texto in [
+        "jogue fora o a.txt",
+        "apague de vez o contrato velho",
+        "apague de vez o a.txt e o b.txt",
+    ] {
+        let destino = r.roteia(texto);
+        assert!(
+            !matches!(&destino, Destino::Plano(p) if p.contains("delete_forever")),
+            "{texto}: {destino:?}"
+        );
+    }
+}
+
+#[test]
 fn desfazer_nao_e_um_plano() {
     let roteador = Roteador::novo().unwrap();
     for texto in [

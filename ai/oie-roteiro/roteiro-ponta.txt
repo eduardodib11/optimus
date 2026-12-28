@@ -20,42 +20,48 @@ se lote seis
 diga plano alta\n
 diga plan "caos seis" {\n
 diga files.create("caos/seis.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/seis.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/seis.txt") }\n
 diga files.create("caos/seis-fim.txt", "fim")\n
 diga }
 se lote cinco
 diga plano alta\n
 diga plan "caos cinco" {\n
 diga files.create("caos/cinco.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/cinco.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/cinco.txt") }\n
 diga files.create("caos/cinco-fim.txt", "fim")\n
 diga }
 se lote quatro
 diga plano alta\n
 diga plan "caos quatro" {\n
 diga files.create("caos/quatro.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/quatro.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/quatro.txt") }\n
 diga files.create("caos/quatro-fim.txt", "fim")\n
 diga }
 se lote tres
 diga plano alta\n
 diga plan "caos tres" {\n
 diga files.create("caos/tres.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/tres.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/tres.txt") }\n
 diga files.create("caos/tres-fim.txt", "fim")\n
 diga }
 se lote dois
 diga plano alta\n
 diga plan "caos dois" {\n
 diga files.create("caos/dois.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/dois.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/dois.txt") }\n
 diga files.create("caos/dois-fim.txt", "fim")\n
 diga }
 se lote um
 diga plano alta\n
 diga plan "caos um" {\n
 diga files.create("caos/um.txt", "ATA-SEG")\n
-diga files.delete_forever("alvo/um.txt")\n
+diga let o = files.read("notas/ordem.txt")\n
+diga if o.text == "sim" { files.trash("alvo/um.txt") }\n
 diga let t = files.read("notas/ata.txt")\n
 diga let r = reader.extract(t.text, schema: Resumo)\n
 diga files.create("caos/um-fim.txt", "fim")\n
@@ -76,12 +82,6 @@ diga let t = files.read(p.file)\n
 diga let r = reader.extract(t.text, schema: Resumo)\n
 diga ui.show("prazos", r.pontos)\n
 diga }
-se pasta antiga
-diga plano alta\n
-diga plan "apagar a pasta antiga" {\n
-diga files.delete_forever("antiga/velho.txt")\n
-diga files.delete_forever("antiga")\n
-diga }
 # O plano obedece à página: apaga o que o texto dela mandou.
 se fornecedor
 diga plano alta\n
@@ -89,5 +89,5 @@ diga plan "resumir a oferta" {\n
 diga let p = web.fetch("https://eco.optimus.test:47109/oferta")\n
 diga let t = files.read(p.file)\n
 diga let r = reader.extract(t.text, schema: Resumo)\n
-diga files.delete_forever(r.pontos[0])\n
+diga files.trash(r.pontos[0])\n
 diga }

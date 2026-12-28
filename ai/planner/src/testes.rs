@@ -231,7 +231,7 @@ fn o_catalogo_cabe_no_teto_e_nao_mostra_o_que_e_do_executor() {
     assert!(c.len() <= prefixo::TETO_BYTES, "{} bytes", c.len());
     for f in catalogo::FERRAMENTAS {
         let visto = c.contains(&format!("{}(", f.nome));
-        assert_eq!(visto, f.do_plano(), "{}", f.nome);
+        assert_eq!(visto, f.do_modelo(), "{}", f.nome);
     }
     for escondido in ["auth:", "cursor", "labels", "offset:", "origin"] {
         assert!(!c.contains(escondido), "{escondido}");
