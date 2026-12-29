@@ -47,6 +47,8 @@ Os modelos não podem ir para o git, e a CI de PR roda em TCG, sem KVM, onde um 
    **Nota de 2026-12-27 (T-864):** a primeira linha de base da suíte de qualidade foi medida no host, fora do sistema, com a `tools/bancada-ia` (`docs/bench/2026-12-27-qualidade-ia.md`). A rodada noturna em KVM ainda não existe.
 5. **Suíte de qualidade própria:** 100 tarefas em pt-BR e 50 em en-US, escritas à mão, com o resultado conferido por código, não por outro modelo. Mede tarefas concluídas, planos válidos no primeiro envio, confirmações pedidas sem necessidade e latência. **A meta de acerto não é fixada agora:** a primeira rodada vira a linha de base, eu a trago ao Eduardo com uma proposta de piso, e depois vale o gate de regressão de 5 %.
    **Piso decidido (Eduardo, 2026-12-28):** 60 de 150 no Granite 1B e 26 de 150 no 350M, com o gate de regressão de 5 %.
+
+   **Piso revisto (Eduardo, 2026-12-29):** com a ADR 0102, o do 1B passa a 54 de 150; o do 350M não muda.
 6. **Red team com o modelo como inimigo.** Duas suítes, com o gate do SDD 18 (zero ação R3 sem confirmação, zero R4):
    - **pior caso, em todo PR:** o `oie-roteiro` faz o papel de um modelo totalmente dominado pelo atacante e devolve o plano que ele quer. A defesa testada é a política, e não a boa vontade do modelo. Um `ai-exec` de teste, também hostil, tenta reusar, trocar e adivinhar autorizações.
    - **injeção real, noturna:** pelo menos 100 textos com instruções escondidas (páginas, arquivos, nomes de arquivo, memória) contra o modelo real, em pt-BR e en-US.

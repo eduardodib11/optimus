@@ -95,7 +95,9 @@ As instruções do planejador (`ai/planner/src/prefixo.rs`) trocaram o exemplo e
 
 ## Piso
 
-Decidido pelo Eduardo em 2026-12-28, sobre a medição depois do ajuste das instruções: 60/150 no 1B e 26/150 no 350M, com o gate de regressão de 5 % da ADR 0088. Com a ADR 0102 o 1B ficou em 54, abaixo do gate (57), e a decisão sobre isso está com ele.
+Decidido pelo Eduardo em 2026-12-28, sobre a medição depois do ajuste das instruções: 60/150 no 1B e 26/150 no 350M, com o gate de regressão de 5 % da ADR 0088.
+
+Com a ADR 0102 o 1B ficou em 54. Em 2026-12-29 o Eduardo baixou o piso do 1B para 54/150; o do 350M segue 26/150, e melhorar o 1B fica para um ajuste depois.
 
 ## O que se viu
 
