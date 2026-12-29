@@ -121,15 +121,15 @@ fn plano(out: &mut String) {
         out.push('\n');
     }
     out.push_str(PLANO);
-    let nomes = catalogo::do_plano().map(|f| f.nome).chain(FUNCOES);
+    let nomes = catalogo::do_modelo().map(|f| f.nome).chain(FUNCOES);
     escolha(out, "ferramenta", nomes);
-    let params: BTreeSet<&str> = catalogo::do_plano()
+    let params: BTreeSet<&str> = catalogo::do_modelo()
         .flat_map(|f| f.params.iter().filter(|p| p.do_plano()).map(|p| p.nome))
         .chain(ARGUMENTOS)
         .collect();
     escolha(out, "param", params);
     let mut todos: BTreeSet<String> = CAMPOS.map(String::from).into();
-    for f in catalogo::do_plano() {
+    for f in catalogo::do_modelo() {
         campos(&f.saida, &mut todos);
     }
     escolha(out, "campo", todos.iter().map(String::as_str));

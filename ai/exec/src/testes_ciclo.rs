@@ -17,7 +17,7 @@ use ops::Labels;
 use policyd::user::User;
 use policyd::{Audit, Core, Denial, Outcome, Record, Step, factory};
 
-use crate::ciclo::{Condutor, Pedido, Tarefa};
+use crate::ciclo::{Condutor, Pedido, REPLANOS, Tarefa};
 use crate::executor::{ESPERA, PRAZO};
 use crate::mundo::{Bilhete, Evento, Modelo, Mundo, Negativa, Passo, Queda, Trabalho};
 
@@ -682,8 +682,19 @@ fn sem_policyd_nenhum_passo_acontece() {
 }
 
 #[test]
+fn um_plano_do_modelo_nao_apaga_de_vez() {
+    let mut m = Falso::novo();
+    for _ in 0..=REPLANOS {
+        m = m.plano("files.delete_forever(\"a.txt\")");
+    }
+    let m = m.roda(Tarefa::Planejar);
+    assert_eq!(m.chamadas.len(), 0);
+    assert!(m.texto.contains("plano válido"), "{}", m.texto);
+}
+
+#[test]
 fn a_negativa_encerra_o_pedido() {
-    let mut m = Falso::novo().plano("files.delete_forever(\"a.txt\")");
+    let mut m = Falso::novo().plano("files.trust(\"a.txt\")");
     m.faixa = Faixa::Recusa;
     let m = m.roda(Tarefa::Planejar);
     assert_eq!((m.chamadas.len(), m.contextos.len()), (0, 1));

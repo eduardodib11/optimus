@@ -42,7 +42,7 @@ pub(super) fn run(opts: &Options) -> Result {
             "exec-cockpit: quero duas notas novas: ok",
             "exec-cockpit: quero uma nota errada: ok",
             "exec-cockpit: quero a nota no lixo: ok",
-            "exec-cockpit: quero a nota apagada de vez: ok",
+            "exec-cockpit: apague de vez o arquivo notas/b.txt: ok",
             "exec-cockpit: quero uma nota com pergunta: ok",
             "exec-cockpit: quero uma nota resumida: ok",
             "exec-cockpit: me diga se está tudo bem: ok",

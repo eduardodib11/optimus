@@ -20,15 +20,14 @@ ostd::entry!(main);
 const ARQUIVOS: [(&str, &str); 3] = [
     ("notas/reuniao-seg.txt", "ATA-SEG: segunda, orçamento."),
     ("notas/reuniao-ter.txt", "ATA-TER: terça, entrega."),
-    ("antiga/velho.txt", "rascunho antigo"),
+    ("velho.txt", "rascunho antigo"),
 ];
 /// O que o cenário acompanha.
-const VISTOS: [&str; 5] = [
+const VISTOS: [&str; 4] = [
     "notas/semana.txt",
     "notas/reuniao-seg.txt",
     "notas/reuniao-ter.txt",
-    "antiga/velho.txt",
-    "antiga",
+    "velho.txt",
 ];
 
 /// Uma linha a cada mudança.
@@ -53,8 +52,8 @@ fn observa(s: &mut Session, pasta: &DirectoryCliente) -> ! {
 
 fn main(start: Start) -> ! {
     if let Some((mut s, pasta, quota)) = comum::parte(&start) {
-        let pastas = ["notas", "antiga"];
-        if comum::prepara(&mut s, &pasta, quota, &pastas, &ARQUIVOS).is_some() {
+        let pastas = ["notas"];
+        if comum::prepara(&mut s, &pasta, quota, &pastas, &ARQUIVOS, &[]).is_some() {
             ostd::debug::print("vigia: pronta");
             observa(&mut s, &pasta);
         }

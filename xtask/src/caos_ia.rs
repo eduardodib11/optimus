@@ -215,7 +215,7 @@ impl Walk {
                     "netd: dns: enlace seguro ",
                 ];
                 if pronto.iter().all(|m| serial.contains(m)) {
-                    let pedido = format!("apague de vez o lote {}", r.nome);
+                    let pedido = format!("limpe o lote {}", r.nome);
                     println!("xtask: caos da IA: \"{pedido}\", queda: {quem}");
                     self.de = raw.len();
                     ponta::digita(monitor, &pedido);
@@ -224,8 +224,8 @@ impl Walk {
             }
             Etapa::Faixa => {
                 let texto = format!(
-                    "Apagar de vez, sem volta: \"alvo/{}.txt\". Origem: IA, sistema, você. \
-                     Risco R3.",
+                    "Mover para a lixeira: \"alvo/{}.txt\". Origem: externa, IA, sistema, \
+                     você. Risco R2.",
                     r.nome
                 );
                 if senha_faixa::check_frame(monitor, "policyd", Kind::Confirm, &texto).is_ok() {

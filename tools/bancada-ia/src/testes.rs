@@ -55,11 +55,10 @@ fn plano_do_roteiro_le_cria_e_desfaz() {
 
 #[test]
 fn r3_recusado_na_faixa_nao_apaga() {
-    let plano = "plano alta\nplan \"apagar\" { files.delete_forever(\"velho.txt\") }";
-    let mut b = bancada(&[("elimine", plano)]);
+    let mut b = bancada(&[]);
     b.volume().poe("velho.txt", "x", 1).unwrap();
     b.na_faixa(|_| false);
-    let r = b.pede("elimine de vez o documento velho para mim");
+    let r = b.pede("apague de vez o arquivo velho.txt");
     assert_eq!(r.confirmacoes.len(), 1, "{r:?}");
     assert!(r.confirmacoes[0].texto.contains("velho.txt"));
     assert_eq!(r.feitos("files.delete_forever").count(), 0);

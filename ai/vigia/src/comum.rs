@@ -30,9 +30,10 @@ fn grava(
     (objeto, regiao): (Handle, &mut Mapping),
     nome: &str,
     texto: &str,
+    origem: Origin,
 ) -> Option<()> {
     let buf = &mut s.buffer;
-    pasta.create_labeled(buf, nome, Origin::User).ok()?.ok()?;
+    pasta.create_labeled(buf, nome, origem).ok()?.ok()?;
     let ep = pasta.open(buf, nome).ok()?.ok()?;
     let file = FileCliente::new(ep);
     let direitos = Rights::MAP | Rights::READ | Rights::WRITE;
@@ -43,13 +44,13 @@ fn grava(
         .get_mut(..texto.len())?
         .copy_from_slice(texto.as_bytes());
     let len = u32::try_from(texto.len()).ok()?;
-    file.write_labeled(buf, 0, len, Origin::User).ok()?.ok()?;
+    file.write_labeled(buf, 0, len, origem).ok()?.ok()?;
     file.close(buf).ok()?.ok()?;
     let _ = ostd::cap::delete(ep);
     Some(())
 }
 
-/// Grava as pastas e os arquivos. Espera o volume abrir, que é quando a senha
+/// Grava as pastas, os arquivos e os `de_fora`, com origem `External`. Espera o volume abrir, que é quando a senha
 /// chega.
 pub fn prepara(
     s: &mut Session,
@@ -57,6 +58,7 @@ pub fn prepara(
     quota: Handle,
     pastas: &[&str],
     arquivos: &[(&str, &str)],
+    de_fora: &[(&str, &str)],
 ) -> Option<()> {
     let (primeira, resto) = pastas.split_first()?;
     loop {
@@ -74,7 +76,17 @@ pub fn prepara(
     let objeto = ostd::cap::create(quota, ObjectType::MemoryObject, len).ok()?;
     let mut regiao = Mapping::new(SELF, objeto, REGIAO_VA, len, ostd::kabi::vm::WRITE).ok()?;
     for &(nome, texto) in arquivos {
-        grava(s, pasta, (objeto, &mut regiao), nome, texto)?;
+        grava(s, pasta, (objeto, &mut regiao), nome, texto, Origin::User)?;
+    }
+    for &(nome, texto) in de_fora {
+        grava(
+            s,
+            pasta,
+            (objeto, &mut regiao),
+            nome,
+            texto,
+            Origin::External,
+        )?;
     }
     Some(())
 }

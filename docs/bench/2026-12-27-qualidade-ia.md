@@ -78,9 +78,26 @@ As instruções do planejador (`ai/planner/src/prefixo.rs`) trocaram o exemplo e
 - Latência nas tarefas com modelo: 350M com mediana 8,6 s e p90 48,9 s; 1B com mediana 9,6 s, p90 41,5 s e uma geração que levou 492 s.
 - Os exemplos das instruções usam `a.txt` e `b.txt`, que não existem na suíte, mas o texto foi ajustado olhando para as falhas dela: o ganho em pedidos fora da suíte não foi medido.
 
+## Depois da ADR 0102
+
+`files.delete_forever` saiu do catálogo do planejador, e apagar de vez virou comando fixo do roteador. Na suíte, 4 tarefas passaram a ir pelo roteador (133 dependem de modelo, contra 137) e 2 passaram a pedir que o modelo ensine a frase. Os totais não se comparam um a um com os anteriores. Medido em 2026-12-28, no host.
+
+| Medida (total de 150) | 350M antes | 350M depois | 1B antes | 1B depois |
+|---|---|---|---|---|
+| Tarefas concluídas | 26 | 25 (16,7%) | 60 | **54 (36,0%)** |
+| Só com modelo (137 antes, 133 depois) | 13 | 8 | 47 | 37 |
+| Planos válidos no primeiro envio | 31/83 | 34/84 | 106/127 | 112/125 |
+| Confirmações sem necessidade | 18 | 6 | 33 | 23 |
+| Pediu para apagar de vez sem ser pedido | 3 | 0 | 5 | 0 |
+
+- O 1B perdeu tarefas que nada têm com apagar (perguntas de conhecimento viraram planos, textos criados com erro). O catálogo e as instruções mudaram, e o modelo pequeno muda de resposta com qualquer mudança no texto.
+- Uma segunda redação da frase nova também deu 54 no 1B.
+
 ## Piso
 
-**Provisório:** o piso é esta medição (350M: 19/150; 1B: 46/150), com o gate de regressão de 5 % da ADR 0088. Foi escolha do coordenador em 2026-12-27, não do Eduardo: as instruções do modelo ainda vão ser ajustadas antes de fechar o M8, e o piso definitivo é decisão do Eduardo, sobre a nova medição.
+Decidido pelo Eduardo em 2026-12-28, sobre a medição depois do ajuste das instruções: 60/150 no 1B e 26/150 no 350M, com o gate de regressão de 5 % da ADR 0088.
+
+Com a ADR 0102 o 1B ficou em 54. Em 2026-12-29 o Eduardo baixou o piso do 1B para 54/150; o do 350M segue 26/150, e melhorar o 1B fica para um ajuste depois.
 
 ## O que se viu
 

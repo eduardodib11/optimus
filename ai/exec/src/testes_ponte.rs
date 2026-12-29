@@ -286,5 +286,5 @@ fn os_planos_do_roteiro_de_teste_passam_fora_o_errado() {
             planos += 1;
         }
     }
-    assert_eq!(planos, 9);
+    assert_eq!(planos, 8);
 }

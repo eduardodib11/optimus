@@ -16,7 +16,7 @@ use optcrypt::blake3::hash;
 
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::contexto::{self, Especie, Registro};
-use ops::{Data, Env, Labels, Plan, Reason, Value};
+use ops::{Catalog, Data, Env, Labels, Plan, Reason, Value};
 
 use crate::executor::{Estado, Execucao, Feito, Parada};
 use crate::mundo::{MAX_EPISODIO, Modelo, Mundo, Queda, Trabalho, motivo_da_ia};
@@ -33,7 +33,7 @@ const DESFAZ: &str = "files.undo";
 /// Bytes do pedido no cartão e na resposta do desfazer.
 const TITULO: usize = 200;
 /// Replanejamentos de um pedido.
-const REPLANOS: usize = 3;
+pub(crate) const REPLANOS: usize = 3;
 /// Falas lembradas, e quanto de cada uma.
 const FALAS: usize = 6;
 const FALA: usize = 1200;
@@ -389,8 +389,13 @@ impl Condutor {
     }
 
     /// Lê e confere um plano; nenhum passo rodou ainda.
-    fn confere<M: Mundo>(&self, mundo: &mut M, fonte: &[u8]) -> Result<Conferido, String> {
-        let plano = ops::load(fonte, self.ponte.catalogo()).map_err(|e| e.to_string())?;
+    fn confere<M: Mundo>(
+        &self,
+        mundo: &mut M,
+        fonte: &[u8],
+        catalogo: Catalog<'_>,
+    ) -> Result<Conferido, String> {
+        let plano = ops::load(fonte, catalogo).map_err(|e| e.to_string())?;
         // Lido uma vez só: o `timed` pode cair entre a conferência e o plano.
         let hoje = mundo.hoje();
         let conferido = self.ponte.confere(&plano, hoje.is_some());
@@ -446,7 +451,7 @@ impl Condutor {
     /// Um comando do roteador: o plano saiu de um modelo de frase fixo, então
     /// não há a quem pedir outro.
     fn comando<M: Mundo>(&self, mundo: &mut M, estado: &mut Estado, fonte: &str) -> Desfecho {
-        let c = match self.confere(mundo, fonte.as_bytes()) {
+        let c = match self.confere(mundo, fonte.as_bytes(), self.ponte.catalogo()) {
             Ok(p) => p,
             Err(e) => return Desfecho::falha(&format!("o comando deu um plano inválido ({e})")),
         };
@@ -516,7 +521,8 @@ impl Condutor {
                 let d = Desfecho::falha("o modelo não conseguiu responder").de(origem);
                 return com_feitos(Desfecho { tokens, dito, ..d }, estado);
             }
-            let c = match self.confere(mundo, &plano) {
+            // Um plano do modelo não apaga de vez (ADR 0102).
+            let c = match self.confere(mundo, &plano, self.ponte.catalogo_do_modelo()) {
                 Ok(c) => c,
                 Err(motivo) => {
                     falha = Some(Falha {
