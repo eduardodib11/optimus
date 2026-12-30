@@ -237,17 +237,17 @@ impl Tags {
         if !self.enabled.load(Ordering::Acquire) {
             return 0;
         }
-        for (i, word) in self.used.iter().enumerate() {
+        for (base, word) in (0u16..).step_by(64).zip(&self.used) {
             let mut bits = word.load(Ordering::Relaxed);
             while bits != u64::MAX {
-                let bit = bits.trailing_ones();
+                let bit = bits.trailing_ones() as u16;
                 match word.compare_exchange(
                     bits,
                     bits | 1 << bit,
                     Ordering::Acquire,
                     Ordering::Relaxed,
                 ) {
-                    Ok(_) => return (i * 64) as u16 + bit as u16,
+                    Ok(_) => return base + bit,
                     Err(now) => bits = now,
                 }
             }

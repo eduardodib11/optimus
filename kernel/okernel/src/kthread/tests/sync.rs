@@ -41,7 +41,7 @@ pub(super) fn read_user<const N: usize>(p: &Process, va: u64) -> Result<[u64; N]
     let old = unsafe { activate(root) };
     let ok = probe::copy_from_user(&mut bytes[..N * 8], va);
     // SAFETY: o CR3 anterior era o do kernel.
-    unsafe { cpu::write_cr3(old) };
+    unsafe { crate::kvm::load_root(old) };
     ensure!(ok);
     let mut out = [0u64; N];
     for (word, chunk) in out.iter_mut().zip(bytes.chunks_exact(8)) {

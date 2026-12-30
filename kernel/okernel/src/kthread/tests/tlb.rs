@@ -380,6 +380,9 @@ pub fn etiqueta_reaproveitada() -> Outcome {
     let mut reused = 0;
     for cpu in 0..ksmp::start::online_count() {
         let mut last = u64::MAX;
+        // A página anterior segue viva: a nova fica noutro frame, e a
+        // tradução velha daria a marca velha.
+        let mut previous = None;
         for round in 0..REUSE_ROUNDS {
             let p = process(1)?;
             let cr3 = cr3_of(&p)?;
@@ -391,7 +394,9 @@ pub fn etiqueta_reaproveitada() -> Outcome {
             ensure!(ksmp::ipi::call_on(cpu, read_parked, cr3));
             ensure!(SEEN.load(Ordering::Acquire) == round + 1);
             delete(&p, &[page.handle])?;
+            previous = Some(page);
         }
+        drop(previous);
     }
     info!("ktest: · {reused} espaços com a etiqueta do anterior");
     ensure!(settled(&quota, used0));

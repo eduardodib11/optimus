@@ -514,7 +514,7 @@ fn copias() -> Outcome {
     let kernel = probe::copy_from_user(&mut back[..1], copias as *const () as u64);
     let across = probe::copy_to_user(kabi::vm::USER_END - 4, b"optimus");
     // SAFETY: o CR3 anterior era o do kernel.
-    unsafe { cpu::write_cr3(old) };
+    unsafe { crate::kvm::load_root(old) };
     ensure!(wrote && read && &back == b"optimus");
     ensure!(!unmapped && !kernel && !across);
     Ok(())

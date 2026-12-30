@@ -104,7 +104,7 @@ fn espaco_novo() -> Outcome {
     // Rodar até aqui com o CR3 novo já prova a metade alta compartilhada.
     let read = probe::read_byte(U);
     // SAFETY: o CR3 anterior era o do kernel, vivo para sempre.
-    unsafe { cpu::write_cr3(old) };
+    unsafe { crate::kvm::load_root(old) };
     info!(
         "ktest: · leitura de página de usuário pelo kernel com SMAP {}: {read:?}",
         if smap { "ligado" } else { "desligado" }

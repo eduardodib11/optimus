@@ -13,7 +13,7 @@ use okernel::cap::{Cap, Object};
 use okernel::sys;
 use okernel::thread::{RunState, Thread};
 
-use crate::arch::x86_64::{cpu, probe};
+use crate::arch::x86_64::probe;
 use crate::kcap::root_quota;
 use crate::ktest::{Outcome, Test};
 use crate::kthread::tests::{
@@ -95,7 +95,7 @@ pub(crate) fn user_words<const N: usize>(
         probe::copy_from_user(&mut bytes[..N * 8], va)
     };
     // SAFETY: o CR3 anterior era o do kernel.
-    unsafe { cpu::write_cr3(old) };
+    unsafe { crate::kvm::load_root(old) };
     ensure!(ok);
     let mut out = [0u64; N];
     for (word, chunk) in out.iter_mut().zip(bytes.chunks_exact(8)) {

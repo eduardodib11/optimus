@@ -34,7 +34,7 @@ const CR3_ADDR: u64 = 0x000f_ffff_ffff_f000;
 const TIMEOUT_NS: u64 = 100_000_000;
 const TCG_TIMEOUT_NS: u64 = 1_000_000_000;
 
-/// Raiz no CR3 de cada CPU ([`KERNEL_ROOT`] antes da primeira troca).
+/// CR3 (raiz e etiqueta) de cada CPU ([`KERNEL_ROOT`] antes da primeira troca).
 static LOADED: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(KERNEL_ROOT) }; MAX_CPUS];
 
 /// Esta CPU vai carregar `cr3` (raiz e etiqueta): chamar antes do
@@ -47,8 +47,16 @@ pub fn note_root(cr3: u64) -> bool {
     let Some(slot) = LOADED.get(me) else {
         return false;
     };
-    slot.swap(cr3 & CR3_ADDR, Ordering::SeqCst);
+    slot.swap(cr3, Ordering::SeqCst);
     percpu::with(|p| p.seen().enter(&SPACE_TAGS, tlb::tag_of(cr3)))
+}
+
+/// O CR3 que esta CPU carregou por último (zero antes da primeira troca):
+/// mais barato que ler o registrador.
+pub fn loaded() -> u64 {
+    LOADED
+        .get(percpu::cpu_id() as usize)
+        .map_or(0, |slot| slot.load(Ordering::Relaxed))
 }
 
 /// Invalida aqui o que o pedido manda, se ele vale para o CR3 desta CPU.
@@ -99,7 +107,7 @@ pub fn flush(cr3: u64, flush: Flush) {
     let mut targets = [0u64; MAX_CPUS / 64];
     let mut count = 0;
     for c in (0..n).filter(|&c| c != me && super::start::is_online(c)) {
-        if root == KERNEL_ROOT || LOADED[c].load(Ordering::SeqCst) == root {
+        if root == KERNEL_ROOT || LOADED[c].load(Ordering::SeqCst) & CR3_ADDR == root {
             targets[c / 64] |= 1 << (c % 64);
             count += 1;
         }
