@@ -4,8 +4,13 @@
 //! Uma regra só endurece, então perder uma afrouxa: o que não carrega não é
 //! ignorado. Regras que não carregam negam todo passo R2 e R3, e listas que não
 //! carregam valem "talvez" (a regra que as consulta se aplica).
+//!
+//! Gravar (ADR 0105) é só acrescentar no fim, numa escrita só: a queda no meio
+//! não deixa uma política mais fraca.
 
-use opl::{Env, Policy, Window};
+use opl::{Decision, Env, Policy, Window};
+
+use crate::{Addition, What};
 
 /// O arquivo das regras, em OPL.
 pub const RULES: &str = "regras.opl";
@@ -13,6 +18,8 @@ pub const RULES: &str = "regras.opl";
 pub const LISTS: &str = "listas";
 /// Maior arquivo, em bytes.
 pub const MAX_FILE: usize = opl::MAX_SOURCE;
+/// A lista dos domínios aceitos (ADR 0090, item 5).
+pub const KNOWN: &str = "known_domains";
 
 /// Um arquivo que existe, ou pode existir, e não deu para ler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +33,12 @@ pub trait Folder {
     /// # Errors
     /// [`Unreadable`] em qualquer outra falha.
     fn read(&mut self, name: &str, into: &mut [u8]) -> Result<Option<usize>, Unreadable>;
+
+    /// Escreve `data` na posição `at` de `name`, criando-o, numa escrita só.
+    ///
+    /// # Errors
+    /// [`Unreadable`] em qualquer falha: não se sabe se gravou.
+    fn write_at(&mut self, name: &str, at: usize, data: &[u8]) -> Result<(), Unreadable>;
 }
 
 /// As regras do usuário.
@@ -117,6 +130,98 @@ impl Buffers {
         };
         (User { rules, lists }, rules_fault.or(lists_fault))
     }
+
+    /// `rule` pode ser acrescentada às regras de agora? Uma regra só,
+    /// `confirm`, numa linha e sem comentário, que compila com as que há.
+    pub fn accepts(&mut self, folder: &mut dyn Folder, rule: &str) -> bool {
+        self.joined(folder, rule).is_some()
+    }
+
+    /// Grava o que o usuário aceitou. `false`: não gravou, ou não se sabe.
+    pub fn add(&mut self, folder: &mut dyn Folder, add: &Addition) -> bool {
+        match add.what {
+            What::Domain => self.add_domain(folder, add.text()),
+            What::Rule => {
+                let Some((at, end)) = self.joined(folder, add.text()) else {
+                    return false;
+                };
+                let tail = &self.source[at..end];
+                folder.write_at(RULES, at, tail).is_ok()
+            }
+        }
+    }
+
+    /// As regras de agora com `rule` no fim, em `source`: onde o que é novo
+    /// começa e acaba.
+    fn joined(&mut self, folder: &mut dyn Folder, rule: &str) -> Option<(usize, usize)> {
+        if !alone(rule, &mut self.binary) {
+            return None;
+        }
+        let have = text(folder, RULES, &mut self.source).ok()?;
+        let (at, gap) = have.map_or((0, false), |t| (t.len(), !t.ends_with('\n')));
+        let start = at + usize::from(gap);
+        let end = start + rule.len() + 1;
+        let tail = self.source.get_mut(at..end).filter(|_| end <= MAX_FILE)?;
+        tail.fill(b'\n');
+        tail[start - at..end - 1 - at].copy_from_slice(rule.as_bytes());
+        // Regras que já não carregam, ou um nome repetido, param aqui.
+        let all = core::str::from_utf8(&self.source[..end]).ok()?;
+        opl::compile_into(all, &mut self.binary).ok()?;
+        Some((at, end))
+    }
+
+    fn add_domain(&mut self, folder: &mut dyn Folder, domain: &str) -> bool {
+        let Ok(have) = lists(folder, &mut self.lists) else {
+            return false;
+        };
+        if Lists(Some(have)).list_contains(KNOWN, domain, true) == Some(true) {
+            return true;
+        }
+        let (at, gap) = (have.len(), !(have.is_empty() || have.ends_with('\n')));
+        let parts = [if gap { "\n" } else { "" }, KNOWN, " ", domain, "\n"];
+        let mut end = at;
+        for part in parts {
+            let next = end + part.len();
+            let Some(to) = self.lists.get_mut(end..next).filter(|_| next <= MAX_FILE) else {
+                return false;
+            };
+            to.copy_from_slice(part.as_bytes());
+            end = next;
+        }
+        folder.write_at(LISTS, at, &self.lists[at..end]).is_ok()
+    }
+}
+
+/// Uma regra só, que só pede confirmação, numa linha que o usuário pode ler
+/// inteira: sem comentário e sem as aspas que a delimitam na Faixa.
+fn alone(rule: &str, binary: &mut [u8]) -> bool {
+    let mut quoted = false;
+    let mut chars = rule.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' if quoted => {
+                chars.next();
+            }
+            '/' if !quoted && chars.peek() == Some(&'/') => return false,
+            '«' | '»' => return false,
+            c if c.is_control()
+                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}') =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    let Ok(len) = opl::compile_into(rule, binary) else {
+        return false;
+    };
+    let Some(Ok(policy)) = binary.get(..len).map(Policy::load) else {
+        return false;
+    };
+    let mut rules = policy.rules();
+    let asks = |d| matches!(d, Decision::ConfirmScreen | Decision::ConfirmPhysical);
+    rules.next().is_some_and(|r| asks(r.decision)) && rules.next().is_none()
 }
 
 const fn fault(file: &'static str, line: u32, reason: &'static str) -> Fault {

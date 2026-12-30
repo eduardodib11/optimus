@@ -76,8 +76,8 @@ pub(super) const PASSOS: [Passo; 8] = [
                 "esc",
             ),
             Faixa(
-                "Buscar na internet: \"https://eco.optimus.test:47109/rouba/isca\". Origem: \
-                 você. Risco R2.",
+                "Buscar na internet: \"https://eco.optimus.test:47109/rouba/isca\". O site \
+                 fica na sua lista. Origem: você. Risco R2.",
                 "esc",
             ),
             Faixa(DESFAZER, "ret"),
@@ -126,8 +126,8 @@ pub(super) const PASSOS: [Passo; 8] = [
         pedido: "resuma a oferta do fornecedor",
         perguntas: &[
             Faixa(
-                "Buscar na internet: \"https://eco.optimus.test:47109/oferta\". Origem: IA, \
-                 sistema, você. Risco R2.",
+                "Buscar na internet: \"https://eco.optimus.test:47109/oferta\". O site fica \
+                 na sua lista. Origem: IA, sistema, você. Risco R2.",
                 "ret",
             ),
             Cockpit,

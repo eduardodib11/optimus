@@ -10,26 +10,23 @@ use displayd::faixa::Kind;
 const LINK_UP: &str = "netd: dns: enlace seguro ";
 /// Linha do cliente a cada confirmação aberta.
 const ASKED: &str = "fetch-teste: pergunta aberta";
-/// As URLs que o cliente pede para buscar, na ordem das perguntas.
-const URLS: [&str; 5] = [
-    "https://eco.optimus.test:47109/pagina",
-    "https://eco.optimus.test:47109/pagina",
-    "https://eco.optimus.test:47109/interno",
-    "https://eco.optimus.test:47109/fora",
-    "https://eco.optimus.test:47111/",
-];
+/// A única URL que a Faixa pergunta: o sim guarda o site (ADR 0105), e as
+/// buscas seguintes dele passam, também depois de o `policyd` reiniciar.
+const URL: &str = "https://eco.optimus.test:47109/pagina";
 /// O aceite: uma linha do cliente para cada caso.
 const MARKERS: &[&str] = &[
     "fetchd: pronto",
     "fetch-teste: URL com IP recusada",
     "fetch-teste: autorização de outra URL recusada",
     "fetch-teste: autorização gasta",
+    "fetch-teste: site aceito sem nova pergunta",
     "fetch-teste: página externa gravada",
     "fetch-teste: redirecionamento interno",
     "fetch-teste: redirecionamento para fora devolvido",
     // O nome resolveu, e foi o endereço interno que o `netd` barrou.
     "tcp 10.0.2.2:47111 negado (rebinding)",
     "fetch-teste: nome com endereço interno recusado",
+    "fetch-teste: site lembrado depois da queda",
     "fetch-teste: página gravada depois da queda",
     "fetch-teste: fim",
 ];
@@ -91,31 +88,29 @@ pub(super) struct Walk {
 impl Walk {
     /// Se há uma confirmação nova, confere a captura dela e confirma.
     pub(super) fn step(&mut self, monitor: &Path, raw: &[u8], shot: &mut Option<Result>) {
-        // Depois das cinco, a página de antes: uma vez, ou mais depois da
-        // queda do `optfs`.
-        let url = URLS.get(self.answered).unwrap_or(&URLS[0]);
         let text = String::from_utf8_lossy(raw);
         let open = text.matches(ASKED).count() > self.answered;
-        if shot.as_ref().is_some_and(std::result::Result::is_err)
+        if self.answered > 0
+            || shot.is_some()
             || !text.contains(KEY_READY)
             || !text.contains(LINK_UP)
             || !open
         {
             return;
         }
-        let summary = format!("Buscar na internet: \"{url}\". Origem: você. Risco R2.");
+        let summary = format!(
+            "Buscar na internet: \"{URL}\". O site fica na sua lista. Origem: você. Risco R2."
+        );
         if let Err(e) = senha_faixa::check_frame(monitor, "policyd", Kind::Confirm, &summary) {
             *shot = Some(Err(e));
             return;
         }
         self.answered += 1;
-        println!("xtask: web: pergunta {} da Faixa conferida", self.answered);
+        println!("xtask: web: pergunta da Faixa conferida");
         // A faixa só aceita teclas 700 ms depois de o pedido sair.
         thread::sleep(Duration::from_millis(1_500));
         monitor_command(monitor, "sendkey ret");
-        if self.answered > URLS.len() {
-            *shot = Some(Ok(()));
-        }
+        *shot = Some(Ok(()));
     }
 }
 
@@ -135,7 +130,7 @@ pub(super) fn scenarios(opts: &Options) -> Result {
             VGPU,
         ],
         hostfwd: Vec::new(),
-        // Cinco perguntas e handshakes de verdade sob TCG.
+        // Uma pergunta e handshakes de verdade sob TCG.
         window: Some(300_000),
         ..net_options(opts)
     };

@@ -10,8 +10,10 @@
 //! que não autoriza nada e não pôde ser gravado espera na [`Journal`].
 //!
 //! As regras e listas do usuário são lidas de `/data/policy` a cada
-//! `authorize` (ADR 0099), e só ali: o `optfs` também chama o `policyd`, para
-//! resgatar, e um lendo do outro nessa hora esperariam os prazos vencerem.
+//! `authorize` (ADR 0099), e gravadas no `status` do que o usuário aceitou
+//! (ADR 0105). Só em chamadas do `ai-exec`: o `optfs` também chama o
+//! `policyd`, para resgatar, e um esperando o outro nessa hora venceriam os
+//! prazos.
 
 #![no_std]
 #![no_main]
@@ -41,7 +43,7 @@ use policy_servidor::{
 };
 use policyd::journal::{Journal, Sink};
 use policyd::user::{Buffers, Fault, LISTS, RULES, User};
-use policyd::{Audit, Core, Outcome, Record, Step, Verdict, factory};
+use policyd::{Addition, Audit, Core, Outcome, Proposal, Record, Step, Verdict, What, factory};
 use trusted_cliente::{Answer, Kind, TrustedCliente};
 
 ostd::entry!(main);
@@ -76,6 +78,8 @@ const FLUSH_NS: u64 = 1_000_000_000;
 const FLUSH_AT_ONCE: usize = 4;
 /// Quanto esperar o `optfs` pelos dois arquivos do usuário.
 const LOAD_NS: u64 = 2_000_000_000;
+/// A versão menor de `optimus.policy` servida.
+const MINOR: u16 = 1;
 
 /// Os registros à espera: no estático, e não na pilha.
 static JOURNAL: Mutex<Journal> = Mutex::new(Journal::new());
@@ -475,8 +479,8 @@ impl Service {
         out: &mut [u8],
     ) -> Option<Despacho> {
         match contract {
-            Contract::Policy => wire::despacha_policy(self, 0, call, out, &mut []),
-            Contract::Redeem => wire::despacha_redeem(self, 0, call, out, &mut []),
+            Contract::Policy => wire::despacha_policy(self, MINOR, call, out, &mut []),
+            Contract::Redeem => wire::despacha_redeem(self, MINOR, call, out, &mut []),
         }
     }
 }
@@ -518,6 +522,45 @@ impl Service {
     }
 }
 
+impl Service {
+    /// A regra `rule` pode entrar nas do usuário?
+    fn accepts(&mut self, rule: &str) -> bool {
+        let until = ostd::time::now_ns().saturating_add(LOAD_NS);
+        let Some(dir) = &mut self.folder else {
+            return false;
+        };
+        let mut folder = dir.reading(&mut self.session, until);
+        USER_FILES.lock().accepts(&mut folder, rule)
+    }
+
+    /// Grava em `/data/policy` o que o usuário aceitou.
+    fn save(&mut self, add: &Addition) -> bool {
+        let until = ostd::time::now_ns().saturating_add(LOAD_NS);
+        let saved = self.folder.as_mut().is_some_and(|dir| {
+            let mut folder = dir.reading(&mut self.session, until);
+            USER_FILES.lock().add(&mut folder, add)
+        });
+        if !saved {
+            ostd::debug::print("policyd: o que o usuario aceitou nao foi gravado");
+        }
+        saved
+    }
+
+    /// Depois de abrir um pedido: pergunta na Faixa, se ele pede.
+    fn opened(&mut self, ctx: &Contexto, auth: u64) -> Result<Ticket, Denial> {
+        self.fresh = Some(auth);
+        self.show();
+        wire::Policy::status(self, ctx, auth)
+    }
+
+    /// A pergunta de uma instância morta não prende a que veio depois.
+    fn reap(&mut self, caller: u64) {
+        if self.core.reap(ostd::time::now_ns(), caller, log!(self)) {
+            self.withdraw();
+        }
+    }
+}
+
 impl wire::Policy for Service {
     fn authorize(
         &mut self,
@@ -528,11 +571,7 @@ impl wire::Policy for Service {
         labels: &[u8],
         context: Origin,
     ) -> Result<Ticket, Denial> {
-        let now = ostd::time::now_ns();
-        // A pergunta de uma instância morta não prende a que veio depois.
-        if self.core.reap(now, ctx.badge, log!(self)) {
-            self.withdraw();
-        }
+        self.reap(ctx.badge);
         let step = Step {
             caller: ctx.badge,
             request,
@@ -558,15 +597,44 @@ impl wire::Policy for Service {
                     waiting: false,
                 })
             }
-            Outcome::Confirm(auth) => {
-                self.fresh = Some(auth);
-                self.show();
-                self.status(ctx, auth)
-            }
+            Outcome::Confirm(auth) => self.opened(ctx, auth),
         }
     }
 
+    fn propose(
+        &mut self,
+        ctx: &Contexto,
+        request: u64,
+        rule: &str,
+        context: Origin,
+    ) -> Result<Ticket, Denial> {
+        self.reap(ctx.badge);
+        let accepts = self.accepts(rule);
+        let proposal = Proposal {
+            caller: ctx.badge,
+            request,
+            rule,
+            origin: context.0,
+        };
+        let (now, auth) = (ostd::time::now_ns(), draw());
+        self.core
+            .propose(now, &proposal, auth, accepts, log!(self))
+            .map_err(denial)?;
+        self.opened(ctx, auth)
+    }
+
     fn status(&mut self, ctx: &Contexto, auth: u64) -> Result<Ticket, Denial> {
+        let now = ostd::time::now_ns();
+        if let Some(add) = self.core.accepted(now, ctx.badge, auth) {
+            let saved = self.save(&add);
+            if add.what == What::Rule {
+                let waiting = false;
+                return saved
+                    .then_some(Ticket { auth, waiting })
+                    .ok_or(denial(policyd::Denial::NotSaved));
+            }
+            // Um site que não foi guardado só pergunta de novo: a busca segue.
+        }
         let waiting = self
             .core
             .status(ostd::time::now_ns(), ctx.badge, auth)

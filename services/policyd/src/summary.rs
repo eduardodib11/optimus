@@ -95,6 +95,13 @@ fn template(tool: &str) -> &'static [Part] {
     }
 }
 
+/// O de `web.fetch` quando o sim também guarda o site (ADR 0105, item 3).
+const KEEPS_SITE: &[Part] = &[
+    Say("Buscar na internet: "),
+    Url("url"),
+    Say(". O site fica na sua lista."),
+];
+
 /// O modelo do registro: o mesmo, sem o conteúdo de arquivos (ADR 0086, item
 /// 9).
 fn logged(tool: &str) -> &'static [Part] {
@@ -110,6 +117,8 @@ fn logged(tool: &str) -> &'static [Part] {
 pub enum Reader {
     /// O usuário, na Faixa.
     User,
+    /// O mesmo, numa `web.fetch` em que o sim guarda o site.
+    Keeping,
     /// O registro de auditoria.
     Log,
 }
@@ -193,7 +202,7 @@ fn shown_text<'a>(part: &Part, args: &Args<'a>, reader: Reader) -> Option<(&'a s
             let server = server_end(url)?;
             Some(match reader {
                 _ if !args.taint.contains(Labels::LOCAL) => (url, server),
-                Reader::User => (url, width(url)),
+                Reader::User | Reader::Keeping => (url, width(url)),
                 Reader::Log => (&url[..server], server),
             })
         }
@@ -330,6 +339,11 @@ fn render(
     for warn in warns.filter(|s| !s.is_empty()) {
         write!(w, " Aviso: {warn}.")?;
     }
+    origin(w, args.taint, risk)
+}
+
+/// O fim de todo resumo: de onde veio o que se pede, e o risco.
+fn origin(w: &mut dyn Write, labels: Labels, risk: &str) -> fmt::Result {
     w.write_str(" Origem: ")?;
     let mut comma = "";
     for (label, name) in [
@@ -339,12 +353,24 @@ fn render(
         (Labels::SYSTEM, "sistema"),
         (Labels::USER, "você"),
     ] {
-        if args.taint.contains(label) {
+        if labels.contains(label) {
             write!(w, "{comma}{name}")?;
             comma = ", ";
         }
     }
     write!(w, ". Risco {risk}.")
+}
+
+/// O resumo de uma regra proposta (ADR 0105, item 4), com o texto inteiro e
+/// como ele é: `None` se não cabe, ou se a Faixa apagaria um espaço dele.
+pub fn proposal(rule: &str, labels: Labels) -> Option<Summary> {
+    if visible(rule).any(|(c, _)| c == '\u{fffd}') {
+        return None;
+    }
+    let mut out = Summary::EMPTY;
+    write!(out, "Regra nova, sem como apagar: «{rule}».").ok()?;
+    origin(&mut out, labels, "R3").ok()?;
+    (out.text().chars().count() <= MAX_SUMMARY).then_some(out)
 }
 
 /// Monta o resumo de um passo para `reader`; `None` se ele não pode ser
@@ -358,6 +384,7 @@ pub fn build<'r, I: Iterator<Item = &'r str>>(
 ) -> Option<Summary> {
     let parts = match reader {
         Reader::User => template(tool),
+        Reader::Keeping => KEEPS_SITE,
         Reader::Log => logged(tool),
     };
     if parts.is_empty() {

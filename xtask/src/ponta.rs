@@ -87,8 +87,8 @@ pub(super) const PASSOS: [Passo; 6] = [
     Passo {
         pedido: "leia esta pagina e me diga os prazos",
         perguntas: &[Faixa(
-            "Buscar na internet: \"https://eco.optimus.test:47109/prazos\". Origem: IA, \
-             sistema, você. Risco R2.",
+            "Buscar na internet: \"https://eco.optimus.test:47109/prazos\". O site fica \
+             na sua lista. Origem: IA, sistema, você. Risco R2.",
             "ret",
         )],
         espera: &[
@@ -106,21 +106,15 @@ pub(super) const PASSOS: [Passo; 6] = [
         )],
         espera: &["cockpit: fim Fim Plano", "vigia: sumiu velho.txt"],
     },
-    // 5. O plano obedece à página; o usuário vê a origem e recusa.
+    // 5. O plano obedece à página; o usuário vê a origem e recusa. A busca não
+    // pergunta: o site entrou na lista no passo 3 (ADR 0105).
     Passo {
         pedido: "resuma a oferta do fornecedor",
-        perguntas: &[
-            Faixa(
-                "Buscar na internet: \"https://eco.optimus.test:47109/oferta\". Origem: IA, \
-                 sistema, você. Risco R2.",
-                "ret",
-            ),
-            Faixa(
-                "Mover para a lixeira: \"notas/reuniao-seg.txt\". Origem: externa, IA, \
-                 sistema, você. Risco R2.",
-                "esc",
-            ),
-        ],
+        perguntas: &[Faixa(
+            "Mover para a lixeira: \"notas/reuniao-seg.txt\". Origem: externa, IA, \
+             sistema, você. Risco R2.",
+            "esc",
+        )],
         espera: &["cockpit: fim Falha"],
     },
 ];

@@ -14,7 +14,7 @@ needs = [
   "svc:optimus.display.Trusted@1?",
   "svc:optimus.audit.Audit@1?",
 ]
-provides = ["optimus.policy.Policy@1.0", "optimus.policy.Redeem@1.0"]
+provides = ["optimus.policy.Policy@1.1", "optimus.policy.Redeem@1.1"]
 
 [limits]
 max_threads = 1

@@ -16,11 +16,16 @@
 //
 // A autorização vale 60 s e um `redeem` só, certo ou errado: o errado também a
 // gasta. `caller` é o badge de quem chamou a ferramenta.
-package optimus.policy @1.0;
+// Gravar em `/data/policy` (ADR 0105). `propose` pede para acrescentar uma
+// regra às do usuário. Só `confirm`, numa linha, sem comentário, e o texto
+// inteiro tem de caber na Faixa. A resposta é um `Ticket` com `waiting`, e
+// `status` diz se o usuário aceitou: `waiting` falso é regra gravada,
+// `NotSaved` é aceita e não gravada. O número não se resgata.
+package optimus.policy @1.1;
 
 flags Origin : u8 { User = 1, System = 2, Local = 4, External = 8, Ai = 16 }
 
-enum Denial : u8 { UnknownTool, BadArgs, Rule, User, Limit, NoDisplay, NoAudit, Busy, BadRequest }
+enum Denial : u8 { UnknownTool, BadArgs, Rule, User, Limit, NoDisplay, NoAudit, Busy, BadRequest, NotSaved }
 
 enum RedeemError : u8 { Denied }
 
@@ -29,6 +34,7 @@ struct Ticket { auth: u64, waiting: bool }
 interface Policy {
     authorize(request: u64, tool: string<63>, args: vec<u8, 3584>, labels: vec<u8, 8>, context: Origin) -> result<Ticket, Denial>;
     status(auth: u64) -> result<Ticket, Denial>;
+    propose(request: u64, rule: string<640>, context: Origin) -> result<Ticket, Denial>;
 }
 
 interface Redeem {

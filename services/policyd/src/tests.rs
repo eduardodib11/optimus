@@ -855,7 +855,8 @@ fn resumo_de_cada_ferramenta() {
     );
     assert_eq!(
         show("web.fetch", &path("https://a.example/x"), &[USER]),
-        "Buscar na internet: \"https://a.example/x\". Origem: você. Risco R2."
+        "Buscar na internet: \"https://a.example/x\". O site fica na sua lista. Origem: você. \
+         Risco R2."
     );
     let id = [0u64.to_le_bytes(), 42u64.to_le_bytes()].concat();
     assert_eq!(
@@ -1231,6 +1232,30 @@ impl Folder for Pasta {
             }
         }
     }
+
+    fn write_at(&mut self, name: &str, at: usize, data: &[u8]) -> Result<(), Unreadable> {
+        let file = match name {
+            RULES => &mut self.rules,
+            LISTS => &mut self.lists,
+            other => panic!("arquivo inesperado: {other}"),
+        };
+        let bytes = file.get_or_insert_with(|| Ok(Vec::new()));
+        let bytes = bytes.as_mut().map_err(|e| *e)?;
+        // O `policyd` só acrescenta.
+        assert_eq!(at, bytes.len(), "{name}: gravação fora do fim");
+        bytes.extend_from_slice(data);
+        Ok(())
+    }
+}
+
+impl Pasta {
+    fn texts(&self) -> (String, String) {
+        let text = |f: &Option<Result<Vec<u8>, Unreadable>>| match f {
+            Some(Ok(b)) => String::from_utf8(b.clone()).unwrap(),
+            _ => String::new(),
+        };
+        (text(&self.rules), text(&self.lists))
+    }
 }
 
 /// Decide `s` com o que está em `pasta`, e diz o resumo se perguntou.
@@ -1372,4 +1397,188 @@ fn o_defeito_diz_o_arquivo_e_a_linha() {
     let (user, fault) = buffers.load(&mut Pasta::default());
     assert!(fault.is_none() && matches!(user.rules, Rules::Absent));
     assert_eq!(user.lists, Some(""));
+}
+
+// ---- gravar em `/data/policy` (ADR 0105) ----
+
+/// Pede para buscar `url` com o que há em `pasta`: o resumo, e o que o sim do
+/// usuário manda gravar.
+fn fetch_then(pasta: &mut Pasta, url: &str, label: u8, yes: bool) -> (String, Option<Addition>) {
+    let body = path(url);
+    let labels = [label];
+    let mut buffers = Box::new(Buffers::new());
+    let (user, _) = buffers.load(pasta);
+    let mut c = core();
+    let s = step("web.fetch", &body, &labels);
+    let r = c.authorize(T, &s, 9, &user, &mut Log::new());
+    if r != Ok(Outcome::Confirm(9)) {
+        return (format!("{r:?}"), None);
+    }
+    let shown = c.summary().unwrap().to_owned();
+    assert!(c.accepted(T, EXEC, 9).is_none(), "antes do sim");
+    let answer = if yes { Ok(()) } else { Err(Denial::User) };
+    c.answered(T, answer, &mut Log::new());
+    assert!(c.accepted(T, OTHER, 9).is_none(), "de outro serviço");
+    let add = c.accepted(T, EXEC, 9);
+    assert!(c.accepted(T, EXEC, 9).is_none(), "uma vez só");
+    (shown, add)
+}
+
+#[test]
+fn o_site_aceito_entra_na_lista_e_nao_pergunta_mais() {
+    let mut pasta = Pasta::new("", "trusted x.example");
+    let (shown, add) = fetch_then(&mut pasta, "https://Docs.Example/x", USER, true);
+    assert!(shown.contains(" O site fica na sua lista."), "{shown}");
+    let add = add.unwrap();
+    assert_eq!((add.what, add.text()), (What::Domain, "docs.example"));
+    let mut buffers = Box::new(Buffers::new());
+    assert!(buffers.add(&mut pasta, &add));
+    // Uma linha que já está lá não se repete.
+    assert!(buffers.add(&mut pasta, &add));
+    assert_eq!(
+        pasta.texts().1,
+        "trusted x.example\nknown_domains docs.example\n"
+    );
+    let (r, _) = fetch_then(&mut pasta, "https://docs.example/y", USER, true);
+    assert_eq!(r, "Ok(Granted(9))");
+}
+
+#[test]
+fn o_que_nao_guarda_o_site() {
+    let url = "https://docs.example/x";
+    // O usuário disse não.
+    let (_, add) = fetch_then(&mut Pasta::new("", ""), url, USER, false);
+    assert!(add.is_none());
+    // A URL leva dado do usuário: ele a vê como antes, e nada se guarda.
+    let (shown, add) = fetch_then(&mut Pasta::new("", ""), url, LOCAL, true);
+    assert!(add.is_none() && !shown.contains("fica na sua lista"));
+    // Lista com defeito: não se sabe o que já está lá.
+    let (shown, add) = fetch_then(&mut Pasta::new("", "sozinho"), url, USER, true);
+    assert!(add.is_none() && !shown.contains("fica na sua lista"));
+    // Lista cheia.
+    let full = "// .\n".repeat(MAX_FILE / 5);
+    let (_, add) = fetch_then(&mut Pasta::new("", &full), url, USER, true);
+    assert!(add.is_none());
+}
+
+const ASK_TRASH: &str = r#"rule "lixeira" { when tool == "files.trash" then confirm }"#;
+
+fn accepts(rules: &str, rule: &str) -> bool {
+    let mut buffers = Box::new(Buffers::new());
+    buffers.accepts(&mut Pasta::new(rules, ""), rule)
+}
+
+#[test]
+fn so_entra_uma_regra_de_confirmar_numa_linha() {
+    assert!(accepts("", ASK_TRASH));
+    assert!(accepts(
+        "// minhas",
+        r#"rule "r" { when url == "a//b" then confirm(level: screen) }"#
+    ));
+    let other = r#"rule "r" { when tool == "files.list" then confirm }"#;
+    assert!(accepts(ASK_TRASH, other));
+    let two = format!("{ASK_TRASH} {other}");
+    for bad in [
+        r#"rule "r" { when tool == "files.trash" then deny }"#,
+        &two,
+        "",
+        "// nada",
+        &format!("{other} // e mais"),
+        &format!("{other}\n"),
+        r#"rule "«r»" { when tool == "x" then confirm }"#,
+        "rule \"r\u{202e}\" { when tool == \"x\" then confirm }",
+        "rule \"r\" {",
+    ] {
+        assert!(!accepts("", bad), "{bad:?}");
+    }
+    // Nome repetido, e regras que já não carregam.
+    assert!(!accepts(ASK_TRASH, ASK_TRASH));
+    assert!(!accepts("rule", other));
+}
+
+fn proposal(rule: &str) -> Proposal<'_> {
+    Proposal {
+        caller: EXEC,
+        request: 1,
+        rule,
+        origin: AI,
+    }
+}
+
+#[test]
+fn a_regra_aceita_e_gravada_e_passa_a_valer() {
+    let mut c = core();
+    let mut log = Log::new();
+    let r = c.propose(T, &proposal(ASK_TRASH), 9, true, &mut log);
+    assert_eq!(r, Ok(()));
+    assert_eq!(
+        c.summary().unwrap(),
+        format!("Regra nova, sem como apagar: «{ASK_TRASH}». Origem: IA. Risco R3.")
+    );
+    assert_eq!(c.status(T, EXEC, 9), Ok(true));
+    c.answered(T, Ok(()), &mut log);
+    assert_eq!(log.tools, ["policy.propose", "policy.propose"]);
+    // Não há o que resgatar.
+    let hash = log.hashes[0];
+    assert!(!c.redeem(T, 9, PROPOSE, &hash, EXEC, &mut log));
+    let add = c.accepted(T, EXEC, 9).unwrap();
+    assert_eq!((add.what, add.text()), (What::Rule, ASK_TRASH));
+
+    let mut pasta = Pasta::new("// minhas", "");
+    let body = path("a.txt");
+    let trash = |p| decided(p, "files.trash", &body, &[USER]);
+    let mut buffers = Box::new(Buffers::new());
+    assert!(buffers.add(&mut pasta, &add));
+    let saved = pasta.texts().0;
+    assert_eq!(saved, format!("// minhas\n{ASK_TRASH}\n"));
+    assert_eq!(trash(Pasta::new(&saved, "")), Ok(Outcome::Confirm(9)));
+}
+
+#[test]
+fn a_regra_recusada_ou_que_nao_cabe_nao_entra() {
+    let mut c = core();
+    let mut log = Log::new();
+    let r = c.propose(T, &proposal(ASK_TRASH), 9, false, &mut log);
+    assert_eq!(r, Err(Denial::BadArgs));
+    let wide = format!(
+        "rule \"{}\" {{ when tool == \"x\" then confirm }}",
+        "a".repeat(90)
+    );
+    let r = c.propose(T, &proposal(&wide), 9, true, &mut log);
+    assert_eq!(r, Err(Denial::NoDisplay));
+    // A Faixa juntaria os espaços.
+    let spaced = r#"rule "r" { when tool == "a  b" then confirm }"#;
+    let r = c.propose(T, &proposal(spaced), 9, true, &mut log);
+    assert_eq!(r, Err(Denial::NoDisplay));
+    assert!(!c.open());
+
+    assert_eq!(
+        c.propose(T, &proposal(ASK_TRASH), 9, true, &mut log),
+        Ok(())
+    );
+    c.answered(T, Err(Denial::User), &mut log);
+    assert!(c.accepted(T, EXEC, 9).is_none());
+    assert_eq!(c.status(T, EXEC, 9), Err(Denial::User));
+    // Sem o registro, nem pergunta.
+    log.up = false;
+    let r = c.propose(T, &proposal(ASK_TRASH), 10, true, &mut log);
+    assert_eq!(r, Err(Denial::NoAudit));
+    assert!(!c.open());
+}
+
+#[test]
+fn propor_conta_nos_tetos() {
+    let mut c = core();
+    let mut log = Log::new();
+    for auth in 1..=MAX_PER_REQUEST as u64 {
+        assert_eq!(
+            c.propose(T, &proposal(ASK_TRASH), auth, true, &mut log),
+            Ok(())
+        );
+        c.answered(T, Err(Denial::User), &mut log);
+        assert_eq!(c.status(T, EXEC, auth), Err(Denial::User));
+    }
+    let r = c.propose(T, &proposal(ASK_TRASH), 9, true, &mut log);
+    assert_eq!(r, Err(Denial::Limit));
+    assert!(c.alert_due());
 }

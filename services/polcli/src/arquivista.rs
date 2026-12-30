@@ -216,6 +216,11 @@ impl Archivist<'_> {
         let (auth, true) = self.ask(request, tool, body, shown)? else {
             return Err(Denial::BadRequest);
         };
+        self.answer(auth)
+    }
+
+    /// Avisa o `xtask` de que a Faixa pergunta por `auth` e espera o usuário.
+    fn answer(&mut self, auth: u64) -> Result<u64, Denial> {
         ostd::debug::print("arq: pergunta aberta");
         loop {
             match self.policy.status(&mut self.s.buffer, auth) {
@@ -413,6 +418,35 @@ impl Archivist<'_> {
         check("sem as regras", ok);
     }
 
+    /// Propõe `rule` ao usuário, como a IA faria.
+    fn propose(&mut self, request: u64, rule: &str) -> Result<(), Denial> {
+        let buf = &mut self.s.buffer;
+        let ticket = self
+            .policy
+            .propose(buf, request, rule, Origin::Ai)
+            .unwrap_or(Err(Denial::BadRequest))?;
+        if !ticket.waiting {
+            return Err(Denial::BadRequest);
+        }
+        self.answer(ticket.auth).map(drop)
+    }
+
+    /// A regra proposta (ADR 0105): só `confirm`, com o sim na Faixa, gravada,
+    /// e vale no pedido seguinte.
+    fn proposed_rule(&mut self) {
+        let deny = "rule \"r\" { when tool == \"files.trash\" then deny }";
+        let refused = self.propose(7, deny) == Err(Denial::BadArgs);
+        let rule = "rule \"lixeira\" { when tool == \"files.trash\" then confirm }";
+        check("regra proposta", refused && self.propose(7, rule).is_ok());
+        // Antes o arquivo do usuário ia para a lixeira sem pergunta.
+        let trash = auth_body("web.txt");
+        let asked = self.confirm(8, "files.trash", &trash) == Err(Denial::User);
+        check("regra proposta vale", asked && self.has("web.txt"));
+        // O nome já está no arquivo: a regra ficou gravada.
+        let again = self.propose(8, rule) == Err(Denial::BadArgs);
+        check("regra proposta gravada", again);
+    }
+
     /// O número que o método `ordinal` responde a `n`.
     fn asks_number(&mut self, ordinal: u64, n: u64) -> Option<u64> {
         let body = Body::new(8, &[Arg::Num(n)]);
@@ -468,5 +502,6 @@ pub fn run(s: &mut Session) {
         return;
     }
     a.user_rules();
+    a.proposed_rule();
     ostd::debug::print("arq: fim");
 }

@@ -15,7 +15,7 @@ const DESFAZER: &str = "Voltar a sua pasta ao que era {hora}. O que mudou depois
 const ASKED: &str = "arq: pergunta aberta";
 /// O que a Faixa mostra a cada confirmação, com o nome `policyd`, e a tecla da
 /// resposta. O texto está aqui por extenso: é o que o usuário tem de ler.
-const PROMPTS: [(&str, &str); 5] = [
+const PROMPTS: [(&str, &str); 7] = [
     (
         "Apagar de vez, sem volta: \"velhas.txt\". Aviso: a IA deu este nome há pouco. \
          Origem: você. Risco R3.",
@@ -31,6 +31,15 @@ const PROMPTS: [(&str, &str); 5] = [
     ),
     (DESFAZER, "ret"),
     (DESFAZER, "ret"),
+    (
+        "Regra nova, sem como apagar: «rule \"lixeira\" { when tool == \"files.trash\" then \
+         confirm }». Origem: IA. Risco R3.",
+        "ret",
+    ),
+    (
+        "Mover para a lixeira: \"web.txt\". Origem: você. Risco R2.",
+        "esc",
+    ),
 ];
 /// Um caso por linha: o permitido e o negado de cada ferramenta.
 const MARKERS: &[&str] = &[
@@ -57,6 +66,9 @@ const MARKERS: &[&str] = &[
     "policyd: regras.opl:1: R2 e R3 negados",
     "arq: ok: regras com defeito",
     "arq: ok: sem as regras",
+    "arq: ok: regra proposta",
+    "arq: ok: regra proposta vale",
+    "arq: ok: regra proposta gravada",
     "arq: fim",
 ];
 
@@ -103,8 +115,8 @@ pub(super) fn scenario(opts: &Options) -> Result {
             "virtconsole,chardev=vcon",
             VGPU,
         ],
-        // O Argon2id sem KVM e as cinco confirmações.
-        window: Some(240_000),
+        // O Argon2id sem KVM e as sete confirmações.
+        window: Some(300_000),
         ..opts.clone()
     };
     build_test(&plain)?;

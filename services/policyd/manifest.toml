@@ -2,8 +2,8 @@
 # `Policy@1` é do `ai-exec` e `Redeem@1`, dos serviços que executam ferramentas
 # R2 e R3. A Faixa é opcional: sem ela o que precisa de confirmação é negado. O
 # `auditd` também: sem ele nada R2 ou R3 passa (T-836). As regras e listas do
-# usuário vêm de `/data/policy` (ADR 0099); com o volume trancado nada R2 ou R3
-# passa. O cenário sem volume usa o `sem-volume.toml`.
+# usuário vêm de `/data/policy` (ADR 0099), e é lá que ele grava o que o usuário
+# aceita na Faixa (ADR 0105); com o volume trancado nada R2 ou R3 passa. O cenário sem volume usa o `sem-volume.toml`.
 [service]
 name = "policyd"
 binary = "policyd"
@@ -14,11 +14,11 @@ restart = "always"
 needs = [
   "mem:quota:1MiB",
   "kernel:debug",
-  "fs:dir:/data/policy:ro",
+  "fs:dir:/data/policy:rw",
   "svc:optimus.display.Trusted@1?",
   "svc:optimus.audit.Audit@1?",
 ]
-provides = ["optimus.policy.Policy@1.0", "optimus.policy.Redeem@1.0"]
+provides = ["optimus.policy.Policy@1.1", "optimus.policy.Redeem@1.1"]
 
 [limits]
 max_threads = 1

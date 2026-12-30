@@ -118,10 +118,12 @@ impl Denial {
     pub const Busy: Denial = Denial(7);
     /// Variante `BadRequest`.
     pub const BadRequest: Denial = Denial(8);
+    /// Variante `NotSaved`.
+    pub const NotSaved: Denial = Denial(9);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<Denial> {
         match v {
-            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => Some(Denial(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => Some(Denial(v)),
             _ => None,
         }
     }
@@ -177,6 +179,14 @@ pub trait Policy {
     ) -> Result<Ticket, Denial>;
     /// Método `status` (ordinal 1).
     fn status(&mut self, ctx: &Contexto, auth: u64) -> Result<Ticket, Denial>;
+    /// Método `propose` (ordinal 2).
+    fn propose(
+        &mut self,
+        ctx: &Contexto,
+        request: u64,
+        rule: &str,
+        context: Origin,
+    ) -> Result<Ticket, Denial>;
 }
 
 fn pedido_policy_0<'a>(
@@ -236,6 +246,34 @@ fn resp_err_policy_1(saida: &mut [u8], v: &Denial) -> Result<usize, Error> {
     Ok(escritor.finish())
 }
 
+fn pedido_policy_2<'a>(r: &mut Reader<'a>, caps: &[u64]) -> Result<(u64, &'a str, Origin), Error> {
+    let _ = caps;
+    Ok((
+        r.u64()?,
+        r.string(640)?,
+        Origin::from_raw(r.u8()?).ok_or(Error::BadMessage)?,
+    ))
+}
+
+fn resp_ok_policy_2(saida: &mut [u8], v: &Ticket) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 16)?;
+    {
+        let w = &mut escritor;
+        enc_ticket(w, v, 0)?;
+    }
+    Ok(escritor.finish())
+}
+
+fn resp_err_policy_2(saida: &mut [u8], v: &Denial) -> Result<usize, Error> {
+    let mut escritor = Writer::new(saida, 1)?;
+    {
+        let w = &mut escritor;
+        w.seek(0);
+        w.u8((v).0)?;
+    }
+    Ok(escritor.finish())
+}
+
 /// Despacha uma mensagem para `Policy`; `None` quando não há resposta (oneway).
 #[allow(clippy::too_many_lines)]
 pub fn despacha_policy<S: Policy>(
@@ -251,6 +289,9 @@ pub fn despacha_policy<S: Policy>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 3696 {
                 return protocolo(5);
             }
@@ -287,6 +328,9 @@ pub fn despacha_policy<S: Policy>(
             }
         }
         1 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 8 {
                 return protocolo(5);
             }
@@ -312,6 +356,44 @@ pub fn despacha_policy<S: Policy>(
                     Err(_) => protocolo(5),
                 },
                 Err(x) => match resp_err_policy_1(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(1, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+            }
+        }
+        2 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
+            if e.corpo.len() as u64 > 664 {
+                return protocolo(5);
+            }
+            let mut r = match Reader::new(e.corpo, 24) {
+                Ok(r) => r,
+                Err(_) => return protocolo(4),
+            };
+            let (p_request, p_rule, p_context) = match pedido_policy_2(&mut r, e.caps) {
+                Ok(x) => x,
+                Err(_) => return protocolo(4),
+            };
+            if r.finish().is_err() {
+                return protocolo(4);
+            }
+            let ctx = Contexto { badge: e.badge };
+            match s.propose(&ctx, p_request, p_rule, p_context) {
+                Ok(x) => match resp_ok_policy_2(saida, &x) {
+                    Ok(n) => Some(Despacho {
+                        rotulo: rotulo_resposta(0, 0),
+                        corpo: n,
+                        caps: 0,
+                    }),
+                    Err(_) => protocolo(5),
+                },
+                Err(x) => match resp_err_policy_2(saida, &x) {
                     Ok(n) => Some(Despacho {
                         rotulo: rotulo_resposta(1, 0),
                         corpo: n,
@@ -396,6 +478,9 @@ pub fn despacha_redeem<S: Redeem>(
     let _ = (&saida, &caps_out);
     match (e.rotulo & 0xFFFF) as u16 {
         0 => {
+            if versao_menor < 1 {
+                return protocolo(3);
+            }
             if e.corpo.len() as u64 > 128 {
                 return protocolo(5);
             }

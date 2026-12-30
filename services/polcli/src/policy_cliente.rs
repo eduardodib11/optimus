@@ -80,10 +80,12 @@ impl Denial {
     pub const Busy: Denial = Denial(7);
     /// Variante `BadRequest`.
     pub const BadRequest: Denial = Denial(8);
+    /// Variante `NotSaved`.
+    pub const NotSaved: Denial = Denial(9);
     /// Converte o valor de fio; `None` se fora do conjunto.
     pub fn from_raw(v: u8) -> Option<Denial> {
         match v {
-            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => Some(Denial(v)),
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => Some(Denial(v)),
             _ => None,
         }
     }
@@ -154,7 +156,7 @@ impl PolicyCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x0FBD67F400000000,
+            0x0FBD67F400010000,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -178,7 +180,7 @@ impl PolicyCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x0FBD67F400000001,
+            0x0FBD67F400010001,
             &pedido[..n],
             &mut saida,
             self.prazo,
@@ -187,6 +189,32 @@ impl PolicyCliente {
             Ok(Ok(decodifica_ok_policy_1(&saida[..m]).map_err(erro_oidl)?))
         } else {
             Ok(Err(decodifica_err_policy_1(&saida[..m]).map_err(erro_oidl)?))
+        }
+    }
+
+    /// Método `propose` (ordinal 2).
+    pub fn propose(
+        &self,
+        buf: &mut ostd::ipc::Buffer,
+        request: u64,
+        rule: &str,
+        context: Origin,
+    ) -> Result<Result<Ticket, Denial>, ostd::kabi::Error> {
+        let mut pedido = [0u8; 664];
+        let n = codifica_policy_2(&mut pedido, &request, &rule, &context).map_err(erro_oidl)?;
+        let mut saida = [0u8; 16];
+        let (rotulo, m) = ostd::ipc::call_corpo(
+            self.ep,
+            buf,
+            0x0FBD67F400010002,
+            &pedido[..n],
+            &mut saida,
+            self.prazo,
+        )?;
+        if rotulo >> 62 == 0 {
+            Ok(Ok(decodifica_ok_policy_2(&saida[..m]).map_err(erro_oidl)?))
+        } else {
+            Ok(Err(decodifica_err_policy_2(&saida[..m]).map_err(erro_oidl)?))
         }
     }
 }
@@ -268,6 +296,39 @@ fn decodifica_err_policy_1(corpo: &[u8]) -> Result<Denial, Error> {
     Ok(v)
 }
 
+fn codifica_policy_2(
+    saida: &mut [u8],
+    request: &u64,
+    rule: &&str,
+    context: &Origin,
+) -> Result<usize, Error> {
+    let mut w = Writer::new(saida, 24)?;
+    w.seek(0);
+    w.u64((*request))?;
+    w.seek(8);
+    w.string((*rule), 640)?;
+    w.seek(16);
+    w.u8((context).0)?;
+    Ok(w.finish())
+}
+
+fn decodifica_ok_policy_2(corpo: &[u8]) -> Result<Ticket, Error> {
+    let mut r = Reader::new(corpo, 16)?;
+    let v = Ticket {
+        auth: r.u64()?,
+        waiting: r.bool()?,
+    };
+    r.finish()?;
+    Ok(v)
+}
+
+fn decodifica_err_policy_2(corpo: &[u8]) -> Result<Denial, Error> {
+    let mut r = Reader::new(corpo, 1)?;
+    let v = Denial::from_raw(r.u8()?).ok_or(Error::BadMessage)?;
+    r.finish()?;
+    Ok(v)
+}
+
 /// Cliente da interface `Redeem` (T-345).
 pub struct RedeemCliente {
     /// Endpoint para onde as chamadas vão.
@@ -298,7 +359,7 @@ impl RedeemCliente {
         let (rotulo, m) = ostd::ipc::call_corpo(
             self.ep,
             buf,
-            0x4C2B32E900000000,
+            0x4C2B32E900010000,
             &pedido[..n],
             &mut saida,
             self.prazo,

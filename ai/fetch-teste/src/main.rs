@@ -104,8 +104,9 @@ impl Teste<'_> {
         resposta(rotulo, &saida[..m]).unwrap_or(Err(None))
     }
 
-    /// Pede a autorização de buscar `url` e espera o usuário.
-    fn autoriza(&mut self, numero: u64, url: &str) -> Option<u64> {
+    /// Pede a autorização de buscar `url` e, se a Faixa perguntar, espera o
+    /// usuário. O segundo valor diz se perguntou.
+    fn autoriza(&mut self, numero: u64, url: &str) -> Option<(u64, bool)> {
         // O `policyd` vê o corpo com `auth` em zero.
         let mut corpo = [0; 256];
         let n = pedido(&mut corpo, 0, url)?;
@@ -117,8 +118,7 @@ impl Teste<'_> {
             .ok()?
             .ok()?;
         if !ticket.waiting {
-            caso("web.fetch sem pergunta", false);
-            return None;
+            return Some((ticket.auth, false));
         }
         ostd::debug::print("fetch-teste: pergunta aberta");
         loop {
@@ -129,7 +129,7 @@ impl Teste<'_> {
                         ostd::thread::yield_now();
                     }
                 }
-                Ok(Ok(_)) => return Some(ticket.auth),
+                Ok(Ok(_)) => return Some((ticket.auth, true)),
                 _ => return None,
             }
         }
@@ -138,7 +138,7 @@ impl Teste<'_> {
     /// Autoriza e busca a mesma URL.
     fn visita(&mut self, numero: u64, url: &str) -> Busca {
         match self.autoriza(numero, url) {
-            Some(auth) => self.busca(auth, url),
+            Some((auth, _)) => self.busca(auth, url),
             None => Err(None),
         }
     }
@@ -147,13 +147,19 @@ impl Teste<'_> {
         let ip = self.busca(0, "https://10.0.2.2:47109/pagina");
         caso("URL com IP recusada", ip == Err(Some(WebError::BadUrl)));
 
-        if let Some(auth) = self.autoriza(1, PAGINA) {
+        if let Some((auth, true)) = self.autoriza(1, PAGINA) {
             let negada = Err(Some(WebError::Denied));
             let outra = self.busca(auth, INTERNO) == negada;
             caso("autorização de outra URL recusada", outra);
             caso("autorização gasta", self.busca(auth, PAGINA) == negada);
         }
 
+        // O sim de antes guardou o site (ADR 0105): a Faixa não pergunta mais.
+        let again = self.autoriza(1, PAGINA);
+        caso(
+            "site aceito sem nova pergunta",
+            matches!(again, Some((_, false))),
+        );
         let r = self.visita(1, PAGINA);
         caso("página externa gravada", self.confere(pasta, quota, r));
         let r = self.visita(1, INTERNO);
@@ -197,7 +203,12 @@ impl Teste<'_> {
             if let Some(ep) = liga(b"optimus.policy.Policy@1") {
                 self.policy = PolicyCliente::new(ep);
             }
-            if self.visita(numero, PAGINA).is_ok() {
+            let Some((auth, asked)) = self.autoriza(numero, PAGINA) else {
+                continue;
+            };
+            if self.busca(auth, PAGINA).is_ok() {
+                // O `policyd` que sobe de novo lê o site do disco.
+                caso("site lembrado depois da queda", !asked);
                 caso("página gravada depois da queda", true);
                 return;
             }

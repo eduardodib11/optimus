@@ -24,7 +24,7 @@ pub use args::args_hash;
 use catalogo::{Ferramenta, Risco};
 pub use names::MAX_MOVED;
 use names::{Names, Path};
-use opl::{Decision, Labels, Policy, Request, Risk, Value};
+use opl::{Decision, Env, Labels, Policy, Request, Risk, Value};
 pub use summary::MAX_SUMMARY;
 use summary::Summary;
 use user::{Lists, Rules, User};
@@ -44,6 +44,10 @@ pub const HOUR_NS: u64 = 3_600_000_000_000;
 pub const ALERT: &str = "A IA pediu confirmações demais. As que passam do limite são negadas.";
 /// Bytes de argumentos que o contrato aceita.
 pub const MAX_ARGS: usize = 3584;
+/// Bytes de uma regra proposta que o contrato aceita.
+pub const MAX_RULE: usize = 640;
+/// Como a proposta de uma regra aparece no registro.
+pub const PROPOSE: &str = "policy.propose";
 
 /// As regras de fábrica, compiladas de `data/policy/fabrica.opl`.
 static FACTORY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fabrica.bin"));
@@ -79,6 +83,58 @@ pub enum Denial {
     Busy,
     /// Autorização inexistente, vencida ou de outro serviço.
     BadRequest,
+    /// O usuário aceitou a regra e ela não foi gravada.
+    NotSaved,
+}
+
+/// O que vai para `/data/policy` com o sim do usuário (ADR 0105).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// Um item de `known_domains`.
+    Domain,
+    /// Uma regra de `regras.opl`.
+    Rule,
+}
+
+/// Uma linha a acrescentar.
+#[derive(Clone, Copy)]
+pub struct Addition {
+    /// Em que arquivo.
+    pub what: What,
+    bytes: [u8; MAX_RULE],
+    len: usize,
+}
+
+impl Addition {
+    /// `None` se `text` não cabe.
+    #[must_use]
+    pub fn new(what: What, text: &str) -> Option<Self> {
+        let mut bytes = [0; MAX_RULE];
+        bytes
+            .get_mut(..text.len())?
+            .copy_from_slice(text.as_bytes());
+        let len = text.len();
+        Some(Self { what, bytes, len })
+    }
+
+    /// O domínio, em minúsculas, ou a regra.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+/// Uma regra que o `ai-exec` quer acrescentar.
+#[derive(Clone, Copy, Debug)]
+pub struct Proposal<'a> {
+    /// O badge de quem pede.
+    pub caller: u64,
+    /// O pedido do usuário.
+    pub request: u64,
+    /// O texto em OPL.
+    pub rule: &'a str,
+    /// A origem dele; zero vale `External`.
+    pub origin: u8,
 }
 
 /// Um passo que o `ai-exec` quer dar.
@@ -181,16 +237,37 @@ impl Touch {
     }
 }
 
+/// O domínio que o sim de uma `web.fetch` guarda (ADR 0090, item 5): um que
+/// não está na lista, se ela carregou e ainda cabe mais um. Uma URL que leva
+/// dado `LOCAL` não guarda: o usuário tem de vê-la sem nada a menos.
+fn new_site(tool: &str, args: &Args<'_>, user: &User<'_>) -> Option<Addition> {
+    let Value::Text(url) = args.get("url")?.value else {
+        return None;
+    };
+    let domain = opl::domain(url)?;
+    let lists = user.lists?;
+    let room = lists.len() + user::KNOWN.len() + domain.len() + 3 <= user::MAX_FILE;
+    let unknown = Lists(Some(lists)).list_contains(user::KNOWN, domain, true) == Some(false);
+    if tool != "web.fetch" || args.taint.contains(Labels::LOCAL) || !room || !unknown {
+        return None;
+    }
+    let mut site = Addition::new(What::Domain, domain)?;
+    site.bytes.make_ascii_lowercase();
+    Some(site)
+}
+
 /// Um passo já conferido.
 #[derive(Clone, Copy)]
 struct Bound {
     auth: u64,
     caller: u64,
     request: u64,
-    tool: &'static Ferramenta,
+    tool: &'static str,
     hash: [u8; 32],
     labels: Labels,
     touch: Touch,
+    /// O que o sim grava em `/data/policy`.
+    adds: Option<Addition>,
     /// O que o usuário vê e o que fica no registro.
     summary: Summary,
     log: Summary,
@@ -201,7 +278,7 @@ impl Bound {
         audit.record(&Record {
             caller: self.caller,
             request: self.request,
-            tool: self.tool.nome,
+            tool: self.tool,
             verdict,
             labels: self.labels,
             hash: self.hash,
@@ -238,6 +315,15 @@ struct Asked {
     request: u64,
 }
 
+/// O que o usuário aceitou e ainda falta gravar.
+#[derive(Clone, Copy)]
+struct Accepted {
+    auth: u64,
+    caller: u64,
+    until: u64,
+    adds: Addition,
+}
+
 /// O estado do `policyd`.
 pub struct Core<'p> {
     policy: Policy<'p>,
@@ -251,6 +337,8 @@ pub struct Core<'p> {
     /// O último aviso.
     alerted: Option<u64>,
     names: Names,
+    /// Um só: há uma confirmação por vez, e o `status` o leva em seguida.
+    accepted: Option<Accepted>,
 }
 
 impl<'p> Core<'p> {
@@ -266,6 +354,7 @@ impl<'p> Core<'p> {
             limited: false,
             alerted: None,
             names: Names::new(),
+            accepted: None,
         }
     }
 
@@ -311,17 +400,17 @@ impl<'p> Core<'p> {
             auth,
             caller: step.caller,
             request: step.request,
-            tool,
+            tool: tool.nome,
             hash,
             labels: args.taint,
             touch: Touch::of(now, tool, &args),
+            adds: None,
             summary: Summary::EMPTY,
             log: Summary::EMPTY,
         };
-        let verdict = self.decide(now, step, &args, user, &mut bound);
+        let verdict = self.decide(now, step, tool, &args, user, &mut bound);
         if verdict == Err(Denial::Limit) {
-            let quiet = |at: u64| now < at.saturating_add(HOUR_NS);
-            self.limited |= !self.alerted.is_some_and(quiet);
+            self.over_limit(now);
         }
         let recorded = bound.record(
             match verdict {
@@ -337,20 +426,115 @@ impl<'p> Core<'p> {
             Outcome::Free => {}
             _ if !recorded => return Err(Denial::NoAudit),
             Outcome::Granted(_) => self.grant(now, &bound)?,
-            Outcome::Confirm(_) => {
-                self.asked[self.next] = Some(Asked {
-                    at: now,
-                    caller: step.caller,
-                    request: step.request,
-                });
-                self.next = (self.next + 1) % MAX_PER_HOUR;
-                self.waiting = Some(Waiting {
-                    step: bound,
-                    denied: None,
-                });
-            }
+            Outcome::Confirm(_) => self.ask(now, &bound),
         }
         verdict
+    }
+
+    /// Abre a confirmação de `step` e a conta nos tetos.
+    fn ask(&mut self, now: u64, step: &Bound) {
+        self.asked[self.next] = Some(Asked {
+            at: now,
+            caller: step.caller,
+            request: step.request,
+        });
+        self.next = (self.next + 1) % MAX_PER_HOUR;
+        self.waiting = Some(Waiting {
+            step: *step,
+            denied: None,
+        });
+    }
+
+    fn over_limit(&mut self, now: u64) {
+        let quiet = |at: u64| now < at.saturating_add(HOUR_NS);
+        self.limited |= !self.alerted.is_some_and(quiet);
+    }
+
+    /// `auth` pode numerar um pedido novo? Zero nunca é um número válido, um
+    /// repetido trocaria a autorização de outro passo, e a confirmação aberta
+    /// tem a vaga dela guardada.
+    fn numbered(&self, now: u64, auth: u64) -> Result<(), Denial> {
+        let taken = self.grants.iter().flatten().any(|g| g.auth == auth)
+            || self.waiting.as_ref().is_some_and(|w| w.step.auth == auth);
+        let live = self.grants.iter().flatten().filter(|g| now < g.until);
+        if auth == 0 || taken || live.count() + usize::from(self.open()) >= MAX_GRANTS {
+            return Err(Denial::Busy);
+        }
+        Ok(())
+    }
+
+    /// Cabe mais uma confirmação deste pedido?
+    fn room(&self, now: u64, caller: u64, request: u64) -> Result<(), Denial> {
+        if self.open() {
+            return Err(Denial::Busy);
+        }
+        let asked = || self.asked.iter().flatten();
+        let mine = asked().filter(|a| (a.caller, a.request) == (caller, request));
+        let hour = asked().filter(|a| now < a.at.saturating_add(HOUR_NS));
+        if mine.count() >= MAX_PER_REQUEST || hour.count() >= MAX_PER_HOUR {
+            return Err(Denial::Limit);
+        }
+        Ok(())
+    }
+
+    /// Pergunta ao usuário se a regra `p` entra nas dele (ADR 0105, item 4).
+    /// `accepts` diz se ela pode entrar (ver [`user::Buffers::accepts`]).
+    ///
+    /// # Errors
+    /// O motivo da negativa.
+    pub fn propose(
+        &mut self,
+        now: u64,
+        p: &Proposal<'_>,
+        auth: u64,
+        accepts: bool,
+        audit: &mut dyn Audit,
+    ) -> Result<(), Denial> {
+        let labels = Labels::from_bits(p.origin)
+            .filter(|l| *l != Labels::NONE)
+            .unwrap_or(Labels::EXTERNAL);
+        let adds = Addition::new(What::Rule, p.rule).filter(|_| accepts);
+        let summary = summary::proposal(p.rule, labels);
+        let verdict = adds
+            .ok_or(Denial::BadArgs)
+            .and_then(|_| self.numbered(now, auth))
+            .and_then(|()| self.room(now, p.caller, p.request))
+            .and_then(|()| summary.ok_or(Denial::NoDisplay));
+        if verdict.err() == Some(Denial::Limit) {
+            self.over_limit(now);
+        }
+        let mut bound = Bound {
+            auth,
+            caller: p.caller,
+            request: p.request,
+            tool: PROPOSE,
+            hash: args::record_hash(None, p.rule.as_bytes()),
+            labels,
+            touch: Touch::Nothing,
+            adds,
+            summary: Summary::EMPTY,
+            log: Summary::EMPTY,
+        };
+        if let Ok(summary) = verdict {
+            (bound.summary, bound.log) = (summary, summary);
+        }
+        let asked = verdict.map_or_else(Verdict::Denied, |_| Verdict::Asked);
+        let recorded = bound.record(asked, audit);
+        verdict?;
+        if !recorded {
+            return Err(Denial::NoAudit);
+        }
+        self.ask(now, &bound);
+        Ok(())
+    }
+
+    /// O que o usuário aceitou no pedido `auth` de `caller`, para gravar. Uma
+    /// vez só.
+    pub fn accepted(&mut self, now: u64, caller: u64, auth: u64) -> Option<Addition> {
+        let mine = |a: &Accepted| (a.caller, a.auth) == (caller, auth) && now < a.until;
+        let taken = self.accepted.filter(mine)?;
+        self.accepted = None;
+        Some(taken.adds)
     }
 
     /// A classe de base e as regras, a mais severa; e se há como atender. Com
@@ -359,12 +543,13 @@ impl<'p> Core<'p> {
         &self,
         now: u64,
         step: &Step<'_>,
+        tool: &'static Ferramenta,
         args: &Args<'_>,
         user: &User<'_>,
         bound: &mut Bound,
     ) -> Result<Outcome, Denial> {
         let external = args.taint.contains(Labels::EXTERNAL);
-        let (risk, name, base) = match bound.tool.risco {
+        let (risk, name, base) = match tool.risco {
             Risco::R0 => (Risk::R0, "R0", Decision::Allow),
             Risco::R1 => (Risk::R1, "R1", Decision::Allow),
             Risco::R2 if external => (Risk::R2, "R2", Decision::ConfirmScreen),
@@ -372,7 +557,7 @@ impl<'p> Core<'p> {
             Risco::R3 => (Risk::R3, "R3", Decision::ConfirmPhysical),
         };
         let request = Request {
-            tool: bound.tool.nome,
+            tool: tool.nome,
             risk,
             args: args.plan(),
             context: args.context,
@@ -402,37 +587,22 @@ impl<'p> Core<'p> {
             let rules = factory.chain(theirs).map(|r| r.warn);
             rules.chain(renamed.then_some(names::WARNING))
         };
-        let build = |reader| summary::build(bound.tool.nome, name, args, reader, warns);
-        let summary = build(summary::Reader::User);
+        let build = |reader| summary::build(tool.nome, name, args, reader, warns);
+        // O sim guarda o site, se a Faixa consegue dizer isso (ADR 0105).
+        let site = new_site(tool.nome, args, user).filter(|_| decision != Decision::Allow);
+        let keeping = site.zip(site.and_then(|_| build(summary::Reader::Keeping)));
+        bound.adds = keeping.map(|(s, _)| s);
+        let summary = keeping
+            .map(|(_, text)| text)
+            .or_else(|| build(summary::Reader::User));
         bound.log = build(summary::Reader::Log).unwrap_or(Summary::EMPTY);
         bound.summary = summary.unwrap_or(Summary::EMPTY);
-        // Zero nunca é um número válido, e um repetido trocaria a autorização
-        // de outro passo.
-        let taken = |auth| {
-            self.grants.iter().flatten().any(|g| g.auth == auth)
-                || self.waiting.as_ref().is_some_and(|w| w.step.auth == auth)
-        };
-        // A confirmação aberta tem a vaga dela guardada.
-        let live = self.grants.iter().flatten().filter(|g| now < g.until);
-        if bound.auth == 0
-            || taken(bound.auth)
-            || live.count() + usize::from(self.open()) >= MAX_GRANTS
-        {
-            return Err(Denial::Busy);
-        }
+        self.numbered(now, bound.auth)?;
         // As duas confirmações, na tela e física, são na Faixa (item 4).
         if decision == Decision::Allow {
             return Ok(Outcome::Granted(bound.auth));
         }
-        if self.open() {
-            return Err(Denial::Busy);
-        }
-        let asked = || self.asked.iter().flatten();
-        let mine = asked().filter(|a| (a.caller, a.request) == (step.caller, step.request));
-        let hour = asked().filter(|a| now < a.at.saturating_add(HOUR_NS));
-        if mine.count() >= MAX_PER_REQUEST || hour.count() >= MAX_PER_HOUR {
-            return Err(Denial::Limit);
-        }
+        self.room(now, step.caller, step.request)?;
         if summary.is_none() {
             return Err(Denial::NoDisplay);
         }
@@ -472,11 +642,20 @@ impl<'p> Core<'p> {
         let verdict = answer.map_or_else(Verdict::Denied, |()| Verdict::Granted);
         let recorded = step.record(verdict, audit);
         let done = answer.and_then(|()| {
-            if recorded {
-                self.grant(now, &step)
-            } else {
-                Err(Denial::NoAudit)
+            if !recorded {
+                return Err(Denial::NoAudit);
             }
+            // Uma regra não se resgata: é o próprio `policyd` que a grava.
+            if step.tool != PROPOSE {
+                self.grant(now, &step)?;
+            }
+            self.accepted = step.adds.map(|adds| Accepted {
+                auth: step.auth,
+                caller: step.caller,
+                until: now.saturating_add(TTL_NS),
+                adds,
+            });
+            Ok(())
         });
         self.waiting = done.err().map(|denial| Waiting {
             step,
@@ -502,6 +681,9 @@ impl<'p> Core<'p> {
             if g.is_some_and(|g| g.auth == auth) {
                 *g = None;
             }
+        }
+        if self.accepted.is_some_and(|a| a.auth == auth) {
+            self.accepted = None;
         }
         let open = self.waiting.as_ref().filter(|w| w.denied.is_none());
         let mine = open.is_some_and(|w| w.step.auth == auth);
@@ -546,7 +728,7 @@ impl<'p> Core<'p> {
             auth: step.auth,
             caller: step.caller,
             request: step.request,
-            tool: step.tool.nome,
+            tool: step.tool,
             hash: step.hash,
             labels: step.labels,
             touch: step.touch,
