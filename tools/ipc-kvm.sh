@@ -34,6 +34,7 @@ run() { # nome smp
   ipc=$(grep -o 'bench: ipc_call_reply_recv .*' /tmp/serial.log | grep -o 'mediana_ns=[0-9]*' | cut -d= -f2)
   troca=$(grep -o 'bench: troca_de_contexto_entre_processos .*' /tmp/serial.log | grep -o 'mediana_ns=[0-9]*' | cut -d= -f2)
   echo "MEDIDA|$CPU|$1|smp$2|ipc=${ipc:-FALHOU}|troca=${troca:-?}"
+  if [ "$2" = 1 ]; then grep -o 'bench: custo .*' /tmp/serial.log | sed "s/^bench: custo/CUSTO|$CPU|$1|/" || true; fi
   [ -n "$ipc" ] || tail -20 /tmp/serial.log
 }
 CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)
