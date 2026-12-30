@@ -725,6 +725,43 @@ user_bench_yield:
     syscall
     ud2
 
+/* user_bench_irq(rdi = Interrupt | Notification << 32, rsi = voltas,
+ *                rdx = amostras)
+ *
+ * Liga a interrupção ao bit 0 da notificação e, em cada volta, espera nela,
+ * grava o TSC de quando acordou e reconhece a interrupção. */
+.global user_bench_irq
+user_bench_irq:
+    mov r12d, edi
+    mov r13, rdi
+    shr r13, 32
+    mov rbx, rsi
+    mov rbp, rdx
+    mov rdi, r12
+    mov rsi, r13
+    xor edx, edx
+    mov eax, 25
+    syscall
+1:
+    mov rdi, r13
+    mov eax, 23
+    syscall
+    lfence
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov [rbp], rax
+    add rbp, 8
+    mov rdi, r12
+    mov eax, 26
+    syscall
+    dec rbx
+    jnz 1b
+    xor esi, esi              /* thread_exit sem flags */
+    mov eax, 33
+    syscall
+    ud2
+
 /* user_pingpong(rdi = id | máscara << 8, rsi = voltas, rdx = página compartilhada)
  *
  * Duas threads de processos diferentes, com a mesma página mapeada,

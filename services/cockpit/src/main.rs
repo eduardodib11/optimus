@@ -575,6 +575,10 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
                 entregue.saturating_sub(desenhado) / 1000,
                 ostd::alloc::mapped_segments()
             ));
+            // RAM em repouso do `cargo xtask bench-metas` (T-903).
+            if let Ok(m) = ostd::mem::stats() {
+                ostd::debug::print_fmt(format_args!("cockpit: ram {} {}", m.total, m.free));
+            }
         }
         let superficie = (&display, &mut shell);
         animacao.passo(s, &mut cockpit, &mut tela, superficie, (estado, ultima))?;
