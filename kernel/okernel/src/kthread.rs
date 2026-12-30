@@ -479,6 +479,27 @@ pub fn current() -> Option<Arc<Thread>> {
     }
 }
 
+/// Roda `f` com a thread na CPU, emprestada: sem contar outra referência
+/// (ADR 0058, item 2; T-904). `None` no ocioso.
+///
+/// `f` pode bloquear: ao voltar, a thread é de novo a atual.
+pub fn with_current<R>(f: impl FnOnce(&Arc<Thread>) -> R) -> Option<R> {
+    let addr = percpu::with(|p| p.thread().load(Ordering::Relaxed));
+    let thread = core::ptr::with_exposed_provenance::<Thread>(usize::try_from(addr).ok()?);
+    if thread.is_null() {
+        return None;
+    }
+    // SAFETY: `addr` veio de `Arc::as_ptr` da thread que roda nesta CPU. `f`
+    // só executa na pilha de kernel dela, e uma CPU só roda nessa pilha com
+    // uma referência forte guardada: a de `Sched::current` ou, no fim da
+    // troca que a tira da CPU, a de `PerCpu::leave_behind`. Se ela bloqueia,
+    // só volta a rodar por um `Arc` que alguém entrega ao escalonador
+    // (`wake` ou a troca direta), que passa a ser essa referência. O
+    // `ManuallyDrop` não a desconta no fim.
+    let me = core::mem::ManuallyDrop::new(unsafe { Arc::from_raw(thread) });
+    Some(f(&me))
+}
+
 fn user_addr(addr: u64) -> bool {
     (USER_START..USER_END).contains(&addr)
 }

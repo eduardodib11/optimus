@@ -21,7 +21,7 @@ use okernel::thread::Thread;
 use crate::arch::x86_64::idt::TrapFrame;
 use crate::arch::x86_64::percpu;
 use crate::kmem;
-use crate::kthread::{self, KernelEnv, current};
+use crate::kthread::{self, KernelEnv, with_current};
 
 pub(crate) mod tests;
 pub use tests::TESTS;
@@ -38,9 +38,8 @@ pub fn syscall(frame: &mut TrapFrame, call: Syscall) {
             frame.r8, frame.r9, frame.r12, frame.r13, frame.r14, frame.r15,
         ],
     };
-    let result = current()
-        .ok_or(Error::NotSupported)
-        .and_then(|me| invoke(&me, call, &regs));
+    let result =
+        with_current(|me| invoke(me, call, &regs)).unwrap_or(Err(Error::NotSupported));
     match result {
         Ok(out) => {
             frame.rax = kabi::STATUS_OK;

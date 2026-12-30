@@ -107,6 +107,28 @@ pub struct IpcSlot {
     pub blocked: Blocked,
     /// Resultado da espera, gravado por quem acorda a thread.
     pub result: Result<(), Error>,
+    /// O `Endpoint` e o `Reply` da última espera atendida (T-904): quem volta
+    /// a esperar no mesmo, o caso de todo servidor e de todo cliente de um
+    /// só, reaproveita a referência fraca em vez de contar outra. Seguram a
+    /// memória do objeto (que a thread paga, [`KEPT_BYTES`]), nunca o objeto.
+    last_ep: Weak<Endpoint>,
+    last_reply: Weak<Reply>,
+}
+
+/// Bytes que as referências fracas guardadas num [`IpcSlot`] podem segurar
+/// depois de o `Endpoint` e o `Reply` morrerem, cobrados com a thread.
+pub(crate) const KEPT_BYTES: u64 = object_bytes::<Endpoint>() + object_bytes::<Reply>();
+
+/// Referência fraca a `to`: a de `kept`, se for a ele, ou uma nova.
+fn weak_to<T>(kept: &mut Weak<T>, to: &Arc<T>) -> Weak<T> {
+    // Enquanto o `Weak` existe a memória não é reaproveitada, então o mesmo
+    // endereço é o mesmo objeto.
+    let kept = core::mem::take(kept);
+    if core::ptr::eq(kept.as_ptr(), Arc::as_ptr(to)) {
+        kept
+    } else {
+        Arc::downgrade(to)
+    }
 }
 
 impl Default for IpcSlot {
@@ -117,6 +139,8 @@ impl Default for IpcSlot {
             badge: 0,
             blocked: Blocked::None,
             result: Ok(()),
+            last_ep: Weak::new(),
+            last_reply: Weak::new(),
         }
     }
 }
@@ -143,7 +167,10 @@ impl IpcSlot {
     /// prazo dela venceu antes.
     fn claim_receiver(&mut self) -> Option<Receiving> {
         match core::mem::replace(&mut self.blocked, Blocked::Taken(None)) {
-            Blocked::Recv(_, reply, grant) => Some((reply, grant)),
+            Blocked::Recv(ep, reply, grant) => {
+                self.last_ep = ep;
+                Some((reply, grant))
+            }
             other => {
                 self.blocked = other;
                 None
@@ -159,6 +186,36 @@ impl IpcSlot {
         }
         self.blocked = Blocked::Taken(None);
         Some(self.out.take().unwrap_or_default())
+    }
+
+    /// A thread passa a esperar em `blocked`, sem nada recebido ainda.
+    fn wait(&mut self, blocked: Blocked, out: Option<Outgoing>) {
+        self.blocked = blocked;
+        self.out = out;
+        self.result = Err(Error::Cancelled);
+    }
+
+    /// Passa a esperar um remetente em `ep`, com `reply` para quem chamar e
+    /// `grant` como em [`Blocked::Recv`].
+    fn wait_sender(&mut self, ep: &Arc<Endpoint>, reply: &Arc<Reply>, grant: bool) {
+        let ep = weak_to(&mut self.last_ep, ep);
+        self.wait(Blocked::Recv(ep, Arc::clone(reply), grant), None);
+    }
+
+    /// Passa a esperar a resposta de `reply`.
+    fn wait_reply(&mut self, reply: &Arc<Reply>) {
+        let reply = weak_to(&mut self.last_reply, reply);
+        self.wait(Blocked::Reply(reply), None);
+    }
+
+    /// A espera acabou: `msg` chegou, com `badge`.
+    fn answered(&mut self, msg: Message, badge: Badge) {
+        self.inbox = msg;
+        self.badge = badge;
+        self.result = Ok(());
+        if let Blocked::Reply(reply) = core::mem::take(&mut self.blocked) {
+            self.last_reply = reply;
+        }
     }
 
     /// A thread espera uma resposta.

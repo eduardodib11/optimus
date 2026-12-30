@@ -205,7 +205,8 @@ impl fmt::Debug for Thread {
 
 impl Thread {
     /// Thread inativa, com pilha e área de FPU, cobrada de `quota` com o
-    /// lugar que ela ocupa nas filas de espera.
+    /// lugar que ela ocupa nas filas de espera e a memória que o slot de IPC
+    /// pode segurar.
     ///
     /// # Errors
     ///
@@ -213,8 +214,11 @@ impl Thread {
     pub fn new(quota: &Arc<MemoryQuota>, platform: &'static dyn Platform) -> Result<Self, Error> {
         let fpu_bytes = platform.fpu_area_bytes();
         let blocks = fpu_bytes.div_ceil(size_of::<Block>());
-        let cost =
-            object_bytes::<Self>() + KERNEL_STACK_BYTES + (blocks * 64) as u64 + THREAD_BYTES;
+        let cost = object_bytes::<Self>()
+            + KERNEL_STACK_BYTES
+            + (blocks * 64) as u64
+            + THREAD_BYTES
+            + crate::ipc::KEPT_BYTES;
         let charge = quota.charge(cost)?;
         let mut fpu = Vec::new();
         fpu.try_reserve_exact(blocks)
