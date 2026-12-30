@@ -40,6 +40,10 @@ pub const TESTS: &[Test] = &[
         run: msi_do_edu,
     },
     Test {
+        name: "dev.msi_presa_ao_dispositivo",
+        run: msi_presa_ao_dispositivo,
+    },
+    Test {
         name: "dev.irq_do_rtc_pelo_ioapic",
         run: irq_do_rtc,
     },
@@ -342,6 +346,64 @@ fn signalled(ntfy: &Notification) -> bool {
     false
 }
 
+/// Programa e liga a MSI de `bdf` (de 64 bits: endereço em +4 e +8, dado em
+/// +12, liga no bit 16); devolve onde fica a capability.
+fn set_msi(bdf: u16, address: u64, data: u64) -> Result<u8, &'static str> {
+    let msi = capability(bdf, 5).ok_or("edu sem MSI")?;
+    set_config(bdf, msi + 4, address as u32);
+    set_config(bdf, msi + 8, (address >> 32) as u32);
+    set_config(bdf, msi + 12, data as u32);
+    set_config(bdf, msi, config(bdf, msi) | 1 << 16);
+    Ok(msi)
+}
+
+/// Função PCI do q35 que não é o `edu` (a ponte LPC, 00:1f.0).
+const OTHER_BDF: u16 = 0x00f8;
+
+/// ADR 0044, item 6 (T-909 no AMD-Vi): com remapeamento, a MSI de outro
+/// dispositivo, escrita à mão no `edu`, não chega; a dele chega, e no AMD-Vi
+/// o destino vem da tabela, não do endereço que o dispositivo escreve.
+fn msi_presa_ao_dispositivo() -> Outcome {
+    let Some((bdf, edu)) = edu()? else {
+        info!("ktest: sem edu; o aceite roda em `cargo xtask test iommu`");
+        return Ok(());
+    };
+    if !super::remap_msi_on() {
+        info!("ktest: sem remapeamento de interrupções");
+        return Ok(());
+    }
+    let root = root_quota().ok_or("sem cota raiz")?;
+    let used = root.used();
+    {
+        let device = MemoryQuota::device(&root, 64 << 10).map_err(|_| "cota")?;
+        let ntfy = Arc::new(Notification::new(&root).map_err(|_| "notificação")?);
+        let (own, address, data) =
+            crate::kirq::create_msi(&device, Some(bdf)).map_err(|_| "vetor")?;
+        own.bind(Arc::clone(&ntfy), 0).map_err(|_| "bind")?;
+        let (other, other_address, other_data) =
+            crate::kirq::create_msi(&device, Some(OTHER_BDF)).map_err(|_| "outro vetor")?;
+        other.bind(Arc::clone(&ntfy), 0).map_err(|_| "bind")?;
+        set_msi(bdf, other_address, other_data)?;
+        edu.write32(0x60, 1);
+        ensure!(!signalled(&ntfy));
+        edu.write32(0x64, 1);
+        // Destino que não existe (0xee): só a tabela leva a MSI ao BSP.
+        let address = if super::kind() == Some("AMD-Vi") {
+            address & !(0xff << 12) | 0xee << 12
+        } else {
+            address
+        };
+        let msi = set_msi(bdf, address, data)?;
+        edu.write32(0x60, 1);
+        ensure!(signalled(&ntfy));
+        edu.write32(0x64, 1);
+        set_config(bdf, msi, config(bdf, msi) & !(1 << 16));
+    }
+    super::faults(&mut |_| {});
+    ensure!(root.used() == used);
+    Ok(())
+}
+
 /// T-404: `Interrupt` de MSI da cota de dispositivo; a MSI do `edu` (que
 /// o próprio `edu` dispara ao escrever em 0x60) sinaliza o bit ligado, a
 /// linha fica mascarada até o `ack` e o disparo guardado sai nele. Com
@@ -358,21 +420,17 @@ fn msi_do_edu() -> Outcome {
         let (irq, address, data) =
             crate::kirq::create_msi(&device, Some(bdf)).map_err(|_| "vetor")?;
         ensure!(address >> 20 == 0xfee);
-        if crate::kiommu::remap_msi_on() {
+        if super::kind() == Some("VT-d") && super::remap_msi_on() {
             // Índice da IRT = vetor, formato remapeável (bit 4), dado 0.
             let index = (address >> 5) & 0x7fff;
             ensure!(address & 1 << 4 != 0 && index == u64::from(irq.vector()) && data == 0);
         } else {
+            // No AMD-Vi o índice da tabela do dispositivo é o próprio dado.
             ensure!(data == u64::from(irq.vector()));
         }
         let ntfy = Arc::new(Notification::new(&root).map_err(|_| "notificação")?);
         irq.bind(Arc::clone(&ntfy), 0).map_err(|_| "bind")?;
-        // MSI de 64 bits: endereço em +4 e +8, dado em +12, liga no bit 16.
-        let msi = capability(bdf, 5).ok_or("edu sem MSI")?;
-        set_config(bdf, msi + 4, address as u32);
-        set_config(bdf, msi + 8, (address >> 32) as u32);
-        set_config(bdf, msi + 12, data as u32);
-        set_config(bdf, msi, config(bdf, msi) | 1 << 16);
+        let msi = set_msi(bdf, address, data)?;
         edu.write32(0x60, 1);
         ensure!(signalled(&ntfy));
         edu.write32(0x64, 1);

@@ -10,7 +10,7 @@ use oai::contexto::{self, Especie, Registro};
 use oai::itens::{self, Item, Tipo, etiqueta};
 use oai::servidor::{AiError, Papel};
 
-use crate::ciclo::{Geracao, Motor, Saida};
+use crate::ciclo::{Geracao, Motor, Saida, preparar};
 use crate::montagem::{Montagem, montar};
 use crate::{CONTEXTO, LIMITE, gramatica, prefixo};
 
@@ -743,6 +743,20 @@ fn o_oie_le_as_gramaticas_do_planejador() {
             assert!(leitor.complete(), "{s}");
         }
     }
+}
+
+/// T-910: o preparo manda o mesmo começo de todo pedido, para o cache de
+/// prefixo valer, e gera um token só.
+#[test]
+fn o_preparo_manda_o_comeco_de_todo_pedido() {
+    let pedido = montar(&dados(&[pedido("oi")]), &[], 0).unwrap();
+    let mut falso = Falso {
+        saidas: VecDeque::from([(vec!["x"], Motivo0::Limite)]),
+        ..Falso::default()
+    };
+    preparar(&mut falso).unwrap();
+    assert_eq!(falso.mensagens, &pedido.mensagens[..1]);
+    assert_eq!(falso.limites, [1]);
 }
 
 fn completado(plano: &str) -> Option<String> {

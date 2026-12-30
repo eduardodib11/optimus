@@ -13,7 +13,7 @@ use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::servidor::{AiError, Papel};
 
 use crate::montagem::{Montagem, corta};
-use crate::{completa, gramatica};
+use crate::{completa, gramatica, prefixo};
 
 /// Maior texto de um `acrescentar` (`string<3968>`).
 const MENSAGEM: usize = 3968;
@@ -69,6 +69,18 @@ fn manda<M: Motor>(m: &mut M, papel: Papel, mut texto: &str) -> Result<(), AiErr
             return Ok(());
         }
     }
+}
+
+/// Põe no cache do `oie` o começo de todo pedido (ADR 0084, item 10): manda as
+/// instruções e o catálogo e gera um token. Fechada a sessão, a do próximo
+/// pedido recomeça dali.
+///
+/// # Errors
+///
+/// Os do `Infer@1`.
+pub fn preparar<M: Motor>(m: &mut M) -> Result<(), AiError> {
+    manda(m, Papel::Sistema, &prefixo::instrucoes())?;
+    m.gerar(1)
 }
 
 /// `resposta C` ou `plano C`.

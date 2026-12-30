@@ -31,6 +31,7 @@ mod converter;
 mod cotas;
 mod fs_suite;
 mod memoria;
+mod metas;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
@@ -736,7 +737,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|perfil|modelos> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|bench-metas|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -753,6 +754,7 @@ fn main() -> ExitCode {
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
+        "bench-metas" => metas::bench_metas(&opts),
         "modelos" => modelos::modelos(&opts.modelos),
         "qualidade" => qualidade::qualidade(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
@@ -799,6 +801,15 @@ fn build(opts: &Options) -> Result {
     build_with(opts, &[])
 }
 
+/// O kernel de release é otimizado inteiro, com as bibliotecas dele (T-904):
+/// o caminho do IPC passa pela lib, pelo bin e pela `kabi`, e sem isto as
+/// funções pequenas de uma não entram na outra. Só o perfil `release` lê
+/// estas variáveis, e o Cargo não aceita `lto` por pacote no `Cargo.toml`.
+const KERNEL_RELEASE: &[(&str, &str)] = &[
+    ("CARGO_PROFILE_RELEASE_LTO", "fat"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),
+];
+
 /// Imagem de teste e de fuzzing: liga `DEBUG_PRINT` (ADR 0036, item 5), que
 /// os programas de usuário de teste usam.
 fn build_test(opts: &Options) -> Result {
@@ -823,6 +834,9 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         }
         if opts.release {
             cmd.arg("--release");
+        }
+        if *package == "okernel" {
+            cmd.envs(KERNEL_RELEASE.iter().copied());
         }
         // Vale para a crate e suas dependências (lib e bin do kernel, `kabi`), e cada
         // pacote é compilado numa invocação própria, então não vaza para o `ostd`.
@@ -1834,6 +1848,7 @@ const IOMMU_SCENARIO: Scenario = Scenario {
         "PÂNICO",
         "sem edu ou sem IOMMU",
         "sem edu;",
+        "ktest: sem remapeamento",
     ],
     ..KERNEL_SCENARIO
 };
@@ -1920,6 +1935,7 @@ const AMD_DRIVER_SCENARIO: Scenario = Scenario {
     name: "devmgr contém e reinicia o drvteste com AMD-Vi",
     markers: &[
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "1234:11e8 1 BARs: drvteste",
         "svcmgr: drvteste em Running",
         "drvteste: DMA e MSI pelo edu ok",
@@ -2251,6 +2267,7 @@ const AMD_RNG_SCENARIO: Scenario = Scenario {
     name: "virtio-rng com AMD-Vi, sem falta de DMA",
     markers: &[
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "virtio-rng: bytes do dispositivo variam",
         KEYD_VIRTIO,
         "keyd: gerador semeado",
@@ -2358,6 +2375,7 @@ const AMD_IOMMU_SCENARIO: Scenario = Scenario {
     markers: &[
         KTEST_START,
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "okernel: falta de DMA: dev=00:",
         "ktest: AMD-Vi: ",
         KTEST_END,
@@ -2368,6 +2386,7 @@ const AMD_IOMMU_SCENARIO: Scenario = Scenario {
         "PÂNICO",
         "sem edu ou sem IOMMU",
         "sem edu;",
+        "ktest: sem remapeamento",
         "AMD-Vi sem interrupção de falta",
     ],
     ..KERNEL_SCENARIO
@@ -3748,6 +3767,8 @@ fn memory_pressure(opts: &Options) -> Result {
             // T-813: `kernel:stats` chega pelo manifesto.
             "memcli: contadores ok",
             "memcli: despejo sob pressão ok",
+            // T-921: o supervisor registra a falta que o `memd` negou.
+            "svcmgr: memd negou uma falta de memcli",
             "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",

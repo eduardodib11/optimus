@@ -14,7 +14,9 @@
 //! ainda vivem e solta as dos mortos (T-855), como o `netd` faz com os
 //! sockets (T-736).
 //!
-//! Fica para depois o aviso ao `svcmgr` ao negar uma falta.
+//! Ao negar uma falta, o `memd` avisa o `svcmgr`, que a registra no log dele
+//! (T-921): um aviso por instância de serviço, para um processo que falta em
+//! laço não ocupar o `memd`.
 
 #![no_std]
 #![no_main]
@@ -24,15 +26,15 @@ extern crate alloc;
 
 mod mem_servidor;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use mem_servidor::{Contexto, Entrada, ID_MEM, Mem, MemError, RegionKind, despacha_mem};
-use memd::{Kind, LOW_BUDGET, MemError as Erro, Pager, Pressure, owner_of};
+use memd::{Denial, Kind, LOW_BUDGET, MemError as Erro, Pager, Pressure, owner_of};
 use ostd::ipc::{self, Buffer, Message};
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
 use ostd::rt::Start;
-use ostd::svc::Session;
+use ostd::svc::{FaultReason, Session};
 
 ostd::entry!(main);
 
@@ -45,6 +47,8 @@ const TICK_NS: u64 = 100_000_000;
 /// seguinte pergunta de novo).
 const SWEEP_NS: u64 = 500_000_000;
 const SWEEP_CALL_NS: u64 = 20_000_000;
+/// Prazo do aviso de falta negada ao `svcmgr`.
+const NOTICE_CALL_NS: u64 = 100_000_000;
 /// Maior corpo de um pedido de `Mem`.
 const MAX_BODY: usize = 64;
 
@@ -118,9 +122,31 @@ struct Service {
     kept: bool,
     /// Primeiro id que a próxima varredura pergunta.
     cursor: u32,
+    /// Falta negada ainda por contar ao `svcmgr`: badge, motivo e endereço.
+    notice: Option<(u64, FaultReason, u64)>,
+    /// Badges cuja negação o `svcmgr` já registrou.
+    told: BTreeSet<u64>,
 }
 
 impl Service {
+    /// Conta ao `svcmgr` a falta negada que houver. Se ele não responder no
+    /// prazo, a próxima negação da mesma instância tenta de novo.
+    fn tell(&mut self, s: &mut Session) {
+        let Some((badge, reason, address)) = self.notice.take() else {
+            return;
+        };
+        if self.told.contains(&badge) {
+            return;
+        }
+        let until = ostd::time::now_ns().saturating_add(NOTICE_CALL_NS);
+        match s.fault_denied_until(owner_of(badge), reason, address, until) {
+            Ok(()) => {
+                self.told.insert(badge);
+            }
+            Err(e) => ostd::debug::print_fmt(format_args!("memd: aviso ao svcmgr falhou: {e:?}")),
+        }
+    }
+
     /// Solta as regiões de quem morreu sem esperar o serviço registrar de
     /// novo. Sem resposta do `svcmgr`, nada muda.
     ///
@@ -213,6 +239,17 @@ const fn wire(e: Erro) -> MemError {
     }
 }
 
+const fn reason_of(d: Denial) -> FaultReason {
+    match d {
+        Denial::NotPageFault => FaultReason::NotPageFault,
+        Denial::Null => FaultReason::Null,
+        Denial::Protection => FaultReason::Protection,
+        Denial::Exec => FaultReason::Exec,
+        Denial::Unmanaged => FaultReason::Unmanaged,
+        Denial::Commit(_) => FaultReason::Commit,
+    }
+}
+
 impl Service {
     /// Atende uma mensagem (falta ou `Mem`) e responde pelo `reply`.
     fn answer(&mut self, buf: &mut Buffer, reply: Handle, badge: u64, msg: &Message) {
@@ -238,8 +275,14 @@ impl Service {
                 let _ = ipc::responde_corpo(reply, buf, r.rotulo, &out[..r.corpo], 0);
             }
         } else {
+            let denied = self.pager.denied;
             let label = self.pager.handle(badge, msg);
             let _ = ipc::send(reply, &Message::new(label, &[]), 0);
+            if self.pager.denied != denied
+                && let Some((_, address, denial)) = self.pager.last_denial
+            {
+                self.notice = Some((badge, reason_of(denial), address));
+            }
         }
         // Capabilities que ninguém guardou não se acumulam.
         let spare = usize::from(self.kept);
@@ -297,7 +340,10 @@ fn main(start: Start) -> ! {
             let idle = lines.is_none() && service.pager.is_empty();
             let deadline = if idle { 0 } else { next };
             match ipc::recv(ep, reply, deadline) {
-                Ok(m) => service.answer(&mut s.buffer, reply, m.badge, &m.msg),
+                Ok(m) => {
+                    service.answer(&mut s.buffer, reply, m.badge, &m.msg);
+                    service.tell(&mut s);
+                }
                 Err(Error::TimedOut) => {}
                 Err(e) => break e,
             }

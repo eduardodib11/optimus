@@ -3,8 +3,9 @@
 //! A IVRS lista as IOMMUs da AMD em blocos IVHD (tipos 0x10, 0x11 e 0x40),
 //! cada um com o endereço dos registradores, o grupo de segmentos, o BDF da
 //! própria IOMMU e as entradas de dispositivo que ela cobre. Entram as
-//! entradas `ALL` (1), `SELECT` (2) e as faixas `START`/`END` (3 e 4); as
-//! de apelido e de nome ACPI são contadas e o dispositivo fica sem
+//! entradas `ALL` (1), `SELECT` (2), as faixas `START`/`END` (3 e 4) e o
+//! IOAPIC das especiais (0x48), só para as interrupções; as de apelido e
+//! de nome ACPI são contadas e o dispositivo fica sem
 //! unidade, e o `dma_attach` dele falha (fechado). Só o grupo 0 entra.
 
 use super::{AcpiError, HEADER, PhysRead, find, u64_at};
@@ -13,6 +14,9 @@ use super::{AcpiError, HEADER, PhysRead, find, u64_at};
 pub const MAX_UNITS: usize = 8;
 /// Faixas de dispositivos guardadas por unidade.
 pub const MAX_RANGES: usize = 16;
+
+/// IOAPICs guardados por unidade.
+const MAX_IOAPICS: usize = 8;
 
 /// Uma IOMMU da AMD.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,6 +29,9 @@ pub struct Unit {
     pub all: bool,
     ranges: [(u16, u16); MAX_RANGES],
     count: usize,
+    /// Id e `source-id` de cada IOAPIC.
+    ioapics: [(u8, u16); MAX_IOAPICS],
+    ioapic_count: usize,
     /// Entradas que não entraram (apelidos, nomes ACPI, além do teto).
     pub skipped: u32,
 }
@@ -40,6 +47,11 @@ impl Unit {
     #[must_use]
     pub fn covers(&self, bdf: u16) -> bool {
         self.all || self.ranges().iter().any(|&(a, b)| (a..=b).contains(&bdf))
+    }
+
+    /// Id e `source-id` dos IOAPICs que passam por esta unidade.
+    fn ioapics(&self) -> &[(u8, u16)] {
+        &self.ioapics[..self.ioapic_count]
     }
 
     fn push(&mut self, first: u16, last: u16) {
@@ -75,6 +87,14 @@ impl Unit {
                     Some(s) => self.push(s, id),
                     None => self.skipped += 1,
                 },
+                // Especial: id, `source-id` e o tipo (1: IOAPIC; 2: HPET, que o
+                // kernel não usa por MSI).
+                0x48 if e[7] == 1 && self.ioapic_count < MAX_IOAPICS => {
+                    let sid = u16::from_le_bytes([e[5], e[6]]);
+                    self.ioapics[self.ioapic_count] = (e[4], sid);
+                    self.ioapic_count += 1;
+                }
+                0x48 if e[7] == 2 => {}
                 0 => {}
                 _ => self.skipped += 1,
             }
@@ -109,6 +129,31 @@ impl Ivrs {
         listed
             .or_else(|| units.find(|(_, u)| u.all))
             .map(|(i, _)| i)
+    }
+
+    /// `source-id` do IOAPIC de id `id`, com que as interrupções dele
+    /// chegam à IOMMU.
+    #[must_use]
+    pub fn ioapic_source(&self, id: u8) -> Option<u16> {
+        let mut all = self.units().iter().flat_map(Unit::ioapics);
+        all.find(|&&(i, _)| i == id).map(|&(_, sid)| sid)
+    }
+
+    /// Alguma unidade lista um IOAPIC.
+    #[must_use]
+    pub fn lists_ioapic(&self) -> bool {
+        self.units().iter().any(|u| u.ioapic_count > 0)
+    }
+
+    /// Índice da unidade por onde passam as interrupções de `bdf`: a que o
+    /// lista como IOAPIC, senão a do DMA dele.
+    #[must_use]
+    pub fn interrupt_unit(&self, bdf: u16) -> Option<usize> {
+        let ioapic = |u: &Unit| u.ioapics().iter().any(|&(_, sid)| sid == bdf);
+        self.units()
+            .iter()
+            .position(ioapic)
+            .or_else(|| self.unit_for(bdf))
     }
 }
 
@@ -207,6 +252,30 @@ mod tests {
             (0xfed8_0000, 0x10, true, 0)
         );
         assert_eq!(ivrs.unit_for(0x0018), Some(0));
+    }
+
+    #[test]
+    fn ioapic_pela_entrada_especial() {
+        // Como no QEMU com `intremap=on`: cada função listada e o IOAPIC de
+        // id 0 como 00:14.0, que não é uma função PCI. O HPET é pulado.
+        let entries = [
+            2, 0x18, 0, 0, // SELECT 00:03.0
+            0x48, 0, 0, 0, 0, 0xa0, 0, 1, // IOAPIC 0
+            0x48, 0, 0, 0, 7, 0xa1, 0, 2, // HPET
+        ];
+        let t = table(&[
+            ivhd(0x10, 0x10, 0xfed8_0000, 0, &[2, 0x20, 0, 0]),
+            ivhd(0x10, 0x11, 0xfed9_0000, 0, &entries),
+        ]);
+        let ivrs = parse(&t).unwrap();
+        assert_eq!(ivrs.ioapic_source(0), Some(0xa0));
+        assert_eq!(ivrs.ioapic_source(7), None);
+        assert_eq!(ivrs.units()[1].skipped, 0);
+        // Só as interrupções do IOAPIC têm unidade: DMA dele, não.
+        assert_eq!(ivrs.interrupt_unit(0xa0), Some(1));
+        assert_eq!(ivrs.unit_for(0xa0), None);
+        assert_eq!(ivrs.interrupt_unit(0x20), Some(0));
+        assert_eq!(ivrs.interrupt_unit(0x28), None);
     }
 
     #[test]

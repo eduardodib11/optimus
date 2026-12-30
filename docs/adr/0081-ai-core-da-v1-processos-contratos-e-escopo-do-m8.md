@@ -4,6 +4,7 @@
 - Data: 2026-12-24
 - Origem: backlog do M8, T-801 (SDD v1.0, seções 4.2, 4.3, 12.1, 12.2, 12.7 e 19)
 - Relaciona-se com: ADR 0019 (separação da IA), 0020 (OPS), 0023 e 0077 (HUD Spec), 0034 (`svcmgr`), 0068 (item 7, IA sem rede), 0074 (Faixa), 0082 a 0090
+- Alterada por: ADR 0057 (item 10: a imagem A/B sai do M10; Secure Boot, TPM e chaves de verdade continuam lá)
 
 ## Contexto
 
