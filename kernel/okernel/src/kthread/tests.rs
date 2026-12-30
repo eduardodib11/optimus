@@ -135,6 +135,14 @@ pub const TESTS: &[Test] = &[
         run: tlb::kernel_sem_traducao_velha,
     },
     Test {
+        name: "smp.pcid_espaco_guardado_sem_traducao_velha",
+        run: tlb::guardado_sem_traducao_velha,
+    },
+    Test {
+        name: "smp.pcid_etiqueta_reaproveitada",
+        run: tlb::etiqueta_reaproveitada,
+    },
+    Test {
         name: "timer.mil_no_prazo",
         run: timer::mil_no_prazo,
     },
@@ -495,7 +503,7 @@ fn copias() -> Outcome {
         .as_address_space()
         .map_err(|_| "tipo")?
         .lock()
-        .root();
+        .cr3();
     // SAFETY: o espaço segue vivo (em `p`) até o CR3 voltar.
     let old = unsafe { activate(root) };
     let wrote = probe::copy_to_user(DATA_VA + 8, b"optimus");

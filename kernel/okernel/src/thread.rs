@@ -399,7 +399,7 @@ impl Thread {
         if self.state() != RunState::Inactive {
             return Err(Error::Busy);
         }
-        self.root.store(aspace.lock().root().0, Ordering::Release);
+        self.root.store(aspace.lock().cr3().0, Ordering::Release);
         self.cspace_ptr
             .store(Arc::as_ptr(&cspace).cast_mut(), Ordering::Release);
         binding.cspace = Some(cspace);

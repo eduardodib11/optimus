@@ -419,8 +419,12 @@ pub fn init(map: &[MemRegion]) {
     let global = pt.globalize_kernel_half();
     *KERNEL_PT.lock() = Some(pt);
     let pge = cpu::enable_global_pages();
+    let pcid = cpu::enable_pcid();
+    if pcid {
+        okernel::tlb::SPACE_TAGS.enable();
+    }
     info!(
-        "okernel: identidade removida; {protected} páginas do kernel só de leitura no mapa direto; {missing} entradas da metade alta criadas; {global} folhas do kernel globais (PGE {pge})"
+        "okernel: identidade removida; {protected} páginas do kernel só de leitura no mapa direto; {missing} entradas da metade alta criadas; {global} folhas do kernel globais (PGE {pge}); PCID {pcid}"
     );
     harden_cpu();
 }

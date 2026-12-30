@@ -22,7 +22,7 @@ use core::sync::atomic::{AtomicU64, Ordering, fence};
 
 use kabi::MAX_CPUS;
 use okernel::ipi::TLB;
-use okernel::tlb::{self, Flush, KERNEL_ROOT};
+use okernel::tlb::{self, Flush, KERNEL_ROOT, SPACE_TAGS};
 
 use crate::arch::x86_64::{apic, cpu, percpu};
 use crate::ktime;
@@ -37,16 +37,23 @@ const TCG_TIMEOUT_NS: u64 = 1_000_000_000;
 /// Raiz no CR3 de cada CPU ([`KERNEL_ROOT`] antes da primeira troca).
 static LOADED: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(KERNEL_ROOT) }; MAX_CPUS];
 
-/// Esta CPU vai carregar `root` no CR3: chamar antes do `mov cr3`. A troca
-/// atômica é a barreira que casa com a `fence` de quem pede.
-pub fn note_root(root: u64) {
-    if let Some(slot) = LOADED.get(percpu::cpu_id() as usize) {
-        slot.swap(root & CR3_ADDR, Ordering::SeqCst);
-    }
+/// Esta CPU vai carregar `cr3` (raiz e etiqueta): chamar antes do
+/// `mov cr3`. A troca atômica é a barreira que casa com a `fence` de quem
+/// pede. Verdadeiro se as traduções da etiqueta que ela guarda servem: a
+/// geração é lida **depois** da troca, então quem mudou o espaço ou vê esta
+/// CPU em [`LOADED`] ou já deixou a geração nova.
+pub fn note_root(cr3: u64) -> bool {
+    let me = percpu::cpu_id() as usize;
+    let Some(slot) = LOADED.get(me) else {
+        return false;
+    };
+    slot.swap(cr3 & CR3_ADDR, Ordering::SeqCst);
+    percpu::with(|p| p.seen().enter(&SPACE_TAGS, tlb::tag_of(cr3)))
 }
 
 /// Invalida aqui o que o pedido manda, se ele vale para o CR3 desta CPU.
-fn invalidate(root: u64, flush: Flush) {
+fn invalidate(cr3: u64, flush: Flush) {
+    let root = cr3 & CR3_ADDR;
     if !tlb::applies(root, cpu::read_cr3() & CR3_ADDR) {
         return;
     }
@@ -60,6 +67,9 @@ fn invalidate(root: u64, flush: Flush) {
         Flush::All if root == KERNEL_ROOT => cpu::flush_tlb_all(),
         Flush::All => cpu::flush_tlb(),
     }
+    if root != KERNEL_ROOT {
+        percpu::with(|p| p.seen().applied(&SPACE_TAGS, tlb::tag_of(cr3)));
+    }
 }
 
 /// Invalida as traduções de `flush` no espaço de raiz `root` (ou do
@@ -70,9 +80,14 @@ fn invalidate(root: u64, flush: Flush) {
 ///
 /// Se um alvo não confirmar no prazo: ele está preso com IF=0 sem passar
 /// por espera nenhuma, o que é bug do kernel.
-pub fn flush(root: u64, flush: Flush) {
-    let root = root & CR3_ADDR;
-    invalidate(root, flush);
+pub fn flush(cr3: u64, flush: Flush) {
+    let root = cr3 & CR3_ADDR;
+    // Antes de ler LOADED: a CPU que guarda a etiqueta sem a ter carregada
+    // não recebe IPI e a esvazia quando voltar a ela.
+    if tlb::tag_of(cr3) != 0 {
+        SPACE_TAGS.bump(tlb::tag_of(cr3));
+    }
+    invalidate(cr3, flush);
     let n = super::count().min(MAX_CPUS);
     if n < 2 {
         return;
@@ -93,7 +108,7 @@ pub fn flush(root: u64, flush: Flush) {
         return;
     }
     let request = percpu::mailbox().tlb_request();
-    request.post(root, flush, count);
+    request.post(cr3, flush, count);
     for c in (0..n).filter(|&c| targets[c / 64] & (1 << (c % 64)) != 0) {
         let Some(p) = super::start::percpu_of(c) else {
             request.ack();

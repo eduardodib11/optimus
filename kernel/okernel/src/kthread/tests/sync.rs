@@ -35,7 +35,7 @@ pub(super) fn read_user<const N: usize>(p: &Process, va: u64) -> Result<[u64; N]
         .as_address_space()
         .map_err(|_| "tipo")?
         .lock()
-        .root();
+        .cr3();
     let mut bytes = [0u8; 64];
     // SAFETY: o espaço segue vivo (em `p`) até o CR3 voltar.
     let old = unsafe { activate(root) };

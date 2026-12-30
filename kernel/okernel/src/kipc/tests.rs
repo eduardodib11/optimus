@@ -80,7 +80,7 @@ pub(crate) fn user_words<const N: usize>(
         .as_address_space()
         .map_err(|_| "tipo")?
         .lock()
-        .root();
+        .cr3();
     let mut bytes = [0u8; 64];
     if let Some(words) = write {
         for (chunk, w) in bytes.chunks_exact_mut(8).zip(words) {

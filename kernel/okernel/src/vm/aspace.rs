@@ -18,6 +18,7 @@ use crate::mm::PhysAddr;
 use crate::mm::paging::{ENTRIES, MapError, PageSize, PageTables, Table, TableMemory};
 use crate::platform::Platform;
 use crate::sync::SpinLock;
+use crate::tlb::SPACE_TAGS;
 
 /// `AddressSpace` compartilhado; a trava vem depois da do `CapSpace` e da
 /// do objeto na ordem da seção 6.9.
@@ -98,6 +99,8 @@ pub struct AddressSpace {
     id: u64,
     /// Regiões de objetos `LAZY` já mapeadas aqui, contando as que saíram.
     lazy_maps: u64,
+    /// Etiqueta das traduções dele na TLB (PCID; 0: nenhuma).
+    tag: u16,
     /// Objeto, tabelas vivas e a capacidade do vetor de regiões.
     charge: Charge,
     tables: PageTables<Counted>,
@@ -173,6 +176,7 @@ impl AddressSpace {
         Ok(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             lazy_maps: 0,
+            tag: SPACE_TAGS.take(),
             charge,
             tables: PageTables::new(root, mem),
             platform,
@@ -184,6 +188,12 @@ impl AddressSpace {
     #[must_use]
     pub const fn root(&self) -> PhysAddr {
         self.tables.root()
+    }
+
+    /// Valor do CR3: o PML4 e a etiqueta.
+    #[must_use]
+    pub const fn cr3(&self) -> PhysAddr {
+        PhysAddr(self.tables.root().0 | self.tag as u64)
     }
 
     /// Identidade do espaço nas listas dos objetos `LAZY`.
@@ -245,7 +255,7 @@ impl AddressSpace {
     /// 0031, item 7).
     fn flush(&self, start: u64, end: u64) {
         self.platform
-            .flush(self.root(), start, (end - start) / PAGE_SIZE);
+            .flush(self.cr3(), start, (end - start) / PAGE_SIZE);
     }
 
     /// Desmapeia o que as regiões mostram em `[start, end)`, com um
@@ -358,7 +368,7 @@ impl AddressSpace {
         if size == PageSize::Size2M {
             // Tabelas vazias de páginas de 4 KiB que já saíram daqui
             // ocupariam o lugar das folhas grandes.
-            let (platform, root) = (self.platform, self.root());
+            let (platform, root) = (self.platform, self.cr3());
             let freed = self.tables.free_empty_tables(start, end, &mut || {
                 platform.flush(root, start, len / PAGE_SIZE);
             });
@@ -451,7 +461,7 @@ impl AddressSpace {
     /// das visões normais e, com `raw_too`, também das `RAW`, e só volta
     /// depois do shootdown de cada endereço (ADR 0031, item 7).
     pub(super) fn remove(&mut self, object: &MemoryObject, page: u64, raw_too: bool) {
-        let root = self.root();
+        let root = self.cr3();
         for r in &self.regions {
             if !(r.shows(object, page, false) || raw_too && r.shows(object, page, true)) {
                 continue;
@@ -466,7 +476,7 @@ impl AddressSpace {
     /// Lê e limpa o bit de acesso da página `page` de `object` nas visões
     /// normais, com invalidação; verdadeiro se alguma a usou.
     pub(super) fn take_accessed(&mut self, object: &MemoryObject, page: u64) -> bool {
-        let root = self.root();
+        let root = self.cr3();
         let mut used = false;
         for r in &self.regions {
             if !r.shows(object, page, false) {
@@ -712,6 +722,7 @@ impl Drop for AddressSpace {
         // O escalonador nunca deixa no CR3 um espaço sem referências, então
         // não há TLB a invalidar. As regiões (e talvez os objetos) morrem
         // depois, já sem nada mapeado.
+        SPACE_TAGS.give(self.tag);
         self.tables.free_user_half();
         let root = self.root();
         self.tables.memory().free_table(root);

@@ -336,3 +336,21 @@ pub fn enable_global_pages() -> bool {
     }
     true
 }
+
+/// CR4.PCIDE: a TLB guarda traduções de vários espaços, por etiqueta.
+pub const CR4_PCIDE: u64 = 1 << 17;
+/// Bit 63 do valor gravado no CR3 com PCIDE: não esvazia a etiqueta.
+pub const CR3_KEEP: u64 = 1 << 63;
+
+/// Liga CR4.PCIDE, se a CPU tem PCID (CPUID.1:ECX[17]) e as páginas globais
+/// estão ligadas; devolve se ficou ligado.
+pub fn enable_pcid() -> bool {
+    let cr4 = read_cr4();
+    if cpuid(1, 0).ecx & (1 << 17) == 0 || cr4 & CR4_PGE == 0 || read_cr3() & 0xfff != 0 {
+        return false;
+    }
+    // SAFETY: a CPU anuncia o recurso, está em modo longo e o CR3 tem a
+    // etiqueta 0, como a ligação exige.
+    unsafe { write_cr4(cr4 | CR4_PCIDE) };
+    true
+}
