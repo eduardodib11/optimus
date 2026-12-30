@@ -80,7 +80,7 @@ const CALMA: Duration = Duration::from_secs(20);
 /// Os manifestos deste bootfs: os do cenário de ponta a ponta, com o dublê que
 /// reinicia e o `vigia` do caos.
 pub(super) fn manifests(inputs: &mut Vec<PathBuf>, bootfs: Bootfs) {
-    if bootfs != Bootfs::CaosIa {
+    if !matches!(bootfs, Bootfs::CaosIa | Bootfs::Guardado) {
         return;
     }
     ponta::manifests(inputs, Bootfs::Ponta);

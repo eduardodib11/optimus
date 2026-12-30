@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use cockpit::fontes::Fonte;
 use cockpit::formulario::pergunta_do_assistente;
+use cockpit::guardado::{Guardado, MAX_DADOS, MAX_SPEC, Painel};
 use cockpit::modo::{Cockpit, Modo};
 use ohud::token::{self, Snapshot};
 use oidl_rt::Reader;
@@ -22,8 +23,6 @@ use crate::hud_servidor::{self, Contexto, Hud, HudError, ID_FEED, ID_HUD};
 const MARCA_DE_FORA: &str = "conteúdo de fora";
 /// Onde o objeto do cliente fica mapeado enquanto é copiado.
 const SPEC_VA: u64 = 0x33_0000_0000;
-/// Maior spec (ADR 0077, item 3).
-const MAX_SPEC: usize = 64 * 1024;
 /// Corpo do maior pedido: o `id` de `fechar`, com folga.
 const PEDIDO: usize = 320;
 /// Memória de todos os tokens guardados (a cota do `cockpit` é de 12 MiB).
@@ -50,6 +49,8 @@ struct Pendente {
     nome: String,
     dados: Option<Snapshot>,
     feed: Option<Endpoint>,
+    /// O token como veio, para guardar com o painel (T-919).
+    bruto: Option<Vec<u8>>,
 }
 
 /// Um `fluxo` de uma spec viva.
@@ -69,6 +70,10 @@ pub struct Servidor {
     dono: u64,
     pendentes: Vec<Pendente>,
     fluxos: Vec<Fluxo>,
+    /// As specs vivas como vieram.
+    originais: Vec<Painel>,
+    /// Numera as entregas, para saber quando gravar de novo.
+    versao: u32,
 }
 
 struct Atende<'a> {
@@ -76,6 +81,8 @@ struct Atende<'a> {
     dono: &'a mut u64,
     pendentes: &'a mut Vec<Pendente>,
     fluxos: &'a mut Vec<Fluxo>,
+    originais: &'a mut Vec<Painel>,
+    versao: &'a mut u32,
     /// A capability de `fluxo` que fica guardada.
     guardada: Option<u64>,
     mudou: bool,
@@ -132,13 +139,13 @@ impl Hud for Atende<'_> {
     ) -> Result<(), HudError> {
         let bytes = copiar(dados, len, token::MAX_SNAPSHOT).ok_or(HudError::BadToken)?;
         let dados = token::decode(&bytes).map_err(|_| HudError::BadToken)?;
-        drop(bytes);
         self.guardar(
             ctx,
             Pendente {
                 nome: String::from(nome),
                 dados: Some(dados),
                 feed: None,
+                bruto: Some(bytes).filter(|b| b.len() <= MAX_DADOS),
             },
         )
     }
@@ -160,6 +167,7 @@ impl Hud for Atende<'_> {
                 nome: String::from(nome),
                 dados: None,
                 feed: Some(Endpoint(ep)),
+                bruto: None,
             },
         )
     }
@@ -194,7 +202,19 @@ impl Hud for Atende<'_> {
         self.cockpit.mostrar(spec);
         self.fluxos.retain(|x| x.spec != id);
         self.esquecer();
-        for p in citados {
+        *self.versao += 1;
+        let mut original = Painel {
+            id: id.clone(),
+            spec: texto,
+            dados: Vec::new(),
+            versao: *self.versao,
+        };
+        let mut resta = MAX_DADOS;
+        for mut p in citados {
+            if let Some(b) = p.bruto.take().filter(|b| b.len() <= resta) {
+                resta -= b.len();
+                original.dados.push((p.nome.clone(), b));
+            }
             self.cockpit.fontes.push(Fonte {
                 spec: id.clone(),
                 nome: p.nome.clone(),
@@ -211,6 +231,10 @@ impl Hud for Atende<'_> {
                 });
             }
         }
+        let specs = &self.cockpit.specs;
+        self.originais
+            .retain(|o| o.id != id && specs.iter().any(|s| s.id == o.id));
+        self.originais.push(original);
         self.mudou = true;
         Ok(())
     }
@@ -273,7 +297,41 @@ impl Servidor {
             dono: 0,
             pendentes: Vec::new(),
             fluxos: Vec::new(),
+            originais: Vec::new(),
+            versao: 0,
         })
+    }
+
+    /// O que há a guardar agora.
+    pub fn a_guardar(&self, cockpit: &Cockpit) -> Guardado {
+        let paineis = cockpit.fixados.iter();
+        Guardado {
+            reduzido: cockpit.movimento.reduzido,
+            atalhos: cockpit.atalhos.clone(),
+            paineis: paineis
+                .filter_map(|id| self.originais.iter().find(|o| o.id == *id))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Se [`Servidor::a_guardar`] difere de `g`, sem copiar as specs.
+    pub fn mudou_desde(&self, cockpit: &Cockpit, g: &Guardado) -> bool {
+        let agora = cockpit.fixados.iter().filter_map(|id| {
+            let o = self.originais.iter().find(|o| o.id == *id)?;
+            Some((&o.id, o.versao))
+        });
+        cockpit.movimento.reduzido != g.reduzido
+            || cockpit.atalhos != g.atalhos
+            || !agora.eq(g.paineis.iter().map(|p| (&p.id, p.versao)))
+    }
+
+    /// Os painéis que voltaram do disco.
+    pub fn repor(&mut self, paineis: Vec<Painel>) {
+        for p in paineis {
+            self.originais.retain(|o| o.id != p.id);
+            self.originais.push(p);
+        }
     }
 
     /// Lê os fluxos das specs na tela, um por segundo cada: a da Tarefa e, na
@@ -356,6 +414,8 @@ impl Servidor {
             dono: &mut self.dono,
             pendentes: &mut self.pendentes,
             fluxos: &mut self.fluxos,
+            originais: &mut self.originais,
+            versao: &mut self.versao,
             guardada: None,
             mudou: false,
         };

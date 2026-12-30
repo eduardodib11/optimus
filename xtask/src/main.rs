@@ -30,6 +30,7 @@ mod conversa;
 mod converter;
 mod cotas;
 mod fs_suite;
+mod guardado;
 mod memoria;
 mod metas;
 mod modelos;
@@ -401,6 +402,8 @@ enum Bootfs {
     Ponta,
     /// Caos do AI Core (T-862): como `Ponta`, com o `vigia-caos`.
     CaosIa,
+    /// Queda do `cockpit` (T-919): a imagem do `CaosIa`.
+    Guardado,
     /// Os ataques contra a IA (T-863): como `Ponta`, com outro roteiro e o
     /// `invasor`.
     Ataque,
@@ -411,7 +414,12 @@ impl Bootfs {
     const fn de_sempre(self) -> bool {
         matches!(
             self,
-            Self::Default | Self::Cockpit | Self::Ponta | Self::CaosIa | Self::Ataque
+            Self::Default
+                | Self::Cockpit
+                | Self::Ponta
+                | Self::CaosIa
+                | Self::Guardado
+                | Self::Ataque
         )
     }
 
@@ -512,7 +520,7 @@ impl Bootfs {
             Self::Arquivos => (&["polcli"], &[]),
             // Os manifestos entram por `manifests`.
             Self::Web => (&["fetchd", "fetch-teste"], &[]),
-            Self::CaosIa => (
+            Self::CaosIa | Self::Guardado => (
                 &[
                     "cockpit",
                     "ai-router",
@@ -710,8 +718,8 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "ponta" | "caos-ia" | "ataque" | "all" | "ci-nucleo" | "ci-virtio"
-            | "ci-ia" | "ci-disco" => {
+            | "ai" | "ponta" | "caos-ia" | "guardado" | "ataque" | "all" | "ci-nucleo"
+            | "ci-virtio" | "ci-ia" | "ci-disco" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -2702,6 +2710,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
         _ => &ponta::PASSOS,
     });
     let mut caos_ia_walk = caos_ia::Walk::default();
+    let mut guardado_walk = guardado::Walk::default();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let (wall_rtc, reader) = spawn_reader(stdout, tx, monitor.clone());
@@ -2771,6 +2780,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
             }
             Bootfs::Ponta | Bootfs::Ataque => ponta_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::CaosIa => caos_ia_walk.step(&monitor, &raw, &mut gpu_shot),
+            Bootfs::Guardado => guardado_walk.step(&monitor, &raw, &mut gpu_shot),
             Bootfs::Trusted => {
                 shoot_trusted(&monitor, &raw, &mut gpu_shot);
                 if gpu_shot.is_some() {
@@ -2789,6 +2799,7 @@ fn boot_scenario(opts: &Options, sc: &Scenario) -> Result<String> {
                 | Bootfs::Web
                 | Bootfs::Ponta
                 | Bootfs::CaosIa
+                | Bootfs::Guardado
                 | Bootfs::Ataque
         );
         let shot_missing = (waits_shot && gpu_shot.is_none())
@@ -5022,6 +5033,9 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "caos-ia" | "ai") {
         caos_ia::scenario(opts)?;
+    }
+    if matches!(opts.suite.as_str(), "guardado" | "ai") {
+        guardado::scenario(opts)?;
     }
     if opts.suite == "ataque" {
         ataque::scenario(opts)?;

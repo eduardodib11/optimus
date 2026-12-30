@@ -56,6 +56,8 @@ pub struct Movimento {
     pub atividade: Atividade,
     /// Redução de movimento (acessibilidade).
     pub reduzido: bool,
+    /// O usuário já ligou ou desligou a redução: o guardado não a troca.
+    pub escolhido: bool,
     /// Há pedido aberto na Faixa de Confiança.
     pub pedido_aberto: bool,
     /// Quanto o movimento já andou, em ms, dentro do ciclo.
