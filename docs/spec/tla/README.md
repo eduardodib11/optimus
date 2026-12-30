@@ -1,7 +1,7 @@
-# Especificações TLA+ do okernel (T-008)
+# Especificações TLA+ do Optimus OS (T-008)
 
-Modelos iniciais de capabilities e IPC do Optimus OS, conforme o SDD v1.0
-(§6.2, §6.7, §14.2) e as ADRs 0001 e 0007.
+Modelos de capabilities e IPC do okernel, conforme o SDD v1.0 (§6.2, §6.7,
+§14.2) e as ADRs 0001 e 0007, e da troca de slot da imagem A/B (ADR 0057).
 
 ## CapRevoke.tla
 
@@ -88,7 +88,69 @@ N = 4 foi descartado nas configs de CPUs: com cache por CPU, `CapRevoke` com
 1 CPU passou de 6,7 milhões de estados sem terminar. N = 3 cobre os mesmos
 casos de revogação concorrente.
 
-## Fora do escopo
+## ImagemAB.tla (T-550, ADR 0057)
+
+Troca de slot da imagem A/B com corte de energia em qualquer passo. Três
+atores: o `optboot`, dono da variável UEFI; o `updated`, que instala, confirma
+e pede a troca pela partição `boot`; e o disco, com cache de escrita. Até o
+flush, um corte deixa cada bloco sujo com o valor velho, o novo ou lixo, em
+qualquer combinação. O número de boots e de cortes não tem limite.
+
+| Do aceite | No modelo |
+|---|---|
+| o slot em uso nunca é escrito | `SlotEmUsoIntacto` |
+| há sempre um slot que parte se havia um confirmado | `HaSlotQueParte`, com `ConfereInteiro` e `SoConfirmaBoa` |
+| o contador nunca desce | `ContadorNuncaDesce`, com `ContadorRespeitado` (nada abaixo dele parte, nem o resgate) |
+| a imagem ruim volta sozinha | `SempreVolta`: se a energia para de cair, um sistema confirmado volta ao ar |
+
+O `ImagemABAtaque.cfg` deixa alguém gravar no disco com a máquina desligada.
+Ele pode tirar a máquina do ar, mas não baixar o contador nem fazer partir
+imagem sem assinatura.
+
+**Resultados (TLC, TLA+ tools 1.8.0, uma thread):**
+
+| Config | Estados distintos | Resultado |
+|---|---|---|
+| ImagemAB.cfg (volta entre versões de mesmo contador) | 869.622 | sem erro (≈ 1 min 42 s) |
+| ImagemAB2.cfg (versão que sobe o contador) | 349.094 | sem erro (≈ 39 s) |
+| ImagemABAtaque.cfg (disco adulterado, só segurança) | 3.524.745 | sem erro (≈ 6 min 38 s) |
+
+**Mutações.** `./mutacoes.sh /caminho/tla2tools.jar` liga um defeito de cada
+vez e falha se o TLC não acusar a propriedade esperada (≈ 20 s com 4 CPUs).
+Confere também que o modelo alcança o resgate, a volta, a confirmação em `B` e
+a subida do contador.
+
+### O que o modelo exige do código
+
+A ADR não diz estes pontos, ou os deixa subentendidos. Sem cada um deles o TLC
+acha um contraexemplo. Entre parênteses, a mutação que o mostra.
+
+1. **Flush logo depois de apagar o bloco 0** (`semBarreira`; T-557). Sem ele, o
+   manifesto velho pode sobreviver a um corte com o volume já trocado. O
+   `optboot` aceita o slot, porque não confere o volume.
+2. **O recado é inteiro e leva sempre o número do boot** (`recadoNaoAcumula`,
+   `recadoSemNumero`; T-554 e T-557). O `optboot` lê só o registro mais novo.
+   O pedido de troca precisa repetir "este boot deu certo", senão apaga a
+   confirmação. Sem o número, um recado velho confirma uma imagem que não sobe.
+3. **O `optboot` trata a confirmação antes da troca** (`trocaAntesDeConfirmar`;
+   T-554). Na ordem contrária, a imagem nova é dada como confirmada sem rodar.
+4. **A confirmação só vale depois do flush** (`confirmaSemFlush`; T-557). Só
+   então o kernel é avisado e uma instalação pode começar.
+5. **O `optboot` só aceita a confirmação se o slot ainda confere**
+   (`confirmaSemConferir`; T-554). Senão um manifesto sem assinatura sobe o
+   contador e trava a máquina de vez.
+6. **O contador vale também para o resgate** (`resgateSemContador`; T-554).
+7. **No resgate dá para tentar de novo o mesmo slot** (`resgateSoOutro`; T-561).
+   Com `B` ainda vazio, três quedas de energia seguidas levam ao resgate, e
+   "voltar ao outro slot" não tem para onde ir.
+
+Suposições: `SetVariable` é atômica, como a UEFI promete, e o `optboot` grava a
+variável antes de passar o controle ao kernel. Fora do modelo: apagar a memória
+do firmware (M10, TPM), versão mínima do `optboot`, defeito que aparece depois
+da confirmação, disco que mente sobre o flush e troca pedida antes da
+confirmação.
+
+## Fora do escopo (CapRevoke e Ipc)
 
 Badges, tipos de objeto, contagem de referências e cota (ADR 0006), vários
 endpoints e processos, prazos/`TimedOut`, cancelamento, `PeerClosed`,

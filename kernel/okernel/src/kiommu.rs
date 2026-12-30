@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr;
 
+use kabi::Error;
 use okernel::acpi::{dmar, ivrs};
 use okernel::dma::amdvi::AmdVi;
 use okernel::dma::vtd::{Fault, Hw, VtD};
@@ -30,14 +31,23 @@ enum Unit {
 
 static UNIT: SpinLock<Option<Unit>> = SpinLock::with_class(LockClass::Diagnostic, None);
 
-/// `source-id` de cada IOAPIC, pelo id, como a DMAR os lista (0xffff: não
-/// listado).
+/// `source-id` de cada IOAPIC, pelo id, como a DMAR ou a IVRS os lista
+/// (`0xffff_ffff`: não listado).
 static IOAPIC_SOURCES: [core::sync::atomic::AtomicU32; 256] =
     [const { core::sync::atomic::AtomicU32::new(0xffff_ffff) }; 256];
 
+/// Guarda o `source-id` de cada IOAPIC que a tabela lista.
+fn set_ioapic_sources(source: impl Fn(u8) -> Option<u16>) {
+    for (id, slot) in (0u8..=255).zip(&IOAPIC_SOURCES) {
+        if let Some(sid) = source(id) {
+            slot.store(u32::from(sid), core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// `source-id` do IOAPIC `id` para o remapeamento de interrupções (ADR
 /// 0049, item 7).
-pub fn ioapic_source(id: u8) -> Option<u16> {
+fn ioapic_source(id: u8) -> Option<u16> {
     let v = IOAPIC_SOURCES[usize::from(id)].load(core::sync::atomic::Ordering::Relaxed);
     u16::try_from(v).ok()
 }
@@ -135,11 +145,7 @@ pub fn init() {
             return;
         };
         let units = table.units().len();
-        for (id, slot) in (0u8..=255).zip(&IOAPIC_SOURCES) {
-            if let Some(sid) = table.ioapic_source(id) {
-                slot.store(u32::from(sid), core::sync::atomic::Ordering::Relaxed);
-            }
-        }
+        set_ioapic_sources(|id| table.ioapic_source(id));
         let Some(vtd) = VtD::new(Box::new(regs), table) else {
             warn!("okernel: VT-d sem formato de tabela aceito ({units} unidades)");
             return;
@@ -166,6 +172,7 @@ pub fn init() {
         let Some(regs) = map_units(table.units().iter().map(|u| u.base), 3) else {
             return;
         };
+        set_ioapic_sources(|id| table.ioapic_source(id));
         let Some(amd) = AmdVi::new(Box::new(regs), table) else {
             warn!("okernel: AMD-Vi sem memória para as tabelas");
             return;
@@ -174,6 +181,11 @@ pub fn init() {
         *UNIT.lock() = Some(Unit::Amd(amd));
         okernel::dma::install(amd);
         info!("okernel: AMD-Vi ligado: {} unidade(s)", amd.units());
+        if amd.remapping() {
+            info!("okernel: remapeamento de interrupções ligado");
+        } else {
+            warn!("okernel: IVRS sem IOAPIC: AMD-Vi sem remapeamento de interrupções");
+        }
         // Faltas por interrupção (ADR 0055, item 1): a MSI de cada função
         // da IOMMU, pela ECAM, vai ao BSP. Sem ela o kernel continua
         // tickless e não lê o log por prazo (item 4).
@@ -195,8 +207,8 @@ pub fn init() {
 /// Programa a MSI da função `bdf` da IOMMU AMD (ADR 0055, item 1), pelo
 /// espaço de configuração dela na ECAM em `ecam`: destino `dest`, vetor
 /// [`IOMMU_FAULT_VECTOR`](crate::arch::x86_64::apic::IOMMU_FAULT_VECTOR),
-/// fixo e por borda. Sem remapeamento no AMD-Vi, a mensagem vai direta (item
-/// 5). `false` se a função não tem MSI ou a página não mapeou.
+/// fixo e por borda. A IOMMU não remapeia as próprias interrupções: a
+/// mensagem vai direta (item 5). `false` se a função não tem MSI ou a página não mapeou.
 #[allow(
     clippy::cast_possible_truncation,
     reason = "deslocamentos de capability têm 8 bits"
@@ -263,22 +275,56 @@ pub fn kind() -> Option<&'static str> {
     })
 }
 
-/// Entrada de remapeamento do vetor `vector` de MSI (ADR 0044, item 6):
-/// o endereço remapeável que `source` escreve (dado 0). `None` sem
-/// remapeamento (AMD-Vi ainda não remapeia).
-pub fn remap_msi(vector: u8, dest: u8, source: Option<u16>) -> Option<u64> {
-    // A trava de `UNIT` sai antes: a IRT fica sob a trava do backend.
-    let unit = (*UNIT.lock())?;
+/// Entrada de remapeamento do vetor `vector` de MSI (ADR 0044, item 6): o
+/// endereço e o dado que `source` escreve. `None` sem remapeamento.
+///
+/// # Errors
+///
+/// Os de [`AmdVi::remap`]: a tabela do AMD-Vi é por dispositivo.
+pub fn remap_msi(vector: u8, dest: u8, source: Option<u16>) -> Result<Option<(u64, u64)>, Error> {
+    // A trava de `UNIT` sai antes: a tabela fica sob a trava do backend.
+    let unit = *UNIT.lock();
     match unit {
-        Unit::Vtd(v) => v.remap(vector, dest, source),
-        Unit::Amd(_) => None,
+        Some(Unit::Vtd(v)) => Ok(v.remap(vector, dest, source).map(|address| (address, 0))),
+        Some(Unit::Amd(a)) if a.remapping() => a.remap(vector, dest, source).map(Some),
+        _ => Ok(None),
     }
+}
+
+/// Metade alta da entrada do IOAPIC de id `id` no formato remapeável do
+/// VT-d: bit 48 e o índice a partir do 49.
+const REMAPPABLE: u32 = 1 << 16;
+
+/// Entrada de remapeamento do vetor `vector` para o IOAPIC de id `id` (ADR
+/// 0049, item 7): a metade alta da entrada de redirecionamento, que leva o
+/// vetor na metade baixa. `None` sem remapeamento.
+///
+/// # Errors
+///
+/// [`Error::NotSupported`] sem o `source-id` do IOAPIC na DMAR ou na IVRS;
+/// os de [`remap_msi`].
+pub fn remap_ioapic(id: u8, vector: u8, dest: u8) -> Result<Option<u32>, Error> {
+    if !remap_msi_on() {
+        return Ok(None);
+    }
+    let source = ioapic_source(id).ok_or(Error::NotSupported)?;
+    remap_msi(vector, dest, Some(source))?;
+    let unit = *UNIT.lock();
+    Ok(Some(match unit {
+        Some(Unit::Vtd(_)) => REMAPPABLE | u32::from(vector) << 17,
+        // No AMD-Vi o índice é o vetor da metade baixa.
+        _ => u32::from(dest) << 24,
+    }))
 }
 
 /// O remapeamento de interrupções está ligado.
 pub fn remap_msi_on() -> bool {
     let unit = *UNIT.lock();
-    matches!(unit, Some(Unit::Vtd(v)) if v.remapping())
+    match unit {
+        Some(Unit::Vtd(v)) => v.remapping(),
+        Some(Unit::Amd(a)) => a.remapping(),
+        None => false,
+    }
 }
 
 /// Faltas lidas pelo tratador da interrupção, para o aceite (ADR 0055,
