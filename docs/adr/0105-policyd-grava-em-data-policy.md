@@ -1,6 +1,6 @@
 # ADR 0105: o `policyd` grava em `/data/policy` depois da confirmação na Faixa
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-30)
 - Data: 2026-12-30
 - Origem: T-917; pendência da T-883
 - Relaciona-se com: ADR 0086 (item 6), 0090 (item 5), 0099 (item 1)
