@@ -16,6 +16,8 @@
 //! [`AmdVi::faults`], que limpa `EventLogInt` e, no transbordo, religa o
 //! log vazio.
 //!
+//! O remapeamento de interrupções fica em [`ir`].
+//!
 //! Entradas não presentes não são zeradas: levam [`ABSENT`], com `PR` = 0,
 //! que o hardware trata como ausente do mesmo jeito. O `amd-iommu` do QEMU
 //! (8.2 a 10.1) para a tradução sem registrar evento quando lê uma entrada
@@ -37,6 +39,8 @@ use super::vtd::{Fault, Hw};
 use crate::acpi::ivrs::Ivrs;
 use crate::mm::PhysAddr;
 use crate::sync::{LockClass, SpinLock};
+
+mod ir;
 
 pub(crate) const DEV_TAB: usize = 0x0000;
 pub(crate) const CMD_BUF: usize = 0x0008;
@@ -113,6 +117,8 @@ struct Inner {
     units: Vec<Unit>,
     domains: Vec<Option<Domain>>,
     ivrs: Ivrs,
+    /// Remapeamento de interrupções: o dono de cada vetor; `None` desligado.
+    owners: Option<ir::Owners>,
 }
 
 /// As IOMMUs da AMD da máquina.
@@ -256,11 +262,13 @@ impl AmdVi {
                 seq: 0,
             });
         }
+        let owners = ivrs.lists_ioapic().then(|| Box::new([None; 256]));
         let mut inner = Inner {
             hw,
             units,
             domains: Vec::new(),
             ivrs,
+            owners,
         };
         for u in 0..n {
             let (dev_table, cmd, events) = {
@@ -268,11 +276,13 @@ impl AmdVi {
                 (unit.dev_table, unit.cmd, unit.events)
             };
             let blocked = blocked(&inner.units[u]);
+            let interrupts = inner.owners.as_ref().map_or(0, |_| ir::BLOCKED);
             let hw = &mut *inner.hw;
             for page in 0..1u64 << DEV_TAB_ORDER {
                 let t = hw.table(PhysAddr(dev_table.0 + page * 4096));
                 for e in (0..512).step_by(4) {
                     t[e] = blocked;
+                    t[e + 2] = interrupts;
                 }
             }
             hw.write64(u, CONTROL, 0);
@@ -295,6 +305,31 @@ impl AmdVi {
     #[must_use]
     pub fn units(&self) -> usize {
         self.inner.lock().units.len()
+    }
+
+    /// O remapeamento de interrupções está ligado.
+    #[must_use]
+    pub fn remapping(&self) -> bool {
+        self.inner.lock().owners.is_some()
+    }
+
+    /// Programa a entrada do vetor `vector` (entrega ao APIC `dest`) na
+    /// tabela de `source`, que passa a ser o único que o dispara, e devolve
+    /// o endereço e o dado da MSI.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotSupported`] sem remapeamento ou sem `source`;
+    /// [`Error::InvalidArgument`] se nenhuma unidade cobre `source`;
+    /// [`Error::QuotaExceeded`] sem memória para a tabela.
+    pub fn remap(&self, vector: u8, dest: u8, source: Option<u16>) -> Result<(u64, u64), Error> {
+        let mut i = self.inner.lock();
+        let bdf = source
+            .filter(|_| i.owners.is_some())
+            .ok_or(Error::NotSupported)?;
+        i.route(vector, dest, bdf)?;
+        let address = 0xfee0_0000 | u64::from(dest) << 12;
+        Ok((address, u64::from(vector)))
     }
 
     /// BDF da função PCI de cada unidade, para o kernel programar a MSI

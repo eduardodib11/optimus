@@ -1833,6 +1833,7 @@ const IOMMU_SCENARIO: Scenario = Scenario {
         "PÂNICO",
         "sem edu ou sem IOMMU",
         "sem edu;",
+        "ktest: sem remapeamento",
     ],
     ..KERNEL_SCENARIO
 };
@@ -1919,6 +1920,7 @@ const AMD_DRIVER_SCENARIO: Scenario = Scenario {
     name: "devmgr contém e reinicia o drvteste com AMD-Vi",
     markers: &[
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "1234:11e8 1 BARs: drvteste",
         "svcmgr: drvteste em Running",
         "drvteste: DMA e MSI pelo edu ok",
@@ -2250,6 +2252,7 @@ const AMD_RNG_SCENARIO: Scenario = Scenario {
     name: "virtio-rng com AMD-Vi, sem falta de DMA",
     markers: &[
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "virtio-rng: bytes do dispositivo variam",
         KEYD_VIRTIO,
         "keyd: gerador semeado",
@@ -2357,6 +2360,7 @@ const AMD_IOMMU_SCENARIO: Scenario = Scenario {
     markers: &[
         KTEST_START,
         "okernel: AMD-Vi ligado: 1 unidade(s)",
+        "okernel: remapeamento de interrupções ligado",
         "okernel: falta de DMA: dev=00:",
         "ktest: AMD-Vi: ",
         KTEST_END,
@@ -2367,6 +2371,7 @@ const AMD_IOMMU_SCENARIO: Scenario = Scenario {
         "PÂNICO",
         "sem edu ou sem IOMMU",
         "sem edu;",
+        "ktest: sem remapeamento",
         "AMD-Vi sem interrupção de falta",
     ],
     ..KERNEL_SCENARIO
