@@ -109,3 +109,7 @@ Hoje não existem `policyd`, `auditd`, `optfs` como serviço, nem provedor de es
 - **Item 6:** com um pedido em curso, Esc na Conversa ou na Tarefa o cancela. Se o `FIM` não vier, um segundo Esc larga o pedido, e o `cockpit` troca o anel para o resto dele não aparecer no seguinte.
 - **Item 8:** o cartão `ai-exec` ("Assistente reiniciado") encerra o pedido em curso na Conversa.
 - O `cockpit` só envia ao roteador a resposta de um `ask_user` (spec `pergunta-*`): o `ai-exec` recusaria qualquer outro formulário.
+
+## Notas de implementação (T-912, plano completado, 2026-12-30)
+
+- **Item 5:** o `ai-planner` completa o plano aceito que termina numa leitura (`files.list`, `files.search`, `files.read`, `memory.list`, `memory.search`, `calc.eval`, `status.get`, `web.fetch`) com o `ui.show` do resultado; no `web.fetch`, lê antes o arquivo que a busca gravou. O modelo pequeno costuma esquecer esse passo, e o usuário lia só "Concluído". Só entram leituras e o `ui.show`, e o plano completado passa pelo `ai-exec` e pela política como qualquer outro. Um plano pronto do roteador não passa por isto.

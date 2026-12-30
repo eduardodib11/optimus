@@ -17,6 +17,7 @@
 extern crate alloc;
 
 pub mod ciclo;
+mod completa;
 pub mod gramatica;
 pub mod montagem;
 pub mod prefixo;

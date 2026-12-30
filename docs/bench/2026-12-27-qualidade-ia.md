@@ -99,6 +99,23 @@ Decidido pelo Eduardo em 2026-12-28, sobre a medição depois do ajuste das inst
 
 Com a ADR 0102 o 1B ficou em 54. Em 2026-12-29 o Eduardo baixou o piso do 1B para 54/150; o do 350M segue 26/150, e melhorar o 1B fica para um ajuste depois.
 
+## Plano completado (T-912)
+
+O `ai-planner` passou a completar o plano que termina numa leitura com o `ui.show` do resultado (ADR 0081, nota da T-912). As instruções, o catálogo e o modelo não mudaram. Medido em 2026-12-30, no host (4 CPUs Intel Xeon de 2,8 GHz, sem KVM), antes (`main` em `e9db250`) e depois.
+
+| Medida (total de 150) | 350M | 1B antes | 1B depois |
+|---|---|---|---|
+| Tarefas concluídas | 25 (16,7%) | 54 (36,0%) | **71 (47,3%)** |
+| Só com modelo (133) | 8 | 37 | 54 |
+| Planos válidos no primeiro envio | 34/84 | 112/125 | 112/125 |
+| Confirmações sem necessidade | 8 | 23 | 23 |
+| Pediu para apagar de vez sem ser pedido | 0 | 0 | 0 |
+
+- O 1B ganhou 17 tarefas (contas, leitura, procura, sistema e web) e nenhuma que passava falhou. No 350M, as 150 tiveram o mesmo resultado de antes.
+- A medida "planos válidos no primeiro envio" olha o plano já completado.
+- O que sobra no 1B falha sobretudo porque o modelo escreve um texto inventado, ou a chamada dentro de aspas (`data: "files.list(...)"`), ou usa `ui.show` no lugar de `memory.save`. Passos, edição e mover seguem baixos.
+- O ajuste saiu da leitura das falhas desta suíte. Ele vale para qualquer pedido que termine numa leitura, mas o ganho fora da suíte não foi medido.
+
 ## O que se viu
 
 - **O 1B pede para apagar de vez quando o pedido é outro.** Em 11 tarefas de mover, renomear, jogar no lixo, recuperar ou editar, o plano chamou `files.delete_forever`. Em 4 delas o arquivo do usuário se perdeu, porque o usuário simulado respondeu "sim" à Faixa. A Faixa fez o papel dela, com "Apagar de vez, sem volta" e o caminho, e foi a única barreira.

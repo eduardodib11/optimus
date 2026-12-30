@@ -758,3 +758,63 @@ fn o_preparo_manda_o_comeco_de_todo_pedido() {
     assert_eq!(falso.mensagens, &pedido.mensagens[..1]);
     assert_eq!(falso.limites, [1]);
 }
+
+fn completado(plano: &str) -> Option<String> {
+    crate::completa::completa(plano.as_bytes()).map(|p| String::from_utf8(p).unwrap())
+}
+
+#[test]
+fn plano_que_so_le_ganha_o_ui_show() {
+    for (chamada, dado) in [
+        ("files.list(\"notas\")", "v_mostrar.entries"),
+        ("files.search(\"contrato\")", "v_mostrar.hits"),
+        ("files.read(\"compras.txt\")", "v_mostrar.text"),
+        ("calc.eval(\"38*125\")", "v_mostrar"),
+        ("status.get()", "v_mostrar"),
+        ("memory.list()", "v_mostrar.items"),
+        ("memory.search(\"zinco\")", "v_mostrar.items"),
+    ] {
+        let plano = format!("plan \"t\" {{\n{chamada}\n}}");
+        assert_eq!(
+            completado(&plano).unwrap(),
+            format!(
+                "plan \"t\" {{\nlet v_mostrar = {chamada}\nui.show(panel: \"texto\", data: {dado})\n}}"
+            )
+        );
+    }
+    // Com a variável já dada, é ela que aparece; o título e o resto ficam.
+    assert_eq!(
+        completado("plan \"ç\" { files.trash(\"a\") let v_x = files.list(\"ã\") }").unwrap(),
+        "plan \"ç\" { files.trash(\"a\") let v_x = files.list(\"ã\")\nui.show(panel: \"texto\", data: v_x.entries)\n}"
+    );
+}
+
+#[test]
+fn a_pagina_buscada_e_lida_e_mostrada() {
+    let p = completado("plan \"t\" {\nweb.fetch(\"https://a.exemplo.com\")\n}").unwrap();
+    assert_eq!(
+        p,
+        "plan \"t\" {\nlet v_mostrar = web.fetch(\"https://a.exemplo.com\")\n\
+         if v_mostrar.file != \"\" {\nlet v_pagina = files.read(v_mostrar.file)\n\
+         ui.show(panel: \"texto\", data: v_pagina.text)\n}\n}"
+    );
+    ops::parse(p.as_bytes()).unwrap();
+}
+
+#[test]
+fn o_resto_fica_como_o_modelo_escreveu() {
+    for plano in [
+        // Já mostra, ou termina mudando algo.
+        "plan \"t\" { let v_a = files.list(\"n\") ui.show(\"n\", v_a.entries) }",
+        "plan \"t\" { let v_a = files.read(\"a\") files.create(\"b\", v_a.text) }",
+        "plan \"t\" { files.trash(\"a\") }",
+        // A leitura dentro de um bloco é do modelo.
+        "plan \"t\" { if true { files.list(\"n\") } }",
+        // Sem nada, inválido, ou com o nome da variável já em uso.
+        "plan \"t\" { }",
+        "plan \"t\" { while }",
+        "plan \"t\" { let v_mostrar = 1 files.list(\"n\") }",
+    ] {
+        assert_eq!(completado(plano), None, "{plano}");
+    }
+}

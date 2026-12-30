@@ -12,9 +12,8 @@ use alloc::vec::Vec;
 use oai::anel::{Confianca, FIM, Fim, Forma, Motivo, PLANO, TEXTO};
 use oai::servidor::{AiError, Papel};
 
-use crate::gramatica;
 use crate::montagem::{Montagem, corta};
-use crate::prefixo;
+use crate::{completa, gramatica, prefixo};
 
 /// Maior texto de um `acrescentar` (`string<3968>`).
 const MENSAGEM: usize = 3968;
@@ -339,7 +338,9 @@ impl Geracao {
     }
 
     fn entrega<S: Saida>(&self, s: &mut S, p: &Plano) {
-        let coube = p.texto.chunks(PEDACO).all(|c| s.grava(PLANO, c));
+        let completo = completa::completa(&p.texto);
+        let texto = completo.as_deref().unwrap_or(&p.texto);
+        let coube = texto.chunks(PEDACO).all(|c| s.grava(PLANO, c));
         let motivo = if coube { Motivo::Fim } else { Motivo::Falha };
         self.fim(s, motivo, Forma::Plano, p.confianca);
     }
