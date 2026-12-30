@@ -28,7 +28,7 @@ cargo xtask bench-cockpit # custo por modo e memória do Cockpit (T-743); base e
 cargo xtask bench-ai --profile lite  # tokens/s, primeiro token e memória da IA com o modelo real (T-866); medio usa o 1B, basic o 3B
 cargo xtask perfil   # uma volta de IPC e uma de troca, instrução a instrução (gdb com Python); relatório em docs/bench
 cargo xtask check    # fmt, clippy e allowlist de unsafe
-cargo xtask kani     # provas Kani das capabilities (exige o Kani no host)
+cargo xtask kani     # provas Kani das capabilities (exige o Kani no host; roda no CI em PR que muda cap/)
 ```
 
 Se o OVMF não estiver num caminho conhecido, aponte `OVMF_CODE` e `OVMF_VARS`

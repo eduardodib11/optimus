@@ -1,7 +1,8 @@
 //! Provas Kani de que direitos nunca aumentam (T-204).
 //!
 //! Rodam com `cargo xtask kani` (Kani instalado no host: `cargo install
-//! --locked kani-verifier && cargo kani setup`). Os valores simbólicos
+//! --locked kani-verifier && cargo kani setup`) e no job `kani` do CI, em
+//! PR que muda `cap/`. Os valores simbólicos
 //! cobrem todos os padrões de bits de direitos, máscara e badge e todos os
 //! handles de 32 bits; as sequências de operações usam um `CapSpace<2>` (3
 //! slots utilizáveis), o mesmo tamanho do modelo do TLC.
@@ -65,6 +66,11 @@ fn derive_nunca_aumenta() {
     let child = parent.derive(mask);
     assert!(parent.contains(child));
     assert!(mask.contains(child));
+    // Falsa de propósito: o CI confere que uma prova quebrada o derruba
+    // (`cargo xtask kani --falha-proposital`).
+    if option_env!("KANI_FALHA_PROPOSITAL").is_some() {
+        assert!(child.contains(parent));
+    }
 }
 
 /// Um `cap_mint` com origem, máscara e badge simbólicos só reduz direitos,

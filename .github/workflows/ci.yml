@@ -88,6 +88,45 @@ jobs:
       - name: Isolamento da rede (T-672)
         run: cargo xtask test net-isolamento
 
+  # Provas Kani das capabilities (T-902), só nos PRs que mudam `cap/` ou este
+  # workflow; como o `miri`, o job roda sempre no PR e pula os passos.
+  kani:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: As capabilities ou este workflow mudaram neste PR?
+        id: changed
+        run: |
+          base="origin/${{ github.base_ref }}"
+          if git diff --name-only "$base"...HEAD | grep -Eq '^(kernel/okernel/src/cap/|\.github/workflows/ci\.yml)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nada em cap/ mudou: o Kani não roda."
+          fi
+      - name: Toolchain fixada em rust-toolchain.toml
+        if: steps.changed.outputs.run == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Kani (versão fixada)
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          cargo install --locked kani-verifier --version 0.69.0
+          cargo kani setup
+      - name: Provas Kani
+        if: steps.changed.outputs.run == 'true'
+        run: cargo xtask kani
+      - name: Uma prova quebrada de propósito tem de derrubar o comando
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          if cargo xtask kani --falha-proposital 2>&1 | tee kani-falha.log; then
+            echo "a prova quebrada de propósito passou" >&2
+            exit 1
+          fi
+          grep -q 'VERIFICATION:- FAILED' kani-falha.log
+
   # Miri sobre os testes do alocador (ADR 0039, item 1): só nos PRs que mudam
   # a lib/oalloc. O GitHub Actions não filtra `paths` por job, então o job
   # roda sempre no PR e pula os passos se a crate não mudou. O job noturno de
