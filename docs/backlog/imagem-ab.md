@@ -2,7 +2,7 @@
 
 Fonte: ADR 0057, SDD v1.0 (seções 5, 9 e 18) e ADR 0015. Pedido do Eduardo em 2026-12-30, entre o M8 e o M9. O M9 continua parado.
 
-Estado: **proposta**. O código só começa com a ADR 0057 aceita.
+Estado: **aprovado** com a ADR 0057, pelo Eduardo, em 2026-12-30.
 
 ## O que entrega
 

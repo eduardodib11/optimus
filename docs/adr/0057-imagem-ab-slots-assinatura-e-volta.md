@@ -1,6 +1,6 @@
 # ADR 0057: Imagem A/B: formato, escolha do slot, confirmação e volta
 
-- Status: proposta (espera a aprovação do Eduardo)
+- Status: aceita (Eduardo, 2026-12-30, os seis itens do fim)
 - Data: 2026-12-30
 - Origem: T-530 (SDD v1.0, seções 5.1, 5.3, 5.5, 9.1, 9.2, 12.5, 13.3 e 14.5; RF-12, RF-13 e RNF-06); adiada do M5 e pedida pelo Eduardo em 2026-12-30
 - Relaciona-se com: ADR 0005 (`optboot`), 0015 (altera o item 1 da decisão), 0018 (assinatura dupla), 0034 (`svcmgr`), 0052 (OptFS no modo hash), 0056 (item 1, cumpre a regra do slot ativo), 0066 (item 2), 0074 (Faixa), 0081 (item 10, tira a imagem A/B do M10), 0083 (`models`), 0096 (bootfs)
@@ -97,7 +97,7 @@ Conferido no código em 2026-12-30:
 - Tarefas e ordem em `docs/backlog/imagem-ab.md`.
 - Qualquer mudança no que está acima exige ADR nova.
 
-## Decisões a aprovar
+## Decisões aprovadas pelo Eduardo em 2026-12-30
 
 1. Kernel e bootfs dentro da partição do slot, e não na ESP (desvio do SDD).
 2. Partição `boot` de 1 MiB para o recado do sistema ao próximo boot (não está no SDD).
