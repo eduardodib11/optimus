@@ -24,4 +24,4 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
           rustup show active-toolchain || rustup toolchain install
       - name: Medir
-        run: ROUNDS="1 2" bash tools/ipc-kvm.sh
+        run: ROUNDS="1 2 3 4 5 6" bash tools/ipc-kvm.sh

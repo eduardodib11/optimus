@@ -109,9 +109,7 @@ pub fn call(space: &SharedCapSpace, me: &Arc<Thread>, regs: &Regs, cpu: u32) -> 
         return Fast::Slow;
     };
     // Como no `send_out`: o receptor só entra na fila com o `Reply` vazio.
-    if reply.bind(Arc::clone(me), grant).is_ok() {
-        reply.donate(me, &server);
-    }
+    let _ = reply.bind_donating(me, grant, &server);
     ops::block(me, Blocked::Reply(Arc::downgrade(&reply)), None);
     drop(reply);
     Fast::Switch(server)

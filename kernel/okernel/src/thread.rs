@@ -16,7 +16,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::sync::atomic::{
-    AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence,
+    AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence,
 };
 
 use kabi::vm::{PAGE_SIZE, USER_END, USER_START};
@@ -124,6 +124,9 @@ struct SchedSlots {
     /// O doado por quem chamou, enquanto ela atende a chamada (seção
     /// 6.6); vale no lugar de `own`.
     donated: Option<Arc<SchedContext>>,
+    /// Doações recebidas até agora: a senha da última, que diz se `donated`
+    /// ainda é a que quem devolve fez.
+    donations: u64,
 }
 
 impl SchedSlots {
@@ -160,6 +163,10 @@ pub struct Thread {
     fpu: Vec<Block>,
     fpu_addr: usize,
     binding: SpinLock<Binding>,
+    /// Endereço do `CapSpace` de `binding` (`Arc::as_ptr`; nulo sem ele):
+    /// não muda depois de `thread_start`, então a própria thread o lê sem
+    /// trava ([`Thread::cspace_ptr`]).
+    cspace_ptr: AtomicPtr<SharedCapSpace>,
     /// `SchedContext` dela e o doado; trava folha (nada é tomado com ela
     /// na mão), lida pelo escalonador.
     sched: SpinLock<SchedSlots>,
@@ -233,6 +240,7 @@ impl Thread {
             fpu,
             fpu_addr,
             binding: SpinLock::with_class(LockClass::Object, Binding::default()),
+            cspace_ptr: AtomicPtr::new(core::ptr::null_mut()),
             sched: SpinLock::with_class(LockClass::SchedLeaf, SchedSlots::default()),
             ipc: SpinLock::with_class(LockClass::IpcSlot, IpcSlot::default()),
             ipc_buffer: AtomicU64::new(0),
@@ -388,6 +396,8 @@ impl Thread {
             return Err(Error::Busy);
         }
         self.root.store(aspace.lock().root().0, Ordering::Release);
+        self.cspace_ptr
+            .store(Arc::as_ptr(&cspace).cast_mut(), Ordering::Release);
         binding.cspace = Some(cspace);
         binding.aspace = Some(aspace);
         Ok(())
@@ -424,19 +434,25 @@ impl Thread {
     }
 
     /// Doação em `ipc_call` (seção 6.6): a thread passa a rodar com `sc`,
-    /// o tempo e a prioridade de quem chamou, até [`undonate`](Self::undonate).
-    pub fn donate(&self, sc: Arc<SchedContext>) {
-        let old = self.sched.lock().donated.replace(sc);
-        // A última referência pode ir aqui: solta sem a trava na mão.
-        drop(old);
+    /// o tempo e a prioridade de quem chamou, até [`undonate`](Self::undonate)
+    /// com a senha devolvida. Devolve também o doado que `sc` substituiu, se
+    /// havia, para quem chama o soltar sem trava na mão (a última referência
+    /// pode ir ali).
+    #[must_use]
+    pub fn donate(&self, sc: Arc<SchedContext>) -> (u64, Option<Arc<SchedContext>>) {
+        let mut slots = self.sched.lock();
+        slots.donations = slots.donations.wrapping_add(1);
+        let ticket = slots.donations;
+        (ticket, slots.donated.replace(sc))
     }
 
-    /// Devolve a doação `sc`, se for a que a thread usa agora.
-    pub fn undonate(&self, sc: &Arc<SchedContext>) {
+    /// Devolve a doação de senha `ticket`, se for a que a thread usa agora.
+    pub fn undonate(&self, ticket: u64) {
         let mut slots = self.sched.lock();
-        if slots.donated.as_ref().is_some_and(|d| Arc::ptr_eq(d, sc)) {
+        if slots.donations == ticket {
             let old = slots.donated.take();
             drop(slots);
+            // A última referência pode ir aqui: solta sem a trava na mão.
             drop(old);
         }
     }
@@ -502,6 +518,15 @@ impl Thread {
     #[must_use]
     pub fn cspace(&self) -> Option<Arc<SharedCapSpace>> {
         self.binding.lock().cspace.clone()
+    }
+
+    /// Endereço do `CapSpace` da thread (nulo sem ele), sem trava nem
+    /// referência. Só `configure` o muda, e só antes de `thread_start`: para
+    /// a thread que roda agora, ele vale enquanto ela existir.
+    #[must_use]
+    #[inline]
+    pub fn cspace_ptr(&self) -> *const SharedCapSpace {
+        self.cspace_ptr.load(Ordering::Acquire)
     }
 
     /// Destrói a thread e devolve a referência dela ao `CapSpace`, para quem
@@ -585,9 +610,13 @@ impl Thread {
     }
 
     /// `thread_start` toma a thread: de `Inactive` a `Ready`, uma vez só
-    /// (contra outra partida e contra o encerramento de uma inativa).
+    /// (contra outra partida e contra o encerramento de uma inativa). Com a
+    /// trava de `binding`, como [`configure`](Self::configure): uma troca de
+    /// espaços que já passou pela conferência do estado termina antes, e
+    /// nenhuma começa depois.
     #[must_use]
     pub fn claim_start(&self) -> bool {
+        let _binding = self.binding.lock();
         self.state
             .compare_exchange(
                 RunState::Inactive as u8,

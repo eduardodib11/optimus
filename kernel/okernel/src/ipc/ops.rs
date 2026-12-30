@@ -333,9 +333,7 @@ fn send_out(
         return Ok(Step::Done(Out::default()));
     }
     // O receptor só entra na fila com o `Reply` vazio.
-    if reply.bind(Arc::clone(me), grant).is_ok() {
-        reply.donate(me, &r);
-    }
+    let _ = reply.bind_donating(me, grant, &r);
     block(me, Blocked::Reply(Arc::downgrade(&reply)), None);
     let handoff = if fast {
         Some(r)
@@ -404,9 +402,7 @@ pub(super) fn take_from(
     let call = out.call;
     deliver(&s, out, me, env);
     if call {
-        if reply.bind(Arc::clone(&s), grant).is_ok() {
-            reply.donate(&s, me);
-        }
+        let _ = reply.bind_donating(&s, grant, me);
         let late = {
             let mut slot = s.ipc().lock();
             if let Blocked::Taken(Some(e)) = slot.blocked {

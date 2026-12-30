@@ -798,6 +798,15 @@ fn build(opts: &Options) -> Result {
     build_with(opts, &[])
 }
 
+/// O kernel de release é otimizado inteiro, com as bibliotecas dele (T-904):
+/// o caminho do IPC passa pela lib, pelo bin e pela `kabi`, e sem isto as
+/// funções pequenas de uma não entram na outra. Só o perfil `release` lê
+/// estas variáveis, e o Cargo não aceita `lto` por pacote no `Cargo.toml`.
+const KERNEL_RELEASE: &[(&str, &str)] = &[
+    ("CARGO_PROFILE_RELEASE_LTO", "fat"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),
+];
+
 /// Imagem de teste e de fuzzing: liga `DEBUG_PRINT` (ADR 0036, item 5), que
 /// os programas de usuário de teste usam.
 fn build_test(opts: &Options) -> Result {
@@ -822,6 +831,9 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         }
         if opts.release {
             cmd.arg("--release");
+        }
+        if *package == "okernel" {
+            cmd.envs(KERNEL_RELEASE.iter().copied());
         }
         // Vale para a crate e suas dependências (lib e bin do kernel, `kabi`), e cada
         // pacote é compilado numa invocação própria, então não vaza para o `ostd`.

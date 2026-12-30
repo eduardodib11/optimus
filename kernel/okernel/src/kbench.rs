@@ -268,60 +268,9 @@ fn environment() {
     );
 }
 
-
-/// Mediana de 101 lotes de 64 execuções de `f`, em centésimos de ciclo.
-fn custo(nome: &str, mut f: impl FnMut()) {
-    let mut v = [0u64; 101];
-    for s in &mut v {
-        let t = cpu::rdtsc_ordered();
-        for _ in 0..64 {
-            f();
-        }
-        *s = cpu::rdtsc_ordered() - t;
-    }
-    v.sort_unstable();
-    info!("bench: custo {nome} {} ps {}", v[50] / 64, ns(v[50] * 1000 / 64));
-}
-
-/// Experimento da T-904: custo isolado das instruções caras do caminho.
-#[allow(clippy::undocumented_unsafe_blocks)]
-fn custos() {
-    use core::arch::asm;
-    use core::sync::atomic::AtomicU64;
-    static A: AtomicU64 = AtomicU64::new(0);
-    static B: AtomicU64 = AtomicU64::new(0);
-    #[repr(align(64))]
-    struct Area([u8; 8192]);
-    static mut AREA: Area = Area([0; 8192]);
-    custo("vazio", || unsafe { asm!("nop") });
-    custo("dep100", || unsafe { asm!(".rept 100", "add {x}, 1", ".endr", x = inout(reg) 0u64 => _) });
-    custo("lock_xadd", || { A.fetch_add(1, Ordering::Relaxed); });
-    custo("lock_xadd_2", || { A.fetch_add(1, Ordering::Relaxed); B.fetch_add(1, Ordering::Relaxed); });
-    custo("cmpxchg", || { let v = A.load(Ordering::Relaxed); let _ = A.compare_exchange(v, v + 1, Ordering::AcqRel, Ordering::Relaxed); });
-    custo("lfence", || unsafe { asm!("lfence") });
-    custo("rdtsc", || { cpu::rdtsc(); });
-    custo("rdtsc_ordered", || { cpu::rdtsc_ordered(); });
-    custo("rdmsr_fs", || { unsafe { cpu::rdmsr(cpu::MSR_FS_BASE) }; });
-    custo("wrmsr_fs", || unsafe { cpu::wrmsr(cpu::MSR_FS_BASE, 0) });
-    custo("read_cr3", || { cpu::read_cr3(); });
-    let r = cpu::read_cr3();
-    custo("write_cr3", || unsafe { cpu::write_cr3(r) });
-    custo("xgetbv1", || unsafe { asm!("xgetbv", in("ecx") 1, out("eax") _, out("edx") _) });
-    let mut m = 0u32;
-    custo("stmxcsr", || unsafe { asm!("stmxcsr [{}]", in(reg) &raw mut m) });
-    custo("swapgs2", || unsafe { asm!("swapgs", "swapgs") });
-    let area = (&raw mut AREA).cast::<u8>();
-    custo("xsaveopt", || unsafe { crate::arch::x86_64::fpu::save(area) });
-    custo("xrstor", || unsafe { crate::arch::x86_64::fpu::restore(area) });
-    custo("call_ret_10", || unsafe { asm!(".rept 10", "call 77f", ".endr", "jmp 78f", "77: ret", "78:") });
-    custo("jmp_indireto", || unsafe { asm!("lea {t}, [rip + 79f]", "jmp {t}", "79:", t = out(reg) _) });
-    custo("store_load_10", || unsafe { asm!(".rept 10", "mov [{p}], {v}", "mov {v}, [{p}]", ".endr", p = in(reg) area, v = inout(reg) 1u64 => _) });
-}
-
 /// Roda os benchmarks e desliga o QEMU.
 pub fn run() -> ! {
     environment();
-    custos();
     let mut ok = true;
     for b in BENCHES {
         if b.name == "ipc_entre_cpus" && crate::ksmp::start::online_count() < 2 {

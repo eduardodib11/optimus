@@ -16,10 +16,8 @@ build() { # nome dir env...
 git worktree add -q /tmp/base origin/main
 LTO="CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1"
 build base /tmp/base A=1
-build base-lto /tmp/base $LTO
 if ! git diff --quiet origin/main HEAD -- kernel; then
-  build novo "$R" A=1
-  build novo-lto "$R" $LTO
+  build novo "$R" $LTO
 fi
 run() { # nome smp
   cp "$K/$1.elf" target/esp/EFI/optimus/okernel.elf
@@ -33,6 +31,9 @@ run() { # nome smp
   local ipc troca
   ipc=$(grep -o 'bench: ipc_call_reply_recv .*' /tmp/serial.log | grep -o 'mediana_ns=[0-9]*' | cut -d= -f2)
   troca=$(grep -o 'bench: troca_de_contexto_entre_processos .*' /tmp/serial.log | grep -o 'mediana_ns=[0-9]*' | cut -d= -f2)
+  local mesmo
+  mesmo=$(grep -o 'bench: troca_de_contexto_mesmo_processo .*' /tmp/serial.log | grep -o 'mediana_ns=[0-9]*' | cut -d= -f2)
+  echo "BOOT|$CPU|$1|smp$2|$ipc|$troca|$mesmo"
   echo "MEDIDA|$CPU|$1|smp$2|ipc=${ipc:-FALHOU}|troca=${troca:-?}"
   if [ "$2" = 1 ]; then grep -o 'bench: custo .*' /tmp/serial.log | sed "s/^bench: custo/CUSTO|$CPU|$1|/" || true; fi
   [ -n "$ipc" ] || tail -20 /tmp/serial.log
