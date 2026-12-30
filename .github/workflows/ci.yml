@@ -15,8 +15,15 @@ jobs:
       - name: Formatação, clippy e allowlist de unsafe
         run: cargo xtask check
 
+  # O `cargo xtask test all` dividido em quatro jobs paralelos (T-901). Os
+  # grupos ficam em `GROUPS`, no xtask, que é também o que o `test all` roda.
   test:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grupo: [nucleo, virtio, ia, disco]
+    name: test (${{ matrix.grupo }})
     steps:
       - uses: actions/checkout@v5
       - name: QEMU e OVMF
@@ -39,8 +46,9 @@ jobs:
       - name: Toolchain fixada em rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Testes unitários, smoke test de boot, testes de kernel e de usuário no QEMU
-        run: cargo xtask test all
+        run: cargo xtask test ci-${{ matrix.grupo }}
       - name: Um teste de usuário que falha de propósito tem de derrubar o comando
+        if: matrix.grupo == 'nucleo'
         run: |
           if cargo xtask test user --falha-proposital; then
             echo "o teste que falha de propósito passou" >&2
