@@ -21,6 +21,9 @@ const REGIAO: u32 = 64 * 1024;
 const NOMES: [&str; 2] = ["estado.0", "estado.1"];
 /// Quanto esperar cada chamada: a tela não pode parar.
 const CHAMADA_NS: u64 = 2_000_000_000;
+/// Quanto esperar a sondagem, repetida enquanto o volume não abre: o `optfs`
+/// pode estar procurando a partição e não atender.
+const SONDA_NS: u64 = 100_000_000;
 /// Entre duas leituras ou gravações, e depois de uma falha.
 const INTERVALO_NS: u64 = 1_000_000_000;
 const FALHA_NS: u64 = 5_000_000_000;
@@ -124,7 +127,8 @@ impl Disco {
 
     /// Os bytes de `nome`; vazio se ele não existe.
     fn ler(&mut self, s: &mut Session, ep: Handle, nome: &str) -> Result<Vec<u8>, Falha> {
-        let pasta = DirectoryCliente { ep, prazo: prazo() };
+        let sonda = now_ns().saturating_add(SONDA_NS);
+        let pasta = DirectoryCliente { ep, prazo: sonda };
         let tamanho = match resposta(pasta.stat(&mut s.buffer, nome))? {
             Ok(st) => usize::try_from(st.size).unwrap_or(0),
             Err(e) if e == FsError::NotFound => 0,
@@ -134,6 +138,7 @@ impl Disco {
         if tamanho == 0 || tamanho > MAX_ARQUIVO {
             return Ok(Vec::new());
         }
+        let pasta = DirectoryCliente { ep, prazo: prazo() };
         self.com_arquivo(s, &pasta, nome, |s, arquivo, map| {
             let mut tudo = Vec::with_capacity(tamanho);
             while tudo.len() < tamanho {
