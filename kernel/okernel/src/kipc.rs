@@ -38,8 +38,7 @@ pub fn syscall(frame: &mut TrapFrame, call: Syscall) {
             frame.r8, frame.r9, frame.r12, frame.r13, frame.r14, frame.r15,
         ],
     };
-    let result =
-        with_current(|me| invoke(me, call, &regs)).unwrap_or(Err(Error::NotSupported));
+    let result = with_current(|me| invoke(me, call, &regs)).unwrap_or(Err(Error::NotSupported));
     match result {
         Ok(out) => {
             frame.rax = kabi::STATUS_OK;

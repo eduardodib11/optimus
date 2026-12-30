@@ -25,8 +25,8 @@ use alloc::sync::Arc;
 use kabi::ipc::{MsgInfo, split_recv_target};
 use kabi::{Error, Handle, MSG_REG_WORDS, Rights};
 
-use super::ops::{self, Out, Regs, Wait};
 use super::Message;
+use super::ops::{self, Out, Regs, Wait};
 use crate::cap::{Object, SharedCapSpace};
 use crate::sys::Env;
 use crate::thread::Thread;
