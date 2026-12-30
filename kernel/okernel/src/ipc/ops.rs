@@ -52,7 +52,7 @@ use alloc::sync::{Arc, Weak};
 use kabi::ipc::{FLAG_NONBLOCK, IpcBuffer, MsgInfo, split_recv_target};
 use kabi::{Error, Handle, MSG_MAX_CAPS, MSG_REG_WORDS, Rights, Syscall};
 
-use super::{Blocked, Endpoint, Message, Outgoing, Reply};
+use super::{Blocked, Endpoint, IpcSlot, Message, Outgoing, Reply};
 use crate::cap::{Cap, Object, SharedCapSpace, xcdt};
 use crate::sys::Env;
 use crate::thread::{RunState, Thread};
@@ -257,21 +257,13 @@ fn deliver(from: &Thread, out: Outgoing, to: &Thread, env: &mut dyn Env) {
     } else {
         0
     };
-    let mut slot = to.ipc().lock();
-    slot.inbox = msg;
-    slot.badge = out.badge;
-    slot.blocked = Blocked::None;
-    slot.result = Ok(());
+    to.ipc().lock().answered(msg, out.badge);
 }
 
-/// Bloqueia `me` como `blocked`; a fila é posta por quem chama (sob a
-/// trava dela, logo antes de entrar).
-pub(super) fn block(me: &Thread, blocked: Blocked, out: Option<Outgoing>) {
-    let mut slot = me.ipc().lock();
-    slot.blocked = blocked;
-    slot.out = out;
-    slot.result = Err(Error::Cancelled);
-    drop(slot);
+/// Bloqueia `me` na espera que `wait` publica no slot dela; a fila é posta
+/// por quem chama (sob a trava dela, logo antes de entrar).
+pub(super) fn block(me: &Thread, wait: impl FnOnce(&mut IpcSlot)) {
+    wait(&mut me.ipc().lock());
     me.set_state(RunState::Blocked);
 }
 
@@ -313,7 +305,9 @@ fn send_out(
     let queue = wait.refuse.is_none();
     let mut out = Some(out);
     let popped = ep.pop_receiver_or_push_sender(me, queue, || {
-        block(me, Blocked::Send(Arc::downgrade(ep)), out.take());
+        block(me, |slot| {
+            slot.wait(Blocked::Send(Arc::downgrade(ep)), out.take());
+        });
     })?;
     let Some((r, (reply, grant))) = popped else {
         if let Some(e) = wait.refuse {
@@ -333,10 +327,8 @@ fn send_out(
         return Ok(Step::Done(Out::default()));
     }
     // O receptor só entra na fila com o `Reply` vazio.
-    if reply.bind(Arc::clone(me), grant).is_ok() {
-        reply.donate(me, &r);
-    }
-    block(me, Blocked::Reply(Arc::downgrade(&reply)), None);
+    let _ = reply.bind_donating(me, grant, &r);
+    block(me, |slot| slot.wait_reply(&reply));
     let handoff = if fast {
         Some(r)
     } else {
@@ -377,11 +369,7 @@ pub(super) fn receive(
     // Como em `send_out`: marcada logo antes de entrar na fila.
     let queue = wait.refuse.is_none();
     let popped = ep.pop_sender_or_push_receiver(me, queue, || {
-        block(
-            me,
-            Blocked::Recv(Arc::downgrade(ep), Arc::clone(reply), grant),
-            None,
-        );
+        block(me, |slot| slot.wait_sender(ep, reply, grant));
     })?;
     let Some(s) = popped else {
         if let Some(e) = wait.refuse {
@@ -404,9 +392,7 @@ pub(super) fn take_from(
     let call = out.call;
     deliver(&s, out, me, env);
     if call {
-        if reply.bind(Arc::clone(&s), grant).is_ok() {
-            reply.donate(&s, me);
-        }
+        let _ = reply.bind_donating(&s, grant, me);
         let late = {
             let mut slot = s.ipc().lock();
             if let Blocked::Taken(Some(e)) = slot.blocked {

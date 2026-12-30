@@ -91,6 +91,11 @@ jobs:
       - name: IA, velocidade no Básico
         if: always()
         run: cargo xtask bench-ai --profile basic
+      # RAM, boot, tamanhos e IRQ (T-903). Depois do bench-ai do Lite, que
+      # deixa o pacote do 350M em target/modelos.
+      - name: Metas do SDD 15 (RAM, boot, tamanhos, IRQ)
+        if: always()
+        run: cargo xtask bench-metas
       - name: Relatórios no resumo
         if: always()
         run: |

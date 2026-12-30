@@ -32,6 +32,7 @@ mod cotas;
 mod fs_suite;
 mod guardado;
 mod memoria;
+mod metas;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
@@ -717,7 +718,8 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "ponta" | "caos-ia" | "guardado" | "ataque" | "all" => {
+            | "ai" | "ponta" | "caos-ia" | "guardado" | "ataque" | "all" | "ci-nucleo"
+            | "ci-virtio" | "ci-ia" | "ci-disco" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -743,7 +745,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|perfil|modelos> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|bench-metas|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -760,6 +762,7 @@ fn main() -> ExitCode {
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
+        "bench-metas" => metas::bench_metas(&opts),
         "modelos" => modelos::modelos(&opts.modelos),
         "qualidade" => qualidade::qualidade(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
@@ -806,6 +809,15 @@ fn build(opts: &Options) -> Result {
     build_with(opts, &[])
 }
 
+/// O kernel de release é otimizado inteiro, com as bibliotecas dele (T-904):
+/// o caminho do IPC passa pela lib, pelo bin e pela `kabi`, e sem isto as
+/// funções pequenas de uma não entram na outra. Só o perfil `release` lê
+/// estas variáveis, e o Cargo não aceita `lto` por pacote no `Cargo.toml`.
+const KERNEL_RELEASE: &[(&str, &str)] = &[
+    ("CARGO_PROFILE_RELEASE_LTO", "fat"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),
+];
+
 /// Imagem de teste e de fuzzing: liga `DEBUG_PRINT` (ADR 0036, item 5), que
 /// os programas de usuário de teste usam.
 fn build_test(opts: &Options) -> Result {
@@ -830,6 +842,9 @@ fn build_with(opts: &Options, env: &[(&str, &str)]) -> Result {
         }
         if opts.release {
             cmd.arg("--release");
+        }
+        if *package == "okernel" {
+            cmd.envs(KERNEL_RELEASE.iter().copied());
         }
         // Vale para a crate e suas dependências (lib e bin do kernel, `kabi`), e cada
         // pacote é compilado numa invocação própria, então não vaza para o `ostd`.
@@ -4874,9 +4889,56 @@ fn virtio_iommu(opts: &Options) -> Result {
     Ok(())
 }
 
+/// Os grupos do `test all`, um por job da CI (T-901). O `test all` roda os
+/// quatro em sequência: suíte que entra num grupo entra nos dois.
+const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "ci-nucleo",
+        &["unit", "boot", "kernel", "iommu", "user", "fuzz"],
+    ),
+    ("ci-virtio", &["virtio", "caos-display"]),
+    // `ai` já roda `caos-ia` e `memoria`.
+    ("ci-ia", &["ai"]),
+    (
+        "ci-disco",
+        &[
+            "pressure",
+            "fs",
+            "web",
+            "persist",
+            "audit",
+            "caos-storaged",
+            "caos-driver",
+            "caos-cliente",
+        ],
+    ),
+];
+
+/// As suítes de `all` ou de um grupo `ci-*`.
+fn suites_of(name: &str) -> Result<Vec<&'static str>> {
+    let suites: Vec<_> = GROUPS
+        .iter()
+        .filter(|(group, _)| name == "all" || name == *group)
+        .flat_map(|(_, suites)| suites.iter().copied())
+        .collect();
+    if suites.is_empty() {
+        return Err(format!("grupo de suítes desconhecido: {name}"));
+    }
+    Ok(suites)
+}
+
 #[allow(clippy::too_many_lines, reason = "uma entrada por suíte")]
 fn test(opts: &Options) -> Result {
-    if matches!(opts.suite.as_str(), "unit" | "all") {
+    if opts.suite == "all" || opts.suite.starts_with("ci-") {
+        for suite in suites_of(&opts.suite)? {
+            test(&Options {
+                suite: suite.into(),
+                ..opts.clone()
+            })?;
+        }
+        return Ok(());
+    }
+    if matches!(opts.suite.as_str(), "unit") {
         status(cargo().args([
             "test",
             "--workspace",
@@ -4897,13 +4959,13 @@ fn test(opts: &Options) -> Result {
         // crate própria, fora do workspace (`rustls` nunca entra na imagem).
         status(cargo().args(["test", "--manifest-path", "tools/tlshost/Cargo.toml"]))?;
     }
-    if matches!(opts.suite.as_str(), "boot" | "all") {
+    if matches!(opts.suite.as_str(), "boot") {
         smoke(opts, SCENARIOS)?;
     }
-    if matches!(opts.suite.as_str(), "kernel" | "all") {
+    if matches!(opts.suite.as_str(), "kernel") {
         smoke(opts, &[KERNEL_SCENARIO])?;
     }
-    if matches!(opts.suite.as_str(), "iommu" | "all") {
+    if matches!(opts.suite.as_str(), "iommu") {
         iommu(opts)?;
     }
     if opts.suite == "caos-net" {
@@ -4915,7 +4977,7 @@ fn test(opts: &Options) -> Result {
     if matches!(opts.suite.as_str(), "net" | "net-isolamento") {
         net(opts)?;
     }
-    if matches!(opts.suite.as_str(), "virtio" | "all") {
+    if matches!(opts.suite.as_str(), "virtio") {
         // Os cenários de drivers têm o `virtio-net`: o `netd` prova UDP e TCP
         // contra os servidores de eco do host.
         let _echo = HostEcho::start()?;
@@ -4941,18 +5003,18 @@ fn test(opts: &Options) -> Result {
         conversa::scenario(opts)?;
         telas::scenarios(opts)?;
     }
-    if matches!(opts.suite.as_str(), "pressure" | "all") {
+    if matches!(opts.suite.as_str(), "pressure") {
         memory_pressure(opts)?;
         paginas_grandes::run(opts)?;
     }
-    if matches!(opts.suite.as_str(), "fs" | "all") {
+    if matches!(opts.suite.as_str(), "fs") {
         fs_suite::run(opts)?;
         arquivos::scenario(opts)?;
     }
-    if matches!(opts.suite.as_str(), "web" | "all") {
+    if matches!(opts.suite.as_str(), "web") {
         web::scenarios(opts)?;
     }
-    if matches!(opts.suite.as_str(), "ai" | "all") {
+    if matches!(opts.suite.as_str(), "ai") {
         ai(opts)?;
         oie_real(opts)?;
         ai_exec::run(opts)?;
@@ -4962,19 +5024,19 @@ fn test(opts: &Options) -> Result {
     if opts.suite == "ponta" {
         ponta::scenario(opts)?;
     }
-    if matches!(opts.suite.as_str(), "caos-ia" | "ai" | "all") {
+    if matches!(opts.suite.as_str(), "caos-ia" | "ai") {
         caos_ia::scenario(opts)?;
     }
-    if matches!(opts.suite.as_str(), "guardado" | "ai" | "all") {
+    if matches!(opts.suite.as_str(), "guardado" | "ai") {
         guardado::scenario(opts)?;
     }
     if opts.suite == "ataque" {
         ataque::scenario(opts)?;
     }
-    if matches!(opts.suite.as_str(), "memoria" | "ai" | "all") {
+    if matches!(opts.suite.as_str(), "memoria" | "ai") {
         memoria::run(opts)?;
     }
-    if matches!(opts.suite.as_str(), "caos-display" | "all") {
+    if matches!(opts.suite.as_str(), "caos-display") {
         caos_display(opts)?;
     }
     if opts.suite == "keyd" {
@@ -4989,19 +5051,19 @@ fn test(opts: &Options) -> Result {
     if opts.suite == "crash" {
         crash(opts)?;
     }
-    if matches!(opts.suite.as_str(), "persist" | "all") {
+    if matches!(opts.suite.as_str(), "persist") {
         fs_suite::persist(opts)?;
     }
-    if matches!(opts.suite.as_str(), "audit" | "all") {
+    if matches!(opts.suite.as_str(), "audit") {
         fs_suite::audit(opts)?;
     }
-    if matches!(opts.suite.as_str(), "caos-storaged" | "all") {
+    if matches!(opts.suite.as_str(), "caos-storaged") {
         caos_storaged(opts, &CAOS_STORAGED)?;
     }
-    if matches!(opts.suite.as_str(), "caos-driver" | "all") {
+    if matches!(opts.suite.as_str(), "caos-driver") {
         caos_storaged(opts, &CAOS_DRIVER)?;
     }
-    if matches!(opts.suite.as_str(), "caos-cliente" | "all") {
+    if matches!(opts.suite.as_str(), "caos-cliente") {
         caos_storaged(opts, &CAOS_CLIENTE)?;
     }
     if opts.suite == "smp" {
@@ -5024,7 +5086,7 @@ fn test(opts: &Options) -> Result {
         };
         smoke(&release, &[HELLO_SCENARIO])?;
     }
-    if matches!(opts.suite.as_str(), "user" | "all") && !opts.fail_on_purpose {
+    if matches!(opts.suite.as_str(), "user") && !opts.fail_on_purpose {
         smoke(opts, &[USER_SCENARIO])?;
     }
     if opts.suite == "user" && opts.fail_on_purpose {
@@ -5034,7 +5096,7 @@ fn test(opts: &Options) -> Result {
         boot_scenario(opts, &USER_SCENARIO)?;
         return Err("o teste que falha de propósito não derrubou o comando".into());
     }
-    if matches!(opts.suite.as_str(), "fuzz" | "all") {
+    if matches!(opts.suite.as_str(), "fuzz") {
         // Rodada curta com semente fixa: breve o bastante para o CI, mas
         // já exercita todas as syscalls (`cargo xtask fuzz` roda o longo).
         run_fuzz(opts, FUZZ_SHORT_SECONDS, FUZZ_SHORT_SEED)?;
@@ -6218,6 +6280,48 @@ mod tests {
             check_ktest("info  ktest: início, 0 testes\r\nktest: fim: 0 ok, 0 falharam").is_err()
         );
         assert_eq!(parse(&args(&["kernel"])).unwrap().suite, "kernel");
+    }
+
+    #[test]
+    fn os_grupos_da_ci_formam_o_test_all() {
+        let all = suites_of("all").unwrap();
+        // As 17 suítes que o `test all` rodava antes da divisão, e `ai`
+        // continua trazendo `caos-ia` e `memoria`.
+        let mut sorted = all.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            [
+                "ai",
+                "audit",
+                "boot",
+                "caos-cliente",
+                "caos-display",
+                "caos-driver",
+                "caos-storaged",
+                "fs",
+                "fuzz",
+                "iommu",
+                "kernel",
+                "persist",
+                "pressure",
+                "unit",
+                "user",
+                "virtio",
+                "web",
+            ]
+        );
+        // A CI roda exatamente os grupos: nenhum fica fora da matriz.
+        let groups: Vec<_> = GROUPS
+            .iter()
+            .map(|(name, _)| name.strip_prefix("ci-").unwrap())
+            .collect();
+        let matrix = format!("grupo: [{}]", groups.join(", "));
+        assert!(include_str!("../../.github/workflows/ci.yml").contains(&matrix));
+        for (name, _) in GROUPS {
+            assert_eq!(parse(&args(&[name])).unwrap().suite, *name);
+        }
+        assert!(suites_of("ci-outro").is_err());
     }
 
     #[test]

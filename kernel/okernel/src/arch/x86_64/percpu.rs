@@ -18,6 +18,7 @@
 //! é por [`with`], de vida curta; em debug, `schedule` confere que nenhum
 //! empréstimo está aberto ([`assert_no_borrows`]).
 
+use alloc::sync::Arc;
 use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::mem::offset_of;
@@ -27,6 +28,7 @@ use okernel::ipi::Mailbox;
 use okernel::mm::cache::{FrameCache, ObjectCache, object_cache};
 use okernel::rand::Drbg;
 use okernel::sync::HeldLocks;
+use okernel::thread::Thread;
 
 use super::cpu::{rdmsr, wrmsr};
 use super::gdt::{self, Gdt, IST_STACK_SIZE, Tss};
@@ -69,6 +71,13 @@ pub struct PerCpu {
     /// Endereço da `Thread` que roda (zero: o ocioso), para o dump do
     /// pânico.
     thread: AtomicU64,
+    /// A `Thread` que acabou de sair da CPU, ainda com `on_cpu`: a pilha
+    /// dela está em uso até a troca terminar, e a próxima a rodar a libera
+    /// (`Arc::into_raw`; zero: nenhuma). Só esta CPU a toca, com IF=0, então
+    /// passar por ela não custa trava nem RMW (T-904).
+    behind: AtomicU64,
+    /// Na troca que está terminando, ficou thread na `outbox` do escalonador.
+    behind_outbox: AtomicBool,
     /// Quadro gravado pelo NMI do pânico: rip, rsp, rflags, cr3, cs e
     /// thread (ADR 0031, item 8).
     panic_dump: [AtomicU64; 6],
@@ -143,6 +152,8 @@ impl PerCpu {
             held: HeldLocks::new(),
             mailbox: Mailbox::new(),
             thread: AtomicU64::new(0),
+            behind: AtomicU64::new(0),
+            behind_outbox: AtomicBool::new(false),
             panic_dump: [const { AtomicU64::new(0) }; 6],
             gdt: UnsafeCell::new(gdt::GDT_TEMPLATE),
             tss: UnsafeCell::new(Tss::new()),
@@ -222,6 +233,32 @@ impl PerCpu {
     /// Endereço da `Thread` que roda nesta CPU (zero: o ocioso).
     pub fn thread(&self) -> &AtomicU64 {
         &self.thread
+    }
+
+    /// Guarda a thread que sai desta CPU (`None`: o ocioso) até a próxima
+    /// terminar a troca, e se há alguém na `outbox` do escalonador.
+    pub fn leave_behind(&self, prev: Option<Arc<Thread>>, outbox: bool) {
+        debug_assert_eq!(
+            self.behind.load(Ordering::Relaxed),
+            0,
+            "troca anterior não terminada"
+        );
+        let addr = prev.map_or(0, |t| Arc::into_raw(t).expose_provenance() as u64);
+        self.behind.store(addr, Ordering::Relaxed);
+        self.behind_outbox.store(outbox, Ordering::Relaxed);
+    }
+
+    /// Tira o que [`leave_behind`](Self::leave_behind) guardou.
+    pub fn take_behind(&self) -> (Option<Arc<Thread>>, bool) {
+        let addr = self.behind.load(Ordering::Relaxed);
+        self.behind.store(0, Ordering::Relaxed);
+        #[allow(clippy::cast_possible_truncation, reason = "endereço de 64 bits")]
+        let thread = core::ptr::with_exposed_provenance::<Thread>(addr as usize);
+        // SAFETY: não nulo, `addr` veio de `Arc::into_raw` em `leave_behind`,
+        // e o zero gravado acima faz desta a única vez que ele volta a `Arc`:
+        // só esta CPU toca o campo, com interrupções desligadas.
+        let prev = (!thread.is_null()).then(|| unsafe { Arc::from_raw(thread) });
+        (prev, self.behind_outbox.load(Ordering::Relaxed))
     }
 
     /// Quadro gravado quando o pânico congelou esta CPU.
