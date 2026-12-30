@@ -852,6 +852,23 @@ impl Svcmgr<'_> {
         }
     }
 
+    /// `fault_denied`: o `memd` conta que negou uma falta (T-921). Só registra;
+    /// a thread que faltou já foi encerrada pela resposta do `memd`.
+    fn fault_answer(&self, id: u32, req: &[u8], body: &mut [u8]) -> (u64, usize) {
+        let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
+        let Ok((who, reason, address)) = osvc::decode_fault(req) else {
+            return (osvc::REPLY_BAD_MESSAGE, 0);
+        };
+        if !self.plan.broker.is_memory_server(id) {
+            return err(SvcError::NotInManifest, body);
+        }
+        let n = name(&self.plan, who);
+        ostd::debug::print_fmt(format_args!(
+            "svcmgr: memd negou uma falta de {n} (id {who}): {reason:?} em {address:#x}"
+        ));
+        (osvc::REPLY_OK, 0)
+    }
+
     /// Resposta de `driver(index)`: só o `devmgr` lê a lista de drivers.
     fn driver_answer(&self, id: u32, index: u16, body: &mut [u8]) -> (u64, usize) {
         let err = |e, body: &mut [u8]| (osvc::REPLY_ERR, osvc::encode_error(e, body).unwrap_or(0));
@@ -993,6 +1010,7 @@ impl Svcmgr<'_> {
             (true, Some(Method::NetDns)) => self.dns_answer(id, &mut body),
             (true, Some(Method::Health)) => self.health_answer(id, &mut body),
             (true, Some(Method::Folder)) => self.folder_answer(id, &req[..r.corpo], &mut body),
+            (true, Some(Method::FaultDenied)) => self.fault_answer(id, &req[..r.corpo], &mut body),
             (
                 true,
                 Some(

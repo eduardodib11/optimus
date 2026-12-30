@@ -4,6 +4,7 @@
 - Data: 2026-10-09
 - Origem: SDD v1.0, seção 3; seções 5.1, 5.5, 7.3, 9.1, 9.2 e 14.5
 - Relaciona-se com: ADR 0005 (optboot), ADR 0014 (OptFS), ADR 0018 (assinaturas)
+- Alterada por: ADR 0057 (kernel e bootfs ficam na partição do slot, não na ESP; TPM, deltas e TUF ficam para o M10)
 
 ## Contexto
 

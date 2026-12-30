@@ -260,6 +260,35 @@ fn a_sessao_seguinte_do_mesmo_cliente_aproveita_o_comeco() {
     );
 }
 
+/// T-910: o preparo do prefixo que um pedido interrompe não se perde.
+#[test]
+fn fechar_no_meio_do_pedido_guarda_o_que_ja_passou() {
+    let sistema = "instruções e catálogo ".repeat(4);
+    let comeca = |m: &mut Teste| {
+        let (id, anel) = sessao(m, DONO);
+        m.acrescentar(DONO, id, Papel::Sistema, true, &sistema)
+            .unwrap();
+        m.gerar(DONO, id, 1, 0, 0).unwrap();
+        (id, anel)
+    };
+    let mut frio = motor();
+    let (_, anel) = comeca(&mut frio);
+    let inteiro = passos(&mut frio);
+    let texto = resultado(&anel).0;
+
+    let mut m = motor();
+    let (id, _) = comeca(&mut m);
+    for _ in 0..10 {
+        m.passo();
+    }
+    assert!(m.ativo());
+    m.fechar(DONO, id).unwrap();
+    assert!(!m.ativo());
+    let (_, anel) = comeca(&mut m);
+    assert_eq!(passos(&mut m), inteiro - 10);
+    assert_eq!(resultado(&anel).0, texto);
+}
+
 #[test]
 fn texto_de_controle_nao_vira_token_de_controle() {
     let bytes = sintetico::gguf(sintetico::SEMENTE);

@@ -99,7 +99,16 @@ fn rotulos() {
     let n = encode_health(health, &mut b).unwrap();
     assert_eq!(decode_health(&b[..n]), Ok(health));
     assert_eq!(label(Method::Folder) >> 16 & 0xFFFF, 8);
-    assert_eq!(method_of(label(Method::Ready) | 9 << 16), None);
+    assert_eq!(label(Method::FaultDenied) >> 16 & 0xFFFF, 9);
+    assert_eq!(method_of(label(Method::Ready) | 10 << 16), None);
+    let mut b = [0u8; MAX_SHORT_BYTES];
+    let n = encode_fault(7, FaultReason::Unmanaged, 0x1_2345_6000, &mut b).unwrap();
+    assert_eq!(
+        decode_fault(&b[..n]),
+        Ok((7, FaultReason::Unmanaged, 0x1_2345_6000))
+    );
+    b[4] = 6;
+    assert!(decode_fault(&b[..n]).is_err());
     let mut b = [0u8; MAX_FOLDER_BYTES];
     let n = encode_folder_request(3 << 48 | 9, &mut b).unwrap();
     assert_eq!(decode_folder_request(&b[..n]), Ok(3 << 48 | 9));

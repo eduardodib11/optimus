@@ -1,0 +1,100 @@
+name: Qualidade da IA (noturno)
+
+# T-916 (ADR 0088, item 4): toda noite, num runner com KVM, a suíte das 150
+# tarefas com o modelo de verdade e a velocidade do Granite 1B dentro do
+# sistema. A suíte roda no host do runner: o kernel, o IPC e a tela ficam de
+# fora dela. Reprova abaixo do piso da ADR 0088, item 5, com o gate de 5 %.
+# Roda também nos PRs que mudam este arquivo.
+
+on:
+  schedule:
+    - cron: "7 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/qualidade-noturna.yml
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        # `minimo` é o piso (54 no 1B, 26 no 350M) menos 5 %, para cima.
+        include:
+          - { modelo: granite-4.0-1b, minimo: 52 }
+          - { modelo: granite-4.0-350m, minimo: 25 }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain fixada em rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Modelo (cache)
+        uses: actions/cache@v4
+        with:
+          path: target/modelos/cache
+          key: modelos-qualidade-${{ matrix.modelo }}-${{ hashFiles('data/models/modelos.toml') }}
+      - name: Modelo com SHA-256 conferido
+        env:
+          MODELO: ${{ matrix.modelo }}
+        run: cargo xtask modelos --modelo "$MODELO"
+      - name: Suíte de qualidade
+        env:
+          MODELO: ${{ matrix.modelo }}
+          MINIMO: ${{ matrix.minimo }}
+        run: |
+          set -o pipefail
+          mkdir -p target/qualidade
+          lscpu | grep "Model name" | tee target/qualidade/relatorio.md
+          cargo run --release -p qualidade-ia -- "target/modelos/cache/$MODELO.gguf" \
+            --minimo "$MINIMO" | tee -a target/qualidade/relatorio.md
+      - name: Relatório
+        if: always()
+        env:
+          MODELO: ${{ matrix.modelo }}
+        run: |
+          cp "target/modelos/cache/$MODELO".qualidade*.md target/qualidade/detalhe.md || true
+          {
+            echo "## Qualidade da IA ($MODELO)"
+            echo
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo
+            cat target/qualidade/relatorio.md
+          } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualidade-${{ matrix.modelo }}
+          path: target/qualidade/
+
+  # O 1B dentro do sistema, em KVM: tokens por segundo, primeiro token e pico
+  # de memória (T-866).
+  desempenho:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: KVM no runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: QEMU e OVMF
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Toolchain fixada em rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Modelo (cache)
+        uses: actions/cache@v4
+        with:
+          path: target/modelos/cache
+          key: modelos-qualidade-granite-4.0-1b-${{ hashFiles('data/models/modelos.toml') }}
+      - name: Velocidade do 1B no sistema
+        run: cargo xtask bench-ai --profile medio
+      - name: Relatório
+        if: always()
+        run: cat docs/bench/bench-ai-medio.md | tee -a "$GITHUB_STEP_SUMMARY"

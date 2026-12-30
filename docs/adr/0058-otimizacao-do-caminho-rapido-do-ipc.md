@@ -96,3 +96,13 @@ A ABI v1 não pode mudar (T-519, passo 3).
   quando não foi, ele mesmo grava tudo (o rastreio por endereço é da CPU).
 - Qualquer mudança no protocolo de IPC, na ABI ou no shootdown continua
   exigindo ADR nova.
+
+## Nota de 2026-12-30 (T-904)
+
+O item 2 foi aplicado: uma trava por `Reply`, thread atual e `CapSpace`
+emprestados, referências fracas reaproveitadas e o kernel de release compilado
+como uma unidade só. A ida e volta passou de 55 para 33 RMW atômicos. No Intel
+8370C a mediana caiu de 1066 para 907 ns; no Intel 8573C, de 1270 para
+1060 ns, ainda acima da meta. Com isso vale a condição do item 3 para o PCID
+voltar à pauta (T-905, com emenda à ADR 0031). Medidas e custo por parte:
+[relatório](../bench/2026-12-30-t904-ipc.md).

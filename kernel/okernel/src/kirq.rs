@@ -57,13 +57,14 @@ const LAST_VECTOR: u8 = 0xef;
 
 /// `Interrupt` de MSI ou MSI-X (T-404): o primeiro vetor livre, entregue
 /// ao BSP em modo fixo, por borda. Devolve o objeto e o endereço e o dado
-/// que o dispositivo escreve: com remapeamento de interrupções, a entrada
-/// da IRT do vetor, presa a `source` (ADR 0044, item 6).
+/// que o dispositivo escreve: com remapeamento de interrupções, os da
+/// entrada do vetor, presa a `source` (ADR 0044, item 6).
 ///
 /// # Errors
 ///
 /// [`Error::AccessDenied`] para a função da IOMMU (ADR 0055, item 3);
-/// [`Error::Busy`] sem vetor livre; [`Error::QuotaExceeded`] sem cota.
+/// [`Error::Busy`] sem vetor livre; [`Error::QuotaExceeded`] sem cota; os de
+/// [`crate::kiommu::remap_msi`].
 pub fn create_msi(
     quota: &Arc<MemoryQuota>,
     source: Option<u16>,
@@ -73,10 +74,8 @@ pub fn create_msi(
     }
     let (irq, dest) = allocate(quota)?;
     let vector = irq.vector();
-    let msi = crate::kiommu::remap_msi(vector, dest, source).map_or(
-        (0xfee0_0000 | u64::from(dest) << 12, u64::from(vector)),
-        |address| (address, 0),
-    );
+    let msi = crate::kiommu::remap_msi(vector, dest, source)?
+        .unwrap_or((0xfee0_0000 | u64::from(dest) << 12, u64::from(vector)));
     Ok((irq, msi.0, msi.1))
 }
 

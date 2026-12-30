@@ -3,8 +3,8 @@
 //! `Interrupt`, entregue ao BSP em modo fixo.
 //!
 //! Só linhas por borda: a máscara é a de software do `Interrupt`, como na
-//! MSI. Com remapeamento de interrupções a entrada vai no formato
-//! remapeável, com a entrada da IRT presa ao `source-id` do IOAPIC.
+//! MSI. Com remapeamento de interrupções a linha passa por uma entrada de
+//! remapeamento presa ao `source-id` do IOAPIC.
 
 use core::ptr;
 
@@ -24,8 +24,6 @@ const REG_TABLE: u32 = 0x10;
 const MASKED: u32 = 1 << 16;
 /// Polaridade baixa.
 const ACTIVE_LOW: u32 = 1 << 13;
-/// Metade alta no formato remapeável: bit 48 e o índice a partir do 49.
-const REMAPPABLE: u32 = 1 << 16;
 
 struct State {
     ioapics: [IoApic; MAX_IOAPICS],
@@ -111,7 +109,8 @@ impl State {
 /// # Errors
 ///
 /// [`Error::NotSupported`] sem IOAPIC para a GSI, para linha por nível ou,
-/// com remapeamento de interrupções, sem o `source-id` do IOAPIC na DMAR.
+/// com remapeamento de interrupções, sem o `source-id` do IOAPIC na DMAR
+/// ou na IVRS.
 pub fn route(irq: u8, vector: u8, dest: u8) -> Result<(), Error> {
     let mut state = STATE.lock();
     let state = state.as_mut().ok_or(Error::NotSupported)?;
@@ -124,15 +123,8 @@ pub fn route(irq: u8, vector: u8, dest: u8) -> Result<(), Error> {
     }
     let (apic, regs, pin) = state.find(line.gsi)?;
     let polarity = if line.active_low { ACTIVE_LOW } else { 0 };
-    let high = if crate::kiommu::remap_msi_on() {
-        // O formato de compatibilidade está bloqueado: a entrada leva o
-        // índice da IRT (o vetor), que só o IOAPIC pode usar.
-        let source = crate::kiommu::ioapic_source(apic.id).ok_or(Error::NotSupported)?;
-        crate::kiommu::remap_msi(vector, dest, Some(source)).ok_or(Error::NotSupported)?;
-        REMAPPABLE | u32::from(vector) << 17
-    } else {
-        u32::from(dest) << 24
-    };
+    // Com remapeamento, só o IOAPIC pode usar a entrada do vetor.
+    let high = crate::kiommu::remap_ioapic(apic.id, vector, dest)?.unwrap_or(u32::from(dest) << 24);
     regs.write(REG_TABLE + 2 * pin, MASKED);
     regs.write(REG_TABLE + 2 * pin + 1, high);
     regs.write(REG_TABLE + 2 * pin, u32::from(vector) | polarity);

@@ -124,10 +124,6 @@ struct Sched {
     throttled: Vec<Arc<Thread>>,
     /// Bloqueadas por IPC com prazo (T-208): prazo e thread.
     timeouts: Vec<(u64, Arc<Thread>)>,
-    /// A que acabou de sair da CPU, ainda com `on_cpu` (a pilha dela está
-    /// em uso até a troca terminar); a próxima a rodar a libera em
-    /// [`finish_switch`] e solta a referência (a última, se ela terminou).
-    switch_prev: Option<Arc<Thread>>,
     /// Prontas que esta CPU não pode rodar (a máscara do `SchedContext`
     /// delas mudou ou elas o receberam por doação): saem da fila e vão
     /// para uma CPU permitida em [`drain_outbox`], sem esta trava na mão e
@@ -150,7 +146,6 @@ impl Sched {
             ready: RunQueue::new(),
             throttled: Vec::new(),
             timeouts: Vec::new(),
-            switch_prev: None,
             outbox: Vec::new(),
             trace: Vec::new(),
         }
@@ -482,6 +477,27 @@ pub fn current() -> Option<Arc<Thread>> {
         Arc::increment_strong_count(thread);
         Some(Arc::from_raw(thread))
     }
+}
+
+/// Roda `f` com a thread na CPU, emprestada: sem contar outra referência
+/// (ADR 0058, item 2; T-904). `None` no ocioso.
+///
+/// `f` pode bloquear: ao voltar, a thread é de novo a atual.
+pub fn with_current<R>(f: impl FnOnce(&Arc<Thread>) -> R) -> Option<R> {
+    let addr = percpu::with(|p| p.thread().load(Ordering::Relaxed));
+    let thread = core::ptr::with_exposed_provenance::<Thread>(usize::try_from(addr).ok()?);
+    if thread.is_null() {
+        return None;
+    }
+    // SAFETY: `addr` veio de `Arc::as_ptr` da thread que roda nesta CPU. `f`
+    // só executa na pilha de kernel dela, e uma CPU só roda nessa pilha com
+    // uma referência forte guardada: a de `Sched::current` ou, no fim da
+    // troca que a tira da CPU, a de `PerCpu::leave_behind`. Se ela bloqueia,
+    // só volta a rodar por um `Arc` que alguém entrega ao escalonador
+    // (`wake` ou a troca direta), que passa a ser essa referência. O
+    // `ManuallyDrop` não a desconta no fim.
+    let me = core::mem::ManuallyDrop::new(unsafe { Arc::from_raw(thread) });
+    Some(f(&me))
 }
 
 fn user_addr(addr: u64) -> bool {
@@ -1098,18 +1114,18 @@ impl Incoming {
 fn switch_away(mut s: SpinGuard<'_, Sched>, prev: Option<Arc<Thread>>, next: Option<Arc<Thread>>) {
     let incoming = Incoming::of(next.as_ref());
     s.current = next;
+    let outbox = !s.outbox.is_empty();
+    drop(s);
     let idle_slot = percpu::with(|p| p.idle_rsp().as_ptr());
     let prev_slot = prev.as_ref().map_or(idle_slot, |p| p.saved_rsp().as_ptr());
     let prev_fpu = prev
         .as_ref()
         .filter(|p| p.state() != RunState::Exited)
         .map(|p| p.fpu_area());
-    // A pilha da que saiu segue em uso até a troca: `switch_prev` a mantém
+    // A pilha da que saiu segue em uso até a troca: a `PerCpu` a mantém
     // viva (e com `on_cpu`) enquanto o asm grava em `prev_slot`, até a
     // próxima a liberar em `finish_switch`.
-    debug_assert!(s.switch_prev.is_none(), "troca anterior não terminada");
-    s.switch_prev = prev;
-    drop(s);
+    percpu::with(|p| p.leave_behind(prev, outbox));
     // SAFETY: as áreas são das threads (alinhadas a 64, do tamanho que
     // `fpu::area_bytes` pede), só a troca de contexto as acessa, e a pilha
     // da próxima está mapeada. A próxima segue viva em `current`, que só
@@ -1142,8 +1158,8 @@ fn switch_away(mut s: SpinGuard<'_, Sched>, prev: Option<Arc<Thread>>, next: Opt
     if let Some(fs) = incoming.fs_base {
         cpu::load_user_fs_base(fs);
     }
-    // SAFETY: `prev_slot` é o rsp salvo da anterior, viva (em
-    // `switch_prev`) ou o ocioso; `incoming.rsp` foi salvo por esta mesma
+    // SAFETY: `prev_slot` é o rsp salvo da anterior, viva (guardada por
+    // `leave_behind`) ou o ocioso; `incoming.rsp` foi salvo por esta mesma
     // função ou montado por `start`.
     crate::ksync::assert_none_held("switch_context");
     percpu::assert_no_borrows();
@@ -1161,10 +1177,7 @@ fn idle_rsp() -> u64 {
 /// referência a ela (a última, se ela terminou) e manda as prontas que
 /// esta CPU não pode rodar para outra.
 fn finish_switch() {
-    let (prev, outbox) = {
-        let mut s = this_sched().lock();
-        (s.switch_prev.take(), !s.outbox.is_empty())
-    };
+    let (prev, outbox) = percpu::with(percpu::PerCpu::take_behind);
     if let Some(p) = prev {
         p.set_on_cpu(false);
         drop(p);

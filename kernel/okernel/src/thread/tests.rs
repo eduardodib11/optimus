@@ -114,3 +114,40 @@ fn registro_de_morte_so_a_primeira() {
     t.record_death(CAUSE_FAULTED, 14, 0xdead);
     assert_eq!(t.death(), Some((CAUSE_EXITED, kabi::exit::PANIC_CODE, 0)));
 }
+
+#[test]
+fn iniciada_nao_muda_de_espacos() {
+    let (_, p) = platform(100);
+    let quota = MemoryQuota::root(1 << 24);
+    let aspace = Arc::new(SpinLock::new(AddressSpace::new(&quota, p).unwrap()));
+    let [old, new] = [(); 2].map(|()| Arc::new(SpinLock::new(CapSpace::new(&quota).unwrap())));
+    for _ in 0..500 {
+        let t = Thread::new(&quota, p).unwrap();
+        t.configure(Arc::clone(&old), Arc::clone(&aspace)).unwrap();
+        // Outra CPU reconfigura enquanto esta inicia: o que vale na partida
+        // vale para sempre, porque as syscalls leem o ponteiro sem trava.
+        let going = core::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for cspace in [&new, &old].into_iter().cycle() {
+                    if t.configure(Arc::clone(cspace), Arc::clone(&aspace))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    going.store(true, O::Release);
+                }
+            });
+            while !going.load(O::Acquire) {
+                core::hint::spin_loop();
+            }
+            assert!(t.claim_start());
+            let seen = t.cspace_ptr();
+            for _ in 0..1000 {
+                assert_eq!(t.cspace_ptr(), seen);
+            }
+        });
+        let cspace = t.cspace().unwrap();
+        assert_eq!(t.cspace_ptr(), Arc::as_ptr(&cspace));
+    }
+}

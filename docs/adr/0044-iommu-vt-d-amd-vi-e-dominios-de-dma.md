@@ -32,3 +32,11 @@ A ADR 0013 manda IOMMU obrigatória quando presente. Falta o desenho: quem progr
 ## Notas de implementação (T-718, 2026-12-23)
 
 - A marca do item 5 chega ao Cockpit por `sys_info(6)` (`SYS_INFO_DMA`): 1 com IOMMU ligada pelo kernel, 0 sem ela, sem capability, como as classes de CPUs e memória. É um seletor novo de um syscall que já existe; a ABI segue com 34.
+
+## Notas de implementação (T-909, 2026-12-30)
+
+- O item 6 vale também no AMD-Vi. A tabela de remapeamento é de cada dispositivo, e a entrada é a do próprio vetor. Um dispositivo sem vetor não tem tabela, e toda interrupção dele é barrada.
+- Quando um vetor passa a outro dispositivo, o antigo o perde antes. Sem mais nenhum vetor, a tabela dele é solta.
+- O remapeamento só liga se a IVRS lista algum IOAPIC. O QEMU sem `intremap` não lista nenhum, e o kernel avisa `IVRS sem IOAPIC: AMD-Vi sem remapeamento de interrupções`.
+- A MSI da própria IOMMU segue direta (ADR 0055, item 5): a unidade não remapeia as próprias interrupções.
+- Aceite: `dev.msi_presa_ao_dispositivo` em `cargo xtask test iommu`, com VT-d e AMD-Vi.

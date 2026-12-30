@@ -58,6 +58,12 @@ Modelos pela regra de economia: H = Haiku 5.5 (low), S = Sonnet 5.6 (medium), S+
 | T-926 | Fechar as lacunas 3, 4, 7 e 8 do modelo de ameaças (janela de DMA antes da IOMMU, `optfs` comprometido, `authd`, anti-rollback). Aceite: cada uma com resposta ou tarefa futura. | `threat-model` | S | se mudar arquitetura | nenhuma |
 | T-927 | Investigar a falha única do "Quadros do Cockpit em KVM" ("640x480 com 1 CPU: animou no Lite 1 acima de 0"). Aceite: causa escrita, e corrigida se for defeito. | CI do PR #403 | S | não | nenhuma |
 
+### T-927: causa (2026-12-30)
+
+A falha não era única: saiu em quatro execuções do PR #403 em 2026-12-27 (runs 52107623178, 52115550962, 52132260420 e 52140527617), todas juntadas a uma `main` anterior à T-893. Era defeito do gate, não do Cockpit: no Lite a atividade anima enquanto há pedido em curso (ADR 0091, item 3), a resposta "sem modelo" do pedido do cenário demora durante o boot, e o orçamento contava qualquer animação.
+
+Corrigido pela T-893 (PR #416): o gate só conta a animação sem pedido em curso, e o teste `orcamentos_por_maquina` cobre o Lite ocupado e o Lite parado. A mensagem não voltou nas execuções do "Bench em KVM" feitas depois, consultadas até 2026-12-30. Nada a mudar no código.
+
 ## Ordem e paralelismo
 
 - **Primeiro:** T-901, porque encurta todas as outras.
