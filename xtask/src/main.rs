@@ -3747,6 +3747,8 @@ fn memory_pressure(opts: &Options) -> Result {
             // T-813: `kernel:stats` chega pelo manifesto.
             "memcli: contadores ok",
             "memcli: despejo sob pressão ok",
+            // T-921: o supervisor registra a falta que o `memd` negou.
+            "svcmgr: memd negou uma falta de memcli",
             "1 região(ões) solta(s)",
             "memd: encerrado",
             "okernel: root terminou",

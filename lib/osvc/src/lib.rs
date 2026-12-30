@@ -48,10 +48,13 @@ pub enum Method {
     /// `optimus.fs.Directory`): a pasta do badge que o `svcmgr` cunhou de uma
     /// necessidade `fs:dir:` (ADR 0083, item 2).
     Folder = 12,
+    /// `fault_denied(process, reason, address)` (1.9; só para quem provê
+    /// `optimus.mem.Mem`): o `memd` negou uma falta (T-921).
+    FaultDenied = 13,
 }
 
 /// Versão menor do protocolo.
-pub const MINOR: u16 = 8;
+pub const MINOR: u16 = 9;
 
 /// `SvcError` no fio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,7 @@ pub fn label(m: Method) -> u64 {
         Method::Instance => 6,
         Method::Health => 7,
         Method::Folder => 8,
+        Method::FaultDenied => 9,
         _ => 0,
     };
     (u64::from(interface_id()) << 32) | (minor << 16) | m as u64
@@ -127,6 +131,7 @@ pub fn method_of(label: u64) -> Option<Method> {
         10 => Method::Instance,
         11 => Method::Health,
         12 => Method::Folder,
+        13 => Method::FaultDenied,
         _ => return None,
     })
 }
@@ -400,6 +405,73 @@ pub fn decode_instance(body: &[u8]) -> oidl_rt::Result<u16> {
     let generation = r.u16()?;
     r.finish()?;
     Ok(generation)
+}
+
+/// Cabeça de `fault_denied(process: u32, reason: u8, address: u64)`.
+const FAULT_HEAD: usize = 16;
+
+/// Por que o `memd` negou uma falta (T-921).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FaultReason {
+    /// Exceção que não é falta de página.
+    NotPageFault = 0,
+    /// Endereço abaixo de 64 KiB.
+    Null = 1,
+    /// Violação de proteção.
+    Protection = 2,
+    /// Execução em região sem execução.
+    Exec = 3,
+    /// Fora de qualquer região do processo.
+    Unmanaged = 4,
+    /// O `COMMIT` da página falhou.
+    Commit = 5,
+}
+
+impl FaultReason {
+    /// Do byte do fio.
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::NotPageFault,
+            1 => Self::Null,
+            2 => Self::Protection,
+            3 => Self::Exec,
+            4 => Self::Unmanaged,
+            5 => Self::Commit,
+            _ => return None,
+        })
+    }
+}
+
+/// Codifica o pedido de `fault_denied`.
+///
+/// # Errors
+/// [`oidl_rt::Error::TooLarge`] sem espaço em `out`.
+pub fn encode_fault(
+    process: u32,
+    reason: FaultReason,
+    address: u64,
+    out: &mut [u8],
+) -> oidl_rt::Result<usize> {
+    let mut w = Writer::new(out, FAULT_HEAD)?;
+    w.u32(process)?;
+    w.u8(reason as u8)?;
+    w.u64(address)?;
+    Ok(w.finish())
+}
+
+/// Decodifica o pedido de `fault_denied`: `(process, reason, address)`.
+///
+/// # Errors
+/// [`oidl_rt::Error::BadMessage`] para corpo fora do formato.
+pub fn decode_fault(body: &[u8]) -> oidl_rt::Result<(u32, FaultReason, u64)> {
+    let mut r = Reader::new(body, FAULT_HEAD)?;
+    let process = r.u32()?;
+    let reason = FaultReason::from_u8(r.u8()?).ok_or(oidl_rt::Error::BadMessage)?;
+    let address = r.u64()?;
+    r.finish()?;
+    Ok((process, reason, address))
 }
 
 /// Cabeça de `folder(badge: u64)`.

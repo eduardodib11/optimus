@@ -1,6 +1,6 @@
 // Protocolo entre os serviços e o `svcmgr` (ADR 0034, item 6). O código
 // à mão em lib/osvc segue esta especificação até os stubs gerados.
-package optimus.svc @1.8;
+package optimus.svc @1.9;
 
 struct Health { restarted: u32, dma_faults: u32 }
 struct CapDesc { kind: u8, index: u16, handle: u32, name_hash: u32 }
@@ -10,6 +10,8 @@ enum SvcError : u8 { NotInManifest, NotRunning, VersionTooOld, Busy }
 // das necessidades `dev:` (as regras de `[match]`).
 struct DriverInfo { id: u32, total: u16, name: string<31>, rules: vec<string<63>, 16> }
 struct Folder { write: bool, path: string<255> }
+// Por que o `memd` negou uma falta (T-921).
+enum FaultReason : u8 { NotPageFault, Null, Protection, Exec, Unmanaged, Commit }
 
 interface Supervisor {
     bootstrap() -> result<Boot, SvcError>;
@@ -45,4 +47,7 @@ interface Supervisor {
     // `optimus.fs.Directory` (o `optfs`): a pasta do badge que o `svcmgr`
     // cunhou de uma necessidade `fs:dir:`, relativa à raiz do volume.
     folder(badge: u64) -> result<Folder, SvcError>;
+    // Nasce na 1.9 (T-921; ADR 0038, item 3), só para quem provê
+    // `optimus.mem.Mem` (o `memd`): uma falta do serviço `process` foi negada.
+    fault_denied(process: u32, reason: FaultReason, address: u64) -> result<(), SvcError>;
 }

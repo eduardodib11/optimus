@@ -14,4 +14,4 @@ needs = ["mem:quota:52MiB", "kernel:debug", "kernel:stats", "svc:optimus.mem.Mem
 provides = []
 
 [limits]
-max_threads = 1
+max_threads = 2

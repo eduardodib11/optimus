@@ -10,7 +10,7 @@
 use kabi::{Error, Handle};
 
 use crate::ipc::{self, Buffer, DEFAULT_BUFFER_VA};
-pub use osvc::{Boot, CapDesc, DriverInfo, Method, SvcError};
+pub use osvc::{Boot, CapDesc, DriverInfo, FaultReason, Method, SvcError};
 
 /// Quanto esperar o `svcmgr` em cada chamada, em ns.
 const WAIT_NS: u64 = 5_000_000_000;
@@ -262,6 +262,39 @@ impl Session {
             return Err(Error::AccessDenied);
         }
         osvc::decode_health(&body[..m]).map_err(|_| Error::InvalidArgument)
+    }
+
+    /// `fault_denied` (1.9): conta ao `svcmgr` que a falta em `address` do
+    /// serviço `process` foi negada. Só quem provê `optimus.mem.Mem` pode.
+    ///
+    /// # Errors
+    ///
+    /// Os do kernel (`TimedOut` no prazo) e `AccessDenied` se o `svcmgr`
+    /// recusar.
+    pub fn fault_denied_until(
+        &mut self,
+        process: u32,
+        reason: osvc::FaultReason,
+        address: u64,
+        until: u64,
+    ) -> Result<(), Error> {
+        let mut req = [0u8; osvc::MAX_SHORT_BYTES];
+        let n = osvc::encode_fault(process, reason, address, &mut req)
+            .map_err(|_| Error::InvalidArgument)?;
+        let mut body = [0u8; osvc::MAX_SHORT_BYTES];
+        let (label, _) = ipc::call_corpo(
+            self.control,
+            &mut self.buffer,
+            osvc::label(Method::FaultDenied),
+            &req[..n],
+            &mut body,
+            until,
+        )?;
+        if label == osvc::REPLY_OK {
+            Ok(())
+        } else {
+            Err(Error::AccessDenied)
+        }
     }
 
     /// `instance(id)` (1.6): a geração da instância viva do serviço `id`,
