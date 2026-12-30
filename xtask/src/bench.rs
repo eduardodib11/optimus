@@ -28,7 +28,7 @@ use super::{
 pub const GATE_PCT: u64 = 5;
 
 /// O boot dos benchmarks.
-const BENCH_SCENARIO: Scenario = Scenario {
+pub(super) const BENCH_SCENARIO: Scenario = Scenario {
     name: "benchmarks",
     cmdline: "test=bench",
     markers: &["bench: ambiente", "bench: fim"],
@@ -54,6 +54,11 @@ const ROWS: &[(&str, &str, &str)] = &[
         "ipc_entre_cpus",
         "IPC entre CPUs (servidor noutra CPU), ida e volta",
         "—",
+    ),
+    (
+        "irq_ate_o_driver",
+        "Interrupção até o driver em usuário (CPU ociosa; inclui o self-IPI)",
+        "≤ 5 µs",
     ),
     (
         "troca_de_contexto_entre_processos",

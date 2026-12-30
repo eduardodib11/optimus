@@ -12,6 +12,11 @@
 //! - `ipc_entre_cpus` (T-367, só com mais de uma CPU): a mesma ida e
 //!   volta com o servidor preso a outra CPU; cada sentido acorda a outra
 //!   CPU por IPI, sem a troca direta.
+//! - `irq_ate_o_driver` (T-903; SDD 15.3): do self-IPI num vetor ligado a
+//!   um `Interrupt` até a thread de usuário que esperava na notificação
+//!   voltar ao anel 3, com a CPU ociosa. Inclui o envio do IPI (que sob
+//!   virtualização custa uma saída da VM), então é um teto do que um MSI
+//!   levaria.
 //! - `troca_de_contexto_*`: duas threads de mesma prioridade alternando
 //!   com `yield`; uma amostra cobre duas trocas (ida e volta), e o valor
 //!   publicado é metade dela. `entre_processos` troca o CR3; `mesmo_processo`
@@ -26,16 +31,18 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use kabi::ipc::recv_target;
 use kabi::vm::PAGE_SIZE;
 use kabi::{Handle, ObjectType, Rights};
-use okernel::thread::Thread;
+use okernel::cap::{Cap, Object, default_rights};
+use okernel::thread::{RunState, Thread};
 
 use crate::arch::x86_64::{QemuExit, apic, cpu, percpu, qemu_exit};
+use crate::kcap::root_quota;
 use crate::kipc::tests::{create, give};
 use crate::kthread::tests::{
     DATA_VA, Process, RUN_LIMIT_NS, delete, pin, process, run_until_exit_within, thread,
     user_symbol,
 };
-use crate::kthread::{UserEntry, fast_switches, start};
-use crate::{kmem, ktime};
+use crate::kthread::{UserEntry, fast_switches, start, yield_now};
+use crate::{kirq, kmem, ktime};
 
 /// Amostras guardadas de cada benchmark.
 pub const SAMPLES: usize = 10_000;
@@ -52,7 +59,11 @@ unsafe extern "C" {
     static user_bench_ipc_client: u8;
     static user_bench_ipc_server: u8;
     static user_bench_yield: u8;
+    static user_bench_irq: u8;
 }
+
+/// Vetor livre do benchmark de IRQ (no benchmark nenhum driver roda).
+const IRQ_VECTOR: u8 = 0x40;
 
 /// Com `test=perfil`, as threads não têm limite de tempo: o gdb para a
 /// máquina a cada entrada de syscall enquanto espera a volta escolhida.
@@ -84,6 +95,10 @@ const BENCHES: &[Bench] = &[
     Bench {
         name: "ipc_entre_cpus",
         run: || ipc_on(true),
+    },
+    Bench {
+        name: "irq_ate_o_driver",
+        run: irq_latency,
     },
     Bench {
         name: "troca_de_contexto_entre_processos",
@@ -184,6 +199,55 @@ fn ipc_on(cross: bool) -> Result<Vec<u64>, &'static str> {
     drop((ts, tc));
     delete(&client, &[hc])?;
     delete(&server, &[hs])?;
+    Ok(out)
+}
+
+/// Do self-IPI até a thread que esperava a interrupção voltar ao anel 3.
+/// Quem dispara é o contexto do benchmark, o ocioso desta CPU: a IRQ o
+/// interrompe no `hlt` e o tratador troca direto para o driver.
+fn irq_latency() -> Result<Vec<u64>, &'static str> {
+    let quota = root_quota().ok_or("sem cota raiz")?;
+    let p = process(DATA_PAGES)?;
+    let (ntfy, irq) = {
+        let irq = kirq::create(&quota, IRQ_VECTOR).map_err(|_| "kirq::create")?;
+        let mut s = p.cspace.lock();
+        let n = s
+            .obj_create(p.quota, ObjectType::Notification, 0)
+            .map_err(|_| "obj_create(Notification)")?;
+        let i = s
+            .insert(Cap {
+                object: Object::Interrupt(irq),
+                rights: default_rights(ObjectType::Interrupt),
+                badge: 0,
+            })
+            .map_err(|_| "insert")?;
+        (n, i)
+    };
+    let handles = u64::from(irq.raw()) | u64::from(ntfy.raw()) << 32;
+    let args = [handles, ROUNDS as u64, SAMPLES_VA];
+    let (h, t) = spawn(&p, &raw const user_bench_irq, args, STACK_PAGE)?;
+    let mut fired = Vec::new();
+    fired.try_reserve_exact(ROUNDS).map_err(|_| "memória")?;
+    let give_up = ktime::now_ns().saturating_add(RUN_LIMIT_NS);
+    while fired.len() < ROUNDS {
+        while t.state() != RunState::Blocked || t.on_cpu() {
+            ensure!(ktime::now_ns() < give_up);
+            ensure!(t.state() != RunState::Exited);
+            yield_now();
+            crate::ksmp::ipi::poll();
+        }
+        // As interrupções seguem desligadas até o `sti; hlt`.
+        fired.push(cpu::rdtsc());
+        apic::self_ipi(IRQ_VECTOR);
+        cpu::wait_for_interrupt();
+    }
+    run_until_exit(&[Arc::clone(&t)])?;
+    let mut out = samples(&p, 1)?;
+    for (woke, at) in out.iter_mut().zip(&fired[WARMUP..]) {
+        *woke = woke.checked_sub(*at).ok_or("TSC andou para trás")?;
+    }
+    drop(t);
+    delete(&p, &[h, ntfy, irq])?;
     Ok(out)
 }
 

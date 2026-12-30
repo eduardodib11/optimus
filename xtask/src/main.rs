@@ -31,6 +31,7 @@ mod converter;
 mod cotas;
 mod fs_suite;
 mod memoria;
+mod metas;
 mod modelos;
 mod paginas_grandes;
 mod perfil;
@@ -735,7 +736,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!(
-            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|perfil|modelos> [opções]"
+            "uso: cargo xtask <build|image|run|test|fuzz|check|kani|bench|bench-ai|bench-cockpit|bench-metas|perfil|modelos> [opções]"
         );
         return ExitCode::FAILURE;
     };
@@ -752,6 +753,7 @@ fn main() -> ExitCode {
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
         "bench-io" => bench_io::bench_io(),
         "bench-net" => bench_net::bench_net(),
+        "bench-metas" => metas::bench_metas(&opts),
         "modelos" => modelos::modelos(&opts.modelos),
         "qualidade" => qualidade::qualidade(&opts.modelos),
         "perfil" => perfil::perfil(&opts),
