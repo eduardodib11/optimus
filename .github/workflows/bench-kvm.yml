@@ -12,16 +12,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
     steps:
+      - id: cpu
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          grep -qE "8370C" /proc/cpuinfo && echo "ok=1" >> "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@v5
+        if: steps.cpu.outputs.ok
         with:
           fetch-depth: 0
       - name: KVM
+        if: steps.cpu.outputs.ok
         run: |
           grep -m1 "model name" /proc/cpuinfo
           sudo chmod 666 /dev/kvm
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
           rustup show active-toolchain || rustup toolchain install
       - name: Medir
+        if: steps.cpu.outputs.ok
         run: ROUNDS="1 2 3 4 5 6" bash tools/ipc-kvm.sh
