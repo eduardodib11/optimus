@@ -2,6 +2,9 @@
 //! `Infer@1` do `oie` e, se houver, o `Recall@1` da memória. Um pedido por
 //! vez: `planejar` volta assim que a geração começa, e o laço alterna entre o
 //! anel do modelo e o endpoint, para `cancelar` valer no meio (ADR 0081).
+//!
+//! Ao partir, calcula o prefixo em segundo plano (ADR 0084, item 10; T-910):
+//! isso carrega o modelo, e o primeiro pedido já acha o começo no cache.
 
 #![no_std]
 #![no_main]
@@ -11,7 +14,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use ai_planner::ciclo::{Geracao, Motor, Saida};
+use ai_planner::ciclo::{Geracao, Motor, Saida, preparar};
 use ai_planner::{CONTEXTO, montagem};
 use oai::anel;
 use oai::cliente::{self, InferCliente, RecallCliente};
@@ -37,6 +40,8 @@ const LEMBRANCAS: u8 = 5;
 const MEMORIA: u32 = 8192;
 /// De quanto em quanto tempo o anel do modelo é olhado.
 const PASSO_NS: u64 = 1_000_000;
+/// O mesmo durante o preparo do prefixo, que ninguém está esperando.
+const PREPARO_NS: u64 = 100_000_000;
 /// Quanto esperar o `oie` subir.
 const ESPERA_NS: u64 = 10_000_000_000;
 /// Sem texto por este tempo, confere se o `oie` ainda vive.
@@ -186,12 +191,20 @@ struct Pedido {
     sonda: u64,
 }
 
+/// O preparo do prefixo em curso.
+struct Preparo {
+    sessao: Sessao,
+    /// Quando conferir o `oie`, se o `FIM` não vier antes.
+    sonda: u64,
+}
+
 struct Servico {
     s: Session,
     quota: Handle,
     exec: Option<AnelExec>,
     infer: Option<Handle>,
     atual: Option<Pedido>,
+    preparo: Option<Preparo>,
     /// O pedido em curso ficou com as capabilities recebidas.
     ficou: bool,
 }
@@ -275,6 +288,68 @@ impl Servico {
         let _ = InferCliente::new(sessao.ep).fechar(&mut self.s.buffer, sessao.id);
         drop(sessao.anel);
         apaga(&sessao.caps);
+    }
+
+    /// Começa o preparo do prefixo. Sem `oie` ou sem modelo, nada muda: o
+    /// primeiro pedido calcula o que faltar.
+    fn prepara(&mut self) {
+        let Ok(sessao) = self.abre() else {
+            return;
+        };
+        let mut m = Modelo {
+            buf: &mut self.s.buffer,
+            quota: self.quota,
+            ep: sessao.ep,
+            id: sessao.id,
+        };
+        match preparar(&mut m) {
+            Ok(()) => {
+                let sonda = ostd::time::now_ns().saturating_add(SONDA_NS);
+                self.preparo = Some(Preparo { sessao, sonda });
+            }
+            Err(e) => {
+                ostd::debug::print_fmt(format_args!("ai-planner: sem preparo: {e:?}"));
+                self.fecha(sessao);
+            }
+        }
+    }
+
+    /// Fecha o preparo, pronto ou não: o `oie` guarda o que já calculou.
+    fn encerra_preparo(&mut self) {
+        if let Some(p) = self.preparo.take() {
+            self.fecha(p.sessao);
+        }
+    }
+
+    /// Espera o `FIM` do preparo.
+    fn avanca_preparo(&mut self) {
+        let Some(mut p) = self.preparo.take() else {
+            return;
+        };
+        let mut reg = [0u8; 4096];
+        let acabou = loop {
+            match p.sessao.anel.pop(&mut reg) {
+                Ok(Some((anel::FIM, len))) => {
+                    let fim = anel::Fim::decodifica(&reg[..len]);
+                    if fim.is_some_and(|f| f.motivo != anel::Motivo::Falha) {
+                        ostd::debug::print("ai-planner: prefixo pronto");
+                    }
+                    break true;
+                }
+                Ok(Some(_)) => {}
+                Ok(None) if ostd::time::now_ns() < p.sonda => break false,
+                Ok(None) => {
+                    p.sonda = ostd::time::now_ns().saturating_add(SONDA_NS);
+                    break !self.vivo(&p.sessao);
+                }
+                Err(_) => break true,
+            }
+        };
+        if acabou {
+            self.fecha(p.sessao);
+        } else {
+            self.preparo = Some(p);
+        }
     }
 
     /// `Recall.lembrar`: sem memória, ou com ela em erro, o pedido segue sem
@@ -412,6 +487,8 @@ impl Planner for Servico {
             &p[..fim]
         });
         let montagem = montagem::montar(&dados, &memoria, externos)?;
+        // O pedido passa na frente; o anel dele vai no mesmo endereço.
+        self.encerra_preparo();
         let sessao = self.abre()?;
         let mut m = Modelo {
             buf: &mut self.s.buffer,
@@ -481,19 +558,23 @@ fn main(start: Start) -> ! {
         exec: None,
         infer: None,
         atual: None,
+        preparo: None,
         ficou: false,
     };
     let (Some(ep), Ok(reply), Ok(())) = (ep.map(Handle::from_raw), reply, servico.s.ready()) else {
         ostd::debug::print("ai-planner: sem endpoint");
         ostd::thread::exit()
     };
+    servico.prepara();
     // Do tamanho da maior mensagem: um corpo grande é recusado, não derruba.
     let mut corpo = [0u8; 4032];
     loop {
-        let prazo = match servico.atual {
-            Some(_) => ostd::time::now_ns().saturating_add(PASSO_NS),
-            None => 0,
+        let espera = match (&servico.atual, &servico.preparo) {
+            (Some(_), _) => Some(PASSO_NS),
+            (None, Some(_)) => Some(PREPARO_NS),
+            (None, None) => None,
         };
+        let prazo = espera.map_or(0, |e| ostd::time::now_ns().saturating_add(e));
         match ipc::recv_corpo(ep, reply, &mut servico.s.buffer, &mut corpo, prazo) {
             Ok(rec) => {
                 let mut caps = [0u64; MSG_MAX_CAPS];
@@ -527,6 +608,7 @@ fn main(start: Start) -> ! {
             Err(_) => break,
         }
         servico.avanca();
+        servico.avanca_preparo();
     }
     ostd::thread::exit()
 }
