@@ -14,7 +14,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use kabi::vm::PAGE_SIZE;
 use kabi::{Error, IPC_BUFFER_BYTES, MAX_CPUS, Syscall};
-use okernel::cap::SharedCapSpace;
 use okernel::ipc::fast::{self, Fast};
 use okernel::ipc::ops::{self, Out, Regs};
 use okernel::thread::Thread;
@@ -22,7 +21,7 @@ use okernel::thread::Thread;
 use crate::arch::x86_64::idt::TrapFrame;
 use crate::arch::x86_64::percpu;
 use crate::kmem;
-use crate::kthread::{self, KernelEnv, current};
+use crate::kthread::{self, KernelEnv, with_current};
 
 pub(crate) mod tests;
 pub use tests::TESTS;
@@ -39,10 +38,7 @@ pub fn syscall(frame: &mut TrapFrame, call: Syscall) {
             frame.r8, frame.r9, frame.r12, frame.r13, frame.r14, frame.r15,
         ],
     };
-    let result = current()
-        .and_then(|me| Some((me.cspace()?, me)))
-        .ok_or(Error::NotSupported)
-        .and_then(|(space, me)| invoke(&space, &me, call, &regs));
+    let result = with_current(|me| invoke(me, call, &regs)).unwrap_or(Err(Error::NotSupported));
     match result {
         Ok(out) => {
             frame.rax = kabi::STATUS_OK;
@@ -68,20 +64,22 @@ pub fn fast_paths() -> u64 {
 
 /// A syscall `call` de `me`: pelo caminho rápido, se as condições dele
 /// valem, ou pelo comum.
-fn invoke(
-    space: &Arc<SharedCapSpace>,
-    me: &Arc<Thread>,
-    call: Syscall,
-    regs: &Regs,
-) -> Result<Out, Error> {
+fn invoke(me: &Arc<Thread>, call: Syscall, regs: &Regs) -> Result<Out, Error> {
     let cpu = percpu::cpu_id();
+    // SAFETY: `me` é a thread atual, já iniciada: o `CapSpace` dela não muda
+    // mais (`Thread::configure` recusa), e `me` guarda uma referência a ele
+    // enquanto existir, o que o empréstimo de `me` garante aqui.
+    let space = unsafe { me.cspace_ptr().as_ref() }.ok_or(Error::NotSupported)?;
     let fast = match call {
         Syscall::IpcCall => fast::call(space, me, regs, cpu),
         Syscall::IpcReplyRecv => fast::reply_recv(space, me, regs, cpu, &mut KernelEnv),
         _ => Fast::Slow,
     };
     match fast {
-        Fast::Slow => ops::invoke_as(space, me, call, regs, &mut KernelEnv),
+        Fast::Slow => {
+            let space = me.cspace().ok_or(Error::NotSupported)?;
+            ops::invoke_as(&space, me, call, regs, &mut KernelEnv)
+        }
         Fast::Switch(to) => {
             if let Some(c) = FAST_PATHS.get(cpu as usize) {
                 c.store(c.load(Ordering::Relaxed) + 1, Ordering::Relaxed);

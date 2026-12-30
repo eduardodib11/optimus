@@ -26,6 +26,8 @@
 use alloc::sync::{Arc, Weak};
 use core::fmt;
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use kabi::ipc::MsgInfo;
 use kabi::{Badge, Error, Handle, MSG_MAX_CAPS, MSG_REG_WORDS};
 
@@ -33,7 +35,6 @@ use crate::cap::object::object_bytes;
 use crate::cap::{Charge, MemoryQuota, SharedCapSpace};
 use crate::futex::FUTEXES;
 use crate::notify::Notification;
-use crate::sched::SchedContext;
 use crate::sync::{LockClass, SpinLock};
 use crate::thread::Thread;
 use crate::waitq::WaitQueue;
@@ -106,6 +107,28 @@ pub struct IpcSlot {
     pub blocked: Blocked,
     /// Resultado da espera, gravado por quem acorda a thread.
     pub result: Result<(), Error>,
+    /// O `Endpoint` e o `Reply` da última espera atendida (T-904): quem volta
+    /// a esperar no mesmo, o caso de todo servidor e de todo cliente de um
+    /// só, reaproveita a referência fraca em vez de contar outra. Seguram a
+    /// memória do objeto (que a thread paga, [`KEPT_BYTES`]), nunca o objeto.
+    last_ep: Weak<Endpoint>,
+    last_reply: Weak<Reply>,
+}
+
+/// Bytes que as referências fracas guardadas num [`IpcSlot`] podem segurar
+/// depois de o `Endpoint` e o `Reply` morrerem, cobrados com a thread.
+pub(crate) const KEPT_BYTES: u64 = object_bytes::<Endpoint>() + object_bytes::<Reply>();
+
+/// Referência fraca a `to`: a de `kept`, se for a ele, ou uma nova.
+fn weak_to<T>(kept: &mut Weak<T>, to: &Arc<T>) -> Weak<T> {
+    // Enquanto o `Weak` existe a memória não é reaproveitada, então o mesmo
+    // endereço é o mesmo objeto.
+    let kept = core::mem::take(kept);
+    if core::ptr::eq(kept.as_ptr(), Arc::as_ptr(to)) {
+        kept
+    } else {
+        Arc::downgrade(to)
+    }
 }
 
 impl Default for IpcSlot {
@@ -116,6 +139,8 @@ impl Default for IpcSlot {
             badge: 0,
             blocked: Blocked::None,
             result: Ok(()),
+            last_ep: Weak::new(),
+            last_reply: Weak::new(),
         }
     }
 }
@@ -142,7 +167,10 @@ impl IpcSlot {
     /// prazo dela venceu antes.
     fn claim_receiver(&mut self) -> Option<Receiving> {
         match core::mem::replace(&mut self.blocked, Blocked::Taken(None)) {
-            Blocked::Recv(_, reply, grant) => Some((reply, grant)),
+            Blocked::Recv(ep, reply, grant) => {
+                self.last_ep = ep;
+                Some((reply, grant))
+            }
             other => {
                 self.blocked = other;
                 None
@@ -158,6 +186,36 @@ impl IpcSlot {
         }
         self.blocked = Blocked::Taken(None);
         Some(self.out.take().unwrap_or_default())
+    }
+
+    /// A thread passa a esperar em `blocked`, sem nada recebido ainda.
+    fn wait(&mut self, blocked: Blocked, out: Option<Outgoing>) {
+        self.blocked = blocked;
+        self.out = out;
+        self.result = Err(Error::Cancelled);
+    }
+
+    /// Passa a esperar um remetente em `ep`, com `reply` para quem chamar e
+    /// `grant` como em [`Blocked::Recv`].
+    fn wait_sender(&mut self, ep: &Arc<Endpoint>, reply: &Arc<Reply>, grant: bool) {
+        let ep = weak_to(&mut self.last_ep, ep);
+        self.wait(Blocked::Recv(ep, Arc::clone(reply), grant), None);
+    }
+
+    /// Passa a esperar a resposta de `reply`.
+    fn wait_reply(&mut self, reply: &Arc<Reply>) {
+        let reply = weak_to(&mut self.last_reply, reply);
+        self.wait(Blocked::Reply(reply), None);
+    }
+
+    /// A espera acabou: `msg` chegou, com `badge`.
+    fn answered(&mut self, msg: Message, badge: Badge) {
+        self.inbox = msg;
+        self.badge = badge;
+        self.result = Ok(());
+        if let Blocked::Reply(reply) = core::mem::take(&mut self.blocked) {
+            self.last_reply = reply;
+        }
     }
 
     /// A thread espera uma resposta.
@@ -180,6 +238,9 @@ struct Queues {
 pub struct Endpoint {
     _charge: Charge,
     queues: SpinLock<Queues>,
+    /// Havia remetente na fila na última mudança dela: gravado com a trava
+    /// das filas e lido sem ela por [`Endpoint::has_senders`].
+    sending: AtomicBool,
 }
 
 impl fmt::Debug for Endpoint {
@@ -218,7 +279,13 @@ impl Endpoint {
         Ok(Self {
             _charge: quota.charge(object_bytes::<Self>() + kept)?,
             queues: SpinLock::with_class(LockClass::Object, Queues::default()),
+            sending: AtomicBool::new(false),
         })
+    }
+
+    /// Atualiza [`Endpoint::sending`] depois de mexer na fila de envio.
+    fn note_senders(&self, q: &Queues) {
+        self.sending.store(!q.senders.is_empty(), Ordering::Relaxed);
     }
 
     /// Remetentes e receptores na fila.
@@ -245,7 +312,10 @@ impl Endpoint {
 
     /// Primeiro remetente da fila.
     pub fn pop_sender(&self) -> Option<Arc<Thread>> {
-        self.queues.lock().senders.pop_front()
+        let mut q = self.queues.lock();
+        let s = q.senders.pop_front();
+        self.note_senders(&q);
+        s
     }
 
     /// Põe `t` no fim da fila de envio.
@@ -259,7 +329,9 @@ impl Endpoint {
         if q.closed {
             return Err(Error::PeerClosed);
         }
-        q.senders.push(Arc::clone(t))
+        let pushed = q.senders.push(Arc::clone(t));
+        self.note_senders(&q);
+        pushed
     }
 
     /// Põe `t` no fim da fila de receptores.
@@ -283,10 +355,12 @@ impl Endpoint {
         let (senders, receivers) = {
             let mut q = self.queues.lock();
             q.closed = true;
-            (
+            let all = (
                 core::mem::take(&mut q.senders),
                 core::mem::take(&mut q.receivers),
-            )
+            );
+            self.note_senders(&q);
+            all
         };
         let me = core::ptr::from_ref(self).cast();
         for t in senders.into_iter().chain(receivers) {
@@ -338,6 +412,7 @@ impl Endpoint {
         }
         if queue {
             push_marked(&mut q.senders, t, mark)?;
+            self.note_senders(&q);
         }
         Ok(None)
     }
@@ -362,6 +437,7 @@ impl Endpoint {
             return Err(Error::PeerClosed);
         }
         while let Some(s) = q.senders.pop_front() {
+            self.note_senders(&q);
             let claimed = s.ipc().lock().claim_sender();
             if let Some(out) = claimed {
                 return Ok(Some((s, out)));
@@ -374,10 +450,13 @@ impl Endpoint {
     }
 
     /// Há remetente na fila (o caminho rápido de `ipc_reply_recv` só vale
-    /// sem ninguém para receber).
+    /// sem ninguém para receber). Lido sem a trava (T-904): só escolhe o
+    /// caminho, e um remetente que chegue de outra CPU no meio é achado por
+    /// [`Endpoint::pop_sender_or_push_receiver`].
     #[must_use]
+    #[inline]
     pub fn has_senders(&self) -> bool {
-        !self.queues.lock().senders.is_empty()
+        self.sending.load(Ordering::Relaxed)
     }
 
     /// Caminho rápido de `ipc_call` (`Deliver` da spec): com a trava das
@@ -400,7 +479,9 @@ impl Endpoint {
     /// Tira `t` de qualquer das filas; falso se não estava em nenhuma.
     pub fn remove(&self, t: &Thread) -> bool {
         let mut q = self.queues.lock();
-        remove(&mut q.senders, t) || remove(&mut q.receivers, t)
+        let was_sending = remove(&mut q.senders, t);
+        self.note_senders(&q);
+        was_sending || remove(&mut q.receivers, t)
     }
 }
 
@@ -410,11 +491,36 @@ type Caller = (Arc<Thread>, bool);
 /// Capability de resposta de uso único.
 pub struct Reply {
     _charge: Charge,
-    caller: SpinLock<Option<Caller>>,
-    /// Quem atende a chamada e o `SchedContext` que recebeu de quem
-    /// chamou (seção 6.6), devolvido quando a espera acaba. Trava tomada
-    /// depois de `caller`, nunca junto.
-    donation: SpinLock<Option<(Weak<Thread>, Arc<SchedContext>)>>,
+    pending: SpinLock<Pending>,
+}
+
+/// A chamada pendente de um [`Reply`], numa trava só (T-904).
+#[derive(Default)]
+struct Pending {
+    caller: Option<Caller>,
+    donation: Option<Donation>,
+}
+
+/// Quem atende a chamada, com o `SchedContext` que recebeu de quem chamou
+/// (seção 6.6), e a senha da doação ([`Thread::donate`]), devolvida quando a
+/// espera acaba.
+type Donation = (Weak<Thread>, u64);
+
+/// Devolve `donation`, se houver. Se quem a recebeu é `me`, que está vivo (é
+/// quem chama), devolve direto, sem promover o `Weak`. Sem a trava do `Reply`
+/// na mão: a última referência ao `SchedContext` ou à thread pode ir aqui.
+fn end_donation(donation: Option<Donation>, me: Option<&Thread>) {
+    let Some((server, ticket)) = donation else {
+        return;
+    };
+    match me {
+        Some(me) if core::ptr::eq(server.as_ptr(), me) => me.undonate(ticket),
+        _ => {
+            if let Some(server) = server.upgrade() {
+                server.undonate(ticket);
+            }
+        }
+    }
 }
 
 impl fmt::Debug for Reply {
@@ -432,28 +538,28 @@ impl Reply {
     pub fn new(quota: &Arc<MemoryQuota>) -> Result<Self, Error> {
         Ok(Self {
             _charge: quota.charge(object_bytes::<Self>())?,
-            caller: SpinLock::with_class(LockClass::Object, None),
-            donation: SpinLock::with_class(LockClass::Object, None),
+            pending: SpinLock::with_class(LockClass::Object, Pending::default()),
         })
     }
 
     /// Há alguém esperando a resposta.
     #[must_use]
     pub fn pending(&self) -> bool {
-        self.caller.lock().is_some()
+        self.pending.lock().caller.is_some()
     }
 
     /// Se a resposta pendente pode transferir capabilities.
     #[must_use]
     pub fn grant(&self) -> Option<bool> {
-        self.caller.lock().as_ref().map(|c| c.1)
+        self.pending.lock().caller.as_ref().map(|c| c.1)
     }
 
     /// Verdadeiro se `t` é quem espera.
     #[must_use]
     pub fn holds(&self, t: &Thread) -> bool {
-        self.caller
+        self.pending
             .lock()
+            .caller
             .as_ref()
             .is_some_and(|c| core::ptr::eq(Arc::as_ptr(&c.0), t))
     }
@@ -464,11 +570,42 @@ impl Reply {
     ///
     /// [`Error::Busy`] se já há alguém esperando.
     pub fn bind(&self, caller: Arc<Thread>, grant: bool) -> Result<(), Error> {
-        let mut c = self.caller.lock();
-        if c.is_some() {
+        let mut p = self.pending.lock();
+        if p.caller.is_some() {
             return Err(Error::Busy);
         }
-        *c = Some((caller, grant));
+        p.caller = Some((caller, grant));
+        Ok(())
+    }
+
+    /// Como [`bind`](Self::bind), e `server` passa a atender a chamada com o
+    /// `SchedContext` de quem chamou (seção 6.6), até a resposta (ou até a
+    /// espera acabar de outro jeito).
+    ///
+    /// # Errors
+    ///
+    /// Os de [`bind`](Self::bind); nada é doado.
+    pub fn bind_donating(
+        &self,
+        caller: &Arc<Thread>,
+        grant: bool,
+        server: &Arc<Thread>,
+    ) -> Result<(), Error> {
+        // A troca de `SchedContext` fica na trava do `Reply` (a da folha do
+        // escalonador vem depois da do objeto). O que `server` tinha sai
+        // depois dela: a última referência pode ir ali.
+        let mut p = self.pending.lock();
+        if p.caller.is_some() {
+            return Err(Error::Busy);
+        }
+        p.caller = Some((Arc::clone(caller), grant));
+        let old = caller.sched_context().and_then(|sc| {
+            let (ticket, old) = server.donate(sc);
+            p.donation = Some((Arc::downgrade(server), ticket));
+            old
+        });
+        drop(p);
+        drop(old);
         Ok(())
     }
 
@@ -476,9 +613,9 @@ impl Reply {
     /// [`Blocked::Taken`]. `None` também se o prazo dela venceu antes, e a
     /// thread que a cancela ainda não a tirou daqui (T-888).
     pub fn take(&self) -> Option<Caller> {
-        let (caller, waits) = {
-            let mut c = self.caller.lock();
-            let caller = c.take();
+        let (caller, waits, donation) = {
+            let mut p = self.pending.lock();
+            let caller = p.caller.take();
             let waits = caller.as_ref().is_some_and(|(t, _)| {
                 let mut slot = t.ipc().lock();
                 let waits = self.awaited_by(&slot);
@@ -487,9 +624,9 @@ impl Reply {
                 }
                 waits
             });
-            (caller, waits)
+            (caller, waits, p.donation.take())
         };
-        self.end_donation(None);
+        end_donation(donation, None);
         caller.filter(|_| waits)
     }
 
@@ -510,70 +647,39 @@ impl Reply {
         me: &Thread,
         answer: impl FnOnce(&mut IpcSlot),
     ) -> Option<Caller> {
-        let mut c = self.caller.lock();
-        if !c
-            .as_ref()
-            .is_some_and(|c| c.0.cpu() == cpu && !c.0.on_cpu())
-        {
+        let mut p = self.pending.lock();
+        let (t, _) = p.caller.as_ref()?;
+        if t.cpu() != cpu || t.on_cpu() {
             return None;
         }
         {
-            let mut slot = c.as_ref()?.0.ipc().lock();
+            let mut slot = t.ipc().lock();
             if !self.awaited_by(&slot) {
                 return None;
             }
             answer(&mut slot);
         }
-        let caller = c.take();
-        drop(c);
-        self.end_donation(Some(me));
+        let (caller, donation) = (p.caller.take(), p.donation.take());
+        drop(p);
+        end_donation(donation, Some(me));
         caller
-    }
-
-    /// Doação (seção 6.6): `server` atende a chamada pendente de `caller`
-    /// (já guardado por [`bind`](Self::bind)) com o `SchedContext` dele,
-    /// até a resposta (ou até a espera acabar de outro jeito).
-    pub fn donate(&self, caller: &Thread, server: &Arc<Thread>) {
-        debug_assert!(self.holds(caller), "doação de quem não espera a resposta");
-        let Some(sc) = caller.sched_context() else {
-            return;
-        };
-        server.donate(Arc::clone(&sc));
-        *self.donation.lock() = Some((Arc::downgrade(server), sc));
-    }
-
-    /// Devolve a doação, se houver. Se quem a recebeu é `me`, que está vivo
-    /// (é quem chama), devolve direto, sem promover o `Weak`.
-    fn end_donation(&self, me: Option<&Thread>) {
-        // A trava sai antes de devolver (a última referência pode ir lá).
-        let donation = self.donation.lock().take();
-        let Some((server, sc)) = donation else {
-            return;
-        };
-        match me {
-            Some(me) if core::ptr::eq(server.as_ptr(), me) => me.undonate(&sc),
-            _ => {
-                if let Some(server) = server.upgrade() {
-                    server.undonate(&sc);
-                }
-            }
-        }
     }
 
     /// Esquece `t`, se for quem espera (prazo vencido).
     pub fn remove(&self, t: &Thread) -> bool {
-        let mut c = self.caller.lock();
-        let ours = c
+        let mut p = self.pending.lock();
+        let ours = p
+            .caller
             .as_ref()
             .is_some_and(|c| core::ptr::eq(Arc::as_ptr(&c.0), t));
-        if ours {
-            *c = None;
+        if !ours {
+            return false;
         }
-        drop(c);
-        if ours {
-            self.end_donation(None);
-        }
-        ours
+        let (caller, donation) = (p.caller.take(), p.donation.take());
+        drop(p);
+        drop(caller);
+        end_donation(donation, None);
+        true
     }
 }
 
@@ -616,8 +722,8 @@ impl Drop for Endpoint {
 impl Drop for Reply {
     /// A resposta nunca virá: quem espera acorda com `PeerClosed`.
     fn drop(&mut self) {
-        let caller = self.caller.lock().take();
-        self.end_donation(None);
+        let Pending { caller, donation } = core::mem::take(self.pending.get_mut());
+        end_donation(donation, None);
         if let Some((t, _)) = caller {
             close(t, core::ptr::from_ref(self).cast());
         }

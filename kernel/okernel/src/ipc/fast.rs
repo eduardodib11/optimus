@@ -25,8 +25,8 @@ use alloc::sync::Arc;
 use kabi::ipc::{MsgInfo, split_recv_target};
 use kabi::{Error, Handle, MSG_REG_WORDS, Rights};
 
+use super::Message;
 use super::ops::{self, Out, Regs, Wait};
-use super::{Blocked, Message};
 use crate::cap::{Object, SharedCapSpace};
 use crate::sys::Env;
 use crate::thread::Thread;
@@ -68,15 +68,6 @@ fn here(t: &Thread, cpu: u32) -> bool {
     t.cpu() == cpu && !t.on_cpu()
 }
 
-/// Entrega `msg` com `badge` no slot de `to` e marca a espera como
-/// atendida (o `deliver` do caminho comum, sem buffer).
-fn deliver(slot: &mut super::IpcSlot, msg: Message, badge: u64) {
-    slot.inbox = msg;
-    slot.badge = badge;
-    slot.blocked = Blocked::None;
-    slot.result = Ok(());
-}
-
 /// `ipc_call` da thread atual `me`, na CPU `cpu`, pelo caminho rápido.
 pub fn call(space: &SharedCapSpace, me: &Arc<Thread>, regs: &Regs, cpu: u32) -> Fast {
     let Some(msg) = message(regs) else {
@@ -101,7 +92,7 @@ pub fn call(space: &SharedCapSpace, me: &Arc<Thread>, regs: &Regs, cpu: u32) -> 
         }
         let mut slot = r.ipc().lock();
         let recv = slot.claim_receiver()?;
-        deliver(&mut slot, msg, badge);
+        slot.answered(msg, badge);
         Some(recv)
     });
     drop(cs);
@@ -109,10 +100,8 @@ pub fn call(space: &SharedCapSpace, me: &Arc<Thread>, regs: &Regs, cpu: u32) -> 
         return Fast::Slow;
     };
     // Como no `send_out`: o receptor só entra na fila com o `Reply` vazio.
-    if reply.bind(Arc::clone(me), grant).is_ok() {
-        reply.donate(me, &server);
-    }
-    ops::block(me, Blocked::Reply(Arc::downgrade(&reply)), None);
+    let _ = reply.bind_donating(me, grant, &server);
+    ops::block(me, |slot| slot.wait_reply(&reply));
     drop(reply);
     Fast::Switch(server)
 }
@@ -149,7 +138,7 @@ pub fn reply_recv(
     // `receive`). A resposta só é consumida se quem chamou espera nesta
     // CPU (numa trava só, ADR 0058, item 2); senão, ou se ele saiu do
     // `Reply` (prazo), nada mudou e o caminho comum decide.
-    let Some((caller, _)) = reply.take_on(cpu, me, |slot| deliver(slot, msg, 0)) else {
+    let Some((caller, _)) = reply.take_on(cpu, me, |slot| slot.answered(msg, 0)) else {
         return Fast::Slow;
     };
     let received = ops::receive(me, ep, reply, grant, Wait::FOREVER);

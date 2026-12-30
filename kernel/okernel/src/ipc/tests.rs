@@ -7,6 +7,7 @@ use kabi::ObjectType;
 
 use super::*;
 use crate::cap::obj_create;
+use crate::sched::SchedContext;
 use crate::vm::tests::platform;
 
 fn thread(quota: &Arc<MemoryQuota>) -> Arc<Thread> {
@@ -185,4 +186,111 @@ fn filas_vazias_devolvem_a_memoria() {
     let q = ep.queues.lock();
     let kept = q.senders.capacity() + q.receivers.capacity();
     assert!((kept * size_of::<Arc<Thread>>()) as u64 <= 2 * WaitQueue::<Arc<Thread>>::KEPT_BYTES);
+}
+
+/// Uma thread com `SchedContext` próprio.
+fn scheduled(quota: &Arc<MemoryQuota>) -> (Arc<Thread>, Arc<SchedContext>) {
+    let t = thread(quota);
+    let sc = Arc::new(SchedContext::new(quota.charge(64).unwrap()));
+    t.bind_sched(Arc::clone(&sc)).unwrap();
+    (t, sc)
+}
+
+fn runs_on(t: &Thread, sc: &Arc<SchedContext>) -> bool {
+    t.sched_context().is_some_and(|now| Arc::ptr_eq(&now, sc))
+}
+
+#[test]
+fn doacao_vai_e_volta_com_a_chamada() {
+    let quota = MemoryQuota::root(1 << 22);
+    let (server, own) = scheduled(&quota);
+    let (a, sc_a) = scheduled(&quota);
+    let (b, sc_b) = scheduled(&quota);
+    let reply = Arc::new(Reply::new(&quota).unwrap());
+    let wait = |t: &Thread, r| t.ipc().lock().blocked = Blocked::Reply(Arc::downgrade(r));
+
+    // Resposta pelo caminho comum e, depois, pelo rápido.
+    reply.bind_donating(&a, true, &server).unwrap();
+    assert!(runs_on(&server, &sc_a) && reply.holds(&a));
+    assert_eq!(reply.bind_donating(&b, true, &server), Err(Error::Busy));
+    assert!(runs_on(&server, &sc_a), "a recusa não mexe na doação");
+    wait(&a, &reply);
+    assert!(reply.take().is_some() && runs_on(&server, &own));
+    reply.bind_donating(&a, true, &server).unwrap();
+    wait(&a, &reply);
+    assert!(reply.take_on(a.cpu(), &server, |_| ()).is_some());
+    assert!(runs_on(&server, &own));
+
+    // Duas chamadas atendidas ao mesmo tempo: o fim da primeira não tira o
+    // que a segunda doou, nem quando as duas doaram o mesmo `SchedContext`.
+    let other = Arc::new(Reply::new(&quota).unwrap());
+    reply.bind_donating(&a, true, &server).unwrap();
+    other.bind_donating(&b, true, &server).unwrap();
+    assert!(reply.remove(&a) && runs_on(&server, &sc_b));
+    reply.bind_donating(&b, true, &server).unwrap();
+    assert!(other.remove(&b) && runs_on(&server, &sc_b));
+
+    // `Reply` destruído sem resposta, e servidor que morre antes dela.
+    wait(&b, &reply);
+    drop(reply);
+    assert!(runs_on(&server, &own));
+    assert_eq!(b.ipc().lock().result, Err(Error::PeerClosed));
+    other.bind_donating(&a, true, &server).unwrap();
+    drop(server);
+    assert!(other.remove(&a));
+    assert_eq!(Arc::strong_count(&sc_a), 2, "só o teste e `a` seguram");
+}
+
+#[test]
+fn has_senders_acompanha_a_fila() {
+    let quota = MemoryQuota::root(1 << 22);
+    let ep = Endpoint::new(&quota).unwrap();
+    let (a, b) = (thread(&quota), thread(&quota));
+    assert!(!ep.has_senders());
+    ep.push_sender(&a).unwrap();
+    ep.push_sender(&b).unwrap();
+    assert!(ep.remove(&a) && ep.has_senders());
+    assert!(ep.remove(&b) && !ep.has_senders());
+    ep.push_receiver(&a).unwrap();
+    assert!(!ep.has_senders() && ep.remove(&a));
+    ep.push_sender(&a).unwrap();
+    assert!(ep.pop_sender().is_some() && !ep.has_senders());
+    assert!(
+        ep.pop_receiver_or_push_sender(&a, true, || ())
+            .unwrap()
+            .is_none()
+    );
+    assert!(ep.has_senders());
+    // `a` não espera em `Send`: sai da fila sem ser atendida.
+    let mut marked = false;
+    let got = ep.pop_sender_or_push_receiver(&b, true, || marked = true);
+    assert!(got.unwrap().is_none() && marked && !ep.has_senders());
+    ep.push_sender(&a).unwrap();
+    ep.close();
+    assert!(!ep.has_senders());
+}
+
+#[test]
+fn referencia_fraca_guardada_e_reaproveitada() {
+    let quota = MemoryQuota::root(1 << 22);
+    let ep = Arc::new(Endpoint::new(&quota).unwrap());
+    let reply = Arc::new(Reply::new(&quota).unwrap());
+    let t = thread(&quota);
+    for _ in 0..3 {
+        let mut slot = t.ipc().lock();
+        slot.wait_sender(&ep, &reply, true);
+        assert!(matches!(&slot.blocked, Blocked::Recv(e, ..) if e.as_ptr() == Arc::as_ptr(&ep)));
+        assert!(slot.claim_receiver().is_some());
+        slot.answered(Message::default(), 7);
+        slot.wait_reply(&reply);
+        assert!(slot.awaiting_reply());
+        slot.answered(Message::default(), 0);
+        assert!(matches!(slot.blocked, Blocked::None));
+        // Uma só por objeto, por mais voltas que a thread dê.
+        assert_eq!((Arc::weak_count(&ep), Arc::weak_count(&reply)), (1, 1));
+    }
+    // Outro objeto troca a guardada; a velha é solta.
+    let new = Arc::new(Reply::new(&quota).unwrap());
+    t.ipc().lock().wait_reply(&new);
+    assert_eq!((Arc::weak_count(&reply), Arc::weak_count(&new)), (0, 1));
 }
