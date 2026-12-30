@@ -325,6 +325,10 @@ extern "sysv64" fn exception_handler(frame: &mut TrapFrame) {
             let _ = writeln!(out);
         }
     }
+    if crate::kboot::by_slot() {
+        // Congelada, a máquina não voltaria ao outro slot (ADR 0057).
+        crate::kpanic::reboot();
+    }
     let _ = writeln!(out, "okernel: CPU congelada");
     halt()
 }

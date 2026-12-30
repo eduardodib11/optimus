@@ -25,6 +25,7 @@ extern crate alloc as alloc_crate;
 
 pub mod alloc;
 pub mod arch;
+pub mod boot;
 pub mod cap;
 pub mod collections;
 pub mod dev;

@@ -53,6 +53,12 @@ pub mod startup {
     /// Entrada: a página de contadores do kernel ([`stats`](crate::stats);
     /// `MemoryObject` com `READ | MAP`; ADR 0089, item 2; T-813).
     pub const KIND_STATS: u32 = 9;
+    /// Entrada: a `kernel:boot` (`Notification` só com `SIGNAL`; ADR 0057,
+    /// item 10; T-555), com os bits
+    /// [`BOOT_CONFIRMED`](crate::boot::BOOT_CONFIRMED) e
+    /// [`BOOT_REBOOT`](crate::boot::BOOT_REBOOT). Ausente fora do boot por
+    /// slot.
+    pub const KIND_BOOT: u32 = 10;
     /// Bytes do cabeçalho antes da primeira entrada.
     pub const HEADER_BYTES: usize = 8;
     /// Bytes de cada entrada.

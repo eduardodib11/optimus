@@ -44,6 +44,7 @@ macro_rules! ensure {
 /// Suítes registradas, na ordem de execução.
 const SUITES: &[&[Test]] = &[
     crate::bootinfo::TESTS,
+    crate::kboot::TESTS,
     crate::arch::x86_64::TESTS,
     crate::ksync::TESTS,
     crate::ksmp::TESTS,

@@ -40,6 +40,7 @@ mod ponta;
 mod qualidade;
 mod senha_faixa;
 mod sintetico;
+mod slot;
 mod telas;
 mod unsafe_budget;
 mod web;
@@ -599,6 +600,9 @@ struct Options {
     kill: Option<String>,
     /// Entrada `svcmgr.janela` do bootfs: ms a mais de supervisão.
     window: Option<u64>,
+    /// Entrada `svcmgr.boot` do bootfs (T-555): quando o `svcmgr` confirma o
+    /// boot por slot e quando ele termina.
+    slot_script: Option<&'static str>,
     /// Que serviços vão no bootfs.
     bootfs: Bootfs,
     /// O modo de vídeo que o convidado deve escolher (T-872): as capturas do
@@ -644,6 +648,7 @@ impl Default for Options {
             chaos: None,
             kill: None,
             window: None,
+            slot_script: None,
             bootfs: Bootfs::Default,
             tela: (640, 480),
             rtc: None,
@@ -710,8 +715,8 @@ fn parse(args: &[String]) -> Result<Options> {
             | "persist" | "caos-storaged" | "caos-driver" | "caos-cliente" | "net"
             | "net-isolamento" | "virtio-iommu" | "caos-net" | "caos-tlsd" | "display"
             | "caos-display" | "pressure" | "policyd" | "web" | "fs" | "memoria" | "audit"
-            | "ai" | "ponta" | "caos-ia" | "ataque" | "all" | "ci-nucleo" | "ci-virtio"
-            | "ci-ia" | "ci-disco" => {
+            | "ai" | "ponta" | "caos-ia" | "ataque" | "slot" | "slot-longo" | "all"
+            | "ci-nucleo" | "ci-virtio" | "ci-ia" | "ci-disco" => {
                 opts.suite.clone_from(arg);
             }
             other => return Err(format!("opção desconhecida: {other}")),
@@ -1289,6 +1294,12 @@ fn bootfs(opts: &Options, output: &Path, rounds: Option<u64>) -> Result {
         fs::write(&file, format!("{ms}\n"))
             .map_err(|e| format!("gravando {}: {e}", file.display()))?;
         cmd.arg(format!("svcmgr.janela={}", file.display()));
+    }
+    if let Some(text) = opts.slot_script {
+        let file = root().join("target/svcmgr.boot");
+        fs::write(&file, format!("{text}\n"))
+            .map_err(|e| format!("gravando {}: {e}", file.display()))?;
+        cmd.arg(format!("svcmgr.boot={}", file.display()));
     }
     if let Some(k) = &opts.kill {
         let file = root().join("target/svcmgr.mata");
@@ -4890,7 +4901,7 @@ fn virtio_iommu(opts: &Options) -> Result {
 const GROUPS: &[(&str, &[&str])] = &[
     (
         "ci-nucleo",
-        &["unit", "boot", "kernel", "iommu", "user", "fuzz"],
+        &["unit", "boot", "slot", "kernel", "iommu", "user", "fuzz"],
     ),
     ("ci-virtio", &["virtio", "caos-display"]),
     // `ai` já roda `caos-ia` e `memoria`.
@@ -4957,6 +4968,12 @@ fn test(opts: &Options) -> Result {
     }
     if matches!(opts.suite.as_str(), "boot") {
         smoke(opts, SCENARIOS)?;
+    }
+    if opts.suite == "slot" {
+        slot::run(opts)?;
+    }
+    if opts.suite == "slot-longo" {
+        slot::long(opts)?;
     }
     if matches!(opts.suite.as_str(), "kernel") {
         smoke(opts, &[KERNEL_SCENARIO])?;
@@ -6278,8 +6295,8 @@ mod tests {
     #[test]
     fn os_grupos_da_ci_formam_o_test_all() {
         let all = suites_of("all").unwrap();
-        // As 17 suítes que o `test all` rodava antes da divisão, e `ai`
-        // continua trazendo `caos-ia` e `memoria`.
+        // As 17 suítes que o `test all` rodava antes da divisão, a do boot por
+        // slot (T-555), e `ai` continua trazendo `caos-ia` e `memoria`.
         let mut sorted = all.clone();
         sorted.sort_unstable();
         assert_eq!(
@@ -6298,6 +6315,7 @@ mod tests {
                 "kernel",
                 "persist",
                 "pressure",
+                "slot",
                 "unit",
                 "user",
                 "virtio",

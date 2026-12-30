@@ -295,7 +295,8 @@ const TICK_NS: u64 = 20_000_000;
 /// drivers partem pelo `devmgr` já dentro dela; 3 s dão folga ao boot lento
 /// do TCG com IOMMU (o `ps2mouse` ficava pronto no fim de 1 s). Passou a 6 s
 /// com o `OptFS` no `drvcli` (T-522), cujos 35 pedidos de bloco rodam dentro
-/// dela.
+/// dela. Num boot por slot não há janela: o `svcmgr` supervisiona sem fim
+/// (ADR 0057, item 12).
 const SUPERVISE_NS: u64 = 6_000_000_000;
 
 /// O `svcmgr` em execução: plano, canal de controle e instâncias vivas.
@@ -1071,6 +1072,33 @@ impl Svcmgr<'_> {
         }
     }
 
+    /// Supervisão do boot por slot, sem fim (ADR 0057, item 12). Quem
+    /// confirma e pede o reinício é o `updated` (T-557); até lá, só o teste:
+    /// `svcmgr.boot` = `<ms até confirmar> <ms até terminar> [reinicia]`.
+    /// `true` se é para reiniciar a máquina depois do desligamento.
+    fn supervise_slot(&mut self) -> bool {
+        let text = self
+            .fs
+            .find("svcmgr.boot")
+            .and_then(|e| core::str::from_utf8(e.data).ok())
+            .unwrap_or_default();
+        let mut w = text.split_whitespace();
+        let mut wait = || {
+            let ms = w.next()?.parse::<u64>().ok()?;
+            Some(ostd::time::now_ns().saturating_add(ms.saturating_mul(1_000_000)))
+        };
+        let (Some(confirm), Some(end)) = (wait(), wait()) else {
+            self.supervise(u64::MAX);
+            return false;
+        };
+        self.supervise(confirm);
+        if let Err(e) = ostd::boot::confirm(self.boot.kernel_ntfy) {
+            ostd::debug::print_fmt(format_args!("svcmgr: boot não confirmado: {e:?}"));
+        }
+        self.supervise(end);
+        w.next() == Some("reinicia")
+    }
+
     /// Mata o processo de `id` ([`kill`]) e espera que volte a `Running`
     /// em `wait_ns`. Devolve o tempo da volta, em ns.
     fn kill_and_wait(&mut self, id: u32, wait_ns: u64) -> Option<u64> {
@@ -1336,10 +1364,18 @@ fn start_all(boot: &Boot, buffer: Buffer) -> Result<(), Error> {
             .and_then(|e| core::str::from_utf8(e.data).ok())
             .and_then(|t| t.trim().parse::<u64>().ok())
             .map_or(0, |ms| ms.saturating_mul(1_000_000));
-    s.supervise(ostd::time::now_ns().saturating_add(SUPERVISE_NS.saturating_add(extra)));
+    let reboot = if ostd::boot::by_slot() {
+        s.supervise_slot()
+    } else {
+        s.supervise(ostd::time::now_ns().saturating_add(SUPERVISE_NS.saturating_add(extra)));
+        false
+    };
     s.shutdown();
     for h in [s.deaths, s.reply, s.control] {
         let _ = ostd::cap::delete(h);
+    }
+    if reboot {
+        ostd::boot::reboot(boot.kernel_ntfy)?;
     }
     Ok(())
 }
@@ -1367,6 +1403,9 @@ struct Boot {
     /// `kernel:stats`: a página de contadores do kernel (ADR 0089, item 2),
     /// que o `root` manda na palavra seguinte; 0 se não vier.
     stats: Handle,
+    /// `kernel:boot` (ADR 0057, item 10), na palavra seguinte; só daqui, nunca
+    /// de um serviço. 0 fora do boot por slot.
+    kernel_ntfy: Handle,
 }
 
 fn main(start: Start) -> ! {
@@ -1386,6 +1425,7 @@ fn main(start: Start) -> ! {
         pressure: [Handle::from_raw(0); 2],
         pages: Handle::from_raw(0),
         stats: Handle::from_raw(0),
+        kernel_ntfy: Handle::from_raw(0),
     };
     let mut boot = boot;
     if boot.log.raw() != 0 {
@@ -1429,6 +1469,9 @@ fn main(start: Start) -> ! {
             }
             if r.msg.info.words >= 4 {
                 boot.stats = Handle::from_raw(u32::try_from(r.msg.words[3]).unwrap_or(0));
+            }
+            if r.msg.info.words >= 5 {
+                boot.kernel_ntfy = Handle::from_raw(u32::try_from(r.msg.words[4]).unwrap_or(0));
             }
             ostd::debug::print("svcmgr: o root aceitou o anúncio");
         }

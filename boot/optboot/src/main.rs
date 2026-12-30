@@ -2,7 +2,7 @@
 //!
 //! T-101: lê `\EFI\optimus\okernel.elf` da ESP de onde foi carregado, valida o
 //! ELF64 com `oelf` e copia cada segmento para páginas físicas próprias.
-//! T-102: monta a `BootInfo` v1 (`kabi::boot`) com mapa de memória, GOP, RSDP
+//! T-102: monta a `BootInfo` v2 (`kabi::boot`) com mapa de memória, GOP, RSDP
 //! e semente aleatória ([`firmware`]).
 //! T-211: lê o bootfs (`\EFI\optimus\bootfs.obfs`), valida a imagem OBFS,
 //! confere o BLAKE3 de cada entrada e o entrega em `BootInfo.bootfs`.
@@ -28,7 +28,8 @@ use core::panic::PanicInfo;
 use core::ptr::{self, null_mut};
 
 use kabi::boot::{
-    BootInfo, CMDLINE_MAX, EfiTime, MemKind, MemRegion, PhysRange, choose_direct_map_base,
+    BOOT_TRIAL, BootInfo, CMDLINE_MAX, EfiTime, MemKind, MemRegion, PhysRange, SLOT_A, SLOT_B,
+    choose_direct_map_base,
 };
 
 use arch::x86_64::{disable_interrupts, enter_kernel, rdtsc};
@@ -207,6 +208,9 @@ const BOOTFS_PATH: &str = "\\EFI\\optimus\\bootfs.obfs";
 const MAX_BOOTFS_SIZE: u64 = 256 << 20;
 /// `EFI_NOT_FOUND`.
 const NOT_FOUND: Status = (1 << (usize::BITS - 1)) | 0xe;
+/// Versão do `optboot`, na `BootInfo` e na menor versão que uma imagem aceita
+/// (ADR 0057, item 9). Sobe quando o contrato com a imagem muda.
+const VERSION: u32 = 1;
 /// Linha de comando do kernel (opcional), texto UTF-8 de até 1 KiB.
 const CMDLINE_PATH: &str = "\\EFI\\optimus\\cmdline.txt";
 
@@ -419,6 +423,24 @@ fn gather(
     Ok(info)
 }
 
+/// Só da imagem de desenvolvimento, enquanto o `optboot` não parte de um slot
+/// (T-553): `optboot.slot=a|b`, `optboot.boot=<número>` e `optboot.prova=1` na
+/// linha de comando preenchem a `BootInfo` como um boot por slot faria.
+fn simulate_slot(info: &mut BootInfo, cmdline: &str) {
+    for (key, value) in cmdline
+        .split_ascii_whitespace()
+        .filter_map(|w| w.split_once('='))
+    {
+        match (key, value) {
+            ("optboot.slot", "a") => info.slot = SLOT_A,
+            ("optboot.slot", "b") => info.slot = SLOT_B,
+            ("optboot.boot", n) => info.boot_number = n.parse().unwrap_or(0),
+            ("optboot.prova", "1") => info.boot_flags |= BOOT_TRIAL,
+            _ => {}
+        }
+    }
+}
+
 /// Lê o bootfs para páginas próprias (tipo [`BOOTFS_MEMORY`]), valida a
 /// imagem e confere o BLAKE3 de cada entrada. Sem arquivo, segue com o
 /// bootfs vazio; imagem inválida ou adulterada impede o boot.
@@ -573,6 +595,8 @@ fn boot(
         .unwrap_or("");
     info.set_cmdline(cmdline.trim());
     let _ = write!(out, "optboot: cmdline \"{}\"\r\n", cmdline.trim());
+    info.optboot_version = VERSION;
+    simulate_slot(info, cmdline);
     let hz = tsc_hz(bs);
     read_wall_time(out, st, hz, info);
     // Tudo o que precisa de memória é reservado agora: depois do último

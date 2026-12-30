@@ -20,6 +20,7 @@ mod ktest;
 mod arch;
 mod bootinfo;
 mod kbench;
+mod kboot;
 mod kcap;
 mod kfault;
 mod kfuzz;
@@ -68,6 +69,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
         error!("okernel: BootInfo inválida (magic {:#x})", info.magic);
         qemu_exit(QemuExit::Failure);
     }
+    kboot::init(info);
     // A semente vira o DRBG e é apagada (T-337); daqui em diante a
     // `BootInfo` só é lida.
     krand::init(&mut info.rng_seed);
@@ -83,7 +85,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
             "okernel: base do mapa direto inválida: {:#x}",
             info.direct_map_base
         );
-        qemu_exit(QemuExit::Failure);
+        kboot::end(QemuExit::Failure);
     }
     kmem::set_direct_base(info.direct_map_base);
     info!("okernel: mapa direto em {:#x}", info.direct_map_base);
@@ -102,6 +104,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
             kcap::init();
             kpages::init(cmdline);
             ktime::init(info);
+            kboot::arm(info, cmdline);
             kiommu::init();
             ksmp::init(info, cmdline);
             kstats::init();
@@ -136,8 +139,7 @@ extern "sysv64" fn kernel_main(info: &'static mut BootInfo) -> ! {
         _ => kroot::run(),
     }
     kheap::log_stats();
-    info!("okernel: desligando");
-    qemu_exit(QemuExit::Success)
+    kboot::end(QemuExit::Success)
 }
 
 #[panic_handler]

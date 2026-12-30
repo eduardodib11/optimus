@@ -1,4 +1,9 @@
-//! `BootInfo` v1: o que o `optboot` entrega ao kernel (SDD v1.0, seção 5.2).
+//! `BootInfo` v2: o que o `optboot` entrega ao kernel (SDD v1.0, seção 5.2).
+//!
+//! O `optboot` não é trocado junto com o sistema, então a estrutura é um
+//! contrato entre versões diferentes (ADR 0057, item 9): só cresce pelo fim,
+//! nenhum campo muda de lugar ou de sentido, e o kernel aceita um `optboot`
+//! mais novo que ele.
 //!
 //! Tudo é `#[repr(C)]` e só usa inteiros e ponteiros crus, porque a estrutura
 //! atravessa a fronteira entre dois binários (`x86_64-unknown-uefi` e
@@ -15,7 +20,19 @@ use crate::UnknownValue;
 /// `"OPTIMUS!"` em ASCII, lido como `u64` big-endian.
 pub const BOOT_MAGIC: u64 = 0x4F50_5449_4D55_5321;
 /// Versão desta estrutura.
-pub const BOOT_VERSION: u32 = 1;
+pub const BOOT_VERSION: u32 = 2;
+/// [`BootInfo::slot`]: a partição `sys-a`.
+pub const SLOT_A: u32 = 1;
+/// [`BootInfo::slot`]: a partição `sys-b`.
+pub const SLOT_B: u32 = 2;
+/// Bit de [`BootInfo::boot_flags`]: boot de prova, de um slot ainda não
+/// confirmado.
+pub const BOOT_TRIAL: u32 = 1;
+/// Bit da `kernel:boot` (ADR 0057, item 10): o boot deu certo, e o prazo do
+/// boot de prova deixa de valer.
+pub const BOOT_CONFIRMED: u64 = 1;
+/// Bit da `kernel:boot`: reiniciar a máquina já.
+pub const BOOT_REBOOT: u64 = 2;
 /// Tamanho máximo da linha de comando do kernel, em bytes.
 pub const CMDLINE_MAX: usize = 1024;
 /// Bytes da semente inicial do CSPRNG.
@@ -183,13 +200,59 @@ pub struct PhysRange {
     pub len: u64,
 }
 
-/// `BootInfo` v1 (tabela 5.2).
+/// De onde o sistema partiu (ADR 0057, item 9): o que os serviços leem por
+/// `sys_info` com [`SYS_INFO_BOOT`](crate::sched::SYS_INFO_BOOT).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BootOrigin {
+    /// [`SLOT_A`], [`SLOT_B`] ou zero na imagem de desenvolvimento, que não
+    /// vem de um slot.
+    pub slot: u32,
+    /// O slot ainda não foi confirmado.
+    pub trial: bool,
+    /// Número do boot; zero sem slot.
+    pub number: u64,
+    /// Versão do `optboot`.
+    pub optboot: u32,
+}
+
+impl BootOrigin {
+    /// O sistema partiu de um slot, e não da imagem de desenvolvimento.
+    #[must_use]
+    pub const fn by_slot(&self) -> bool {
+        self.slot != 0
+    }
+
+    /// As três palavras de `sys_info`: slot e, no bit 32, a prova; número do
+    /// boot; versão do `optboot`.
+    #[must_use]
+    pub const fn to_words(&self) -> [u64; 3] {
+        [
+            self.slot as u64 | (self.trial as u64) << 32,
+            self.number,
+            self.optboot as u64,
+        ]
+    }
+
+    /// O inverso de [`Self::to_words`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "metades de 32 bits")]
+    pub const fn from_words(w: [u64; 3]) -> Self {
+        Self {
+            slot: w[0] as u32,
+            trial: w[0] & 1 << 32 != 0,
+            number: w[1],
+            optboot: w[2] as u32,
+        }
+    }
+}
+
+/// `BootInfo` v2 (tabela 5.2 e ADR 0057, item 9).
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct BootInfo {
     /// Sempre [`BOOT_MAGIC`].
     pub magic: u64,
-    /// Sempre [`BOOT_VERSION`].
+    /// [`BOOT_VERSION`] de quem a preencheu.
     pub version: u32,
     /// Sempre zero.
     pub reserved: u32,
@@ -223,6 +286,16 @@ pub struct BootInfo {
     /// Instante da leitura de [`Self::wall_unix_ns`], em ns desde o reset
     /// da CPU (a mesma base de [`Self::boot_time_ns`]).
     pub wall_tsc_ns: u64,
+    /// Slot de onde o sistema partiu: [`SLOT_A`], [`SLOT_B`] ou zero (v2).
+    pub slot: u32,
+    /// [`BOOT_TRIAL`]; os outros bits são zero (v2).
+    pub boot_flags: u32,
+    /// Número deste boot, contado pelo `optboot`; zero sem slot (v2).
+    pub boot_number: u64,
+    /// Versão do `optboot` (v2).
+    pub optboot_version: u32,
+    /// Sempre zero (v2).
+    pub reserved2: u32,
 }
 
 impl BootInfo {
@@ -254,13 +327,30 @@ impl BootInfo {
             boot_time_ns: 0,
             wall_unix_ns: 0,
             wall_tsc_ns: 0,
+            slot: 0,
+            boot_flags: 0,
+            boot_number: 0,
+            optboot_version: 0,
+            reserved2: 0,
         }
     }
 
-    /// Magic e versão conferem.
+    /// O magic confere e quem a preencheu conhece ao menos os campos desta
+    /// versão.
     #[must_use]
     pub const fn is_valid(&self) -> bool {
-        self.magic == BOOT_MAGIC && self.version == BOOT_VERSION
+        self.magic == BOOT_MAGIC && self.version >= BOOT_VERSION
+    }
+
+    /// De onde o sistema partiu.
+    #[must_use]
+    pub const fn origin(&self) -> BootOrigin {
+        BootOrigin {
+            slot: self.slot,
+            trial: self.boot_flags & BOOT_TRIAL != 0,
+            number: self.boot_number,
+            optboot: self.optboot_version,
+        }
     }
 
     /// Framebuffer, se o GOP existir.

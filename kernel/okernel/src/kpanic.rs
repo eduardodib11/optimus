@@ -62,6 +62,9 @@ pub fn handle(info: &PanicInfo) -> ! {
                 "okernel: pânico durante o pânico: {}",
                 info.message()
             ));
+            if crate::kboot::by_slot() {
+                reset();
+            }
             qemu_exit(QemuExit::Failure);
         }
         // Outra CPU já é dona: estaciona sem imprimir (o NMI dela grava o
@@ -108,12 +111,15 @@ pub fn handle(info: &PanicInfo) -> ! {
             qemu_exit(QemuExit::Failure)
         }
         Some(_) => qemu_exit(QemuExit::Failure),
-        None => {
-            klog::emergency(format_args!("okernel: reiniciando em {REBOOT_DELAY_S} s"));
-            delay_s(REBOOT_DELAY_S);
-            reset()
-        }
+        None => reboot(),
     }
+}
+
+/// Reinicia depois de [`REBOOT_DELAY_S`] s, o tempo de ler a tela.
+pub fn reboot() -> ! {
+    klog::emergency(format_args!("okernel: reiniciando em {REBOOT_DELAY_S} s"));
+    delay_s(REBOOT_DELAY_S);
+    reset()
 }
 
 /// Imprime o quadro de cada CPU congelada e quais não responderam.
