@@ -17,8 +17,8 @@
 //!
 //! O processo é identificado pelos 32 bits baixos do badge do endpoint
 //! (ADR 0034, item 8). O serviço (`main.rs`) atende `optimus.mem.Mem@1` e
-//! liga as duas linhas de pressão do kernel a [`Pager::shed`] (T-749). Fica
-//! para depois o aviso ao `svcmgr` ao negar uma falta (T-353).
+//! liga as duas linhas de pressão do kernel a [`Pager::shed`] (T-749) e
+//! avisa o `svcmgr` de cada falta negada (T-921).
 //!
 //! Região `Cache` (T-733; ADR 0056, item 7): memória só de cache limpo, que o
 //! dono sabe refazer (o cache de blocos do `optfs`). Sob pressão

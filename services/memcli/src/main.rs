@@ -35,6 +35,8 @@ ostd::entry!(main);
 const CACHE_VA: u64 = 0x30_0000_0000;
 /// A região que o `memcli` deixa registrada ao sair (T-855).
 const ORPHAN_VA: u64 = 0x31_0000_0000;
+/// A região que o `memcli` toca sem registrar (T-921).
+const DENIED_VA: u64 = 0x32_0000_0000;
 /// Onde fica a página de contadores.
 const STATS_VA: u64 = 0x2F_0000_0000;
 /// Blocos do cache (1 MiB).
@@ -152,7 +154,25 @@ fn run(s: &mut Session) -> Result<(), &'static str> {
         "memcli: despejo sob pressão ok (páginas {} -> {left}; {ok} blocos certos, {lost} perdidos, 0 errados)",
         low.lazy_committed
     ));
+    denied(ep, quota)?;
     orphan(s, &mem, quota)
+}
+
+/// T-921: uma thread toca uma região que ninguém registrou; o `memd` nega, a
+/// thread morre e o `svcmgr` registra o aviso.
+fn denied(ep: Handle, quota: Handle) -> Result<(), &'static str> {
+    let thread = ostd::thread::Builder::new()
+        .exception_endpoint(ep)
+        .spawn(move || {
+            if let Ok(slots) = LazySlots::new(quota, DENIED_VA, 1) {
+                BlockCache::with_slots(slots, 1).insert(0, &block(0));
+            }
+        })
+        .map_err(|_| "thread da falta negada")?;
+    if thread.join_status().is_ok() {
+        return Err("a falta sem região devia matar a thread");
+    }
+    Ok(())
 }
 
 /// T-855: sai com uma região registrada e sem `unmanage`; o `memd` tem de
