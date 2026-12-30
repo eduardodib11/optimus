@@ -121,10 +121,14 @@ jobs:
       - name: Uma prova quebrada de propósito tem de derrubar o comando
         if: steps.changed.outputs.run == 'true'
         run: |
-          if cargo xtask kani --falha-proposital 2>&1 | tee kani-falha.log; then
+          # Sem `| tee` no `if`: o bash do Actions não usa `pipefail` e o
+          # pipeline sairia com o status do `tee`.
+          if cargo xtask kani --falha-proposital > kani-falha.log 2>&1; then
+            cat kani-falha.log
             echo "a prova quebrada de propósito passou" >&2
             exit 1
           fi
+          tail -n 20 kani-falha.log
           grep -q 'VERIFICATION:- FAILED' kani-falha.log
 
   # Miri sobre os testes do alocador (ADR 0039, item 1): só nos PRs que mudam
