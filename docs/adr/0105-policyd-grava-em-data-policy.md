@@ -33,3 +33,10 @@ A ADR 0086, item 6, diz que a IA pode propor uma regra, que só entra depois de 
 - Um `policyd` tomado passa a poder gravar na própria política. Ele já decide tudo, então não ganha poder sobre a sessão, mas o estrago passaria a sobreviver ao reinício.
 - Apagar uma regra ou um domínio continua sem tela. Fica para o app Configurações (M10).
 - O modelo ainda não ganha uma ferramenta para propor regras: nada no sistema chama `propose` fora dos testes. Essa ferramenta muda o prompt do planejador e o piso de qualidade, e é tarefa à parte.
+
+## Notas de implementação (T-917, 2026-12-30)
+
+- O domínio não é guardado quando a URL leva dado `LOCAL`: a frase a mais na Faixa esconderia parte do que sairia da máquina. Também não, se `listas` não carrega, está cheia ou a frase não cabe.
+- Para quem lê o registro, o resumo da `web.fetch` não muda; a proposta de regra leva o texto dela.
+- A regra proposta não pode ter `«` nem `»`, que a delimitam na Faixa, nem espaços que a Faixa juntaria.
+- O aceite está nos testes de host do `policyd`, no `arquivista` (`cargo xtask test fs`) e no cenário `web`, em que o site continua aceito depois de o `policyd` reiniciar.

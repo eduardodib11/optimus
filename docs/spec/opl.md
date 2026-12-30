@@ -80,6 +80,8 @@ Em `/data/policy` (ADR 0099), lidos a cada pedido, cada um com até 16 KiB:
 - `regras.opl`: uma política nesta linguagem;
 - `listas`: uma linha `nome item` para cada item de `user.nome`. Linha vazia ou começada por `//` é ignorada.
 
+O `policyd` só acrescenta no fim, e só com o sim do usuário na Faixa (ADR 0105): o domínio de uma `web.fetch` aceita vira uma linha `known_domains`, e a regra proposta por `Policy@1.propose` entra em `regras.opl`. A proposta é uma regra só, `confirm`, numa linha, sem comentário e sem `«»`, e o texto inteiro tem de caber na Faixa. Com uma URL que leva dado `LOCAL` o domínio não é guardado.
+
 Sem o arquivo, não há regras nem itens. Se `regras.opl` existe e não carrega, todo passo R2 e R3 é negado. Se `listas` não carrega ou tem uma linha fora do formato, toda consulta a uma lista é "talvez".
 
 ## Confirmação
