@@ -29,17 +29,82 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - name: Toolchain fixada em rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - name: IA, velocidade no Lite (deixa o pacote do 350M)
-        run: cargo xtask bench-ai --profile lite
-      - name: Metas do SDD 15
-        run: cargo xtask bench-metas
-      - name: Relatórios no log
+      - name: Bench com 1 CPU
+        run: cargo xtask bench
+      - name: Bench com 4 CPUs
+        env:
+          # Falta tripla com -no-reboot fecha o QEMU: o log guarda o estado.
+          OPTIMUS_QEMU_ARGS: -d cpu_reset,guest_errors -D target/qemu-smp4.log
+        run: cargo xtask bench --smp 4
+      # Tempos por quadro do Cockpit (T-743), em release. O relatório sai no
+      # log, e passar de um orçamento da ADR 0091, item 12, falha o passo
+      # (T-878).
+      - name: Quadros do Cockpit em KVM
         if: always()
-        run: for f in $(git ls-files --others --modified --exclude-standard docs/bench); do cat "$f"; echo; done
-      - name: IA em KVM na main, para comparar
+        run: cargo xtask bench-cockpit --release
+      - name: Estado das CPUs no reset (só em falha)
+        if: failure()
+        run: tail -n 200 target/qemu-smp4.log || true
+      # O ai-router tem de responder em menos de 20 ms no Lite (T-842).
+      - name: IA em KVM (perfil lite)
+        if: always()
+        run: cargo xtask test ai --profile lite
+      - name: Testes de kernel em KVM
         if: always()
         run: |
-          git fetch --depth 1 origin main
-          git checkout -q -f FETCH_HEAD
-          git log --oneline -1
-          timeout 900 cargo xtask test ai --profile lite
+          set -o pipefail
+          cargo xtask test kernel 2>&1 | tee target/ktest.log
+      - name: Onde as CPUs pararam (só em falha)
+        if: failure()
+        run: |
+          # Endereços de kernel do estado das CPUs (o xtask o mostra quando o
+          # tempo esgota), menos o deslocamento de KASLR da serial.
+          slide=$(grep -om1 'kaslr_slide 0x[0-9a-f]*' target/ktest.log | cut -d' ' -f2) || exit 0
+          grep -oE 'ffffffff[89a-f][0-9a-f]{7}\b' target/ktest.log | sort -u | while read -r a; do
+            printf '%s ' "$a"
+            addr2line -f -i -C -e target/x86_64-unknown-none/debug/okernel \
+              "$(printf '%x' $((0x$a - slide)))" | paste -sd' '
+          done
+      # Só em KVM o XINUSE vale: o TCG diz "tudo em uso" (ADR 0078, item 7).
+      - name: Testes de usuário em KVM
+        if: always()
+        run: |
+          set -o pipefail
+          cargo xtask test user 2>&1 | tee target/utest.log
+          ! grep -q 'XINUSE não rastreado' target/utest.log
+      - name: Suíte de SMP com 4 CPUs em KVM
+        if: always()
+        run: cargo xtask test smp --smp 4
+      # Velocidade da IA com os modelos reais (T-866). O 3B tem 2,1 GiB.
+      - name: Cache dos modelos
+        if: always()
+        uses: actions/cache@v4
+        with:
+          path: target/modelos/cache
+          key: modelos-${{ hashFiles('data/models/modelos.toml') }}
+      - name: IA, velocidade no Lite
+        if: always()
+        run: cargo xtask bench-ai --profile lite
+      - name: IA, velocidade no Médio
+        if: always()
+        run: cargo xtask bench-ai --profile medio
+      - name: IA, velocidade no Básico
+        if: always()
+        run: cargo xtask bench-ai --profile basic
+      # RAM, boot, tamanhos e IRQ (T-903). Depois do bench-ai do Lite, que
+      # deixa o pacote do 350M em target/modelos.
+      - name: Metas do SDD 15 (RAM, boot, tamanhos, IRQ)
+        if: always()
+        run: cargo xtask bench-metas
+      - name: Relatórios no resumo
+        if: always()
+        run: |
+          for f in $(git ls-files --others --modified --exclude-standard docs/bench); do
+            # No log também: o artefato e o resumo exigem o navegador.
+            { cat "$f"; echo; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-kvm
+          path: docs/bench/*.md
