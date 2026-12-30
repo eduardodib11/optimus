@@ -7,7 +7,8 @@
 //! - F2 Conversa, F3 Tarefa, F4 Foco (de novo, recolhe o mini-HUD),
 //!   F5 Alerta, F6 Resgate;
 //! - F7 liga e desliga a redução de movimento, que também se pede digitando
-//!   "reduzir movimento" (vale até o `cockpit` reiniciar);
+//!   "reduzir movimento"; a escolha é guardada com os atalhos e os painéis
+//!   fixados (`guardado`, T-919);
 //! - o Alerta também abre sozinho quando a segurança piora;
 //! - na Tarefa, o teclado edita os formulários da spec (`formulario`), e a
 //!   spec rola e aceita cliques (`rolagem`);
@@ -278,6 +279,7 @@ impl Cockpit {
     fn enviar_texto(&mut self, texto: String) {
         if let Some(reduzido) = movimento::comando(&texto) {
             self.movimento.reduzido = reduzido;
+            self.movimento.escolhido = true;
             let resposta = if reduzido {
                 "Redução de movimento ligada (F7 desliga)."
             } else {
@@ -441,6 +443,7 @@ impl Cockpit {
         }
         if codigo == F7 {
             self.movimento.reduzido = !self.movimento.reduzido;
+            self.movimento.escolhido = true;
             return true;
         }
         if codigo == F8 {

@@ -9,6 +9,10 @@
 
 extern crate alloc;
 
+mod disco;
+// O mesmo cliente do `optfs` que o `fscli` usa.
+#[path = "../../fscli/src/fs_cliente.rs"]
+mod fs_cliente;
 mod hud;
 mod hud_servidor;
 mod ia;
@@ -514,6 +518,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
     let mut cockpit = Cockpit::default();
     let mut hud = hud::Servidor::new(s, quota)?;
     let mut assistente = ia::Assistente::novo(quota);
+    let mut disco = disco::Disco::new(s, quota);
     let tamanho = (largura, altura, Role::Shell);
     for passo in 1..=PASSOS_BOOT {
         cockpit.passo = passo;
@@ -546,6 +551,7 @@ fn run(s: &mut Session, mostrou: &mut bool) -> Option<()> {
             proxima = now_ns().saturating_add(PERIODO_NS);
         }
         mudou |= assistente.atender(s, &mut cockpit);
+        mudou |= disco.passo(s, &mut cockpit, &mut hud);
         mudou |= cockpit.atualizar_atividade();
         if let Some(e) = estado.filter(|_| mudou) {
             let inicio = now_ns();

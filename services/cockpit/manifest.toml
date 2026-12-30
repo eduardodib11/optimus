@@ -10,6 +10,8 @@
 # num cartão de tela cheia), o resto do heap, a fonte e a imagem. Com o
 # `displayd`, fecha os 48 MiB da ADR 0091, item 12; os 24 MiB do Lite valem até
 # 1280x720.
+# A pasta guarda os fixados, os atalhos e a redução de movimento (T-919); sem
+# `?`, para o `optfs` partir antes e o descritor vir com ela.
 [service]
 name = "cockpit"
 binary = "cockpit"
@@ -17,7 +19,7 @@ priority = 125
 restart = "always"
 
 [capabilities]
-needs = ["mem:quota:40MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.sys.Status@1?", "svc:optimus.ai.Chat@1?"]
+needs = ["mem:quota:40MiB", "kernel:debug", "svc:optimus.display.Surface@1", "svc:optimus.sys.Status@1?", "svc:optimus.ai.Chat@1?", "fs:dir:/data/cockpit:rw"]
 provides = ["optimus.hud.Hud@1"]
 
 [limits]

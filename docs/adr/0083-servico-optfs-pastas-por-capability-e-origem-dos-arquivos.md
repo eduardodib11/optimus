@@ -89,6 +89,7 @@ A proveniência (SDD 12.3) também depende do disco. Se a IA baixa uma página, 
 - O desfazer devolve só a pasta do usuário ao snapshot, não o volume, que também guarda a auditoria. Antes de voltar, guarda o estado atual, e o número devolvido desfaz o desfazer. Ficam os 8 últimos snapshots da IA, por no máximo 7 dias, todos com o nome começado por `ia-` (`optfs::AI_SNAPSHOT`). Enquanto um snapshot existir, o desfazer traz de volta até o que `files.delete_forever` apagou.
 - O `ai-exec` tira o snapshot antes do primeiro passo de cada plano que muda arquivos; sem conseguir, o passo falha.
 - Desde a T-889, "desfazer" é um comando fixo do `ai-router` (ADR 0081, item 4), que vira `Exec.desfazer` (`optimus.ai` 1.2). O `ai-exec` guarda em RAM o snapshot dos últimos 8 pedidos que mudaram arquivos, pergunta antes de voltar e chama o `undo`. Não é ferramenta: o planejador não tem como pedir. O `memory.forget` esvazia a lista, e um `ai-exec` reiniciado começa sem ela.
+- Desde a T-919, o `cockpit` tem `fs:dir:/data/cockpit:rw` e guarda ali a redução de movimento, os atalhos do usuário e os painéis fixados (specs e `instantaneo`; um `fluxo` volta sem dados). A IA não alcança essa pasta, e o desfazer não a muda. A lista de desfazer segue no `ai-exec`. O `memory.forget` não apaga um painel fixado que repita o item: soltar o painel o tira do arquivo na gravação seguinte, mas o arquivo da vez anterior ainda o tem até a outra.
 
 ## Notas de implementação (T-863, ADR 0100, item 1, 2026-12-27)
 

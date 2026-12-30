@@ -16,6 +16,7 @@ pub mod estado;
 pub mod fabrica;
 pub mod fontes;
 pub mod formulario;
+pub mod guardado;
 pub mod modo;
 pub mod modos;
 pub mod movimento;
