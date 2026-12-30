@@ -17,6 +17,8 @@
 //!   voltar ao anel 3, com a CPU ociosa. Inclui o envio do IPI (que sob
 //!   virtualização custa uma saída da VM), então é um teto do que um MSI
 //!   levaria.
+//! - `irq_sem_a_entrega`: o mesmo, sem o IPI nem o `hlt`: o benchmark chama
+//!   o que o tratador da interrupção chama. É a parte que o kernel controla.
 //! - `troca_de_contexto_*`: duas threads de mesma prioridade alternando
 //!   com `yield`; uma amostra cobre duas trocas (ida e volta), e o valor
 //!   publicado é metade dela. `entre_processos` troca o CR3; `mesmo_processo`
@@ -41,7 +43,7 @@ use crate::kthread::tests::{
     DATA_VA, Process, RUN_LIMIT_NS, delete, pin, process, run_until_exit_within, thread,
     user_symbol,
 };
-use crate::kthread::{UserEntry, fast_switches, start, yield_now};
+use crate::kthread::{UserEntry, fast_switches, preempt, start, yield_now};
 use crate::{kirq, kmem, ktime};
 
 /// Amostras guardadas de cada benchmark.
@@ -98,7 +100,11 @@ const BENCHES: &[Bench] = &[
     },
     Bench {
         name: "irq_ate_o_driver",
-        run: irq_latency,
+        run: || irq_latency(true),
+    },
+    Bench {
+        name: "irq_sem_a_entrega",
+        run: || irq_latency(false),
     },
     Bench {
         name: "troca_de_contexto_entre_processos",
@@ -204,8 +210,9 @@ fn ipc_on(cross: bool) -> Result<Vec<u64>, &'static str> {
 
 /// Do self-IPI até a thread que esperava a interrupção voltar ao anel 3.
 /// Quem dispara é o contexto do benchmark, o ocioso desta CPU: a IRQ o
-/// interrompe no `hlt` e o tratador troca direto para o driver.
-fn irq_latency() -> Result<Vec<u64>, &'static str> {
+/// interrompe no `hlt` e o tratador troca direto para o driver. Sem `ipi`,
+/// o contexto do benchmark faz o que o tratador faria.
+fn irq_latency(ipi: bool) -> Result<Vec<u64>, &'static str> {
     let quota = root_quota().ok_or("sem cota raiz")?;
     let p = process(DATA_PAGES)?;
     let (ntfy, irq) = {
@@ -238,8 +245,13 @@ fn irq_latency() -> Result<Vec<u64>, &'static str> {
         }
         // As interrupções seguem desligadas até o `sti; hlt`.
         fired.push(cpu::rdtsc());
-        apic::self_ipi(IRQ_VECTOR);
-        cpu::wait_for_interrupt();
+        if ipi {
+            apic::self_ipi(IRQ_VECTOR);
+            cpu::wait_for_interrupt();
+        } else {
+            ensure!(kirq::fire(u64::from(IRQ_VECTOR)));
+            preempt();
+        }
     }
     run_until_exit(&[Arc::clone(&t)])?;
     let mut out = samples(&p, 1)?;

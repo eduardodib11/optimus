@@ -36,6 +36,10 @@ jobs:
       - name: Relatórios no log
         if: always()
         run: for f in $(git ls-files --others --modified --exclude-standard docs/bench); do cat "$f"; echo; done
-      - name: IA em KVM (só para ver se termina)
+      - name: IA em KVM na main, para comparar
         if: always()
-        run: timeout 900 cargo xtask test ai --profile lite
+        run: |
+          git fetch --depth 1 origin main
+          git checkout -q -f FETCH_HEAD
+          git log --oneline -1
+          timeout 900 cargo xtask test ai --profile lite

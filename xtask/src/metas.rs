@@ -235,20 +235,31 @@ fn tamanhos(release: &Options, t: &mut Tabela) -> Result {
 /// dele junto).
 fn irq(release: &Options, kvm: bool, t: &mut Tabela) -> Result {
     let serial = boot_scenario(release, &BENCH_SCENARIO)?;
-    let campos = fields(line(&serial, "irq_ate_o_driver").ok_or("sem a medida de IRQ")?);
-    let campo = |k: &str| -> Result<u64> {
+    let campo = |nome: &str, k: &str| -> Result<u64> {
+        let campos = fields(line(&serial, nome).ok_or_else(|| format!("sem a medida {nome}"))?);
         campos
             .iter()
             .find(|(c, _)| *c == k)
             .and_then(|(_, v)| v.parse().ok())
-            .ok_or_else(|| format!("irq_ate_o_driver sem {k}"))
+            .ok_or_else(|| format!("{nome} sem {k}"))
     };
-    let (med, p99) = (campo("mediana_ns")?, campo("p99_ns")?);
+    let medida = |nome: &str| -> Result<(u64, String)> {
+        let (med, p99) = (campo(nome, "mediana_ns")?, campo(nome, "p99_ns")?);
+        Ok((med, format!("{med} ns (p99: {p99} ns)")))
+    };
+    let (med, texto) = medida("irq_ate_o_driver")?;
     t.add(
         "Interrupção até o driver (15.3), mediana",
         "≤ 5 µs",
-        &format!("{med} ns (p99: {p99} ns)"),
+        &texto,
         veredito(med, 5000, kvm),
+    );
+    let (_, texto) = medida("irq_sem_a_entrega")?;
+    t.add(
+        "Parte do kernel na interrupção, sem a entrega",
+        "—",
+        &texto,
+        "informa",
     );
     Ok(())
 }
@@ -336,8 +347,10 @@ pub fn bench_metas(opts: &Options) -> Result {
          ao primeiro quadro do Cockpit; entre parênteses, desde o início do \
          QEMU, com o OVMF.\n\
          - **IRQ:** do envio de um self-IPI num vetor de `Interrupt` até o \
-         driver em usuário rodar, com a CPU ociosa. Não há dispositivo nem \
-         PCIe no caminho.\n",
+         driver em usuário rodar, com a CPU ociosa (no `hlt`). Não há \
+         dispositivo nem PCIe no caminho. Numa VM, o envio do IPI e o `hlt` \
+         saem para o hipervisor. A linha \"sem a entrega\" mede só o sinal, \
+         a troca de thread e a volta ao usuário.\n",
         date = meta.date,
         commit = meta.commit,
         cpu = meta.host_cpu,

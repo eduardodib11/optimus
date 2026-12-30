@@ -61,6 +61,11 @@ const ROWS: &[(&str, &str, &str)] = &[
         "≤ 5 µs",
     ),
     (
+        "irq_sem_a_entrega",
+        "A mesma, sem o self-IPI e o `hlt` (só o caminho do kernel)",
+        "—",
+    ),
+    (
         "troca_de_contexto_entre_processos",
         "Troca de contexto entre processos (por troca)",
         "≤ 2 µs",
@@ -469,6 +474,7 @@ mod tests {
     const SERIAL: &str = "info  bench: ambiente cpu=\"QEMU TCG CPU version 2.5+\" acelerador=TCG tsc_khz=2100078 apic=XApic timer=one-shot\r\n\
         info  bench: ipc_call_reply_recv n=10000 mediana_ns=61963 p99_ns=130410 min_ns=33501 max_ns=4114760 media_ns=58536\r\n\
         info  bench: irq_ate_o_driver n=10000 mediana_ns=9000 p99_ns=20000 min_ns=5000 max_ns=90000 media_ns=9500\r\n\
+        info  bench: irq_sem_a_entrega n=10000 mediana_ns=900 p99_ns=2000 min_ns=500 max_ns=9000 media_ns=950\r\n\
         info  bench: troca_de_contexto_entre_processos n=10000 mediana_ns=24888 p99_ns=57504 min_ns=13203 max_ns=2914261 media_ns=26529\r\n\
         info  bench: troca_de_contexto_mesmo_processo n=10000 mediana_ns=707 p99_ns=41613 min_ns=5874 max_ns=1917219 media_ns=13884\r\n\
         info  bench: fim\r\n";
