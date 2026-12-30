@@ -103,7 +103,8 @@ const LABEL_OK: u64 = 0;
 const LABEL_ACCESS_DENIED: u64 = 1;
 /// Quanto o `root` espera o `svcmgr` terminar, no máximo, em ns (as janelas
 /// do `xtask` com TLS sob TCG passam de 30 s, e o `bench-ai` do Básico, com a
-/// carga do 3B, passa de 10 min).
+/// carga do 3B, passa de 10 min). O boot por slot não tem prazo de vida (ADR
+/// 0057, item 12).
 const SVCMGR_LIFE_NS: u64 = 1_150_000_000_000;
 /// De quanto em quanto o `root` olha a morte do `svcmgr`, em ns.
 const SVCMGR_TICK_NS: u64 = 20_000_000;
@@ -135,6 +136,8 @@ struct Boot {
     /// Página de contadores do kernel (`kernel:stats`; ADR 0089, item 2); 0
     /// se ausente.
     stats: Handle,
+    /// `kernel:boot` (ADR 0057, item 10); 0 fora do boot por slot.
+    kernel_ntfy: Handle,
 }
 
 /// Sem ninguém no endpoint, receber com prazo vencido dá `TimedOut` e
@@ -380,15 +383,15 @@ fn table_entry_nth(aspace: Handle, table: Handle, kind: u32, nth: usize) -> Resu
 /// endpoint do `root` (badge [`ROOT_BADGE`]), o bootfs só de leitura e a
 /// cota, e o inicia. Devolve o endpoint para atender o primeiro contato, o
 /// `CapSpace` dele e as palavras da resposta: os handles, já na tabela dele,
-/// das duas linhas de pressão, da cota de páginas grandes e da página de
-/// contadores (0 se ausentes).
+/// das duas linhas de pressão, da cota de páginas grandes, da página de
+/// contadores e da `kernel:boot` (0 se ausentes).
 ///
 /// A capability da thread do `svcmgr` não vai para o `CapSpace` dele (ADR
 /// 0034, item 2): a thread já guarda a tabela, e a tabela guardar a thread
 /// fecharia o ciclo da ADR 0029, que deixaria o processo inteiro preso na
 /// cota depois da saída. Para mexer em si mesmo, o `svcmgr` usa
 /// `thread = 0` (ADR 0039, item 3).
-fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 4]), Error> {
+fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 5]), Error> {
     let fs_map = map_bootfs(b)?;
     let fs = obfs::Image::parse(fs_map.bytes()).map_err(|_| Error::InvalidArgument)?;
     let elf = fs.find("svcmgr").ok_or(Error::InvalidArgument)?;
@@ -424,7 +427,7 @@ fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 4]), Error> {
     // `root` apaga as dele: a linha vive só enquanto o `svcmgr` e o `memd`
     // a seguram, e a `Notification` que o `memd` liga a ela não fica presa
     // na cota depois que os dois saem.
-    let mut words = [0u64; 4];
+    let mut words = [0u64; 5];
     for (slot, line) in words.iter_mut().zip(b.pressure) {
         if line.raw() != 0 {
             *slot = u64::from(child.give(line, Rights::BIND | Rights::ACK, 0)?.raw());
@@ -441,6 +444,11 @@ fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 4]), Error> {
     if b.stats.raw() != 0 {
         words[3] = u64::from(child.give(b.stats, Rights::READ | Rights::MAP, 0)?.raw());
     }
+    // A `kernel:boot` fica só com o `svcmgr`: o `root` apaga a dele.
+    if b.kernel_ntfy.raw() != 0 {
+        words[4] = u64::from(child.give(b.kernel_ntfy, Rights::SIGNAL, 0)?.raw());
+        let _ = ostd::cap::delete(b.kernel_ntfy);
+    }
     child.start([
         u64::from(ep_child.raw()),
         handle_pair(bootfs, quota),
@@ -452,7 +460,7 @@ fn spawn_svcmgr(b: Boot) -> Result<(Handle, Handle, [u64; 4]), Error> {
 /// Atende o primeiro contato do `svcmgr` no endpoint do `root`. Só o badge
 /// [`ROOT_BADGE`] é aceito; qualquer outro recebe `AccessDenied` e o
 /// atendimento termina com erro.
-fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, words: [u64; 4]) -> Result<(), Error> {
+fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, words: [u64; 5]) -> Result<(), Error> {
     let deadline = ostd::time::now_ns() + SVCMGR_WAIT_NS;
     let rec = ipc::recv(ep, reply, deadline)?;
     if rec.badge != ROOT_BADGE || rec.msg.label != LABEL_OLA {
@@ -479,11 +487,15 @@ fn atende_svcmgr(b: Boot, ep: Handle, reply: Handle, words: [u64; 4]) -> Result<
 /// Depois do anúncio, o `root` fica em `ipc_recv` no seu endpoint (ADR
 /// 0034, item 2) até o `svcmgr` morrer. `optimus.root.Root@1` ainda não tem
 /// métodos atendidos: toda chamada recebe `AccessDenied`. Desiste depois de
-/// [`SVCMGR_LIFE_NS`].
+/// [`SVCMGR_LIFE_NS`], salvo no boot por slot, que não tem prazo.
 fn espera_svcmgr(b: Boot, ep: Handle, reply: Handle, cspace: Handle) -> Result<(), Error> {
     let ntfy = create(b.quota, ObjectType::Notification, 0)?;
     ostd::cap::bind_notify(cspace, ntfy, 1)?;
-    let give_up = ostd::time::now_ns().saturating_add(SVCMGR_LIFE_NS);
+    let give_up = if ostd::boot::by_slot() {
+        u64::MAX
+    } else {
+        ostd::time::now_ns().saturating_add(SVCMGR_LIFE_NS)
+    };
     let mut dead = false;
     while !dead && ostd::time::now_ns() < give_up {
         let tick = ostd::time::now_ns().saturating_add(SVCMGR_TICK_NS);
@@ -555,6 +567,8 @@ fn main(start: Start) -> ! {
             .unwrap_or(Handle::from_raw(0))
         }),
         stats: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_STATS)
+            .unwrap_or(Handle::from_raw(0)),
+        kernel_ntfy: table_entry(handle(aspace), table, ostd::kabi::startup::KIND_BOOT)
             .unwrap_or(Handle::from_raw(0)),
     };
     ostd::rt::init(ostd::rt::Env { quota: boot.quota });

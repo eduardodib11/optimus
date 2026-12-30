@@ -40,8 +40,9 @@ pub const STACK_TOP: u64 = 0x0000_7fff_ffff_0000;
 pub const STACK_BYTES: u64 = 64 << 10;
 /// Prioridade do `root` (serviços de sistema, seção 6.6).
 pub const ROOT_PRIORITY: u64 = 150;
-/// Quanto o boot espera o `root` terminar antes de desistir (o cenário
-/// `cargo xtask test hello` faz 10⁶ idas e voltas de IPC sob o TCG).
+/// Quanto o boot da imagem de desenvolvimento espera o `root` terminar antes
+/// de desistir (o cenário `cargo xtask test hello` faz 10⁶ idas e voltas de
+/// IPC sob o TCG). O boot por slot não tem prazo de vida (ADR 0057, item 12).
 const RUN_LIMIT_NS: u64 = 1_200_000_000_000;
 
 /// O processo criado.
@@ -358,6 +359,10 @@ fn start_table(p: &Image, fs: Handle) -> Result<Handle, &'static str> {
             .map_err(|_| "cap(contadores)")?;
         push(kabi::startup::KIND_STATS, h);
     }
+    if let Some(boot) = crate::kboot::capability(&quota).map_err(|_| "kernel:boot")? {
+        let h = p.cspace.lock().insert(boot);
+        push(kabi::startup::KIND_BOOT, h.map_err(|_| "cap(kernel:boot)")?);
+    }
     let mut bytes = [0u8; 4096];
     bytes[0..4].copy_from_slice(&MAGIC.to_le_bytes());
     let count = u32::try_from(n).map_err(|_| "entradas")?;
@@ -580,7 +585,12 @@ pub fn run_named(name: &str) {
         "okernel: {name} carregado do bootfs ({} KiB), iniciando no anel 3",
         image.len() >> 10
     );
-    if run_until_exit(&process.thread, RUN_LIMIT_NS) {
+    let limit = if crate::kboot::by_slot() {
+        u64::MAX
+    } else {
+        RUN_LIMIT_NS
+    };
+    if run_until_exit(&process.thread, limit) {
         info!("okernel: {name} terminou");
     } else {
         error!(

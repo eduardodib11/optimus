@@ -1519,6 +1519,7 @@ impl sys::Env for KernelEnv {
 /// ocioso: dispara os `Timer`s vencidos desta CPU e reavalia quem roda.
 pub fn on_timer() {
     ktime::timer_fired();
+    crate::kboot::tick();
     fire_timers();
     periodic_balance(ktime::now_ns());
     preempt();
@@ -1744,7 +1745,9 @@ fn thread_exit(code: u64, flags: u64) -> Result<Values, Error> {
 /// gerenciados, os livres e os comprometidos de objetos `LAZY`; com [`kabi::sched::SYS_INFO_ENTROPY`] (ADR 0039, item 4),
 /// 24 bytes do DRBG desta CPU, sem capability, com `arg` zero; com
 /// [`kabi::sched::SYS_INFO_WALL`] (ADR 0037, item 1), a hora do RTC lida
-/// no boot e o instante dela; com [`kabi::sched::SYS_INFO_DMA`] (ADR 0044,
+/// no boot e o instante dela; com [`kabi::sched::SYS_INFO_BOOT`] (ADR 0057,
+/// item 9), o slot, o número do boot e o `optboot`; com
+/// [`kabi::sched::SYS_INFO_DMA`] (ADR 0044,
 /// item 5), se há IOMMU.
 pub(crate) fn sys_info(selector: u64, arg: u64) -> Result<Values, Error> {
     match selector {
@@ -1785,6 +1788,12 @@ pub(crate) fn sys_info(selector: u64, arg: u64) -> Result<Values, Error> {
                 *w = u64::from_le_bytes(word);
             }
             Ok(words)
+        }
+        kabi::sched::SYS_INFO_BOOT => {
+            if arg != 0 {
+                return Err(Error::InvalidArgument);
+            }
+            Ok(crate::bootinfo::get().map_or([0; 3], |b| b.origin().to_words()))
         }
         _ => Err(Error::NotSupported),
     }

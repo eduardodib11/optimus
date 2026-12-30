@@ -265,7 +265,7 @@ flowchart TB
 flowchart LR
     FW["Firmware UEFI<br/>Secure Boot"] --> OB["optboot<br/>verifica assinatura híbrida"]
     OB -->|mede PCR 8 e 9| TPM[(TPM 2.0)]
-    OB -->|BootInfo v1| K["okernel"]
+    OB -->|BootInfo v2| K["okernel"]
     K --> R[root]
     R --> SM[svcmgr]
     SM --> SV[Serviços e drivers]

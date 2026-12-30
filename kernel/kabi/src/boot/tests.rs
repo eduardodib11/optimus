@@ -20,7 +20,11 @@ fn layout_estavel() {
     let wall = 88 + 1024 + 8 + 64 + 8 + 8 + 16 + 8;
     assert_eq!(offset_of!(BootInfo, wall_unix_ns), wall);
     assert_eq!(offset_of!(BootInfo, wall_tsc_ns), wall + 8);
-    assert_eq!(size_of::<BootInfo>(), wall + 16);
+    assert_eq!(offset_of!(BootInfo, slot), wall + 16);
+    assert_eq!(offset_of!(BootInfo, boot_flags), wall + 20);
+    assert_eq!(offset_of!(BootInfo, boot_number), wall + 24);
+    assert_eq!(offset_of!(BootInfo, optboot_version), wall + 32);
+    assert_eq!(size_of::<BootInfo>(), wall + 40);
     assert_eq!(BOOT_MAGIC.to_be_bytes(), *b"OPTIMUS!");
 }
 
@@ -36,6 +40,39 @@ fn opcionais_vazios_viram_none() {
     assert!(info.framebuffer().is_some());
     info.magic ^= 1;
     assert!(!info.is_valid());
+}
+
+/// A `BootInfo` só cresce pelo fim (ADR 0057, item 9): um `optboot` mais novo
+/// serve, um mais velho não tem os campos.
+#[test]
+fn versao_mais_nova_serve_e_mais_velha_nao() {
+    let mut info = BootInfo::empty();
+    assert_eq!(info.version, 2);
+    info.version = 3;
+    assert!(info.is_valid());
+    info.version = 1;
+    assert!(!info.is_valid());
+}
+
+#[test]
+fn boot_da_partida_vai_e_volta_em_tres_palavras() {
+    let mut info = BootInfo::empty();
+    assert!(!info.origin().by_slot());
+    assert_eq!(info.origin().to_words(), [0; 3]);
+    info.slot = SLOT_B;
+    info.boot_flags = BOOT_TRIAL | 1 << 31;
+    info.boot_number = u64::MAX;
+    info.optboot_version = 9;
+    let origin = BootOrigin {
+        slot: SLOT_B,
+        trial: true,
+        number: u64::MAX,
+        optboot: 9,
+    };
+    assert_eq!(info.origin(), origin);
+    assert!(origin.by_slot());
+    assert_eq!(origin.to_words(), [2 | 1 << 32, u64::MAX, 9]);
+    assert_eq!(BootOrigin::from_words(origin.to_words()), origin);
 }
 
 #[test]

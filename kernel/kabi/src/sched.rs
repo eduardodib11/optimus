@@ -119,6 +119,12 @@ pub const SYS_INFO_ENTROPY: u64 = 5;
 /// de DMA ausente"), sem capability.
 pub const SYS_INFO_DMA: u64 = 6;
 
+/// Seletor de `sys_info(seletor, 0)`: de onde o sistema partiu (ADR 0057,
+/// item 9). Devolve as palavras de
+/// [`BootOrigin`](crate::boot::BootOrigin::to_words), sem capability. O
+/// argumento (`rsi`) tem de ser zero (senão `InvalidArgument`).
+pub const SYS_INFO_BOOT: u64 = 7;
+
 /// Bytes de entropia por chamada de [`SYS_INFO_ENTROPY`] (três palavras).
 pub const SYS_INFO_ENTROPY_BYTES: usize = 24;
 

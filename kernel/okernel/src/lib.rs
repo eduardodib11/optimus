@@ -30,5 +30,6 @@ pub mod thread;
 pub mod time;
 pub mod timer;
 pub mod tlb;
+pub mod trial;
 pub mod vm;
 pub(crate) mod waitq;
