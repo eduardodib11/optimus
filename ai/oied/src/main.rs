@@ -24,7 +24,7 @@ use oai::servidor::{
     AiError, Contexto, Embed, Entrada, Infer, Papel, despacha_embed, despacha_infer,
 };
 use oie::{Crew, Decoder, EmbedModel, Kernels, Model, Park, Workers};
-use oied::{CONTEXTO_MAX, Codificador, EMBED_TEXTO, Memoria, Modelo, Motor, Saida, Texto};
+use oied::{CONTEXTO_MAX, Codificador, EMBED_TEXTO, Memoria, Modelo, Motor, Saida, Texto, gira};
 use ostd::ipc;
 use ostd::kabi::vm::WRITE;
 use ostd::kabi::{Error, Handle, MSG_MAX_CAPS, ObjectType};
@@ -81,6 +81,9 @@ struct Espera {
 
 impl Park for Espera {
     fn wait(&self, word: &AtomicU32, seen: u32) {
+        if gira(word, seen, ostd::time::now_ns) {
+            return;
+        }
         let mut guarda = self.trava.lock();
         while word.load(Ordering::Acquire) == seen {
             guarda = self.sinal.wait(guarda);

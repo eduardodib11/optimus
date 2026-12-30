@@ -21,6 +21,7 @@ extern crate alloc;
 mod conversa;
 mod embed;
 mod escolha;
+mod espera;
 
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
@@ -34,6 +35,7 @@ use oie::{Cache, Decoder, KvType, Model, Workers};
 
 pub use conversa::{Modelo, ModeloError};
 pub use embed::{Codificador, EMBED_DIM, EMBED_TEXTO, Texto};
+pub use espera::gira;
 
 #[cfg(test)]
 mod testes;
