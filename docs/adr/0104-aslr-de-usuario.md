@@ -1,6 +1,6 @@
 # ADR 0104: ASLR dos processos de usuário
 
-- Status: proposta
+- Status: aceita (aprovada pelo Eduardo em 2026-12-30)
 - Data: 2026-12-30
 - Origem: T-907 (SDD v1.0, seção 6.5; ADR 0039, item 8)
 - Relaciona-se com: ADR 0025 (alvos de compilação), 0029 (altera o carregador e o `root`), 0039 (altera o item 2, fecha o item 8), 0082 (páginas grandes)
