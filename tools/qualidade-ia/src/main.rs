@@ -1,7 +1,8 @@
 //! `qualidade-ia <modelo.gguf> [trecho do id]`: roda as tarefas no modelo e
 //! escreve as medidas na saída e o detalhe em `<modelo>.qualidade.md`. Com
 //! `!trecho`, roda as que não o têm (`!en-` são as em pt-BR). Vários trechos
-//! ou nomes de grupo vão separados por vírgula.
+//! ou nomes de grupo vão separados por vírgula. Com `--minimo N`, falha se
+//! menos de N tarefas passarem.
 
 #![forbid(unsafe_code)]
 
@@ -9,9 +10,20 @@ use std::io::Write as _;
 use std::process::ExitCode;
 
 use bancada_ia::{Oie, Real};
-use qualidade_ia::{Tarefa, gabarito_como_modelo, relatorio, roda, tarefas};
+use qualidade_ia::{Rodada, Tarefa, gabarito_como_modelo, relatorio, roda, tarefas};
 
-fn mede(caminho: &str, filtro: &str) -> Result<(), String> {
+/// Falha se menos de `minimo` tarefas passaram.
+fn gate(rodadas: &[Rodada], minimo: usize) -> Result<(), String> {
+    let certas = rodadas.iter().filter(|r| r.erro.is_none()).count();
+    if certas < minimo {
+        return Err(format!(
+            "{certas} tarefas concluídas, abaixo do mínimo de {minimo}"
+        ));
+    }
+    Ok(())
+}
+
+fn mede(caminho: &str, filtro: &str, minimo: usize) -> Result<(), String> {
     let gguf = std::fs::read(caminho).map_err(|e| format!("lendo {caminho}: {e}"))?;
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let mut oie: Box<dyn Oie> = Box::new(Real::abre(gguf, threads)?);
@@ -44,16 +56,29 @@ fn mede(caminho: &str, filtro: &str) -> Result<(), String> {
     }
     println!("{}", relatorio::markdown(&rodadas));
     println!("Detalhe: {}", saida.display());
-    Ok(())
+    gate(&rodadas, minimo)
+}
+
+const USO: &str = "uso: qualidade-ia <modelo.gguf> [trecho do id] [--minimo N]";
+
+/// O modelo, o filtro e o mínimo de tarefas concluídas (0: sem gate).
+fn argumentos(mut args: Vec<String>) -> Result<(String, String, usize), String> {
+    let mut minimo = 0;
+    if let Some(i) = args.iter().position(|a| a == "--minimo") {
+        let valor = args.get(i + 1).ok_or(USO)?;
+        minimo = valor
+            .parse()
+            .map_err(|e| format!("--minimo {valor}: {e}"))?;
+        args.drain(i..i + 2);
+    }
+    let mut args = args.into_iter();
+    let caminho = args.next().ok_or(USO)?;
+    Ok((caminho, args.next().unwrap_or_default(), minimo))
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(caminho) = args.first() else {
-        eprintln!("uso: qualidade-ia <modelo.gguf> [trecho do id]");
-        return ExitCode::FAILURE;
-    };
-    match mede(caminho, args.get(1).map_or("", String::as_str)) {
+    let args = std::env::args().skip(1).collect();
+    match argumentos(args).and_then(|(c, f, m)| mede(&c, &f, m)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("qualidade-ia: {e}");
