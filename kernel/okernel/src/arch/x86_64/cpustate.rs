@@ -29,10 +29,9 @@ static BSP_HAS_TSC_ADJUST: AtomicBool = AtomicBool::new(false);
 
 /// Bits de CR4 que dependem de um recurso anunciado: bit, folha, registrador
 /// (0 = EBX, 1 = ECX, 2 = EDX) e bit do CPUID.
-const CR4_FEATURES: [(u64, u32, u8, u32, &str); 7] = [
+const CR4_FEATURES: [(u64, u32, u8, u32, &str); 6] = [
     (CR4_PGE, 1, 2, 13, "PGE"),
     (CR4_OSFXSR, 1, 2, 24, "FXSR"),
-    (cpu::CR4_PCIDE, 1, 1, 17, "PCID"),
     (CR4_OSXSAVE, 1, 1, 26, "XSAVE"),
     (cpu::CR4_UMIP, 7, 1, 2, "UMIP"),
     (cpu::CR4_SMEP, 7, 0, 7, "SMEP"),

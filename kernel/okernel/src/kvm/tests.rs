@@ -97,14 +97,14 @@ fn espaco_novo() -> Outcome {
     // SAFETY: frame do objeto, vivo enquanto `m` existir, no mapa direto.
     unsafe { (kmem::direct(frame) as *mut u8).write_volatile(0x5a) };
     let aspace = a.object.as_address_space().map_err(|_| "tipo")?;
-    let root = aspace.lock().cr3();
+    let root = aspace.lock().root();
     let smap = cpu::read_cr4() & cpu::CR4_SMAP != 0;
     // SAFETY: `aspace` segue vivo até o CR3 voltar ao anterior.
     let old = unsafe { activate(root) };
     // Rodar até aqui com o CR3 novo já prova a metade alta compartilhada.
     let read = probe::read_byte(U);
     // SAFETY: o CR3 anterior era o do kernel, vivo para sempre.
-    unsafe { crate::kvm::load_root(old) };
+    unsafe { cpu::write_cr3(old) };
     info!(
         "ktest: · leitura de página de usuário pelo kernel com SMAP {}: {read:?}",
         if smap { "ligado" } else { "desligado" }

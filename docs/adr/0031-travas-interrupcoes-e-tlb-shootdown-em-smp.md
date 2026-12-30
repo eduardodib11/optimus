@@ -1,6 +1,7 @@
 # ADR 0031: Travas, interrupções e TLB shootdown em SMP
 
-- Status: aceita (aprovada por Eduardo em 2026-10-20)
+- Status: aceita (aprovada por Eduardo em 2026-10-20); emenda do PCID (item 7)
+  proposta em 2026-12-30, espera o Eduardo
 - Data: 2026-10-11
 - Origem: SDD v1.0, seções 6.4, 6.5, 6.8 e 6.9; backlog do M3, T-304
   (lacuna 10)
@@ -252,7 +253,54 @@ invalidar e só confirma.
   - **Testes:**
     - `mm.folhas_do_kernel_globais`;
     - `smp.shootdown_do_kernel_sem_traducao_velha`, que agora exercita traduções que atravessam a troca de `CR3`.
-  - **PCID continua desligado.**
+  - **PCID continua desligado.** (Ver a emenda proposta abaixo.)
+- **PCID ligado (emenda PROPOSTA em 2026-12-30, T-905; espera o Eduardo).**
+  Se aceita, substitui "PCID fica desligado no M3" e a frase "PCID continua
+  desligado" acima.
+  - **Etiqueta por espaço.** Cada `AddressSpace` recebe na criação uma
+    etiqueta de 1 a 255, a mesma em todas as CPUs, e a devolve ao morrer. A
+    etiqueta 0 é do espaço do kernel e de quem nasce sem etiqueta livre: ela é
+    esvaziada em toda carga, como hoje. O valor do `CR3` passa a ser raiz mais
+    etiqueta.
+  - **Geração.** Cada etiqueta tem uma geração global, que sobe a cada rodada
+    de shootdown do espaço e quando ele morre. Cada CPU guarda a geração até
+    onde a TLB dela está em dia para cada etiqueta (2 KiB por CPU).
+  - **Carga do `CR3`.** A CPU grava `LOADED[c]` com `swap(SeqCst)`, **depois**
+    lê a geração e só então faz o `mov cr3`. Geração igual à anotada: carrega
+    sem esvaziar (bit 63). Diferente: esvazia a etiqueta e anota a nova.
+  - **Quem muda o espaço** troca as PTEs, sobe a geração, invalida localmente,
+    faz `fence(SeqCst)` e lê `LOADED`. Os alvos do IPI continuam os mesmos: só
+    quem tem o espaço carregado agora. Uma CPU que o guarda sem o ter
+    carregado não recebe IPI e o esvazia quando voltar a ele.
+  - **Por que basta:** pelo mesmo par barreira-RMW de antes, ou quem muda vê a
+    CPU em `LOADED` e manda o IPI, ou a CPU lê a geração nova e esvazia. As
+    duas coisas não falham juntas. Frames liberados depois dos acks podem ter
+    tradução velha numa etiqueta guardada, mas ninguém a usa antes de ela ser
+    esvaziada.
+  - **Quem atende o IPI** invalida e só avança a geração anotada se ela era a
+    imediatamente anterior; senão, a próxima carga esvazia.
+  - **Metade do kernel:** nada muda. As folhas são globais e o `invlpg` as tira
+    em qualquer etiqueta; as tabelas intermediárias do kernel nunca são
+    liberadas. Por isso o PCID só liga com CR4.PGE ligado.
+  - **Quando fica desligado:** CPU sem PCID, sem PGE, ou um dos Intel em que o
+    `invlpg` pode deixar tradução global para trás com PCID ligado (família 6,
+    modelos 0x97, 0x9A, 0xBE, 0xB7, 0xBA e 0xBF) com microcódigo anterior a
+    0x2e, 0x42c, 0x11, 0x118, 0x4117 e 0x2e, na mesma ordem
+    ([tabela do Linux](https://lkml.iu.edu/hypermail/linux/kernel/2410.0/02962.html)).
+    Todas as etiquetas viram 0 e o kernel se comporta como hoje.
+  - **Custo e ganho:** 2 KiB por CPU e 2 KiB no kernel. Em KVM o IPC cai de
+    27 a 151 ns por ida e volta conforme o host, e o Xeon 8573C passa de 1040
+    para 990 ns ([relatório](../bench/2026-12-30-t905-pcid.md)).
+  - **Verificação exigida no código:**
+    - `Shootdown.tla` com `LOADED`, gerações, carga sem esvaziar e
+      reaproveitamento de etiqueta (hoje a TLB não tem modelo);
+    - `smp.pcid_espaco_guardado_sem_traducao_velha` e
+      `smp.pcid_etiqueta_reaproveitada`, em KVM com 1, 2 e 4 CPUs. O TCG do
+      QEMU 8.2 não anuncia PCID, então sob ele esses testes só provam o
+      caminho sem etiqueta;
+    - testes de host das gerações e do reaproveitamento de etiqueta, que têm
+      de falhar com qualquer uma das duas subidas de geração tirada;
+    - a suíte `smp` em KVM com 2 e 4 CPUs.
 
 ### 8. Pânico em SMP
 

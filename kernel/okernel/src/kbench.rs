@@ -344,44 +344,6 @@ fn environment() {
     );
 }
 
-/// Mediana de 101 lotes de 64 execuções de `f`, em ciclos e picossegundos.
-fn custo(nome: &str, mut f: impl FnMut()) {
-    let mut v = [0u64; 101];
-    for s in &mut v {
-        let t = cpu::rdtsc_ordered();
-        for _ in 0..64 {
-            f();
-        }
-        *s = cpu::rdtsc_ordered() - t;
-    }
-    v.sort_unstable();
-    info!(
-        "bench: custo {nome} {} ps {}",
-        v[50] / 64,
-        ns(v[50] * 1000 / 64)
-    );
-}
-
-/// Experimento da T-905: custo isolado do CR3.
-fn custos() {
-    let r = cpu::read_cr3();
-    let mut i = 0u64;
-    custo("read_cr3", || {
-        cpu::read_cr3();
-    });
-    // SAFETY: o mesmo espaço de antes.
-    custo("cr3_esvazia", || unsafe { cpu::write_cr3(r) });
-    if cpu::cpuid(1, 0).ecx & (1 << 17) != 0 {
-        custo("cr3_guarda", || {
-            i ^= 7;
-            // SAFETY: a mesma raiz, com duas etiquetas que ninguém usou.
-            unsafe { cpu::write_cr3(r | (240 + i) | cpu::CR3_KEEP) };
-        });
-    }
-    // SAFETY: o mesmo espaço de antes.
-    unsafe { cpu::write_cr3(r) };
-}
-
 /// Roda os benchmarks e desliga o QEMU.
 pub fn run() -> ! {
     environment();
@@ -412,7 +374,6 @@ pub fn run() -> ! {
             }
         }
     }
-    custos();
     info!("bench: fim");
     qemu_exit(if ok {
         QemuExit::Success

@@ -1146,7 +1146,7 @@ fn switch_away(mut s: SpinGuard<'_, Sched>, prev: Option<Arc<Thread>>, next: Opt
     // nesta CPU.
     percpu::with(|p| p.thread().store(incoming.thread, Ordering::Relaxed));
     if let Some(root) = root
-        && crate::ksmp::tlb::loaded() != root
+        && cpu::read_cr3() & 0x000f_ffff_ffff_f000 != root
     {
         // SAFETY: o espaço da thread que vai rodar (vivo enquanto ela
         // estiver em `current`) ou o do kernel; ambos mapeiam o kernel.

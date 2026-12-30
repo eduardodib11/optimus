@@ -29,7 +29,6 @@ use okernel::mm::cache::{FrameCache, ObjectCache, object_cache};
 use okernel::rand::Drbg;
 use okernel::sync::HeldLocks;
 use okernel::thread::Thread;
-use okernel::tlb::Seen;
 
 use super::cpu::{rdmsr, wrmsr};
 use super::gdt::{self, Gdt, IST_STACK_SIZE, Tss};
@@ -105,8 +104,6 @@ pub struct PerCpu {
     drbg: UnsafeCell<Option<Drbg>>,
     /// O DRBG está emprestado.
     drbg_busy: AtomicBool,
-    /// Gerações das etiquetas da TLB em dia nesta CPU.
-    seen: Seen,
 }
 
 // Os deslocamentos que `syscall.S` usa.
@@ -169,7 +166,6 @@ impl PerCpu {
             objects_busy: AtomicBool::new(false),
             drbg: UnsafeCell::new(None),
             drbg_busy: AtomicBool::new(false),
-            seen: Seen::new(),
         }
     }
 
@@ -177,11 +173,6 @@ impl PerCpu {
     /// partida de um AP).
     pub fn set_drbg(&mut self, drbg: Option<Drbg>) {
         *self.drbg.get_mut() = drbg;
-    }
-
-    /// Gerações das etiquetas da TLB em dia nesta CPU.
-    pub fn seen(&self) -> &Seen {
-        &self.seen
     }
 
     /// Id lógico.

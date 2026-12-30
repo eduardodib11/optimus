@@ -221,12 +221,7 @@ fn zero_frame(frame: PhysAddr) {
 ///
 /// Como em [`activate`].
 pub unsafe fn load_root(root: u64) {
-    let keep = if tlb::note_root(root) {
-        cpu::CR3_KEEP
-    } else {
-        0
-    };
-    // SAFETY: contrato acima: o PML4 mapeia o kernel em execução. Só há
-    // etiqueta, e só se guardam traduções dela, com PCIDE ligado.
-    unsafe { cpu::write_cr3(root | keep) };
+    tlb::note_root(root);
+    // SAFETY: contrato acima: o PML4 mapeia o kernel em execução.
+    unsafe { cpu::write_cr3(root) };
 }

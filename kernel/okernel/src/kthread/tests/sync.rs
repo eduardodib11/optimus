@@ -35,13 +35,13 @@ pub(super) fn read_user<const N: usize>(p: &Process, va: u64) -> Result<[u64; N]
         .as_address_space()
         .map_err(|_| "tipo")?
         .lock()
-        .cr3();
+        .root();
     let mut bytes = [0u8; 64];
     // SAFETY: o espaço segue vivo (em `p`) até o CR3 voltar.
     let old = unsafe { activate(root) };
     let ok = probe::copy_from_user(&mut bytes[..N * 8], va);
     // SAFETY: o CR3 anterior era o do kernel.
-    unsafe { crate::kvm::load_root(old) };
+    unsafe { cpu::write_cr3(old) };
     ensure!(ok);
     let mut out = [0u64; N];
     for (word, chunk) in out.iter_mut().zip(bytes.chunks_exact(8)) {

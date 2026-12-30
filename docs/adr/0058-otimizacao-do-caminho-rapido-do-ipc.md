@@ -106,3 +106,10 @@ como uma unidade só. A ida e volta passou de 55 para 33 RMW atômicos. No Intel
 1060 ns, ainda acima da meta. Com isso vale a condição do item 3 para o PCID
 voltar à pauta (T-905, com emenda à ADR 0031). Medidas e custo por parte:
 [relatório](../bench/2026-12-30-t904-ipc.md).
+
+## Nota de 2026-12-30 (T-905)
+
+O PCID foi medido num protótipo: no Intel 8573C a mediana caiu de 1040 para
+990 ns, e nos outros quatro hosts também caiu. A volta dele, prevista no item 3,
+está na emenda proposta ao item 7 da ADR 0031 e espera o Eduardo. Medidas:
+[relatório](../bench/2026-12-30-t905-pcid.md).
