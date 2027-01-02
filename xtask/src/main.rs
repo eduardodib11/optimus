@@ -597,7 +597,8 @@ struct Options {
     /// Duração do `stress`, em minutos.
     minutes: u64,
     /// `test user --falha-proposital`: compila o `utest` com o teste que
-    /// falha de propósito (T-332).
+    /// falha de propósito (T-332). `kani --falha-proposital`: quebra a prova
+    /// `derive_nunca_aumenta` (T-902).
     fail_on_purpose: bool,
     /// Rodadas do teste de caos do `svcmgr` (entrada `svcmgr.caos` do
     /// bootfs, T-366); `None` não liga o caos.
@@ -756,7 +757,7 @@ fn main() -> ExitCode {
         "test" => test(&opts),
         "fuzz" => fuzz(&opts),
         "check" => check(),
-        "kani" => kani(),
+        "kani" => kani(&opts),
         "bench" => bench::bench(&opts),
         "bench-ai" => bench_ai::bench_ai(&opts),
         "bench-cockpit" => bench_cockpit::bench_cockpit(&opts),
@@ -6038,7 +6039,7 @@ fn check_fonts() -> Result {
 /// Provas Kani da lógica portável do kernel (T-204); `KANI_ALL=1` roda
 /// todas. O Kani é ferramenta de host, fora do toolchain fixado: `cargo
 /// install --locked kani-verifier && cargo kani setup`.
-fn kani() -> Result {
+fn kani(opts: &Options) -> Result {
     let installed = Command::new("cargo-kani")
         .arg("--version")
         .stdout(Stdio::null())
@@ -6057,6 +6058,9 @@ fn kani() -> Result {
         for harness in KANI_HARNESSES {
             cmd.args(["--harness", harness]);
         }
+    }
+    if opts.fail_on_purpose {
+        cmd.env("KANI_FALHA_PROPOSITAL", "1");
     }
     status(&mut cmd)
 }
