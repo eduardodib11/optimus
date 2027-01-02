@@ -9,5 +9,10 @@ license.workspace = true
 doctest = false
 bench = false
 
+[features]
+# Assinatura ML-DSA-65 (T-551), só para ferramentas de host como o `xtask`. A
+# imagem só verifica: a feature não compila para os alvos do Optimus.
+assinar = []
+
 [lints]
 workspace = true

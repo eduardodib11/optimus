@@ -8,6 +8,7 @@ name: Fuzzing dos parsers de dispositivo (noturno)
 # T-865 (backlog M8): o leitor de GGUF (ogguf), a gramática do oie (ogbnf), o tokenizador BPE (otoken, idavolta e vocabulario),
 # o pacote de modelo (omdl), o OPS (ops), o OPL (opl, compile e load) e a resposta HTTP e o conversor de HTML (ohttp) entram na matriz.
 # Cada alvo do M8 roda os mesmos 30 min por noite; defeito achado vai ao coordenador, não se corrige no PR da campanha.
+# T-551 (imagem A/B): a assinatura ML-DSA-65 do optcrypt (mldsa_assinatura e mldsa_idavolta) entra na matriz.
 # Cada diretório em fuzz/ já é a crate do cargo-fuzz, daí `--fuzz-dir .`
 # (sem ele o cargo-fuzz procura ./fuzz/Cargo.toml e sai em segundos).
 
@@ -105,6 +106,10 @@ jobs:
             target: resposta
           - dir: fuzz/ohttp
             target: html
+          - dir: fuzz/optcrypt
+            target: mldsa_assinatura
+          - dir: fuzz/optcrypt
+            target: mldsa_idavolta
     steps:
       - uses: actions/checkout@v5
       - name: Nightly e cargo-fuzz (só ferramenta de fuzzing)

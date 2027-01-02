@@ -21,6 +21,10 @@
 //! ([`rsa`]), as duas sobre o `bignum` de dados públicos.
 //! Os vetores oficiais dos testes ficam em `vetores/` (CAVP do NIST e
 //! Wycheproof convertido por `vetores/wycheproof.py`).
+//!
+//! Para a imagem A/B (ADR 0057): a verificação do ML-DSA-65 ([`mldsa65`]),
+//! a metade pós-quântica da assinatura dupla (ADR 0018). A geração de
+//! chaves e a assinatura ficam atrás da feature `assinar`, só para o host.
 
 #![cfg_attr(not(test), no_std)]
 // `unsafe` só em `arch` (AES-NI), pelo orçamento de `unsafe-allowlist.toml`.
@@ -41,6 +45,7 @@ mod f25519;
 pub mod hkdf;
 pub mod hmac;
 pub mod keyring;
+pub mod mldsa65;
 pub mod mlkem768;
 pub mod p256;
 pub mod poly1305;
